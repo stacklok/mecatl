@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/session"
+	contract "github.com/stacklok/mecatl/session/mcpbroker"
 )
 
 // The types in this file are a broker-internal contract between a broker's
@@ -91,7 +92,7 @@ func ContinuityWorkloadPartition(principal *session.Principal) (WorkloadPartitio
 
 func continuityPrincipalPartition(role byte, principal *session.Principal) ([32]byte, error) {
 	if principal == nil || !principal.IdentityWellFramed() {
-		return [32]byte{}, ErrContinuityUnavailable
+		return [32]byte{}, contract.ErrContinuityUnavailable
 	}
 	value := append([]byte(continuityPartitionDomain), role)
 	scope := session.PrincipalScopeHash(principal)
@@ -119,19 +120,19 @@ type ProtectedProfile struct {
 // It returns the digest and exact sorted provider set used in continuity guards.
 func ProtectedProfileDigest(callbackURL, derivedIssuer string, profiles []ProtectedProfile) (ProfileDigest, []string, error) {
 	if callbackURL == "" || derivedIssuer == "" || len(profiles) == 0 || len(profiles) > MaxContinuityProviders {
-		return ProfileDigest{}, nil, ErrContinuityUnavailable
+		return ProfileDigest{}, nil, contract.ErrContinuityUnavailable
 	}
 	canonical := append([]ProtectedProfile(nil), profiles...)
 	for i := range canonical {
 		profile := &canonical[i]
 		if !validProtectedProfile(*profile) {
-			return ProfileDigest{}, nil, ErrContinuityUnavailable
+			return ProfileDigest{}, nil, contract.ErrContinuityUnavailable
 		}
 		profile.Scopes = append([]string(nil), profile.Scopes...)
 		sort.Strings(profile.Scopes)
 		for index := range profile.Scopes {
 			if index > 0 && profile.Scopes[index] == profile.Scopes[index-1] {
-				return ProfileDigest{}, nil, ErrContinuityUnavailable
+				return ProfileDigest{}, nil, contract.ErrContinuityUnavailable
 			}
 		}
 	}
@@ -139,7 +140,7 @@ func ProtectedProfileDigest(callbackURL, derivedIssuer string, profiles []Protec
 	providers := make([]string, len(canonical))
 	for i := range canonical {
 		if i > 0 && canonical[i].Provider == canonical[i-1].Provider {
-			return ProfileDigest{}, nil, ErrContinuityUnavailable
+			return ProfileDigest{}, nil, contract.ErrContinuityUnavailable
 		}
 		providers[i] = canonical[i].Provider
 	}
@@ -261,13 +262,13 @@ type StagedCredentialCustody struct {
 // RecoveredCredentialAttachment contains only a process-local provisional
 // attachment. Hosts persist its binding, never its handle.
 type RecoveredCredentialAttachment struct {
-	Attachment Attachment
+	Attachment contract.Attachment
 }
 
 // CredentialCustodyStager is available only on handles that completed protected
 // enrollment and can derive a verified ToolHive session identity.
 type CredentialCustodyStager interface {
-	StageCredentialCustody(context.Context, string, ContinuityGuard, WorkspaceEnrollmentRef, time.Time) (StagedCredentialCustody, error)
+	StageCredentialCustody(context.Context, string, ContinuityGuard, contract.WorkspaceEnrollmentRef, time.Time) (StagedCredentialCustody, error)
 }
 
 // CredentialContinuityAdvertiser reports whether a handle's broker offers
@@ -292,5 +293,5 @@ type CredentialContinuityService interface {
 // ExpectedBindingAttacher classifies a persisted opaque binding without creating
 // a new logical session. It is the only binding-aware reattach capability.
 type ExpectedBindingAttacher interface {
-	AttachSessionExpectedBinding(context.Context, session.SessionID, session.ExternalBinding) (Attachment, AttachOutcome, error)
+	AttachSessionExpectedBinding(context.Context, session.SessionID, session.ExternalBinding) (contract.Attachment, contract.AttachOutcome, error)
 }

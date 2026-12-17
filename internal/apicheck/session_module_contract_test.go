@@ -181,10 +181,12 @@ func mcpBrokerContractViolations(output string) []string {
 }
 
 // TestSessionMCPBrokerContractClosure is acceptance criterion 8 of #3196: the MCP
-// broker contract (session/mcpbroker, continuity.go included) reaches no package of
-// this repository outside the engine, the session affinity contract, the agent
-// credential holder and the identity broker contract, so the root's MCP broker adapter and
-// outside hosts can implement it without the rest of the session module.
+// broker contract (session/mcpbroker) reaches no package of this repository
+// outside the engine, the session affinity contract, the agent credential holder
+// and the identity broker contract, so the root's MCP broker adapter and outside
+// hosts can implement it without the rest of the session module. The credential
+// continuity types are not part of it: they are internal to the root's adapter
+// (internal/adapter/mcpbroker/continuity.go).
 func TestSessionMCPBrokerContractClosure(t *testing.T) {
 	repo := repoRoot(t)
 	paths, modules := closureImportPaths(t, filepath.Join(repo, "session"), "./mcpbroker")

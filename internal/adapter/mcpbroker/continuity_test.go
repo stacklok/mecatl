@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
+	contract "github.com/stacklok/mecatl/session/mcpbroker"
 )
 
 func TestContinuityPrincipalPartitionsAreRoleSeparated(t *testing.T) {
@@ -51,10 +52,10 @@ func TestContinuityPrincipalPartitionUsesExactIssuerSubject(t *testing.T) {
 
 func TestContinuityPrincipalPartitionRejectsNilAndUnsafeFraming(t *testing.T) {
 	for _, principal := range []*session.Principal{nil, {Issuer: "issuer\x00", Subject: "subject"}, {Issuer: "issuer", Subject: "sub\x00ject"}} {
-		if _, err := mcpbroker.ContinuityOwnerPartition(principal); !errors.Is(err, mcpbroker.ErrContinuityUnavailable) {
+		if _, err := mcpbroker.ContinuityOwnerPartition(principal); !errors.Is(err, contract.ErrContinuityUnavailable) {
 			t.Fatalf("owner partition(%+v) error = %v", principal, err)
 		}
-		if _, err := mcpbroker.ContinuityWorkloadPartition(principal); !errors.Is(err, mcpbroker.ErrContinuityUnavailable) {
+		if _, err := mcpbroker.ContinuityWorkloadPartition(principal); !errors.Is(err, contract.ErrContinuityUnavailable) {
 			t.Fatalf("workload partition(%+v) error = %v", principal, err)
 		}
 	}
@@ -85,7 +86,7 @@ func TestProtectedProfileDigestRejectsDuplicateProviders(t *testing.T) {
 		{Provider: "github", Destination: "https://github.example/mcp", AuthMode: "oauth"},
 		{Provider: "github", Destination: "https://other.example/mcp", AuthMode: "oauth"},
 	}
-	if _, _, err := mcpbroker.ProtectedProfileDigest("https://broker.example/callback", "https://broker.example/oauth", profiles); !errors.Is(err, mcpbroker.ErrContinuityUnavailable) {
+	if _, _, err := mcpbroker.ProtectedProfileDigest("https://broker.example/callback", "https://broker.example/oauth", profiles); !errors.Is(err, contract.ErrContinuityUnavailable) {
 		t.Fatalf("duplicate providers error = %v", err)
 	}
 }
@@ -370,7 +371,7 @@ func TestProtectedProfileDigestRejectsInvalidInput(t *testing.T) {
 		"invalid utf8 in client": {testCallback, testIssuer, with(func(p *mcpbroker.ProtectedProfile) { p.ClientID = "c\xff" })},
 		"bad provider":           {testCallback, testIssuer, with(func(p *mcpbroker.ProtectedProfile) { p.Provider = "bad\x00name" })},
 	} {
-		if _, _, err := mcpbroker.ProtectedProfileDigest(tc.callback, tc.issuer, tc.profiles); !errors.Is(err, mcpbroker.ErrContinuityUnavailable) {
+		if _, _, err := mcpbroker.ProtectedProfileDigest(tc.callback, tc.issuer, tc.profiles); !errors.Is(err, contract.ErrContinuityUnavailable) {
 			t.Errorf("%s: error = %v, want ErrContinuityUnavailable", name, err)
 		}
 	}
