@@ -522981,6 +522981,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797492905450,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eb97e6949b4e219ee82210f5db86e2444aec16cc",
+          "message": "feat(tui): integrate reasoning effort selection into /models UI (#3286)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Gemini 4 Neon <noreply@google.com>",
+          "timestamp": "2026-12-17T09:26:30+01:00",
+          "tree_id": "5c030a459816ee676231cb648f4c50b5a915ae32",
+          "url": "https://github.com/stacklok/mecatl/commit/eb97e6949b4e219ee82210f5db86e2444aec16cc"
+        },
+        "date": 1797496754661,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13187.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12899.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -679769,6 +679808,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797496748491,
+  "lastUpdate": 1797496755757,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
