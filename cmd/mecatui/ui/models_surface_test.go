@@ -418,7 +418,7 @@ func TestModelsStaleHitResolvesIdentityAfterReorderAndFilterRefresh(t *testing.T
 	}
 	_, handled, shouldClose := s.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	intent, ok := s.intent.(modelsSelectIntent)
-	if !handled || !shouldClose || !ok || intent.selection.ProviderID != first.ProviderID || intent.selection.ModelID != first.ID {
+	if !handled || !shouldClose || !ok || intent.change.ProviderID != first.ProviderID || intent.change.ModelID != first.ID {
 		t.Fatalf("Enter after stale click intent=%#v handled=%v close=%v, want provider/first", s.intent, handled, shouldClose)
 	}
 }

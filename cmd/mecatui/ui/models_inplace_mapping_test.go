@@ -35,18 +35,18 @@ func TestEffortDefaultTierSendsEmptyEffortPointer(t *testing.T) {
 // own effort stays), a named one rides along.
 func TestModelsPickOmitsEmptyEffortAndKeepsNamedOne(t *testing.T) {
 	for name, tc := range map[string]struct {
-		sel  client.ModelSelection
-		want string // "" means the effort must be nil
+		change client.ModelChange
+		want   string // "" means the effort must be nil
 	}{
-		"empty effort is omitted": {sel: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}},
-		"named effort is sent":    {sel: client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "high"}, want: "high"},
+		"empty effort is omitted": {change: client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}},
+		"named effort is sent":    {change: client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: new("high")}, want: "high"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
 			conv := m.deps.Session.(*fakeConv)
 			conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5-mini"}
 
-			mm, cmd, _ := m.chooseModel(tc.sel, "GPT-5 mini")
+			mm, cmd, _ := m.chooseModelChange(tc.change, "GPT-5 mini")
 			_ = feedCmd(t, mm.(Model), cmd)
 
 			if len(conv.setModelCalls) != 1 {
@@ -75,7 +75,7 @@ func TestInPlaceSwitchForksWhenSessionProviderIsUnknown(t *testing.T) {
 		m.caps = inPlaceCaps()
 		m.resolvedSessionModel.ProviderID = ""
 
-		mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 		m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 		if len(conv.setModelCalls) != 0 {
@@ -112,7 +112,7 @@ func TestModelPickWithoutProviderForksInsteadOfSwitchingInPlace(t *testing.T) {
 	loader.conv = conv
 	m.caps = inPlaceCaps()
 
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 	if len(conv.setModelCalls) != 0 {

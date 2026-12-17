@@ -205,10 +205,10 @@ func (*forkCaptureServer) GetCompatibilityInfo(_ context.Context, _ *mecatlv1.Ge
 	return &mecatlv1.GetCompatibilityInfoResponse{ApiMajor: 2, Features: []string{SessionModelResetFeature}}, nil
 }
 
-// TestCarryoverVsExplicitResetModelCarryover proves CreateSessionWithCarryover
-// never implicitly sets reset_model (empty selector keeps inheritance semantics),
-// while ResetModelWithCarryover sets reset_model (and optional reset_reasoning_effort).
-func TestCarryoverVsExplicitResetModelCarryover(t *testing.T) {
+// TestForkWithCarryoverWireMapping proves CreateSessionWithCarryover never
+// implicitly sets reset flags and ForkWithCarryover maps every client.ModelChange
+// combination faithfully onto ForkSessionRequest.
+func TestForkWithCarryoverWireMapping(t *testing.T) {
 	srv := &forkCaptureServer{}
 	lis := bufconn.Listen(1 << 20)
 	gs := grpc.NewServer()
@@ -232,17 +232,157 @@ func TestCarryoverVsExplicitResetModelCarryover(t *testing.T) {
 		t.Fatalf("CreateSessionWithCarryover(empty) unexpectedly set reset flags: %+v", srv.lastFork)
 	}
 
-	if _, _, _, err := cl.ResetModelWithCarryover(t.Context(), "src-1", "low", false); err != nil {
-		t.Fatalf("ResetModelWithCarryover(keep effort): %v", err)
+	for _, tc := range []struct {
+		name           string
+		change         ModelChange
+		wantProvider   string
+		wantModel      string
+		wantEffort     string
+		wantResetModel bool
+		wantResetEff   bool
+	}{
+		{
+			name:   "empty change inherits everything",
+			change: ModelChange{},
+		},
+		{
+			name:         "explicit model and effort",
+			change:       ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: new("high")},
+			wantProvider: "openrouter", wantModel: "anthropic/claude", wantEffort: "high",
+		},
+		{
+			name:         "explicit model with reset effort",
+			change:       ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: new("")},
+			wantProvider: "openrouter", wantModel: "anthropic/claude", wantResetEff: true,
+		},
+		{
+			name:           "reset model with explicit effort",
+			change:         ModelChange{ResetModel: true, ReasoningEffort: new("low")},
+			wantEffort:     "low",
+			wantResetModel: true,
+		},
+		{
+			name:           "reset model and reset effort",
+			change:         ModelChange{ResetModel: true, ReasoningEffort: new("")},
+			wantResetModel: true, wantResetEff: true,
+		},
+		{
+			name:           "reset model preserving effort",
+			change:         ModelChange{ResetModel: true},
+			wantResetModel: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, _, err := cl.ForkWithCarryover(t.Context(), "src-1", tc.change); err != nil {
+				t.Fatalf("ForkWithCarryover: %v", err)
+			}
+			got := srv.lastFork
+			if got.GetSourceSessionId() != "src-1" ||
+				got.GetProviderId() != tc.wantProvider ||
+				got.GetModelId() != tc.wantModel ||
+				got.GetReasoningEffort() != tc.wantEffort ||
+				got.GetResetModel() != tc.wantResetModel ||
+				got.GetResetReasoningEffort() != tc.wantResetEff {
+				t.Fatalf("ForkSessionRequest = %+v, want provider=%q model=%q effort=%q resetModel=%v resetEffort=%v",
+					got, tc.wantProvider, tc.wantModel, tc.wantEffort, tc.wantResetModel, tc.wantResetEff)
+			}
+		})
 	}
-	if !srv.lastFork.GetResetModel() || srv.lastFork.GetResetReasoningEffort() || srv.lastFork.GetReasoningEffort() != "low" {
-		t.Fatalf("ResetModelWithCarryover(low, false) = %+v, want reset_model=true effort=low", srv.lastFork)
-	}
+}
 
-	if _, _, _, err := cl.ResetModelWithCarryover(t.Context(), "src-1", "", true); err != nil {
-		t.Fatalf("ResetModelWithCarryover(reset effort): %v", err)
+// TestForkWithCarryoverAndSetModelResetMatchRealServer drives both
+// ForkWithCarryover (cross-provider model change + reset_reasoning_effort) and
+// SetModel (reset_model + explicit concrete reasoning_effort) through a real
+// HarnessServer.
+func TestForkWithCarryoverAndSetModelResetMatchRealServer(t *testing.T) {
+	eng := agent.NewEngine(agent.Deps{
+		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "gpt-5",
+	})
+	svc, err := server.NewService(server.Config{
+		Engine:               eng,
+		Store:                memstore.New(),
+		PlacementProvider:    modeledPlacementProvider{},
+		PlacementScope:       "test-scope",
+		DefaultResolvedModel: server.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
+		SessionEngine: func(_ context.Context, sel server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+			providerID, modelID := sel.ProviderID, sel.ModelID
+			if providerID == "" {
+				providerID = "openai"
+			}
+			if modelID == "" {
+				modelID = "gpt-5"
+			}
+			return server.SessionEngineResult{
+				Engine: eng, ProviderID: providerID, ModelID: modelID,
+				ReasoningEffort: sel.ReasoningEffort, RequestedReasoningEffort: sel.ReasoningEffort,
+				BuiltForMode: mode,
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
 	}
-	if !srv.lastFork.GetResetModel() || !srv.lastFork.GetResetReasoningEffort() || srv.lastFork.GetReasoningEffort() != "" {
-		t.Fatalf("ResetModelWithCarryover('', true) = %+v, want reset_model=true reset_reasoning_effort=true", srv.lastFork)
+	t.Cleanup(svc.Close)
+
+	lis := bufconn.Listen(1 << 20)
+	gs := grpc.NewServer()
+	mecatlv1.RegisterHarnessServiceServer(gs, server.NewHarnessServer(svc))
+	go func() { _ = gs.Serve(lis) }()
+	t.Cleanup(func() { gs.Stop(); _ = lis.Close() })
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
 	}
+	t.Cleanup(func() { _ = conn.Close() })
+	cl := &Client{svc: mecatlv1.NewHarnessServiceClient(conn)}
+
+	t.Run("cross-provider ForkWithCarryover clears effort override", func(t *testing.T) {
+		src, err := svc.CreateSessionWithProvider(t.Context(), session.ModeDefault, session.Limits{},
+			server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"})
+		if err != nil {
+			t.Fatalf("CreateSessionWithProvider: %v", err)
+		}
+
+		targetID, _, resolved, err := cl.ForkWithCarryover(t.Context(), string(src.ID), ModelChange{
+			ProviderID: "anthropic", ModelID: "claude-opus", ReasoningEffort: new(""),
+		})
+		if err != nil {
+			t.Fatalf("ForkWithCarryover: %v", err)
+		}
+		if targetID == "" || targetID == string(src.ID) {
+			t.Fatalf("targetID = %q (src=%q), want new successor ID", targetID, src.ID)
+		}
+		if resolved.ProviderID != "anthropic" || resolved.ModelID != "claude-opus" || resolved.OverrideProviderID != "anthropic" || resolved.OverrideModelID != "claude-opus" {
+			t.Fatalf("resolved model = %+v, want anthropic/claude-opus override", resolved)
+		}
+		if resolved.OverrideReasoningEffort != "" || resolved.ReasoningEffort != "" {
+			t.Fatalf("resolved effort = %+v, want cleared override and effort", resolved)
+		}
+	})
+
+	t.Run("in-place SetModel resets model to server default while applying explicit effort", func(t *testing.T) {
+		src, err := svc.CreateSessionWithProvider(t.Context(), session.ModeDefault, session.Limits{},
+			server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini", ReasoningEffort: "low"})
+		if err != nil {
+			t.Fatalf("CreateSessionWithProvider: %v", err)
+		}
+
+		snap, err := cl.SetModel(t.Context(), string(src.ID), ModelChange{
+			ResetModel: true, ReasoningEffort: new("high"),
+		})
+		if err != nil {
+			t.Fatalf("SetModel(ResetModel + high): %v", err)
+		}
+		got := snap.ResolvedModel
+		if got.ProviderID != "openai" || got.ModelID != "gpt-5" || got.OverrideProviderID != "" || got.OverrideModelID != "" {
+			t.Fatalf("resolved model = %+v, want server default openai/gpt-5 with empty model overrides", got)
+		}
+		if got.OverrideReasoningEffort != "high" || got.ReasoningEffort != "high" {
+			t.Fatalf("resolved effort = %+v, want explicit high override", got)
+		}
+	})
 }

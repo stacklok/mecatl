@@ -57,7 +57,7 @@ func TestModelSwitchAdoptsAuthoritativeTargetTranscript(t *testing.T) {
 	m, conv := newModelSwitchHandoff(t, loader)
 	loader.conv = conv
 
-	mm, cmd, handled := m.chooseModel(client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
 	m = mm.(Model)
 	if !handled || m.phase != phaseConnecting || m.sessionID != "source" {
 		t.Fatalf("handoff state = phase:%v session:%q, want connecting source", m.phase, m.sessionID)
@@ -123,7 +123,7 @@ func TestModelSwitchHandoffFailuresRetainSource(t *testing.T) {
 			loader.conv = conv
 			tc.setup(conv, loader)
 			live := wireModelSwitchLiveFeed(&m)
-			mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+			mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 			m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 			if m.phase != phaseIdle || m.sessionID != "source" || m.sessionTitle != "Source title" || m.sessionState != "completed" || m.sessionCreatedAt != 42 || !m.prompt.Focused() {
 				t.Fatalf("failure must retain and rearm source exactly: phase:%v id:%q title:%q state:%q created:%d focused:%t", m.phase, m.sessionID, m.sessionTitle, m.sessionState, m.sessionCreatedAt, m.prompt.Focused())
@@ -144,7 +144,7 @@ func TestModelSwitchSourceCloseFailureDoesNotUndoTarget(t *testing.T) {
 	m, conv := newModelSwitchHandoff(t, loader)
 	loader.conv = conv
 	conv.closeErr = errors.New("source close failed")
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 	if m.phase != phaseIdle || m.sessionID != "sess-test-0002" || !strings.Contains(stripANSIstr(m.View().Content), "target") {
 		t.Fatalf("source close failure must keep adopted target: phase:%v id:%q", m.phase, m.sessionID)
@@ -182,7 +182,7 @@ func TestModelSwitchIgnoresStaleHandoffFailure(t *testing.T) {
 func TestModelSwitchWithoutTranscriptRetainsSourceAndCleansTarget(t *testing.T) {
 	m, conv := newModelSwitchHandoff(t, nil)
 	live := wireModelSwitchLiveFeed(&m)
-	mm, cmd, _ := m.chooseModel(client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
+	mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
 	if m.phase != phaseIdle || m.sessionID != "source" || m.sessionTitle != "Source title" || m.sessionState != "completed" || m.sessionCreatedAt != 42 || !m.prompt.Focused() {

@@ -302,7 +302,7 @@ func TestModelsCarryoverKeepsVisibleProjection(t *testing.T) {
 	}
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
-	mm, cmd, handled := m.chooseModel(sel, "")
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "")
 	m = mm.(Model)
 	if !handled || m.phase != phaseConnecting {
 		t.Fatalf("chooseModel = handled:%t phase:%v, want connecting handoff", handled, m.phase)
@@ -387,7 +387,7 @@ func TestFeedModelSwitchBusinessHandlesPlainCreateFailure(t *testing.T) {
 	m = m.bindSessionID("")
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
 
-	mm, cmd, handled := m.chooseModel(sel, "GPT-5 mini")
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "GPT-5 mini")
 	if !handled || cmd == nil {
 		t.Fatal("plain model switch did not return its create batch")
 	}

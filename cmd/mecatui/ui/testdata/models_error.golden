@@ -1,12 +1,12 @@
  mecatui · Golden session · fixture/fixture-model/default · mode default
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
+
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                                                  ┃
 ┃  Models                                                                                          ┃
 ┃  current: gpt-5 (server default)                                                                 ┃
 ┃  > filter models…                                                                                ┃
-┃                                                                                                  ┃
 ┃  Switching models is expensive as it clears caches.                                              ┃
 ┃                                                                                                  ┃
 ┃  ✗ list models: catalog unavailable                                                              ┃
@@ -15,10 +15,10 @@
 ┃                                                                                                  ┃
 ┃  [esc Close]                                                                                     ┃
 ┃  type to filter · ↑/↓/pgup move                                                                  ┃
-┃  ● current  ★ global default                                                                     ┃
-┃  reason = emits reasoning · set its effort tier with /effort                                     ┃
+┃  ● current  ★ global default · reason = reasoning                                                ┃
 ┃                                                                                                  ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
 
 
 │

@@ -826,14 +826,14 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		// while m.sessionSelectionAdopted and m.createModelSelection still hold
 		// the intact pre-switch source state.
 		m.caps = msg.ready.Capabilities
-		sel := msg.sel
-		if !msg.reset.model && sel.ReasoningEffort == "" {
-			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.ready.ResolvedModel, msg.reset.agentBound)
+		sel := selectionFromModelChange(msg.change)
+		if !msg.change.ResetModel && msg.change.ReasoningEffort == nil && !msg.opts.clearSavedEffort {
+			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.ready.ResolvedModel, msg.opts.agentBound)
 		}
 		(&m).setActiveModelSelection(sel)
 		m.sessionSelectionAdopted = false
 		m.liveSessionKeepsClearedPick = false
-		if msg.reset.model || sel.ProviderID == "" && sel.ModelID == "" {
+		if msg.change.ResetModel || sel.ProviderID == "" && sel.ModelID == "" {
 			m.pinWorkspaceToServerDefault()
 		}
 		m = m.resetSession()
@@ -2654,7 +2654,7 @@ func (m Model) applyModelsSurfaceIntent(intent surfaceIntent) (model tea.Model, 
 		mm, cmd, stopSurfaceDispatch := m.applyModelsCatalog(intent.msg)
 		return mm, cmd, true, stopSurfaceDispatch
 	case modelsSelectIntent:
-		mm, cmd, _ := m.chooseModel(intent.selection, intent.label)
+		mm, cmd, _ := m.chooseModelChange(intent.change, intent.label)
 		return mm, cmd, true, false
 	case modelsGlobalDefaultIntent:
 		mm, cmd := m.setGlobalDefault(intent.selection, intent.label)

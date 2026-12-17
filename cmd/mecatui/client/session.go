@@ -148,11 +148,14 @@ func (c *Client) SetMode(ctx context.Context, id, mode string) (string, error) {
 	return snapshotFrom(resp.GetSession()).Mode, nil
 }
 
-// ModelChange is an in-place model and/or reasoning-effort change for SetModel.
-// An empty ProviderID or ModelID keeps the session's own unless ResetModel is
-// true, which sends model_id: "" to clear the explicit provider/model override
-// back to the server default on the session's own provider. A nil
-// ReasoningEffort keeps its effort, and a pointer to "" sets it back to unset.
+// ModelChange describes a model and/or reasoning-effort change for SetModel
+// (in place) and ForkWithCarryover (forked successor). An empty ProviderID and
+// ModelID keeps the session's own model unless ResetModel is true, which clears
+// the explicit provider/model override back to the server default (model_id: ""
+// on SetModel; reset_model: true on ForkSession). A nil ReasoningEffort keeps
+// or inherits the session's effort, a pointer to "" clears it back to unset
+// (reasoning_effort: "" on SetModel; reset_reasoning_effort: true on
+// ForkSession), and a pointer to a non-empty tier sets that override.
 type ModelChange struct {
 	ProviderID      string
 	ModelID         string
