@@ -470772,6 +470772,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797459224834,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "62dd80856502605fba44917227d2e55cd6011af3",
+          "message": "feat(kernel): keep cancellation and result collection responsive during storage waits (#2894) (#3341)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-16T16:03:21-08:00",
+          "tree_id": "e02a83890383a05590afebdc425425a684e050ab",
+          "url": "https://github.com/stacklok/mecatl/commit/62dd80856502605fba44917227d2e55cd6011af3"
+        },
+        "date": 1797466600168,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -678202,6 +678236,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797466594163,
+  "lastUpdate": 1797466600977,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
