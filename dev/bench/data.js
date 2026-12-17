@@ -524172,6 +524172,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797510925476,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d4680eebe223427cae24d35f2d1e55031d194478",
+          "message": "chore(ci): open the weekly catalog-refresh pr with the release app token (#3351)",
+          "timestamp": "2026-12-17T13:58:37+01:00",
+          "tree_id": "66caabc8ef7922f332d0a02f2d3445f97a9967c2",
+          "url": "https://github.com/stacklok/mecatl/commit/d4680eebe223427cae24d35f2d1e55031d194478"
+        },
+        "date": 1797513081481,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -681302,6 +681341,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797513074742,
+  "lastUpdate": 1797513082311,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
