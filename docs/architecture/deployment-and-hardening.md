@@ -340,6 +340,7 @@ HTTP within bounded timeouts.
 **Affinity.** Clients send an optional `X-Mecatl-Session-ID` header so a gateway can pin
 a session to one replica. It is compared byte-for-byte; a duplicate, illegal, or
 mismatched value is rejected before work. It is a routing hint and grants no authority.
+Run controls depend on it; see [run controls across replicas](#run-controls-across-replicas).
 Outbound provider requests carry the active and root session IDs from the authoritative
 run context, never forwarded from ingress.
 
@@ -353,6 +354,65 @@ reloads the session. A replica keeps the lease while the session stays loaded; a
 embedding host can set `server.Config.LeaseReleaseWhenIdle` to release it when a run settles.
 Lease mechanics are in [observability](observability.md); the Helm
 chart creates no gateway or affinity policy.
+
+### Run controls across replicas
+
+A run lives in the process that started it: the run registry is in memory, and the lease
+keeps other replicas from starting a competing run. Controls act on the live run object,
+and Mecatl does not forward them between replicas. While a run is live, a gateway,
+including one in front of a host that embeds the `server` package, must route these
+requests to the replica that runs it, using `X-Mecatl-Session-ID`:
+
+- steer, cancel-steer, and cancel: the HTTP `controls/steer`, `controls/cancel-steer`,
+  and `controls/cancel` routes and the `SteerRun`, `CancelRunSteer`, and `CancelRun`
+  RPCs;
+- resolving an ask of a live run: the HTTP `controls/resolve-ask` and
+  `controls/resolve-plan-ask` routes and the `ResolveRunAsk` and `ResolvePlanAsk` RPCs;
+- the run's own stream, which is the HTTP prompt response or the `Converse` stream, and
+  the steer frames sent on it;
+- `StreamSessionLive`, whose fan-out is process-local: it carries only the events that
+  the connected replica publishes, such as session titles and the events of a
+  continuation run that replica starts.
+
+Durable reads need no affinity. `GET /v1/sessions/{id}/events`,
+`GET /v1/sessions/{id}/watch`, `StreamSessionEvents`, and `WatchSessionEvents` read the
+shared event log, so any replica can follow a run that another replica executes.
+
+A replica answers from its own registry. On a replica that does not run the live run:
+
+| Request | Answer |
+|---|---|
+| Steer or cancel-steer naming the run | `stale_run_control`: HTTP 409, gRPC `ABORTED` |
+| Cancel naming the run | `stale_run_control`; `no_active_run` (HTTP 409, gRPC `FAILED_PRECONDITION`) when the stored session is awaiting that run, for example on a permission ask |
+| Prompt, or a `Converse` stream's opening prompt | `session_leased_elsewhere` (HTTP 409, gRPC `FAILED_PRECONDITION`) while the other replica holds the lease |
+| Resolving the pending ask of a run that waits on it (`controls/resolve-ask`, `ResolveRunAsk`) | `session_leased_elsewhere` (HTTP 409, gRPC `FAILED_PRECONDITION`) while the other replica holds the lease |
+| `Service.Steer` without a run ID (Go API; the routing call behind a `Converse` steer frame) | `ErrSessionLeasedElsewhere` while the other replica holds the lease. With the lease free it promotes the steer into a new run on this replica. On the wire a `Converse` stream must open with a prompt or a retry, so this steer cannot reach a replica that has no run of its own. |
+| `StreamSessionLive` | Opens, but never carries an event the other replica publishes |
+
+None of these requests changes the run: a steer is not enqueued and a cancel does not
+cancel. The answers do not say whether the run is live on another replica or has ended:
+`stale_run_control` from a replica that does not run the run can mean either. A client
+tells them apart from durable state, which any replica serves. While the run is live,
+the session reads `running` or `awaiting` and the event log holds no terminal `result`
+for that run ID; once the run has settled, the log holds it. The session alone is not
+enough, because it does not name its run and can already describe a newer one. So on
+`stale_run_control` from a replica the client was not pinned to, it reads the session
+and the event log: if the run is still live, it retries the same control through
+affinity, with a bound; only when the run's result is in the log does it send a new
+prompt. A new prompt while the run is live gets `session_leased_elsewhere` on another
+replica, or a precondition failure on the replica that runs it. After a holder crash
+the session keeps reading `running` until a prompt takes it over, so the retry bound
+ends in a prompt with backoff.
+
+Controls need affinity only while a run is live. A control that names a settled run
+answers `stale_run_control` on every replica. With `server.Config.LeaseReleaseWhenIdle` off,
+the default, the replica that ran the last turn keeps the lease, so prompts must also
+reach it or get `session_leased_elsewhere` until it exits or the lease expires. With the
+option on, the lease is released once the run settles (the exceptions are in
+[session lease and single-writer](observability.md#session-lease-and-single-writer)),
+the next prompt can land on any replica, and that replica then runs the new run and owns
+its controls.
+`internal/adapter/server/affinity_run_controls_test.go` pins each answer in this section.
 
 ## Deployment shapes
 

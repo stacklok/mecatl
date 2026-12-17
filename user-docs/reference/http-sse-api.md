@@ -101,12 +101,12 @@ forward compatibility. `build_id` is not a semantic-version API.
 |`DELETE /v1/sessions/{id}`|No body|`204`; close the session and release runtime resources while retaining stored state|
 |`POST /v1/sessions/{id}/prompt`|`{text}`|`200` `text/event-stream` of events; rejected while failed-step retry intent is pending|
 |`POST /v1/sessions/{id}/retry`|no body|`200` `text/event-stream` for a prompt-free failed-step retry; reuses conversation/tool state but re-resolves live instruction sources; `409` unless persisted state is eligible|
-|`POST /v1/sessions/{id}/controls/resolve-ask`|`{expected_run_id, ask_id, verdict, review_id?, guardrail_kind?}`; `verdict` is `deny`, `allow_once`, or `allow_always`|`200` `{run_id, ask_id}`; `409 stale_run_control` when the run is no longer live|
+|`POST /v1/sessions/{id}/controls/resolve-ask`|`{expected_run_id, ask_id, verdict, review_id?, guardrail_kind?}`; `verdict` is `deny`, `allow_once`, or `allow_always`|`200` `{run_id, ask_id}`; `409 stale_run_control` when the run is no longer live; `409 session_leased_elsewhere` when another replica runs the run and holds the session lease|
 |`POST /v1/sessions/{id}/plan:approve`|`{"target_mode": "default" \| "accept_edits" \| "plan", "note": "..."}`|`200` `text/event-stream` — atomically resolve a parked **plan-approval** ask: on `default`/`accept_edits` resume the parked run AND start the continuation run (both streamed); on `plan`/`""` iterate (no continuation). `409` on a precondition failure (live run / not awaiting / not a plan ask), `404` on an unknown session|
-|`POST /v1/sessions/{id}/controls/cancel`|`{expected_run_id}`|`200` `{run_id}`; `409 stale_run_control` when the run is no longer live|
+|`POST /v1/sessions/{id}/controls/cancel`|`{expected_run_id}`|`200` `{run_id}`; `409 stale_run_control` when the run is not live on this replica; `409 no_active_run` when the stored session is awaiting that run but this replica has no live run for it|
 |`POST /v1/sessions/{id}/cancel-child`|`{child_id}`|`204`; `404` for an unknown / already-finished child|
-|`POST /v1/sessions/{id}/controls/steer`|`{expected_run_id, text?, parts?, message_id?}`; text or at least one part is required|`200` `{outcome, run_id, message_id}`; `409 stale_run_control` when the run is no longer live|
-|`POST /v1/sessions/{id}/controls/cancel-steer`|`{expected_run_id, message_id?}`|`200` `{outcome, run_id, message_id}`; `409 stale_run_control` when the run is no longer live|
+|`POST /v1/sessions/{id}/controls/steer`|`{expected_run_id, text?, parts?, message_id?}`; text or at least one part is required|`200` `{outcome, run_id, message_id}`; `409 stale_run_control` when the run is not live on this replica|
+|`POST /v1/sessions/{id}/controls/cancel-steer`|`{expected_run_id, message_id?}`|`200` `{outcome, run_id, message_id}`; `409 stale_run_control` when the run is not live on this replica|
 |`POST /v1/sessions/{id}/clear`|`{"worktree_selector":"..."}` optional|`201` `{session_id, placement}` — distinct empty-history successor; omitted selector inherits exact source placement|
 |`POST /v1/sessions/{id}/fork`|optional `{title, reasoning_effort, provider_id, model_id, reset_model, reset_reasoning_effort, worktree_selector}`|`201` `{session_id, placement}` — history-carrying successor; omitted selector inherits exact placement, supplied selector must be fresh and source-scoped; `reset_model` and `reset_reasoning_effort` (`session_model_reset`; older HTTP servers reject unknown fields with `400`) clear inherited overrides back to server/alias defaults; all overrides resolve atomically|
 
@@ -504,7 +504,8 @@ $ curl -s -X POST http://127.0.0.1:8081/v1/sessions/<SESSION_ID>/controls/resolv
 `verdict` is `allow_once`, `allow_always`, or `deny`. For a contextual
 guardrail ask, also pass the `review_id` and `guardrail_kind` from the ask. If the named run has
 finished or been replaced, the server returns `409` with the problem code
-`stale_run_control`.
+`stale_run_control`. On a replica that does not run the run, the server returns
+`409 session_leased_elsewhere` while the other replica holds the session lease.
 
 ### Approve a presented plan (`plan:approve`)
 
@@ -547,7 +548,9 @@ $ curl -s -X POST http://127.0.0.1:8081/v1/sessions/<SESSION_ID>/controls/cancel
 ```
 
 The run terminates with a `result` whose `stop` is `cancelled`. If the named run
-is no longer live, the server returns `409 stale_run_control`.
+is no longer live, the server returns `409 stale_run_control`. On a replica that does
+not run the run, the server returns `409 stale_run_control`, or `409 no_active_run` when
+the stored session is awaiting that run, for example on a permission ask.
 
 ### Steer a running session
 
@@ -581,8 +584,13 @@ event echoes the latest message ID as a watermark for the committed bundle.
 
 A steer applies only to the named run. If that run is absent, has finished,
 has been replaced, or ends before the steer can be committed, the server
-returns `409` with the problem code `stale_run_control`. Send a new prompt
-to continue.
+returns `409` with the problem code `stale_run_control`. With several server
+replicas, a replica that does not run the named run gives the same answer while
+the run is live on another replica. Send `controls/*` requests with the
+`X-Mecatl-Session-ID` header through a gateway that routes on it, and retry
+through that route before you send a new prompt. The
+[run controls across replicas](https://github.com/stacklok/mecatl/blob/main/docs/architecture/deployment-and-hardening.md#run-controls-across-replicas)
+section of the architecture docs lists each answer.
 
 Retract a pending bundle before it reaches a turn boundary:
 
