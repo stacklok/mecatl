@@ -1587,6 +1587,11 @@ jobs:
       - name: Test Go cache trimming
         run: sh .github/scripts/go-cache-trim_test.sh
 
+      # The Build job runs the reference host only in checkout mode; this offline
+      # test also covers published mode, which publication uses, and the refusals.
+      - name: Test the session consumer script
+        run: sh .github/scripts/session-consumer_test.sh
+
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save
         with:

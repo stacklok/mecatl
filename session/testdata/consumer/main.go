@@ -1,7 +1,8 @@
 // Command consumer is the reference host of the session module: a program
 // outside this repository's module path that builds and runs a Harness API
 // server from github.com/stacklok/mecatl/session alone, with the engine and
-// contracts modules at the versions session/go.mod pins.
+// contracts modules from the checkout (CI) or at the versions session/go.mod
+// pins (publication).
 //
 // .github/scripts/session-consumer.sh copies it into a throwaway module
 // (example.test/sessionhost, GOWORK=off) and runs it. It serves gRPC and HTTP
@@ -22,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +141,8 @@ func (hostPlacement) Bind(_ context.Context, req server.PlacementBindRequest) (s
 	return binding(ref)
 }
 
+// Reattach is a test stub: it trusts req.Ref as given. A real provider
+// authorizes the principal and scope and resolves only refs it issued.
 func (hostPlacement) Reattach(_ context.Context, req server.PlacementReattachRequest) (server.PlacementBinding, error) {
 	return binding(req.Ref)
 }
@@ -161,7 +165,9 @@ func (bindOnlyPlacement) Bind(ctx context.Context, req server.PlacementBindReque
 // saveOnlyStore hides the atomic Create of the store it wraps.
 type saveOnlyStore struct{ port.SessionStore }
 
-// hostValidator is the host's edge verifier: the bearer names the subject.
+// hostValidator is the host's edge verifier: the bearer names the subject. It is
+// a test stub that verifies nothing; a real host validates a signed token here
+// (for example OIDC) and never copies this.
 type hostValidator struct{}
 
 var _ server.PrincipalValidator = hostValidator{}
@@ -377,7 +383,7 @@ func (h *host) compatibility(ctx context.Context) error {
 		if caps.GetMcp() || caps.GetMemory() || caps.GetSkills() || caps.GetTeams() {
 			return fmt.Errorf("%s reports an optional feature on: mcp=%v memory=%v skills=%v teams=%v", transport, caps.GetMcp(), caps.GetMemory(), caps.GetSkills(), caps.GetTeams())
 		}
-		if !hasFeature(info.GetFeatures(), server.FeatureSessionModelSwitch) {
+		if !slices.Contains(info.GetFeatures(), server.FeatureSessionModelSwitch) {
 			return fmt.Errorf("%s features %v lack %s although SessionEngine is set", transport, info.GetFeatures(), server.FeatureSessionModelSwitch)
 		}
 	}
@@ -570,7 +576,7 @@ func (h *host) setModel(ctx context.Context, id string) error {
 	if _, err := h.client.SetModel(ctx, &mecatlv1.SetModelRequest{SessionId: id}); status.Code(err) != codes.InvalidArgument {
 		return fmt.Errorf("SetModel without model_id = %v, want InvalidArgument", err)
 	}
-	fmt.Printf("step f: ok (switched to %s, one factory build, empty model_id refused)\n", model)
+	fmt.Printf("step f: ok (switched to %s, one factory build, SetModel without model_id refused)\n", model)
 	return nil
 }
 
@@ -703,15 +709,6 @@ func ownership(ctx context.Context, base server.Config) error {
 	}
 	fmt.Println("step i: ok (NewService refuses a store without atomic create and a provider without Reattach; ownership needs the edge's principal)")
 	return nil
-}
-
-func hasFeature(features []string, want string) bool {
-	for _, f := range features {
-		if f == want {
-			return true
-		}
-	}
-	return false
 }
 
 func waitFor(ctx context.Context, ch <-chan struct{}, what string) error {

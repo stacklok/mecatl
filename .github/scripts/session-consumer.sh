@@ -166,7 +166,6 @@ while read -r imported; do
 	esac
 done <"$dir/imports"
 
-go build ./...
 go vet ./...
 
 go list -m all >"$dir/graph"

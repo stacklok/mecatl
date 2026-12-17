@@ -926,7 +926,7 @@ type Config struct {
 	// servers and the no-filesystem profile (ErrInvalidArgument), a create whose
 	// placement root differs from SharedEngineRoot, rebuilding a saved session's
 	// per-session engine after a restart, and SetModel (ErrFailedPrecondition;
-	// the session_model_switch capability reports off).
+	// the session_model_switch feature is not advertised).
 	//
 	// SetModel rule: SetModel accepts any model id when Models and ModelInventory
 	// list no model for the session's provider (it is passed to the factory

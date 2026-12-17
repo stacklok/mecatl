@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -204,11 +206,36 @@ func TestOwnershipServiceRefusesWireCreateWithoutPrincipal(t *testing.T) {
 	if _, err := store.Load(context.Background(), "ownerless"); !errors.Is(err, port.ErrSessionNotFound) {
 		t.Fatalf("refused ownerless create saved a session: %v", err)
 	}
+	// The handlers refuse before reading the body or validating the request: an
+	// invalid body still gets 412 and is never read, and a request with unknown
+	// fields gets FailedPrecondition, not InvalidArgument.
+	body := &readCounter{r: strings.NewReader("not json")}
+	rec = httptest.NewRecorder()
+	server.NewHTTPHandler(svc).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/sessions", body))
+	if rec.Code != http.StatusPreconditionFailed || body.reads != 0 {
+		t.Fatalf("HTTP create(no principal, invalid body) = %d after %d body reads, want 412 before any read", rec.Code, body.reads)
+	}
+	unknown := &mecatlv1.CreateSessionRequest{}
+	unknown.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 1000, protowire.VarintType), 1))
+	if _, err := server.NewHarnessServer(svc).CreateSession(context.Background(), unknown); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("gRPC CreateSession(no principal, unknown fields) = %v, want FailedPrecondition", err)
+	}
 	// A caller with a principal creates as before.
 	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
 	if _, err := server.NewHarnessServer(svc).CreateSession(session.WithPrincipal(context.Background(), &alice), &mecatlv1.CreateSessionRequest{}); err != nil {
 		t.Fatalf("gRPC CreateSession(alice, ownership): %v", err)
 	}
+}
+
+// readCounter counts the reads of a request body.
+type readCounter struct {
+	r     io.Reader
+	reads int
+}
+
+func (c *readCounter) Read(p []byte) (int, error) {
+	c.reads++
+	return c.r.Read(p)
 }
 
 // The refusal lives in the shared create path, so it covers in-process callers

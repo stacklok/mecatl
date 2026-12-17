@@ -689,6 +689,7 @@ func TestMakeFireFuncKeepsOwnerlessFireCreate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	t.Cleanup(svc.Close)
 	fire := makeFireFunc(svc, store.ScheduleStore(), defaultFireTimeout, nil)
 	result, fireErr := fire(syscaller.Context(context.Background(), syscaller.RootScheduler), port.Schedule{
 		Spec: port.ScheduleSpec{
@@ -719,5 +720,12 @@ func TestMakeFireFuncKeepsOwnerlessFireCreate(t *testing.T) {
 	}
 	if result.SessionID != created.ID {
 		t.Fatalf("fire session = %q, want the created %q", result.SessionID, created.ID)
+	}
+	// The create is not refused; the run that follows is, as before the
+	// create-time refusal existed: ownership admits no caller to an ownerless
+	// session, so the fire ends in ErrNotFound, not the ownerless-create
+	// ErrFailedPrecondition.
+	if !errors.Is(fireErr, server.ErrNotFound) {
+		t.Fatalf("ownerless fire error = %v, want ErrNotFound from the run", fireErr)
 	}
 }
