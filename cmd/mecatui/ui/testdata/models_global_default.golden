@@ -1,9 +1,9 @@
- mecatui · Golden session · fixture/fixture-model/default · mode default
+ mecatui · Golden session · fixture/fixture-model/default (auto) · mode default
 ────────────────────────────────────────────────────────────────────────────────────────────────────
                ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
                ┃                                                                    ┃
                ┃  Models  (4)                                                       ┃
-               ┃  current: GPT-5 (server default)                                   ┃
+               ┃  current: openai/gpt-5 (auto) · server default                     ┃
                ┃  > filter models…                                                  ┃
                ┃  Switching models is expensive as it clears caches.                ┃
                ┃                                                                    ┃

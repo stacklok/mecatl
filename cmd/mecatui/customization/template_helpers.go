@@ -7,14 +7,25 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 )
 
 func commonTemplateFuncs() template.FuncMap {
 	return template.FuncMap{
-		"elide":  elide,
-		"lookup": lookup,
+		"effortLabel": effortLabel,
+		"elide":       elide,
+		"lookup":      lookup,
 	}
+}
+
+// effortLabel formats the session's reasoning-effort state unambiguously:
+// active tier ("high"), provider default ("auto"), or stepped-down
+// ("xhigh→high" / "xhigh→auto"). Its output is StatusML-escaped.
+func effortLabel(session templateSession) templateText {
+	applied := html.UnescapeString(string(session.ReasoningEffort))
+	requested := html.UnescapeString(string(session.RequestedReasoningEffort))
+	return templateText(html.EscapeString(modeldisplay.EffortLabel(applied, requested)))
 }
 
 func elide(width int, value any) string {

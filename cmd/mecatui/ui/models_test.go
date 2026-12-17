@@ -826,13 +826,13 @@ func TestModelsChooseSwitchArmsStatusNote(t *testing.T) {
 			name:           "same-provider",
 			live:           client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
 			pickDowns:      2, // gpt-5-mini, also openai (row 0 is Server default)
-			wantNoteSubstr: "switched to GPT-5 mini — conversation kept",
+			wantNoteSubstr: "switched to openai/gpt-5-mini (auto) — conversation kept",
 		},
 		{
 			name:           "cross-provider",
 			live:           client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
 			pickDowns:      4, // anthropic/claude, openrouter (row 0 is Server default)
-			wantNoteSubstr: "switched to Claude — conversation kept",
+			wantNoteSubstr: "switched to openrouter/anthropic/claude (auto) — conversation kept",
 		},
 	}
 	for _, tc := range cases {
@@ -889,15 +889,15 @@ func TestModelsChooseSwitchArmsStatusNote(t *testing.T) {
 }
 
 // TestModelsSelectionSanitizesDisplayNameStatus keeps server-supplied model
-// display names inert after a picker selection reaches the footer status.
+// identifiers inert after a picker selection reaches the footer status.
 func TestModelsSelectionSanitizesDisplayNameStatus(t *testing.T) {
 	const hostile = "\x1b]0;pwned\x07"
-	const displayName = "Trusted Model" + hostile
+	const modelID = "trusted-model" + hostile
 
 	fm := &fakeModels{models: []client.ModelInfo{{
-		ID:          "trusted-model",
+		ID:          modelID,
 		ProviderID:  "test",
-		DisplayName: displayName,
+		DisplayName: "Trusted Model" + hostile,
 	}}}
 	conv := &fakeConv{
 		recv:              &fakeRecver{gate: make(chan struct{})},
@@ -931,8 +931,8 @@ func TestModelsSelectionSanitizesDisplayNameStatus(t *testing.T) {
 		if strings.Contains(rendered, hostile) {
 			t.Errorf("hostile OSC sequence leaked into rendered status: %q", rendered)
 		}
-		if !strings.Contains(rendered, "Trusted Model]0;pwned") {
-			t.Errorf("sanitized display name missing from rendered status: %q", rendered)
+		if !strings.Contains(rendered, "test/trusted-model]0;pwned") {
+			t.Errorf("sanitized provider/model missing from rendered status: %q", rendered)
 		}
 	}
 }
@@ -1994,6 +1994,7 @@ func TestModelsPickerGlobalDefaultGolden(t *testing.T) {
 func TestModelsChooseCrossProviderStillCarries(t *testing.T) {
 	store := &fakeStore{}
 	m := newModelsModel(t, sampleModels(), store, modelsCaps(), client.ModelSelection{})
+	conv(m).echoSelAsResolved = true
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 	// claude is 4 down (past Server default) — cross-provider (openrouter vs live openai).
@@ -2021,7 +2022,7 @@ func TestModelsChooseCrossProviderStillCarries(t *testing.T) {
 	// The normal receipt is the only post-switch status; the picker already showed
 	// the one cache warning before selection.
 	st := stripANSIstr(m.statusMsg)
-	if !strings.Contains(st, "switched to Claude — conversation kept") || strings.Contains(st, "prior reasoning cache dropped") {
+	if !strings.Contains(st, "switched to openrouter/anthropic/claude (auto) — conversation kept") || strings.Contains(st, "prior reasoning cache dropped") {
 		t.Fatalf("cross-provider switch should surface only the normal success receipt, got %q", st)
 	}
 }

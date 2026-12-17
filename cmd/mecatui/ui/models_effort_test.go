@@ -207,7 +207,7 @@ func TestModelsEffortCombinedPickAtomicInPlace(t *testing.T) {
 	if store.saves != 1 || store.lastSel != wantSel || m.createModelSelection != wantSel || m.modelCatalog.active != wantSel {
 		t.Fatalf("saves=%d saved=%+v create=%+v active=%+v, want 1 / %+v", store.saves, store.lastSel, m.createModelSelection, m.modelCatalog.active, wantSel)
 	}
-	if !strings.Contains(stripANSIstr(m.statusMsg), "GPT-5 mini (high)") {
+	if !strings.Contains(stripANSIstr(m.statusMsg), "openai/gpt-5-mini (high)") {
 		t.Fatalf("status = %q, want model+effort receipt", stripANSIstr(m.statusMsg))
 	}
 }
@@ -254,8 +254,8 @@ func TestModelsEffortCombinedPickExplicitDefaultAndCarryover(t *testing.T) {
 		if store.saves != 1 || store.lastSel != wantSel || m.createModelSelection != wantSel {
 			t.Fatalf("saves=%d saved=%+v create=%+v, want 1 / %+v", store.saves, store.lastSel, m.createModelSelection, wantSel)
 		}
-		if !strings.Contains(stripANSIstr(m.statusMsg), "GPT-5 mini (default effort)") {
-			t.Fatalf("status = %q, want explicit default-effort receipt", stripANSIstr(m.statusMsg))
+		if !strings.Contains(stripANSIstr(m.statusMsg), "switched to openai/gpt-5-mini (medium) — same session") {
+			t.Fatalf("status = %q, want resolved tuple receipt", stripANSIstr(m.statusMsg))
 		}
 	})
 
@@ -1102,11 +1102,14 @@ func TestModelsEffortGlobalDefaultSyncsEffortAndProvenance(t *testing.T) {
 	if store.globalSaves != 1 || store.lastGlobalSel != wantHigh || m.modelCatalog.globalDefault != wantHigh {
 		t.Fatalf("global default = %+v (saves=%d), want %+v", store.lastGlobalSel, store.globalSaves, wantHigh)
 	}
+	if st := stripANSIstr(m.statusMsg); !strings.Contains(st, "global default set: openrouter/anthropic/claude (high)") {
+		t.Fatalf("global default receipt = %q, want provider/model (effort) tuple", st)
+	}
 
-	// Provenance line still recognizes "(global default)" even with ReasoningEffort set.
+	// Provenance line still recognizes "global default" with the full provider/model (effort) tuple.
 	m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "high"}
-	if prov := m.modelProvenanceLine(); !strings.Contains(prov, "(global default)") {
-		t.Fatalf("provenance = %q, want (global default) when effort is saved on global default", prov)
+	if prov := m.modelProvenanceLine(); !strings.Contains(prov, "openrouter/anthropic/claude (high) · global default") {
+		t.Fatalf("provenance = %q, want full tuple with global default when effort is saved on global default", prov)
 	}
 
 	// Change staged effort to "xhigh" and press ctrl+g -> updates global default instead of clearing.
@@ -1131,8 +1134,8 @@ func TestModelsEffortGlobalDefaultSyncsEffortAndProvenance(t *testing.T) {
 	mWS.resolvedSessionModel = client.ResolvedModel{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "high"}
 	mWS.modelCatalog.workspaceDefault = client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude", ReasoningEffort: "high"}
 	mWS.modelCatalog.workspaceDefaultSet = true
-	if prov := mWS.modelProvenanceLine(); !strings.Contains(prov, "(workspace default)") {
-		t.Fatalf("provenance = %q, want (workspace default) when effort is saved on workspace default", prov)
+	if prov := mWS.modelProvenanceLine(); !strings.Contains(prov, "openrouter/anthropic/claude (high) · workspace default") {
+		t.Fatalf("provenance = %q, want full tuple with workspace default when effort is saved on workspace default", prov)
 	}
 
 	// Untouched non-starred row (even when session has "high" effort) saves model-only.

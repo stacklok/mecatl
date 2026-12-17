@@ -7,9 +7,36 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
 )
+
+type switchReceiptKind uint8
+
+const (
+	switchReceiptNone switchReceiptKind = iota
+	switchReceiptModel
+	switchReceiptReset
+)
+
+// pendingSwitchReceipt records the structured kind and suffix of an in-flight
+// carryover or restart model switch so SessionReadyMsg can format the receipt
+// with the server's resolved tuple without matching prose strings.
+type pendingSwitchReceipt struct {
+	kind   switchReceiptKind
+	suffix string
+}
+
+func (m *Model) armModelSwitchReceipt(kind switchReceiptKind, suffix, fallbackNote string) {
+	m.pendingModelSwitchNote = fallbackNote
+	m.pendingModelSwitchReceipt = pendingSwitchReceipt{kind: kind, suffix: suffix}
+}
+
+func (m *Model) clearModelSwitchReceipt() {
+	m.pendingModelSwitchNote = ""
+	m.pendingModelSwitchReceipt = pendingSwitchReceipt{}
+}
 
 // models.go owns /models installation plus model-selection restart and persistence
 // effects. The dynamic picker state and rendering live in models_surface.go; durable
@@ -30,18 +57,18 @@ func (m Model) openModels() (tea.Model, tea.Cmd) {
 	ti.Placeholder = "filter models…"
 	ti.SetWidth(40)
 	ti.Focus()
-	m.modal = &modelsState{
+	surface := &modelsState{
 		view:          modelsPanel,
 		requestToken:  requestToken,
 		catalog:       m.pickerModelCatalog(),
-		resolved:      m.resolvedSessionModel,
-		provenance:    m.modelProvenanceLine(),
 		desiredEffort: m.pickerInitialEffort(),
 		loading:       true,
 		filter:        ti,
 		list:          new(bounded.List),
 		deps:          (&m).surfaceDeps(),
 	}
+	m.syncModelsProvenance(surface)
+	m.modal = surface
 	return m, tea.Batch(client.ListModelsCmd(m.deps.Ctx, m.deps.Models, requestToken), textinput.Blink)
 }
 
@@ -97,17 +124,14 @@ func (m Model) chooseModelChange(change client.ModelChange, label string) (tea.M
 	}
 	displayLabel := label
 	if change.ReasoningEffort != nil {
-		if *change.ReasoningEffort != "" {
-			displayLabel = formatLabelWithEffort(label, *change.ReasoningEffort)
-		} else {
-			displayLabel += " (default effort)"
-		}
+		displayLabel = formatLabelWithEffort(label, pickerEffortLabel(*change.ReasoningEffort))
 	}
 	wantClearEffort := change.ReasoningEffort != nil && *change.ReasoningEffort == ""
 	carryover := func(m Model, agentBound bool) (tea.Model, tea.Cmd, bool) {
 		forkChange := change
 		opts := carryoverOpts{agentBound: agentBound}
 		note := modelSwitchNote(displayLabel)
+		kind := switchReceiptModel
 		if wantClearEffort && !m.caps.SessionModelReset {
 			// Older servers without session_model_reset treat empty ForkSession
 			// effort as inherit. Keep the conversation, omit reset_reasoning_effort
@@ -117,11 +141,12 @@ func (m Model) chooseModelChange(change client.ModelChange, label string) (tea.M
 			opts.clearSavedEffort = true
 			if m.pickerInitialEffort() != "" {
 				note = modelSwitchNote(label) + " (saved effort cleared for new sessions; server kept active effort)"
+				kind = switchReceiptNone
 			} else {
 				note = modelSwitchNote(label)
 			}
 		}
-		m.pendingModelSwitchNote = note
+		(&m).armModelSwitchReceipt(kind, "", note)
 		return m.restartOnModelWithCarryover(forkChange, opts)
 	}
 	if m.sessionID != "" {
@@ -130,7 +155,7 @@ func (m Model) chooseModelChange(change client.ModelChange, label string) (tea.M
 		}
 		return carryover(m, false)
 	}
-	m.pendingModelSwitchNote = modelSwitchNote(displayLabel)
+	(&m).armModelSwitchReceipt(switchReceiptModel, "", modelSwitchNote(displayLabel))
 	if change.ReasoningEffort == nil && !m.sessionSelectionAdopted {
 		sel.ReasoningEffort = m.createModelSelection.ReasoningEffort
 	}
@@ -161,12 +186,12 @@ func (m Model) resetModelToDefault(effort string) (tea.Model, tea.Cmd, bool) {
 			return m.switchInPlace(sel, change, label,
 				"resetting to server default…", noteFor("same session"),
 				func(m Model, agentBound bool) (tea.Model, tea.Cmd, bool) {
-					m.pendingModelSwitchNote = noteFor("conversation kept")
+					(&m).armModelSwitchReceipt(switchReceiptReset, "conversation kept", noteFor("conversation kept"))
 					return m.restartOnModelWithCarryover(change, carryoverOpts{agentBound: agentBound})
 				})
 		}
 		if m.caps.SessionModelReset {
-			m.pendingModelSwitchNote = noteFor("conversation kept")
+			(&m).armModelSwitchReceipt(switchReceiptReset, "conversation kept", noteFor("conversation kept"))
 			return m.restartOnModelWithCarryover(change, carryoverOpts{})
 		}
 		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" &&
@@ -187,10 +212,10 @@ func (m Model) resetModelToDefault(effort string) (tea.Model, tea.Cmd, bool) {
 			// keeps the conversation instead of restarting.
 			return m.switchEffort(sel)
 		}
-		m.pendingModelSwitchNote = noteFor("new session")
+		(&m).armModelSwitchReceipt(switchReceiptReset, "new session", noteFor("new session"))
 		return m.restartOnModel(sel)
 	}
-	m.pendingModelSwitchNote = noteFor("new session")
+	(&m).armModelSwitchReceipt(switchReceiptReset, "new session", noteFor("new session"))
 	return m.restartOnModel(sel)
 }
 
@@ -266,6 +291,49 @@ func (m Model) canSwitchInPlace(sel client.ModelSelection) bool {
 // modelSwitchedInPlaceNote is the receipt for a switch that kept the session.
 func modelSwitchedInPlaceNote(label string) string {
 	return "switched to " + terminaltext.SanitizeSingleLine(label) + " — same session"
+}
+
+// resolvedInPlaceSwitchNote formats the post-RPC status receipt for an in-place
+// SetModel switch using the server's resolved provider/model (effort) tuple
+// when advertised, falling back to msg.note on older servers.
+func (m Model) resolvedInPlaceSwitchNote(msg modelSetReadyMsg) string {
+	tuple := m.resolvedModelTuple()
+	if tuple == "" {
+		return msg.note
+	}
+	switch {
+	case msg.resetModel:
+		return "reset to server default · " + tuple + " — same session"
+	case msg.sel.ProviderID == "" && msg.sel.ModelID == "":
+		if msg.sel.ReasoningEffort == "" {
+			return "effort reset to default · " + tuple
+		}
+		return "effort set to " + tuple
+	default:
+		return modelSwitchedInPlaceNote(tuple)
+	}
+}
+
+// resolvedSwitchNote formats a carryover/restart switch receipt using the
+// server's resolved provider/model (effort) tuple once SessionReadyMsg arrives,
+// preserving verbatim caveat notices (switchReceiptNone) and falling back to
+// fallback when no resolved model is echoed.
+func (m Model) resolvedSwitchNote(receipt pendingSwitchReceipt, fallback string) string {
+	tuple := m.resolvedModelTuple()
+	if tuple == "" {
+		return fallback
+	}
+	switch receipt.kind {
+	case switchReceiptModel:
+		return modelSwitchNote(tuple)
+	case switchReceiptReset:
+		if receipt.suffix != "" {
+			return "reset to server default · " + tuple + " — " + receipt.suffix
+		}
+		return "reset to server default · " + tuple
+	default:
+		return fallback
+	}
 }
 
 // modelSetReadyMsg reports a SetModel that the server applied. The session id,
@@ -528,11 +596,11 @@ func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool
 	if m.canSwitchInPlace(sel) {
 		// Only the effort changes, and the session's own model stays untouched.
 		effort := sel.ReasoningEffort
-		note := "effort set to " + effortLabel(effort)
+		note := "effort set to " + pickerEffortLabel(effort)
 		if effort == "" {
 			note = "effort reset to default (server/alias)"
 		}
-		return m.switchInPlace(sel, client.ModelChange{ReasoningEffort: &effort}, "effort "+effortLabel(effort),
+		return m.switchInPlace(sel, client.ModelChange{ReasoningEffort: &effort}, "effort "+pickerEffortLabel(effort),
 			"switching effort…", note, func(m Model, _ bool) (tea.Model, tea.Cmd, bool) {
 				// The in-place switch was refused (for example an agent-bound
 				// session). Take the route a not-in-place pick takes, so a server
@@ -660,13 +728,11 @@ type restartFailedMsg struct {
 	model string
 }
 
-// modelSelLabel is the human label for a selection used in the restart-failure
-// status — the model id (the part the user picked), falling back to the provider id.
+// modelSelLabel is the human label for a selection used in error and fallback
+// statuses — provider/model when both are known, falling back to whichever half
+// is present.
 func modelSelLabel(sel client.ModelSelection) string {
-	if sel.ModelID != "" {
-		return sel.ModelID
-	}
-	return sel.ProviderID
+	return modeldisplay.QualifiedID(sel.ProviderID, sel.ModelID)
 }
 
 // saveSelectionCmd persists the selection via the injected SelectionStore off the

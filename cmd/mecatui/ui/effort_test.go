@@ -414,8 +414,8 @@ func TestEffortPickAutoSendsExplicitAuto(t *testing.T) {
 // auto displays as auto, and real tiers are pass-through.
 func TestEffortLabel(t *testing.T) {
 	for value, want := range map[string]string{"": "default", "auto": "auto", "medium": "medium"} {
-		if got := effortLabel(value); got != want {
-			t.Errorf("effortLabel(%q) = %q, want %q", value, got, want)
+		if got := pickerEffortLabel(value); got != want {
+			t.Errorf("pickerEffortLabel(%q) = %q, want %q", value, got, want)
 		}
 	}
 }

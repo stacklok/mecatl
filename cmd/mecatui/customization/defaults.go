@@ -6,14 +6,24 @@ package customization
 // default header does not show it twice.
 const modeSegmentTemplate = `{{if .Session.Mode}}<warning> · mode </warning><warning>{{.Session.Mode}}</warning>{{end}}`
 
+// defaultNarrowHeaderTemplates are intermediate shipped header fallbacks
+// between Compact and Minimal: the first sheds the permission-mode text (while
+// renderer-owned auto/yolo safety badges remain intact), and the second sheds
+// the session title before collapsing to Minimal so narrow or badge-crowded
+// terminals keep the provider/model/effort tuple visible.
+var defaultNarrowHeaderTemplates = []string{
+	`<header><primary>mecatui{{if .Session.Title}} · {{elide 16 .Session.Title}}{{end}}{{if .Model.ProviderLabel}} · {{elide 20 .Model.ProviderLabel}} ({{effortLabel .Session}}){{end}}</primary></header>`,
+	`<header><primary>mecatui{{if .Model.ProviderLabel}} · {{elide 20 .Model.ProviderLabel}} ({{effortLabel .Session}}){{end}}</primary></header>`,
+}
+
 // defaultTemplateSet contains the status and terminal-title templates shipped
 // with mecatui. Keep these defaults together so every presentation surface has
 // one canonical source.
 func defaultTemplateSet() TemplateSet {
 	return TemplateSet{
 		Header: SurfaceTemplates{
-			Full:    `<header><primary>mecatui{{if .Session.Title}} · {{elide 32 .Session.Title}}{{end}}{{if .Model.ProviderLabel}} · {{.Model.ProviderLabel}}{{if .Model.Route}}/{{.Model.Route}}{{end}}{{end}}</primary>` + modeSegmentTemplate + `{{if and (eq .Server.ConnectionMode "connect") .Server.DisplayTarget}}<text> · {{.Server.DisplayTarget}}</text>{{end}}</header>`,
-			Compact: `<header><primary>mecatui{{if .Session.Title}} · {{elide 24 .Session.Title}}{{end}}{{if .Model.ProviderLabel}} · {{.Model.ProviderLabel}}{{end}}</primary>` + modeSegmentTemplate + `</header>`,
+			Full:    `<header><primary>mecatui{{if .Session.Title}} · {{elide 32 .Session.Title}}{{end}}{{if .Model.ProviderLabel}} · {{.Model.ProviderLabel}}{{if .Model.Route}}/{{.Model.Route}}{{end}} ({{effortLabel .Session}}){{end}}</primary>` + modeSegmentTemplate + `{{if and (eq .Server.ConnectionMode "connect") .Server.DisplayTarget}}<text> · {{.Server.DisplayTarget}}</text>{{end}}</header>`,
+			Compact: `<header><primary>mecatui{{if .Session.Title}} · {{elide 24 .Session.Title}}{{end}}{{if .Model.ProviderLabel}} · {{elide 28 .Model.ProviderLabel}} ({{effortLabel .Session}}){{end}}</primary>` + modeSegmentTemplate + `</header>`,
 			Minimal: `<header><primary>mecatui{{if .Session.Title}} · {{elide 12 .Session.Title}}{{end}}</primary></header>`,
 		},
 		Footer: SurfaceTemplates{

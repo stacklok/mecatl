@@ -31,7 +31,8 @@ reasoning-effort tiers (or notes when the model has no effort levels, matching
 you switch models without changing the effort tier, your requested effort
 override is preserved and the server steps it down (or uses the provider default
 on models with no effort levels) per request; `/models` previews the tier that
-requests will use.
+requests will use, and active model displays show the step-down with an arrow
+(for example, `xhigh→high` or `xhigh→auto`).
 
 Choose **Server default** with **default** effort to clear both model and effort
 overrides back to the server's configured default (including any

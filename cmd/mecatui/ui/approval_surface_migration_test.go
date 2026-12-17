@@ -128,15 +128,15 @@ func TestEffectiveModelSetterUpdatesApprovalIdentityOnly(t *testing.T) {
 	m := planAskModel(t, true)
 	s := approvalSurfaceOf(t, m)
 	(&m).setResolvedSessionModel(client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ContextWindow: 128000})
-	if s.modelID != "gpt-5" {
-		t.Fatalf("approval model id = %q, want gpt-5", s.modelID)
+	if s.resolvedModel.ModelID != "gpt-5" || s.resolvedModel.ProviderID != "openai" {
+		t.Fatalf("approval resolved model = %+v, want openai/gpt-5", s.resolvedModel)
 	}
 	(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5", ContextWindow: 64000})
 	if got := m.resolvedSessionModel.ContextWindow; got != 128000 {
 		t.Fatalf("context window = %d, want raise-only 128000", got)
 	}
-	if s.modelID != "gpt-5" {
-		t.Fatalf("context-only update changed approval model id to %q", s.modelID)
+	if s.resolvedModel.ModelID != "gpt-5" {
+		t.Fatalf("context-only update changed approval model id to %q", s.resolvedModel.ModelID)
 	}
 	// Same-model update with concrete ModelID refreshes effort fields (e.g. plan-mode alias switch).
 	if !(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5", ReasoningEffort: "xhigh", RequestedReasoningEffort: "xhigh"}) {
@@ -144,6 +144,9 @@ func TestEffectiveModelSetterUpdatesApprovalIdentityOnly(t *testing.T) {
 	}
 	if m.resolvedSessionModel.ReasoningEffort != "xhigh" || m.resolvedSessionModel.RequestedReasoningEffort != "xhigh" || m.resolvedSessionModel.ContextWindow != 128000 {
 		t.Fatalf("after same-model effort update: %+v", m.resolvedSessionModel)
+	}
+	if s.resolvedModel.ReasoningEffort != "xhigh" || s.resolvedModel.ProviderID != "openai" {
+		t.Fatalf("same-model effort change must propagate to open plan review: %+v", s.resolvedModel)
 	}
 	// Context-window-only partial update (empty ModelID) must preserve existing effort fields.
 	if !(&m).setResolvedSessionModel(client.ResolvedModel{ContextWindow: 200000}) {

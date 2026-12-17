@@ -172,30 +172,73 @@ func TestNoBannerSuppressesSplash(t *testing.T) {
 	}
 }
 
-// TestSplashShowsProvider asserts the active selection's provider is rendered on
-// the identity line ("model · provider") when set — renderZeroState now threads
-// m.createModelSelection.ProviderID into welcome.Info.Provider.
+// TestSplashShowsProvider asserts the welcome identity line omits an unresolved
+// empty effort (never fabricating "(auto)"), renders an explicit saved effort
+// before resolution, and upgrades to the authoritative server-resolved tuple
+// once SessionReadyMsg carries ResolvedModel.
 func TestSplashShowsProvider(t *testing.T) {
-	recv := &fakeRecver{gate: make(chan struct{})}
 	caps := embeddedCaps()
-	conv := &fakeConv{recv: recv, send: &fakeSender{}, caps: caps}
-	m := newTestModelFromDeps(Deps{
-		Session: conv, Conv: conv, Theme: aztec(),
-		Server: "127.0.0.1:8080", Workspace: "/workspace", Mode: "default",
-		// A persisted selection seeds m.createModelSelection (ProviderID + ModelID).
-		InitialModel: client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-opus-4"},
-		Ctx:          t.Context(), NoAltScreen: true,
-		kittyCapable: func() bool { return false },
-	})
-	// A tall terminal so the (low keep-priority) model·provider line is included by
-	// the greedy fit — on a short terminal it is correctly traded away for the head.
-	m = applyAll(m,
-		tea.WindowSizeMsg{Width: 100, Height: 70},
-		client.SessionReadyMsg{SessionID: "sess-test-0001", Capabilities: caps},
-	)
+	newSplashModel := func(sel client.ModelSelection) Model {
+		recv := &fakeRecver{gate: make(chan struct{})}
+		conv := &fakeConv{recv: recv, send: &fakeSender{}, caps: caps}
+		m := newTestModelFromDeps(Deps{
+			Session: conv, Conv: conv, Theme: aztec(),
+			Server: "127.0.0.1:8080", Workspace: "/workspace", Mode: "default",
+			InitialModel: sel,
+			Ctx:          t.Context(), NoAltScreen: true,
+			kittyCapable: func() bool { return false },
+		})
+		// A tall terminal so the (low keep-priority) model line is included by
+		// the greedy fit — on a short terminal it is correctly traded away for the head.
+		m = applyAll(m,
+			tea.WindowSizeMsg{Width: 100, Height: 70},
+			client.SessionReadyMsg{SessionID: "sess-test-0001", Capabilities: caps},
+		)
+		return m
+	}
+
+	// Unresolved selection with inherited/empty effort omits "(auto)".
+	m := newSplashModel(client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-opus-4"})
 	plain := stripANSIstr(m.renderZeroState())
-	if !strings.Contains(plain, "claude-opus-4 · anthropic") {
-		t.Errorf("splash should show 'model · provider' when a selection is set:\n%s", plain)
+	if !strings.Contains(plain, "anthropic/claude-opus-4") || strings.Contains(plain, "anthropic/claude-opus-4 (auto)") {
+		t.Errorf("unresolved selection with empty effort should omit (auto):\n%s", plain)
+	}
+
+	// Unresolved selection with an explicit saved effort displays that effort before ResolvedModel arrives.
+	mExplicit := newSplashModel(client.ModelSelection{ProviderID: "anthropic", ModelID: "claude-opus-4", ReasoningEffort: "high"})
+	plainExplicit := stripANSIstr(mExplicit.renderZeroState())
+	if !strings.Contains(plainExplicit, "anthropic/claude-opus-4 (high)") {
+		t.Errorf("unresolved selection with explicit effort should show (high):\n%s", plainExplicit)
+	}
+
+	// Server-resolved model with empty effort renders authoritative "(auto)".
+	m = applyAll(m, client.SessionReadyMsg{
+		SessionID:    "sess-test-0001",
+		Capabilities: caps,
+		ResolvedModel: client.ResolvedModel{
+			ProviderID: "openai",
+			ModelID:    "gpt-5",
+		},
+	})
+	plain = stripANSIstr(m.renderZeroState())
+	if !strings.Contains(plain, "openai/gpt-5 (auto)") {
+		t.Errorf("splash should show resolved provider/model (auto):\n%s", plain)
+	}
+
+	// Server-resolved model with stepped-down effort takes precedence over InitialModel.
+	m = applyAll(m, client.SessionReadyMsg{
+		SessionID:    "sess-test-0001",
+		Capabilities: caps,
+		ResolvedModel: client.ResolvedModel{
+			ProviderID:               "openai",
+			ModelID:                  "gpt-5",
+			ReasoningEffort:          "high",
+			RequestedReasoningEffort: "xhigh",
+		},
+	})
+	plain = stripANSIstr(m.renderZeroState())
+	if !strings.Contains(plain, "openai/gpt-5 (xhigh→high)") {
+		t.Errorf("splash should show resolved provider/model (stepped-down effort):\n%s", plain)
 	}
 }
 

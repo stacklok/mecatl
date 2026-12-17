@@ -50,7 +50,7 @@ func TestStatusLine_DefaultTemplatesUseProviderLabel(t *testing.T) {
 		t.Fatal("source did not publish")
 	}
 	line := source.Latest()
-	if got, want := statusSurfaceText(line.Header), "mecatui · openai/gpt-5/azure · mode plan · server.example"; got != want {
+	if got, want := statusSurfaceText(line.Header), "mecatui · openai/gpt-5/azure (auto) · mode plan · server.example"; got != want {
 		t.Fatalf("header = %q, want %q", got, want)
 	}
 	if got := statusSurfaceText(line.Footer); !strings.Contains(got, "⑂ parallel 1◐ 2✓") || !strings.Contains(got, "⛭ subagents 3◐ 4✓") || !strings.Contains(got, "⟳ team-abc · 1/2 working") || !strings.Contains(got, "ctx ▓▓▓▓▓▓░░ 70% · 7K/10K") || !strings.Contains(got, "↑4K ↓1K ⊕500 cache 75%") {
@@ -79,7 +79,7 @@ func TestStatusLine_DefaultHeaderOmitsEmbeddedServerTarget(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("source did not publish")
 	}
-	if got, want := statusSurfaceText(source.Latest().Header), "mecatui · gpt-5"; got != want {
+	if got, want := statusSurfaceText(source.Latest().Header), "mecatui · gpt-5 (auto)"; got != want {
 		t.Fatalf("embedded header = %q, want %q", got, want)
 	}
 }

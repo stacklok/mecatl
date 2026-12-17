@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/renderfmt"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
@@ -48,6 +49,8 @@ type modelsState struct {
 	catalog           modelCatalog
 	resolved          client.ResolvedModel
 	provenance        string
+	provenanceTuple   string
+	provenanceTail    string
 	loading           bool
 	err               error
 	filtered          []client.ModelInfo
@@ -168,8 +171,9 @@ func (s *modelsState) defaultRowEffortPanel() modelsEffortPanel {
 	switch wire {
 	case "":
 		if s.catalog.active.ProviderID == "" && s.catalog.active.ModelID == "" &&
-			s.resolved.ReasoningEffort != "" && s.resolved.OverrideReasoningEffort == "" {
-			caption = "clears overrides — inherits server/alias (currently " + terminaltext.SanitizeSingleLine(s.resolved.ReasoningEffort) + ")"
+			(s.resolved.ReasoningEffort != "" || s.resolved.RequestedReasoningEffort != "") &&
+			s.resolved.OverrideReasoningEffort == "" {
+			caption = "clears overrides — inherits server/alias (currently " + resolvedEffortLabel(s.resolved) + ")"
 		}
 	case effortAuto:
 		caption = "server default model · pins provider default effort"
@@ -179,7 +183,7 @@ func (s *modelsState) defaultRowEffortPanel() modelsEffortPanel {
 	return modelsEffortPanel{
 		visible:    true,
 		tiers:      effortTiers,
-		activeTier: effortLabel(wire),
+		activeTier: pickerEffortLabel(wire),
 		activeWire: wire,
 		caption:    caption,
 	}
@@ -193,7 +197,7 @@ func (s *modelsState) modelEffortCaption(chosen client.ModelInfo, choices effort
 		}
 		sent := "the provider default"
 		if effective != "" && effective != effortAuto {
-			sent = effortLabel(effective)
+			sent = pickerEffortLabel(effective)
 		}
 		return "This model doesn't accept " + terminaltext.SanitizeSingleLine(s.desiredEffort) + "; requests use " + sent, true
 	case choices.note != "":
@@ -201,9 +205,10 @@ func (s *modelsState) modelEffortCaption(chosen client.ModelInfo, choices effort
 	case effective == "":
 		if s.catalog.active.Matches(chosen) &&
 			s.resolved.ProviderID == chosen.ProviderID && s.resolved.ModelID == chosen.ID &&
-			s.resolved.ReasoningEffort != "" && s.resolved.OverrideReasoningEffort == "" &&
+			(s.resolved.ReasoningEffort != "" || s.resolved.RequestedReasoningEffort != "") &&
+			s.resolved.OverrideReasoningEffort == "" &&
 			!s.effortTouched && s.desiredEffort == "" {
-			return "inherits server/alias config (currently " + terminaltext.SanitizeSingleLine(s.resolved.ReasoningEffort) + ")", false
+			return "inherits server/alias config (currently " + resolvedEffortLabel(s.resolved) + ")", false
 		}
 		return "inherits server/alias config", false
 	case effective == effortAuto:
@@ -230,7 +235,7 @@ func (s *modelsState) effortPanel() modelsEffortPanel {
 	return modelsEffortPanel{
 		visible:     true,
 		tiers:       choices.tiers,
-		activeTier:  effortLabel(effective),
+		activeTier:  pickerEffortLabel(effective),
 		activeWire:  effective,
 		caption:     caption,
 		warning:     warning,
@@ -284,7 +289,7 @@ func (s *modelsState) selectModel() bool {
 	}
 	s.intent = modelsSelectIntent{
 		change: change,
-		label:  modelLabel(chosen),
+		label:  modeldisplay.QualifiedID(chosen.ProviderID, chosen.ID),
 	}
 	return true
 }
@@ -486,7 +491,7 @@ func (s *modelsState) setGlobalDefaultIntent() {
 		s.intent = modelsGlobalDefaultIntent{}
 		return
 	}
-	s.intent = modelsGlobalDefaultIntent{selection: sel, label: formatLabelWithEffort(modelLabel(chosen), effort)}
+	s.intent = modelsGlobalDefaultIntent{selection: sel, label: formatLabelWithEffort(modeldisplay.QualifiedID(chosen.ProviderID, chosen.ID), pickerEffortLabel(effort))}
 }
 
 func (s *modelsState) handleEffortKey(msg tea.KeyPressMsg) bool {
@@ -781,7 +786,7 @@ func appendModelsEffortSection(picker modelsState, prefix, suffix []string, widt
 }
 
 func modelsFrameLines(picker modelsState, prov string, width, height int) (prefix, suffix []string, controls []modelsControl, effortPills []modelsEffortPill) {
-	prefix = modelsPrefix(picker, prov)
+	prefix = modelsPrefix(picker, prov, width, height >= 0)
 	if picker.err == nil {
 		statuses := renderProviderStatusLines(picker.catalog.statuses, len(picker.catalog.models) == 0)
 		if !picker.loading && len(picker.catalog.models) > 0 && picker.rowCount() > 0 && len(statuses) > 0 {
@@ -832,14 +837,15 @@ func modelsFrameLines(picker modelsState, prov string, width, height int) (prefi
 	return prefix, suffix, controls, effortPills
 }
 
-func modelsPrefix(picker modelsState, prov string) (prefix []string) {
+func modelsPrefix(picker modelsState, prov string, width int, constrainWidth bool) (prefix []string) {
 	title := "Models"
 	if len(picker.filtered) > 0 {
 		title += "  (" + strconv.Itoa(len(picker.filtered)) + ")"
 	}
 	prefix = append(prefix, picker.deps.theme.Style("askTitle").Render(title))
 	if prov != "" {
-		prefix = append(prefix, picker.deps.theme.Style("muted").Render(terminaltext.SanitizeSingleLine(prov)))
+		line := fitModelsProvenanceLine(picker, prov, width, constrainWidth)
+		prefix = append(prefix, picker.deps.theme.Style("muted").Render(line))
 	}
 	prefix = append(prefix, picker.filter.View(), picker.deps.theme.Style("warning").Render(modelSwitchDisclosure), "")
 	if picker.loading {
@@ -872,6 +878,28 @@ func boundedDisplayLine(line string, width int) string {
 	}
 	line, _, _ = strings.Cut(line, "\n")
 	return ansi.Truncate(line, width, "")
+}
+
+// fitModelsProvenanceLine keeps the /models "current:" provenance line within
+// width on narrow terminals by eliding the provider/model prefix first so the
+// "(effort)" suffix stays intact instead of being chopped mid-token.
+func fitModelsProvenanceLine(picker modelsState, prov string, width int, constrainWidth bool) string {
+	clean := terminaltext.SanitizeSingleLine(prov)
+	if !constrainWidth || width <= 0 || ansi.StringWidth(clean) <= width {
+		return clean
+	}
+	const prefix = "current: "
+	if picker.provenanceTuple != "" && prov == prefix+picker.provenanceTuple+picker.provenanceTail {
+		tail := terminaltext.SanitizeSingleLine(picker.provenanceTail)
+		effortSuffixW := ansi.StringWidth(" (" + resolvedEffortLabel(picker.resolved) + ")")
+		if tupleBudget := width - ansi.StringWidth(prefix) - ansi.StringWidth(tail); tupleBudget >= effortSuffixW+2 {
+			return prefix + elideResolvedTuple(picker.resolved, tupleBudget) + tail
+		}
+		if tupleBudget := width - ansi.StringWidth(prefix); tupleBudget >= 2 {
+			return prefix + elideResolvedTuple(picker.resolved, tupleBudget)
+		}
+	}
+	return ansi.Truncate(clean, width, "…")
 }
 func (s *modelsState) chosen() (client.ModelInfo, bool) {
 	cursor := s.listControl().Cursor()

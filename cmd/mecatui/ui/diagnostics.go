@@ -13,6 +13,7 @@ import (
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	customization "github.com/stacklok/mecatl/cmd/mecatui/customization"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 )
 
 // ServerInfoGetter reads safe identity and sanitized diagnostic display data for the
@@ -53,12 +54,13 @@ func (m Model) runDiagnostics() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) diagnosticsReport(serverBuild, serverImplementation, displayServerEndpoint, llmProviderDisplayEndpoint, lookup string) string {
-	provider, model, mode := unavailableText, unavailableText, unavailableText
+	provider, model, effort, mode := unavailableText, unavailableText, unavailableText, unavailableText
 	if m.resolvedSessionModel.ProviderID != "" {
 		provider = diagnosticToken(m.resolvedSessionModel.ProviderID)
 	}
 	if m.resolvedSessionModel.ModelID != "" {
 		model = diagnosticToken(m.resolvedSessionModel.ModelID)
+		effort = diagnosticEffort(m.resolvedSessionModel.ReasoningEffort, m.resolvedSessionModel.RequestedReasoningEffort)
 	}
 	if m.activeMode != "" {
 		mode = diagnosticToken(m.activeMode)
@@ -77,6 +79,7 @@ func (m Model) diagnosticsReport(serverBuild, serverImplementation, displayServe
 	return report + "\n" +
 		"active provider: " + provider + "\n" +
 		"active model: " + model + "\n" +
+		"active reasoning effort: " + effort + "\n" +
 		"permission mode: " + mode + m.capabilityDiagnosticsReport() + "\n" +
 		"Converse stream: " + map[bool]string{true: "connected", false: unavailableText}[m.stream != nil] + m.statusCommandDiagnosticsReport()
 }
@@ -164,6 +167,28 @@ func safeCommandErrorState(state string) string {
 	default:
 		return customization.CommandErrorFailed
 	}
+}
+
+// diagnosticEffort validates applied and requested effort tokens separately
+// through diagnosticToken before delegating assembly to modeldisplay.EffortLabel.
+func diagnosticEffort(applied, requested string) string {
+	validate := func(raw string) (string, bool) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || raw == modeldisplay.EffortAuto {
+			return "", true
+		}
+		tok := diagnosticToken(raw)
+		return tok, tok != unavailableText
+	}
+	app, ok := validate(applied)
+	if !ok {
+		return unavailableText
+	}
+	req, ok := validate(requested)
+	if !ok {
+		return unavailableText
+	}
+	return modeldisplay.EffortLabel(app, req)
 }
 
 // diagnosticToken admits only short, single-line identity tokens. This keeps a
