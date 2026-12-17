@@ -78,7 +78,7 @@ func deliverFireStartedWithRunner(svc *server.Service, queue port.DeliveryQueue,
 		}
 		// idle/completed/cancelled/failed: drive a delivery run. The scheduler's
 		// runner takes this off the fire path; a nil runner keeps it inline.
-		dispatchOriginDrive(runner, ownerCtx, ctx, fire, scheduleFireTimeout(sched.Spec.FireTimeout), "fire started", func(runCtx, markCtx context.Context) {
+		dispatchOriginDrive(ownerCtx, ctx, runner, fire, scheduleFireTimeout(sched.Spec.FireTimeout), "fire started", func(runCtx, markCtx context.Context) {
 			driveOriginNotice(runCtx, markCtx, svc, queue, diag, origin, note, enq.Seq, sched, fire,
 				"delivery: drive run failed (start notice stays pull-able)", "fire started")
 		})
@@ -219,7 +219,7 @@ func deliverFireResultWithRunner(svc *server.Service, queue port.DeliveryQueue, 
 		// loop's Step 2a drain (on THIS or a later run) does not re-record it —
 		// the session-scoped exactly-once ledger. A mark failure WARNs (the worst
 		// case is a bounded double-record on a later drain); it never fails the fire.
-		dispatchOriginDrive(runner, ownerCtx, ctx, fire, scheduleFireTimeout(sched.Spec.FireTimeout), "fire result", func(runCtx, markCtx context.Context) {
+		dispatchOriginDrive(ownerCtx, ctx, runner, fire, scheduleFireTimeout(sched.Spec.FireTimeout), "fire result", func(runCtx, markCtx context.Context) {
 			driveOriginNotice(runCtx, markCtx, svc, queue, diag, origin, note, enq.Seq, sched, fire,
 				"delivery: drive run failed (fire result stays pull-able)", "")
 		})

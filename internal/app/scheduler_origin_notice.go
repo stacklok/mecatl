@@ -57,7 +57,7 @@ func scheduleFireTimeout(spec time.Duration) time.Duration {
 // dispatchOriginDrive runs drive inline when runner is nil. Otherwise it
 // detaches the turn from the fire context so a fire deadline or tick cancel
 // does not cancel the user's origin chat.
-func dispatchOriginDrive(runner *originNoticeRunner, runCtx, markCtx context.Context, fire port.ScheduleFire, timeout time.Duration, kind string, drive func(runCtx, markCtx context.Context)) {
+func dispatchOriginDrive(runCtx, markCtx context.Context, runner *originNoticeRunner, fire port.ScheduleFire, timeout time.Duration, kind string, drive func(runCtx, markCtx context.Context)) {
 	if runner == nil {
 		drive(runCtx, markCtx)
 		return
