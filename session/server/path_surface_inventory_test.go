@@ -12,7 +12,6 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	driverv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver/v1"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/sessnap"
 	"github.com/stacklok/mecatl/engine/session"
@@ -81,14 +80,6 @@ func TestPathSurfaceInventoryEnforcesPublicBoundary(t *testing.T) {
 			t.Fatalf("trusted private storage type %s retains duplicate Workspace", typ)
 		}
 	}
-	driverFields := (&driverv1.SessionMetadataEntry{}).ProtoReflect().Descriptor().Fields()
-	if driverFields.ByName("environment_ref") == nil {
-		t.Fatal("trusted driver storage lost exact private environment_ref")
-	}
-	storedRef := (&driverv1.StoredEnvironmentRef{}).ProtoReflect().Descriptor().Fields()
-	for _, name := range []protoreflect.Name{"kind", "id", "revision"} {
-		if storedRef.ByName(name) == nil {
-			t.Fatalf("trusted driver StoredEnvironmentRef missing %s", name)
-		}
-	}
+	// The driver storage side (SessionMetadataEntry.environment_ref) is
+	// TestDriverStorageKeepsExactEnvironmentRef in internal/apicheck.
 }

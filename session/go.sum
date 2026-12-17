@@ -151,8 +151,6 @@ github.com/stacklok/mecatl/adapters v0.2.3 h1:mNFau+rDppQY9yUatEaC4F8NL7ccLwNdAs
 github.com/stacklok/mecatl/adapters v0.2.3/go.mod h1:i51+5AkVfSTWxzIkhVQjI/Vv/9ooQXwbdEi3DwjL7FM=
 github.com/stacklok/mecatl/contracts v0.1.0 h1:PXTNgXZmfQXLG2ei/S06rOMCyMVz6NQjweDS9pFi+B0=
 github.com/stacklok/mecatl/contracts v0.1.0/go.mod h1:h5KXGF4+I29aQWBhBn4XudaYllxQJAvbknRWy6jdsN8=
-github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1 h1:nMMyiiXSGI0w5utD1T7QOUx19tExidQvE4MVO6WELUU=
-github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1/go.mod h1:4wups5RwaL8yITmkYG1IQfGaEc8/yoqT44TxvbyNrhg=
 github.com/stacklok/mecatl/engine v0.19.0 h1:QAKkKP95oLqLxkBy6Mbz+yJIm2L0McuEFokFe3k86C0=
 github.com/stacklok/mecatl/engine v0.19.0/go.mod h1:ep1aCY8sWLXJlXeYS7ll0rDR//HSt0brSSHizA6NC6w=
 github.com/stacklok/mecatl/identitybroker v0.2.0 h1:+d4b9xBd0m09k3QLKh4xbqPMqAt/8xGQez0q4R0vB/E=

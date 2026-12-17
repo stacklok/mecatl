@@ -8,7 +8,6 @@ require (
 	github.com/goccy/go-yaml v1.19.2
 	github.com/stacklok/mecatl/adapters v0.2.3
 	github.com/stacklok/mecatl/contracts v0.1.0
-	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
 	github.com/stacklok/mecatl/engine v0.19.0
 	github.com/stacklok/mecatl/identitybroker v0.2.0
 	github.com/stacklok/toolhive v0.80.0
