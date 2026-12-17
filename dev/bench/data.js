@@ -473994,6 +473994,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797515874594,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f04f781fa6a4d87ecc795b486bc147fb91b45367",
+          "message": "build(release): sign and notarize darwin binaries (#3340)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T16:29:47+02:00",
+          "tree_id": "b043fd998e16c178c3a1462ae0c60256ce15d40c",
+          "url": "https://github.com/stacklok/mecatl/commit/f04f781fa6a4d87ecc795b486bc147fb91b45367"
+        },
+        "date": 1797518583413,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -682801,6 +682835,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797518577510,
+  "lastUpdate": 1797518584568,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
