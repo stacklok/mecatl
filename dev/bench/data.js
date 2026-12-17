@@ -528539,6 +528539,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797538381560,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f1469b6a2bf125b556d777b3d48325de6fc744af",
+          "message": "fix(deploy): opt the vMCP kind fixture out of ToolHive telemetry (#3343)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:42:27-05:00",
+          "tree_id": "9f322f6f6e0610ac1e2ab4ad96a809512fc8de63",
+          "url": "https://github.com/stacklok/mecatl/commit/f1469b6a2bf125b556d777b3d48325de6fc744af"
+        },
+        "date": 1797540920612,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13199,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12908,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -686923,6 +686962,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797540915147,
+  "lastUpdate": 1797540921800,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
