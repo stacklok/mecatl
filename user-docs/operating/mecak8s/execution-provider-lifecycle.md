@@ -87,7 +87,7 @@ both pinned by digest. Template revisions, environment images, and the
 regenerate recipes or rebuild images.
 
 Before you start, confirm with `kubectl version` that the cluster runs
-Kubernetes 1.36 or later. After the upgrade, the provider replaces existing
+Kubernetes 1.35 or later. After the upgrade, the provider replaces existing
 executor Pods with Pods that mount the executor as an image volume, and those
 replacements can't start on an older cluster. If you pin `provider.executorImage`
 to a private mirror, set up [registry access](native-execution.md#prepare-registry-access)

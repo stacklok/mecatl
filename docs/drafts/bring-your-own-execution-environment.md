@@ -264,7 +264,7 @@ An outdated environment:
 
 ## Not doing
 
-- Kubernetes version check: the docs require 1.36, but there is no chart `kubeVersion` and no startup check. Without image-volume support, Pod creation or validation fails closed anyway.
+- Kubernetes version check: the docs require 1.35, but there is no chart `kubeVersion` and no startup check. Without image-volume support, Pod creation or validation fails closed anyway.
 - [Wire API compatibility assessment](../architecture/api-surface.md#wire-api-compatibility). The provider RPCs are unchanged, but `executor_replacing` is a new error code: an older `mecak8s` decodes it as a non-retryable internal error and fails the turn, as it already did for `NotReady`.
 - ADR.
 - CRI-O node verification: CRI-O support rests on source reading and CRI conformance (see [Why `noexec` doesn't block this](#why-noexec-doesnt-block-this)), not a run on a real node.

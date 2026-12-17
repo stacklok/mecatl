@@ -200,7 +200,7 @@ no usable executor Pod: the provider couldn't create one, or the existing Pod
 fails validation. The provider doesn't log the cause, and a Pod the API server
 rejects leaves no events, so check the likely causes directly:
 
-- The cluster runs Kubernetes 1.36 or later. Older clusters reject or strip the
+- The cluster runs Kubernetes 1.35 or later. Older clusters reject or strip the
   executor's image volume.
 - `provider.executorImage` is a valid reference pinned by digest.
 - The executor Pod, if one exists, hasn't been changed or deleted outside the
