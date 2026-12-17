@@ -1,4 +1,4 @@
-package server_test
+package oidc_test
 
 import (
 	"context"
@@ -10,12 +10,13 @@ import (
 	"github.com/stacklok/mecatl/authn/oidc"
 )
 
-// TestInitialJWKSOutagePreventsValidatorStartup pins the authn
-// module's fail-closed startup boundary: an unavailable initial JWKS fetch
-// prevents validator startup. The root server test
-// TestCallerIdentity_Scenario1_JWKSDownIsTransientNotUnauthorized independently
-// pins post-start outage mapping (gRPC Unavailable and HTTP 503), handler
-// exclusion, and the distinction from 401-class token rejection.
+// TestInitialJWKSOutagePreventsValidatorStartup pins this module's fail-closed
+// startup boundary: an unavailable initial JWKS fetch prevents validator startup.
+// The session server test
+// TestCallerIdentity_Scenario1_JWKSDownIsTransientNotUnauthorized
+// (session/server) independently pins post-start outage mapping (gRPC Unavailable
+// and HTTP 503), handler exclusion, and the distinction from 401-class token
+// rejection.
 func TestInitialJWKSOutagePreventsValidatorStartup(t *testing.T) {
 	initial := httptest.NewTLSServer(http.NotFoundHandler())
 	url, client := initial.URL, initial.Client()

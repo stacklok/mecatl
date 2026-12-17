@@ -15,7 +15,7 @@
 # A sibling module outside the allowed set below fails the check. The allowed set is
 # what the session module may require: the modules its non-test build reaches
 # (engine, contracts, identitybroker) and the test-only requirements #3195 decided
-# (adapters for jsonlstore and redisstore, authn/oidc), with the modules they bring.
+# (adapters for jsonlstore and redisstore), with the modules they bring.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -23,7 +23,6 @@ prefix=github.com/stacklok/mecatl
 allowed_siblings="
 $prefix/adapters
 $prefix/agentdef
-$prefix/authn/oidc
 $prefix/contracts
 $prefix/contracts/gen/go/mecatl/driver
 $prefix/engine

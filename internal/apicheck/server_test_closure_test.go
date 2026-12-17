@@ -31,9 +31,9 @@ import (
 // test:server-tests-standalone) builds it with GOWORK=off.
 //
 // Only packages of the root module count. The engine, contracts, adapters,
-// authn/oidc, identitybroker and the other modules of this repository, and third-party
-// modules, are what the module may require, so they are not listed here (the
-// non-test closure test lists them). The server package itself and everything
+// identitybroker and the other modules of this repository, and third-party modules,
+// are what the module may require, so they are not listed here (the non-test
+// closure test lists them). The server package itself and everything
 // under session/server/ (the servertest fixtures) belong to the session module,
 // so they do not count either.
 //
