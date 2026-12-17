@@ -563,3 +563,132 @@ func TestEffortTitleSuffixElidesModelKeepsEffortSuffix(t *testing.T) {
 		t.Fatalf("titleModelSuffix(30) = %q, want elided model and intact (xhigh→high) within 30 cells", got)
 	}
 }
+
+func TestNonActiveSessionRowsDisplayAndFilterModelTuples(t *testing.T) {
+	rows := []client.SessionListItem{
+		{ID: "s-high", Title: "Design", State: "idle", Turns: 3, ProviderID: "anthropic", ModelID: "claude-opus-4-5", ReasoningEffort: "high"},
+		{ID: "s-auto", Title: "Quick", State: "idle", Turns: 1, ProviderID: "openai", ModelID: "gpt-5"},
+		{ID: "s-step", Title: "Deep", State: "completed", Turns: 2, ProviderID: "openrouter", ModelID: "anthropic/claude-sonnet-4-5-20260101", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"},
+		{ID: "s-legacy", Title: "Old", State: "completed", Turns: 1, ModelID: "legacy-model"},
+	}
+
+	if got := sessionRowText(rows[0], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · anthropic/claude-opus-4-5 (high)") {
+		t.Errorf("non-active high row = %q", got)
+	}
+	if got := sessionRowText(rows[1], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · openai/gpt-5 (auto)") {
+		t.Errorf("non-active default-effort row = %q", got)
+	}
+	if got := sessionRowText(rows[2], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · openrouter/anthropic/claude-sonnet-4-5-20260101 (xhigh→high)") {
+		t.Errorf("non-active stepped-down row = %q", got)
+	}
+	if got := sessionRowText(rows[2], "", false, false, client.ResolvedModel{}, 36); !strings.Contains(got, "… (xhigh→high)") {
+		t.Errorf("narrow non-active stepped-down row = %q, want elided model with intact (xhigh→high)", got)
+	}
+	if got := sessionRowText(rows[3], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · legacy-model") || strings.Contains(got, "(auto)") {
+		t.Errorf("legacy non-active row = %q, want bare model without (auto)", got)
+	}
+
+	// Filtering matches provider and effort on non-active rows as well.
+	if matched := filterSessions(rows, nil, "xhigh→high", "", client.ResolvedModel{}); len(matched) != 1 || matched[0].ID != "s-step" {
+		t.Errorf("filter by stepped-down effort matched %+v, want only s-step", matched)
+	}
+	if matched := filterSessions(rows, nil, "anthropic/claude-opus-4-5", "", client.ResolvedModel{}); len(matched) != 1 || matched[0].ID != "s-high" {
+		t.Errorf("filter by non-active provider/model matched %+v, want only s-high", matched)
+	}
+}
+
+func TestDelegationCardsDisplayModelAndEffortTuples(t *testing.T) {
+	// Explicit router, classifier routed, unrouted with effort, stepped-down, and historical (no effort).
+	for _, tc := range []struct {
+		name string
+		got  string
+		want string
+	}{
+		{
+			name: "explicit router with stepped-down effort",
+			got:  delegationModelLabelWithEffort("", "", "", "claude-opus-4-5", "anthropic", "deep", "high", "xhigh", nil),
+			want: "selected: model-router/deep → anthropic/claude-opus-4-5 (xhigh→high)",
+		},
+		{
+			name: "classifier routed with active effort",
+			got:  delegationModelLabelWithEffort("deep", "claude-opus-4-5", "", "claude-opus-4-5", "anthropic", "", "high", "", nil),
+			want: "routed: deep → anthropic/claude-opus-4-5 (high)",
+		},
+		{
+			name: "unrouted with auto effort",
+			got:  delegationModelLabelWithEffort("", "", "", "gpt-5", "openai", "", "auto", "", nil),
+			want: "model: openai/gpt-5 (auto)",
+		},
+		{
+			name: "stepped down to auto",
+			got:  delegationModelLabelWithEffort("", "", "resume", "gpt-5-mini", "openai", "", "auto", "xhigh", nil),
+			want: "model: openai/gpt-5-mini (xhigh→auto) · not routed: resume",
+		},
+		{
+			name: "historical event omits effort",
+			got:  delegationModelLabelWithEffort("", "", "", "gpt-5", "openai", "", "", "", nil),
+			want: "model: openai/gpt-5",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Fatalf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+
+	// End-to-end projection through Subagent, Parallel, and Team events to UI render seams.
+	var conv conversation
+	conv.addTool("call-sub", "Subagent", `{}`)
+	applySubagentTo(&conv, client.SubagentMsg{
+		Kind: client.SubagentStart, ParentCallID: "call-sub", ChildID: "sub-1",
+		Goal: "audit auth", Provider: "anthropic", Model: "claude-opus-4-5",
+		ReasoningEffort: "high", RequestedReasoningEffort: "xhigh",
+	})
+	subSnap, ok := conv.subagentCard("call-sub")
+	if !ok {
+		t.Fatal("missing subagent card snapshot")
+	}
+	r := newRenderer(theme.New("aztec", theme.AztecPalette()), helpKeys{})
+	subCard := stripANSIstr(r.renderSubagentPresentation(subagentCardPresentationFromSnapshot(subSnap), 100))
+	if !strings.Contains(subCard, "model: anthropic/claude-opus-4-5 (xhigh→high)") {
+		t.Errorf("subagent inline card missing tuple:\n%s", subCard)
+	}
+	if fleet := subagentRosterDetails(conv.fleetLane("sub-1")); !strings.Contains(fleet, "model: anthropic/claude-opus-4-5 (xhigh→high)") {
+		t.Errorf("subagent fleet row missing tuple: %q", fleet)
+	}
+
+	applyParallelTo(&conv, client.ParallelMsg{Kind: client.ParallelStart, ParentCallID: "call-par", Join: "all", BranchCount: 1})
+	applyParallelTo(&conv, client.ParallelMsg{
+		Kind: client.ParallelBranchStart, ParentCallID: "call-par", BranchIndex: 0, ChildID: "par-0",
+		BranchLabel: "branch-1", Goal: "check", Provider: "openai", Model: "gpt-5-mini",
+		ReasoningEffort: "auto", RequestedReasoningEffort: "xhigh",
+	})
+	branch := conv.parallelGroupFor("call-par").parallelBranchFor(0)
+	if det := parallelBranchDetails(branch); !strings.Contains(det, "model: openai/gpt-5-mini (xhigh→auto)") {
+		t.Errorf("parallel branch details missing tuple: %q", det)
+	}
+	if line := parallelBranchLine(branch); !strings.Contains(line, "model: openai/gpt-5-mini (xhigh→auto)") {
+		t.Errorf("parallel branch line missing tuple: %q", line)
+	}
+
+	conv.addTool("call-team", "Team", `{}`)
+	conv.applyTeamTyped(client.TeamMsg{
+		Kind: client.TeamStart, ParentCallID: "call-team", TeamID: "team-1",
+		Roster: []client.TeamMemberSpec{{
+			Name: "reviewer", Role: "review", Provider: "anthropic", Model: "claude-opus-4-5",
+			ReasoningEffort: "high", RequestedReasoningEffort: "xhigh",
+		}},
+	})
+	teamSnap, ok := conv.teamCard("call-team")
+	if !ok {
+		t.Fatal("missing team card snapshot")
+	}
+	teamPres := teamCardPresentationFromSnapshot(teamSnap)
+	if len(teamPres.lanes) != 1 {
+		t.Fatalf("team lanes = %d, want 1", len(teamPres.lanes))
+	}
+	if rt := teamRosterRuntime(&teamPres.lanes[0]); !strings.Contains(rt, "model: anthropic/claude-opus-4-5 (xhigh→high)") {
+		t.Errorf("team roster runtime missing tuple: %q", rt)
+	}
+}

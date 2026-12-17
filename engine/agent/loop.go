@@ -541,6 +541,30 @@ func (e *Engine) Model() string { return e.deps.Model }
 // resumes stay consistent with the effort the child engine actually runs at.
 func (e *Engine) ReasoningEffort() string { return e.deps.ReasoningEffort }
 
+// delegationReasoningEffort returns the (applied, requested) reasoning-effort
+// pair for delegation start events. When the host wired AppliedReasoningEffort,
+// applied is the effective effort for this engine's model
+// (session.AppliedReasoningEffortNone when none is sent) and requested carries
+// deps.ReasoningEffort only when the model stepped down from it. When
+// AppliedReasoningEffort is nil, applied falls back to deps.ReasoningEffort.
+func (e *Engine) delegationReasoningEffort() (applied, requested string) {
+	if e == nil {
+		return "", ""
+	}
+	req := strings.TrimSpace(e.deps.ReasoningEffort)
+	if e.deps.AppliedReasoningEffort == nil {
+		return req, ""
+	}
+	app := strings.TrimSpace(e.deps.AppliedReasoningEffort(e.deps.Model))
+	if app == "" {
+		app = session.AppliedReasoningEffortNone
+	}
+	if req == "" || req == session.AppliedReasoningEffortNone || req == app {
+		return app, ""
+	}
+	return app, req
+}
+
 // HasTool reports whether a tool with the given registered name is present in
 // the Engine's catalog. It is the read-only seam a surface adapter uses to
 // report capabilities (e.g. memory/skills/bash availability) from the BUILT

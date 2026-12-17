@@ -218,7 +218,7 @@ type SessionActivityProjectionPager interface{SupportsSessionActivityProjection(
 type SessionCapabilitySupport interface{SupportsSessionCreate() bool; SupportsSessionLineage() bool; SupportsSessionMetadataPaging() bool}
 type SessionCreator interface{Create(ctx context.Context, s *session.Session) error}
 type SessionDeleteSupport interface{SupportsSessionDelete() bool}
-type SessionDiscoveryMeta struct{ID session.SessionID; ModifiedAt time.Time; State session.State; Turns int; ModelID string; CreatedAt time.Time; Title string; TitleProvenance session.TitleProvenance; Owner *session.Principal; EnvironmentRef session.EnvironmentRef; Kind session.SessionKind; Relationship session.SessionRelationship; Activity session.ActivityState; EstimatedBytes int64}
+type SessionDiscoveryMeta struct{ID session.SessionID; ModifiedAt time.Time; State session.State; Turns int; ProviderID string; ModelID string; ReasoningEffort string; CreatedAt time.Time; Title string; TitleProvenance session.TitleProvenance; Owner *session.Principal; EnvironmentRef session.EnvironmentRef; Kind session.SessionKind; Relationship session.SessionRelationship; Activity session.ActivityState; EstimatedBytes int64}
 type SessionLease interface{Acquire(ctx context.Context, id session.SessionID, owner string) (Lease, error); Release(ctx context.Context, l Lease) error; Renew(ctx context.Context, l Lease) (Lease, error)}
 type SessionLineageQuery struct{RootID session.SessionID; RootIncarnation session.IncarnationID; RecordID session.SessionID; RecordIncarnation session.IncarnationID; Limit int}
 type SessionLineageReader interface{ReadSessionLineage(ctx context.Context, query SessionLineageQuery) (SessionLineageResult, error)}

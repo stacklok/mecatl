@@ -1185,14 +1185,34 @@ func qualifiedModelLabel(provider, model string) string {
 	return modeldisplay.QualifiedID(provider, model)
 }
 
-// delegationModelLabelWithSelection renders the actual provider/model identity
-// for live and restored delegation cards. Candidate evidence remains unqualified.
-func delegationModelLabelWithSelection(category, routedModel, routingReason, model, provider, explicitRouterCategory string, decision *client.RoutingDecision) string {
+// delegationTargetLabel formats a delegation target's provider/model identity,
+// appending "(effort)" via modeldisplay.Tuple when the server reported
+// reasoning-effort metadata and keeping plain provider/model for historical
+// events that omit effort.
+func delegationTargetLabel(provider, model, reasoningEffort, requestedEffort string) string {
+	if modeldisplay.QualifiedID("", model) == "" {
+		return ""
+	}
+	if strings.TrimSpace(reasoningEffort) != "" || strings.TrimSpace(requestedEffort) != "" {
+		return modeldisplay.Tuple(provider, model, reasoningEffort, requestedEffort)
+	}
+	return modeldisplay.QualifiedID(provider, model)
+}
+
+// delegationModelLabelWithEffort renders the actual provider/model (effort)
+// tuple for live and restored delegation cards. Candidate evidence remains unqualified.
+func delegationModelLabelWithEffort(category, routedModel, routingReason, model, provider, explicitRouterCategory, reasoningEffort, requestedEffort string, decision *client.RoutingDecision) string {
 	explicitRouterCategory = terminaltext.Sanitize(explicitRouterCategory)
 	if explicitRouterCategory != "" {
-		return "selected: model-router/" + explicitRouterCategory + " → " + qualifiedModelLabel(provider, model)
+		return "selected: model-router/" + explicitRouterCategory + " → " + delegationTargetLabel(provider, model, reasoningEffort, requestedEffort)
 	}
-	return delegationModelLabel(category, qualifiedModelLabel(provider, routedModel), routingReason, qualifiedModelLabel(provider, model), decision)
+	return delegationModelLabel(
+		category,
+		delegationTargetLabel(provider, routedModel, reasoningEffort, requestedEffort),
+		routingReason,
+		delegationTargetLabel(provider, model, reasoningEffort, requestedEffort),
+		decision,
+	)
 }
 
 // delegationModelLabel renders the plain model line when decision is nil.

@@ -451,6 +451,7 @@ func (t *TeamTool) run(ctx context.Context, call session.ToolCall, env tool.Envi
 			roster[i].RoutingDecision = sup.memberRoutingDecision(roster[i].Name)
 			roster[i].Model = sup.MemberModel(roster[i].Name)
 			roster[i].Provider, roster[i].ExplicitRouterCategory = sup.memberSelectionEvidence(roster[i].Name)
+			roster[i].ReasoningEffort, roster[i].RequestedReasoningEffort = sup.memberReasoningEffort(roster[i].Name)
 			if memberID, incarnation, ok := sup.memberIdentity(roster[i].Name); ok {
 				roster[i].MemberSessionID = memberID
 				roster[i].MemberIncarnation = incarnation

@@ -92,22 +92,25 @@ type SessionInventoryActionReasons struct {
 // the only value sent back to APIs; Kind, Relationship, capabilities and reason
 // code are display/action metadata and are never inferred from ID spelling.
 type SessionListItem struct {
-	ID              string
-	ModifiedAt      int64
-	State           string
-	Turns           int32
-	ModelID         string
-	CreatedAt       int64
-	Title           string
-	TitleProvenance string
-	TitleRevision   uint64
-	Placement       Placement
-	Kind            SessionKind
-	Relationship    SessionRelationship
-	Capabilities    SessionInventoryCapabilities
-	Reasons         SessionInventoryActionReasons
-	ReasonCode      CapabilityReason
-	UsageState      SessionActivityState
+	ID                       string
+	ModifiedAt               int64
+	State                    string
+	Turns                    int32
+	ProviderID               string
+	ModelID                  string
+	ReasoningEffort          string
+	RequestedReasoningEffort string
+	CreatedAt                int64
+	Title                    string
+	TitleProvenance          string
+	TitleRevision            uint64
+	Placement                Placement
+	Kind                     SessionKind
+	Relationship             SessionRelationship
+	Capabilities             SessionInventoryCapabilities
+	Reasons                  SessionInventoryActionReasons
+	ReasonCode               CapabilityReason
+	UsageState               SessionActivityState
 }
 
 // SessionsListedMsg carries one session inventory listing result.
@@ -188,7 +191,9 @@ func listSessionsFromProto(in []*mecatlv1.SessionSummary) []SessionListItem {
 		reasons := caps.GetReasons()
 		out = append(out, SessionListItem{
 			ID: s.GetSessionId(), ModifiedAt: s.GetModifiedAtUnix(), State: s.GetState(),
-			Turns: s.GetTurns(), ModelID: s.GetModelId(), CreatedAt: s.GetCreatedAtUnix(), Title: titleFromSummary(s),
+			Turns: s.GetTurns(), ProviderID: s.GetProviderId(), ModelID: s.GetModelId(),
+			ReasoningEffort: s.GetReasoningEffort(), RequestedReasoningEffort: s.GetRequestedReasoningEffort(),
+			CreatedAt: s.GetCreatedAtUnix(), Title: titleFromSummary(s),
 			TitleProvenance: titleProvenanceFromSummary(s), TitleRevision: s.GetTitleMetadata().GetRevision(),
 			Placement: placementFrom(s.GetPlacement()), Kind: SessionKind(s.GetKind()),
 			Relationship: SessionRelationship{

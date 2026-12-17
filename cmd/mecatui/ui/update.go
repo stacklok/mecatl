@@ -2076,6 +2076,8 @@ func applySubagentTo(c *conversation, msg client.SubagentMsg) {
 			lane := c.fleetLane(msg.ChildID)
 			lane.provider = msg.Provider
 			lane.explicitRouterCategory = msg.ExplicitRouterCategory
+			lane.reasoningEffort = msg.ReasoningEffort
+			lane.requestedReasoningEffort = msg.RequestedReasoningEffort
 			lane.routingDecision = cloneRoutingDecision(msg.RoutingDecision)
 		}
 	case client.SubagentTool:
@@ -2112,6 +2114,8 @@ func applyParallelTo(c *conversation, msg client.ParallelMsg) {
 			branch := c.parallelGroupFor(msg.ParentCallID).parallelBranchFor(msg.BranchIndex)
 			branch.provider = msg.Provider
 			branch.explicitRouterCategory = msg.ExplicitRouterCategory
+			branch.reasoningEffort = msg.ReasoningEffort
+			branch.requestedReasoningEffort = msg.RequestedReasoningEffort
 		}
 		c.setParallelRoutingDecision(msg.ParentCallID, msg.BranchIndex, msg.RoutingDecision)
 	case client.ParallelBranchTool:

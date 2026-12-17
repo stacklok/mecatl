@@ -366,7 +366,7 @@ func teamRosterRuntime(ln *teamLane) string {
 	if ln.ctxWindow > 0 {
 		parts = append(parts, renderfmt.RenderContextMeterPlain(ln.ctxUsed, ln.ctxWindow))
 	}
-	if routed := delegationModelLabelWithSelection(ln.routedCategory, ln.routedModel, ln.routingReason, ln.model, ln.provider, ln.explicitRouterCategory, ln.routingDecision); routed != "" {
+	if routed := delegationModelLabelWithEffort(ln.routedCategory, ln.routedModel, ln.routingReason, ln.model, ln.provider, ln.explicitRouterCategory, ln.reasoningEffort, ln.requestedReasoningEffort, ln.routingDecision); routed != "" {
 		parts = append(parts, routed)
 	}
 	return strings.Join(parts, " · ")

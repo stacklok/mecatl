@@ -14,15 +14,17 @@ import (
 
 func TestDelegationEvidenceProtoContract(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		message  interface{ ProtoReflect() protoreflect.Message }
-		provider protoreflect.FieldNumber
-		explicit protoreflect.FieldNumber
-		child    protoreflect.FieldNumber
+		name      string
+		message   interface{ ProtoReflect() protoreflect.Message }
+		provider  protoreflect.FieldNumber
+		explicit  protoreflect.FieldNumber
+		effort    protoreflect.FieldNumber
+		requested protoreflect.FieldNumber
+		child     protoreflect.FieldNumber
 	}{
-		{name: "Subagent", message: &mecatlv1.Subagent{}, provider: 21, explicit: 22, child: 20},
-		{name: "TeamMemberSpec", message: &mecatlv1.TeamMemberSpec{}, provider: 10, explicit: 11},
-		{name: "Parallel", message: &mecatlv1.Parallel{}, provider: 28, explicit: 29, child: 27},
+		{name: "Subagent", message: &mecatlv1.Subagent{}, provider: 21, explicit: 22, effort: 23, requested: 24, child: 20},
+		{name: "TeamMemberSpec", message: &mecatlv1.TeamMemberSpec{}, provider: 10, explicit: 11, effort: 12, requested: 13},
+		{name: "Parallel", message: &mecatlv1.Parallel{}, provider: 28, explicit: 29, effort: 30, requested: 31, child: 27},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := tc.message.ProtoReflect().Descriptor().Fields()
@@ -40,6 +42,14 @@ func TestDelegationEvidenceProtoContract(t *testing.T) {
 			if explicit == nil || explicit.Number() != tc.explicit || explicit.JSONName() != "explicitRouterCategory" {
 				t.Fatalf("explicit_router_category descriptor = %v, want string field %d", explicit, tc.explicit)
 			}
+			effort := fields.ByName("reasoning_effort")
+			if effort == nil || effort.Number() != tc.effort || effort.JSONName() != "reasoningEffort" {
+				t.Fatalf("reasoning_effort descriptor = %v, want string field %d", effort, tc.effort)
+			}
+			requested := fields.ByName("requested_reasoning_effort")
+			if requested == nil || requested.Number() != tc.requested || requested.JSONName() != "requestedReasoningEffort" {
+				t.Fatalf("requested_reasoning_effort descriptor = %v, want string field %d", requested, tc.requested)
+			}
 		})
 	}
 }
@@ -55,14 +65,17 @@ func TestDelegationEvidenceMapperExplicitSelection(t *testing.T) {
 
 	subagent := toProtoSubagent(session.SubagentPayload{
 		Provider: provider, Model: model, ExplicitRouterCategory: category,
+		ReasoningEffort: "high", RequestedReasoningEffort: "xhigh",
 		ChildIncarnation: session.IncarnationID(forbiddenAlias + forbiddenConfig),
 	})
 	parallel := toProtoParallel(session.ParallelPayload{
 		Provider: provider, Model: model, ExplicitRouterCategory: category,
+		ReasoningEffort: "high", RequestedReasoningEffort: "xhigh",
 		ChildIncarnation: session.IncarnationID(forbiddenAlias + forbiddenConfig),
 	})
 	team := toProtoTeam(session.TeamPayload{Roster: []session.TeamMemberSpec{{
 		Name: "reviewer", Provider: provider, Model: model, ExplicitRouterCategory: category,
+		ReasoningEffort: "high", RequestedReasoningEffort: "xhigh",
 		MemberIncarnation: session.IncarnationID(forbiddenAlias + forbiddenConfig),
 	}}}).GetRoster()[0]
 
@@ -71,14 +84,19 @@ func TestDelegationEvidenceMapperExplicitSelection(t *testing.T) {
 		GetProvider() string
 		GetModel() string
 		GetExplicitRouterCategory() string
+		GetReasoningEffort() string
+		GetRequestedReasoningEffort() string
 		GetRoutedCategory() string
 		GetRoutedModel() string
 		GetRoutingReason() string
 		GetRoutingDecision() *mecatlv1.RoutingDecision
 	}{"subagent": subagent, "parallel": parallel, "team": team} {
 		t.Run(name, func(t *testing.T) {
-			if got.GetProvider() != provider || got.GetModel() != model || got.GetExplicitRouterCategory() != category {
-				t.Fatalf("actual selection = %q/%q explicit %q", got.GetProvider(), got.GetModel(), got.GetExplicitRouterCategory())
+			if got.GetProvider() != provider || got.GetModel() != model || got.GetExplicitRouterCategory() != category ||
+				got.GetReasoningEffort() != "high" || got.GetRequestedReasoningEffort() != "xhigh" {
+				t.Fatalf("actual selection = %q/%q explicit %q effort %q/%q",
+					got.GetProvider(), got.GetModel(), got.GetExplicitRouterCategory(),
+					got.GetReasoningEffort(), got.GetRequestedReasoningEffort())
 			}
 			if got.GetRoutedCategory() != "" || got.GetRoutedModel() != "" || got.GetRoutingReason() != "" || got.GetRoutingDecision() != nil {
 				t.Fatalf("explicit selection leaked classifier evidence: %#v", got)
