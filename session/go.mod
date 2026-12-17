@@ -4,7 +4,6 @@ go 1.27.3
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
-	github.com/goccy/go-yaml v1.19.2
 	github.com/stacklok/mecatl/contracts v0.1.0
 	github.com/stacklok/mecatl/engine v0.19.0
 	github.com/stacklok/mecatl/identitybroker v0.2.0
@@ -17,6 +16,7 @@ require (
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7 // indirect
+	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	golang.org/x/net v0.65.0 // indirect
