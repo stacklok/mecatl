@@ -195,7 +195,7 @@ func TestStatusLine_Scenario5_DefaultCompatibility(t *testing.T) {
 		t.Fatal("no result")
 	}
 	line := s.Latest()
-	if got, want := statusSpansText(line.Header.Spans), "mecatui · openai/gpt-5/azure · mode default"; got != want {
+	if got, want := statusSpansText(line.Header.Spans), "mecatui · openai/gpt-5/azure (auto) · mode default"; got != want {
 		t.Fatalf("header = %q, want %q", got, want)
 	}
 	if got, want := statusSpansText(line.Footer.Spans), "ctx ▒▒░░░░░░ 20% · 2K/10K · ↑4K ↓1K cache 0%"; got != want {

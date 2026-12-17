@@ -215,8 +215,8 @@ func TestDefaultStatusHeadersElideSessionTitleByVariant(t *testing.T) {
 		name, suffix      string
 		width, titleWidth int
 	}{
-		{name: "full", width: 80, titleWidth: 32, suffix: " · openai/gpt-5"},
-		{name: "compact", width: 55, titleWidth: 24, suffix: " · openai/gpt-5"},
+		{name: "full", width: 80, titleWidth: 32, suffix: " · openai/gpt-5 (auto)"},
+		{name: "compact", width: 55, titleWidth: 24, suffix: " · openai/gpt-5 (auto)"},
 		{name: "minimal", width: 24, titleWidth: 12},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,5 +247,175 @@ func TestDefaultStatusHeadersElideSessionTitleByVariant(t *testing.T) {
 				t.Fatalf("header width = %d, want at most %d: %q", width, tc.width, header)
 			}
 		})
+	}
+}
+
+func TestDefaultStatusHeaderEffortStatesAndNarrowTruncation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		session   Session
+		model     Model
+		availCols int
+		want      string
+	}{
+		{
+			name:      "active effort",
+			session:   Session{Mode: "plan", ReasoningEffort: "high"},
+			model:     Model{ProviderID: "anthropic", ID: "claude-opus-4", ProviderLabel: "anthropic/claude-opus-4"},
+			availCols: 100,
+			want:      "mecatui · anthropic/claude-opus-4 (high) · mode plan",
+		},
+		{
+			name:      "auto effort",
+			session:   Session{Mode: "default"},
+			model:     Model{ProviderID: "openai", ID: "gpt-5", ProviderLabel: "openai/gpt-5"},
+			availCols: 100,
+			want:      "mecatui · openai/gpt-5 (auto) · mode default",
+		},
+		{
+			name:      "stepped down to lower tier",
+			session:   Session{Mode: "default", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"},
+			model:     Model{ProviderID: "openai", ID: "gpt-5", ProviderLabel: "openai/gpt-5"},
+			availCols: 100,
+			want:      "mecatui · openai/gpt-5 (xhigh→high) · mode default",
+		},
+		{
+			name:      "stepped down to auto",
+			session:   Session{Mode: "default", ReasoningEffort: "", RequestedReasoningEffort: "xhigh"},
+			model:     Model{ProviderID: "openai", ID: "gpt-5", ProviderLabel: "openai/gpt-5"},
+			availCols: 100,
+			want:      "mecatui · openai/gpt-5 (xhigh→auto) · mode default",
+		},
+		{
+			name:      "compact elides long model while preserving effort",
+			session:   Session{Title: "Auth work", Mode: "plan", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"},
+			model:     Model{ProviderID: "openrouter", ID: "anthropic/claude-sonnet-4.5-20260101", ProviderLabel: "openrouter/anthropic/claude-sonnet-4.5-20260101"},
+			availCols: 80,
+			want:      "mecatui · Auth work · openrouter/anthropic/claude… (xhigh→high) · mode plan",
+		},
+		{
+			name:      "narrow tier sheds mode while keeping title and tuple",
+			session:   Session{Title: "Long session title here", Mode: "plan", ReasoningEffort: "high"},
+			model:     Model{ProviderID: "openrouter", ID: "anthropic/claude-sonnet-4.5-20260101", ProviderLabel: "openrouter/anthropic/claude-sonnet-4.5-20260101"},
+			availCols: 58,
+			want:      "mecatui · Long session ti… · openrouter/anthropi… (high)",
+		},
+		{
+			name:      "model-only narrow tier sheds title before dropping tuple",
+			session:   Session{Title: "Auth work", Mode: "plan", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"},
+			model:     Model{ProviderID: "openrouter", ID: "anthropic/claude-sonnet-4.5-20260101", ProviderLabel: "openrouter/anthropic/claude-sonnet-4.5-20260101"},
+			availCols: 45,
+			want:      "mecatui · openrouter/anthropi… (xhigh→high)",
+		},
+		{
+			name:      "no-model titled header skips model-only narrow tier to keep minimal title",
+			session:   Session{Title: "Very long session title without a resolved model"},
+			model:     Model{},
+			availCols: 24,
+			want:      "mecatui · Very long s…",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := NewDefaultSource(0)
+			t.Cleanup(func() { _ = source.Close(context.Background()) })
+			source.Submit(Input{
+				Session:  tc.session,
+				Model:    tc.model,
+				Terminal: Terminal{HeaderAvailCols: tc.availCols},
+			})
+			select {
+			case <-source.Changed():
+			case <-time.After(time.Second):
+				t.Fatal("source did not publish")
+			}
+			got := statusSurfaceText(source.Latest().Header)
+			if got != tc.want {
+				t.Fatalf("header = %q, want %q", got, tc.want)
+			}
+			if w := ansi.StringWidth(got); w > tc.availCols {
+				t.Fatalf("header width = %d, want <= %d: %q", w, tc.availCols, got)
+			}
+		})
+	}
+}
+
+func TestCustomHeaderSuppressesShippedNarrowFallbacks(t *testing.T) {
+	source := NewTemplateSource(TemplateSet{
+		Header: SurfaceTemplates{
+			Full:    `<header><text>very-long-custom-full-header-exceeding-narrow-budget</text></header>`,
+			Compact: `<header><text>custom-compact-still-too-wide-for-45-cols-budget</text></header>`,
+			Minimal: `<header><text>custom-min</text></header>`,
+		},
+	}, 0)
+	t.Cleanup(func() { _ = source.Close(context.Background()) })
+	source.Submit(Input{
+		Session:  Session{Title: "Titled", ReasoningEffort: "high"},
+		Model:    Model{ProviderLabel: "openai/gpt-5"},
+		Terminal: Terminal{HeaderAvailCols: 45},
+	})
+	select {
+	case <-source.Changed():
+	case <-time.After(time.Second):
+		t.Fatal("source did not publish")
+	}
+	if got := statusSurfaceText(source.Latest().Header); got != "custom-min" {
+		t.Fatalf("custom header = %q, want custom-min (shipped narrow fallback must stay suppressed)", got)
+	}
+}
+
+func TestCustomFullOnlyRetainsShippedNarrowFallbacks(t *testing.T) {
+	source := NewTemplateSource(TemplateSet{
+		Header: SurfaceTemplates{
+			Full: `<header><text>very-long-custom-full-header-exceeding-narrow-budget-easily</text></header>`,
+		},
+	}, 0)
+	t.Cleanup(func() { _ = source.Close(context.Background()) })
+	source.Submit(Input{
+		Session:  Session{Title: "Auth work", Mode: "plan", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"},
+		Model:    Model{ProviderID: "openrouter", ID: "anthropic/claude-sonnet-4.5-20260101", ProviderLabel: "openrouter/anthropic/claude-sonnet-4.5-20260101"},
+		Terminal: Terminal{HeaderAvailCols: 45},
+	})
+	select {
+	case <-source.Changed():
+	case <-time.After(time.Second):
+		t.Fatal("source did not publish")
+	}
+	if got, want := statusSurfaceText(source.Latest().Header), "mecatui · openrouter/anthropi… (xhigh→high)"; got != want {
+		t.Fatalf("custom full-only narrow fallback = %q, want %q", got, want)
+	}
+}
+
+func TestEffortLabelAvailableToTitleRenderer(t *testing.T) {
+	renderer, err := NewTitleRenderer(`{{.Model.ProviderLabel}} ({{effortLabel .Session}})`)
+	if err != nil {
+		t.Fatalf("NewTitleRenderer() error = %v", err)
+	}
+	got, err := renderer.Render(Input{
+		Model:   Model{ProviderLabel: "openai/gpt-5"},
+		Session: Session{ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"},
+	})
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if want := "openai/gpt-5 (xhigh→high)"; got != want {
+		t.Fatalf("title Render() = %q, want %q", got, want)
+	}
+}
+
+func TestEffortLabelEscapesForgedMarkup(t *testing.T) {
+	tmpl := parseStatusTemplate("header", `<header><text>{{effortLabel .Session}}</text></header>`, defaultTemplateSet().Header.Full)
+	doc := tmpl.render(context.Background(), newTemplateInput(Input{
+		Session: Session{
+			ReasoningEffort:          "<error>high</error>\x1b]8;;x\a",
+			RequestedReasoningEffort: "<accent>xhigh</accent>\n",
+		},
+	}))
+	if got, want := statusSurfaceText(doc.Header), "<accent>xhigh</accent>→<error>high</error>]8;;x"; got != want {
+		t.Fatalf("escaped effortLabel = %q, want %q", got, want)
+	}
+	for _, span := range doc.Header.Spans {
+		if span.Token != TokenText {
+			t.Fatalf("effortLabel created forged token: %#v", span)
+		}
 	}
 }

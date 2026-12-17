@@ -33,12 +33,12 @@ func openApprovalSurface(m *Model) *approvalSurface {
 	}
 	m.closeModal()
 	s := &approvalSurface{
-		deps:         m.surfaceDeps(),
-		sessionID:    m.sessionID,
-		modelID:      m.resolvedSessionModel.ModelID,
-		debugSession: m.deps.DebugTarget != "",
-		render:       newApprovalRender(m.rend),
-		schedules:    m.deps.Sched,
+		deps:          m.surfaceDeps(),
+		sessionID:     m.sessionID,
+		resolvedModel: m.resolvedSessionModel,
+		debugSession:  m.deps.DebugTarget != "",
+		render:        newApprovalRender(m.rend),
+		schedules:     m.deps.Sched,
 	}
 	m.modal = s
 	return s

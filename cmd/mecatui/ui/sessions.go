@@ -28,8 +28,7 @@ type sessionDetailsView struct {
 	Placement     client.Placement
 	CreatedAt     int64
 	ModifiedAt    int64
-	ProviderID    string
-	ModelID       string
+	ResolvedModel client.ResolvedModel
 	Execution     []string
 }
 
@@ -69,6 +68,7 @@ func (m *Model) newSessionsSurface(startup bool) *sessionsState {
 		filter:                        ti,
 		deps:                          m.surfaceDeps(),
 		activeSessionID:               m.sessionID,
+		activeResolvedModel:           m.resolvedSessionModel,
 		pageRequestToken:              m.sessionsPageRequestToken,
 		transcriptSurfaceRequestToken: m.sessionsTranscriptRequestToken,
 		pager:                         m.deps.Sessions,
@@ -128,8 +128,7 @@ func (m Model) sessionDetails() sessionDetailsView {
 		Placement:     m.activePlacement,
 		CreatedAt:     m.sessionCreatedAt,
 		ModifiedAt:    m.sessionModifiedAt,
-		ProviderID:    m.resolvedSessionModel.ProviderID,
-		ModelID:       m.resolvedSessionModel.ModelID,
+		ResolvedModel: m.resolvedSessionModel,
 		Execution:     m.caps.Execution,
 	}
 }
@@ -253,8 +252,7 @@ func renderSessionDetails(th theme.Theme, details sessionDetailsView, hk helpKey
 	b.WriteString("Execution: " + executionCapabilityList(details.Execution) + "\n")
 	b.WriteString("Created: " + formatSessionTimestamp(details.CreatedAt) + "\n")
 	b.WriteString("Modified: " + formatSessionTimestamp(details.ModifiedAt) + "\n")
-	b.WriteString(row("Provider: ", details.ProviderID) + "\n")
-	b.WriteString(row("Model: ", details.ModelID) + "\n\n")
+	b.WriteString(row("Model: ", resolvedTuple(details.ResolvedModel)) + "\n\n")
 	copyHelp := "c: copy exact ID"
 	if details.DebugTargetID != "" {
 		copyHelp += "  t: copy exact target ID"

@@ -256,11 +256,11 @@ func TestReconcileNoticeNamesFallbackModel(t *testing.T) {
 	mm, _, _ := m.updateModelsMsg(client.ModelsMsg{Models: fm.models})
 	m = mm.(Model)
 	st := stripANSIstr(m.statusMsg)
-	if !strings.Contains(st, "no longer available") {
-		t.Fatalf("reconcile notice missing the unavailable warning, got %q", st)
+	if !strings.Contains(st, "saved model openrouter/anthropic/claude is no longer available") {
+		t.Fatalf("reconcile notice missing qualified unavailable model, got %q", st)
 	}
-	if !strings.Contains(st, "now running gpt-5") {
-		t.Fatalf("reconcile notice should name the fallback model, got %q", st)
+	if !strings.Contains(st, "now running openai/gpt-5 (auto)") {
+		t.Fatalf("reconcile notice should name the fallback model tuple, got %q", st)
 	}
 }
 

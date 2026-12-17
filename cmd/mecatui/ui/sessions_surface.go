@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,8 +15,10 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/renderfmt"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
@@ -346,6 +349,7 @@ type sessionsState struct {
 
 	deps                          surfaceDeps
 	activeSessionID               string
+	activeResolvedModel           client.ResolvedModel
 	transcript                    conversation
 	snapshot                      client.SessionSnapshot
 	transcriptVP                  viewport.Model
@@ -471,6 +475,11 @@ func (s *sessionsState) normalInventory() bool {
 		(s.err == nil || len(s.sessions) > 0) && len(s.filtered) > 0
 }
 
+func (s *sessionsState) onResolvedModelChanged(resolved client.ResolvedModel) {
+	s.activeResolvedModel = resolved
+	s.syncFilter()
+}
+
 func (s *sessionsState) listControl() *bounded.List {
 	if s.list == nil {
 		s.list = new(bounded.List)
@@ -479,12 +488,16 @@ func (s *sessionsState) listControl() *bounded.List {
 }
 
 func (s *sessionsState) syncList(current string) *bounded.List {
+	return s.syncListWidth(current, 0)
+}
+
+func (s *sessionsState) syncListWidth(current string, rowWidth int) *bounded.List {
 	list := s.listControl()
 	items := make([]bounded.ListItem, 0, len(s.filtered))
 	for _, row := range s.filtered {
 		items = append(items, bounded.ListItem{
 			ID:          row.ID,
-			Text:        sessionRowText(row, s.handles[row.ID], row.ID == current, s.activityInventory),
+			Text:        sessionRowText(row, s.handles[row.ID], row.ID == current, s.activityInventory, s.activeResolvedModel, rowWidth),
 			StatusCells: [2]string{stateBadge(row.State)},
 		})
 	}
@@ -956,7 +969,7 @@ func (s *sessionsState) Close() {
 func (s *sessionsState) syncFilter() {
 	tabbed := filterSessionsByTabWithActivity(s.sessions, s.tab, s.activityInventory)
 	s.handles = sessionDisplayHandles(tabbed)
-	s.filtered = filterSessions(tabbed, s.handles, s.filter.Value())
+	s.filtered = filterSessions(tabbed, s.handles, s.filter.Value(), s.activeSessionID, s.activeResolvedModel)
 	if s.list != nil {
 		s.syncList(s.activeSessionID)
 	}
@@ -1127,7 +1140,7 @@ func filterSessionsByTabWithActivity(sessions []client.SessionListItem, tab sess
 	return out
 }
 
-func filterSessions(sessions []client.SessionListItem, handles map[string]string, q string) []client.SessionListItem {
+func filterSessions(sessions []client.SessionListItem, handles map[string]string, q, activeID string, activeModel client.ResolvedModel) []client.SessionListItem {
 	if q == "" {
 		return sessions
 	}
@@ -1139,6 +1152,11 @@ func filterSessions(sessions []client.SessionListItem, handles map[string]string
 			s.Relationship.ParentSessionID, s.Relationship.CallID,
 			s.Relationship.ScheduleName, s.Relationship.OriginSessionID,
 			s.Relationship.TeamID, s.Relationship.MemberName,
+		}
+		if activeID != "" && s.ID == activeID {
+			if tuple := resolvedTuple(activeModel); tuple != "" {
+				fields = append(fields, tuple)
+			}
 		}
 		for _, field := range fields {
 			if strings.Contains(strings.ToLower(field), needle) {
@@ -1341,7 +1359,7 @@ func renderSessionsPanelSized(th theme.Theme, st *sessionsState, caps client.Cap
 		return boundedDisplayLine(closeHint+": close", width)
 	}
 	st.compact = false
-	list := st.syncList(current)
+	list := st.syncListWidth(current, max(0, width-3))
 	list.SetGeometry(width, st.rowBudget, 2, bounded.Wrap)
 	view := list.ViewWithIndicators(st.rowBudget, list.RevealPending())
 	lines := []string{tab, ""}
@@ -1541,7 +1559,33 @@ func sessionsPaginationStatus(st sessionsState) string {
 	}
 }
 
-func sessionRowText(s client.SessionListItem, handle string, current, activityInventory bool) string {
+func activeSessionRowTuple(summaryModelID string, activeModel client.ResolvedModel, rowWidth int) string {
+	if activeModel.ModelID == "" && activeModel.ProviderID == "" &&
+		activeModel.ReasoningEffort == "" && activeModel.RequestedReasoningEffort == "" {
+		// Nothing about the active session's resolved model is known yet: show
+		// only the summary's model, never a provider or effort we cannot vouch
+		// for. A partial resolution still merges with the summary's model ID.
+		tuple := modeldisplay.QualifiedID("", summaryModelID)
+		if budget := rowWidth - ansi.StringWidth("  ·   [current]"); rowWidth > 0 && budget > 0 {
+			return ansi.Truncate(tuple, budget, "…")
+		}
+		return tuple
+	}
+	rm := activeModel
+	rm.ModelID = cmp.Or(activeModel.ModelID, summaryModelID)
+	tuple := resolvedTuple(rm)
+	if rowWidth > 0 && tuple != "" {
+		// Elide the model prefix so the (effort) suffix never splits across
+		// wrapped lines on narrow terminals.
+		budget := max(resolvedMinTupleWidth(rm), rowWidth-ansi.StringWidth("  ·   [current]"))
+		if budget < rowWidth {
+			return elideResolvedTuple(rm, budget)
+		}
+	}
+	return tuple
+}
+
+func sessionRowText(s client.SessionListItem, handle string, current, activityInventory bool, activeModel client.ResolvedModel, rowWidth int) string {
 	label := s.Title
 	if activityInventory && s.UsageState == client.SessionActivityDraft {
 		label = "New — no messages"
@@ -1552,8 +1596,12 @@ func sessionRowText(s client.SessionListItem, handle string, current, activityIn
 	if handle != "" {
 		line += "  " + handle
 	}
-	if s.ModelID != "" {
-		line += "  (" + terminaltext.SanitizeSingleLine(s.ModelID) + ")"
+	if current {
+		if tuple := activeSessionRowTuple(s.ModelID, activeModel, rowWidth); tuple != "" {
+			line += "  · " + tuple
+		}
+	} else if s.ModelID != "" {
+		line += "  · " + terminaltext.SanitizeSingleLine(s.ModelID)
 	}
 	if s.Kind == client.SessionKindUnknown {
 		line += "  [Legacy session — inspect only]"

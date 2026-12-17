@@ -66,12 +66,12 @@ type approvalSurface struct {
 	intent           surfaceIntent
 	resolvedAsks     map[string]struct{}
 
-	// Immutable inputs captured at Open.
-	deps         surfaceDeps
-	render       approvalRender
-	sessionID    string
-	modelID      string
-	debugSession bool
+	// Immutable inputs captured at Open (resolvedModel tracks live session updates).
+	deps          surfaceDeps
+	render        approvalRender
+	sessionID     string
+	resolvedModel client.ResolvedModel
+	debugSession  bool
 
 	// hits is the current render frame's verdict hit map.
 	hits map[HitID]client.Verdict
@@ -1367,11 +1367,18 @@ type planReviewLayout struct {
 	buttonsRow, buttonsHeight int
 }
 
+// onResolvedModelChanged updates the surface's live resolved model even when a
+// non-plan ask is front-most so any queued plan ask opens with current effort.
+func (s *approvalSurface) onResolvedModelChanged(resolved client.ResolvedModel) {
+	s.resolvedModel = resolved
+}
+
 // openPlan materializes the full shared-Markdown plan view. It preserves the
 // reader's offset across ask, queue, model, or geometry cache invalidations.
 func (s *approvalSurface) openPlan(width, height int) {
 	vpHeight := max(1, height-planReviewFooterHeight)
-	fingerprint := planAskFingerprint(s.ask, len(s.queue), s.modelID)
+	planTuple := resolvedTuple(s.resolvedModel)
+	fingerprint := planAskFingerprint(s.ask, len(s.queue), planTuple)
 	if s.planVPReady && s.planVPWidth == width && s.planVPHeight == vpHeight && s.planVPFingerprint == fingerprint {
 		return
 	}
@@ -1384,10 +1391,10 @@ func (s *approvalSurface) openPlan(width, height int) {
 	head.WriteString(s.deps.theme.Style("askTitle").Render(title) + "\n")
 	head.WriteString(s.deps.theme.Style("toolName").Render(terminaltext.Sanitize(s.ask.Tool)) + "\n")
 	modelLine := "execute model: session default model"
-	if s.modelID != "" {
-		modelLine = fmt.Sprintf("plan model: %s · execute model: session default model", terminaltext.Sanitize(s.modelID))
+	if planTuple != "" {
+		modelLine = fmt.Sprintf("plan model: %s · execute model: session default model", planTuple)
 	}
-	head.WriteString(s.deps.theme.Style("muted").Render(modelLine) + "\n")
+	head.WriteString(s.deps.theme.Style("muted").Render(wrapApprovalReason(modelLine, planReviewContentWidth(width))) + "\n")
 	var body string
 	if planText := planBodyFromArgs(s.ask.Args); planText != "" {
 		body = s.deps.theme.Style("muted").Render("plan:") + "\n" + s.render.markdown(planText, planReviewContentWidth(width)) + "\n"

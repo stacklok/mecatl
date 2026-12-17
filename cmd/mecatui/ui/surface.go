@@ -185,29 +185,48 @@ func (m *Model) setResolvedSessionModel(resolved client.ResolvedModel) (changed 
 	if resolved.ModelID != "" &&
 		(resolved.ModelID != prev.ModelID || (resolved.ProviderID != "" && resolved.ProviderID != prev.ProviderID)) {
 		m.resolvedSessionModel = resolved
-		if s := approvalSurfaceFor(m); s != nil && isPlanAsk(s.ask.Tool) {
-			s.modelID = resolved.ModelID
+		changed = true
+	} else {
+		if resolved.ContextWindow > m.resolvedSessionModel.ContextWindow {
+			m.resolvedSessionModel.ContextWindow = resolved.ContextWindow
+			changed = true
 		}
-		return true
+		if resolved.ModelID != "" &&
+			(resolved.ReasoningEffort != prev.ReasoningEffort ||
+				resolved.RequestedReasoningEffort != prev.RequestedReasoningEffort ||
+				resolved.OverrideProviderID != prev.OverrideProviderID ||
+				resolved.OverrideModelID != prev.OverrideModelID ||
+				resolved.OverrideReasoningEffort != prev.OverrideReasoningEffort) {
+			m.resolvedSessionModel.ReasoningEffort = resolved.ReasoningEffort
+			m.resolvedSessionModel.RequestedReasoningEffort = resolved.RequestedReasoningEffort
+			m.resolvedSessionModel.OverrideProviderID = resolved.OverrideProviderID
+			m.resolvedSessionModel.OverrideModelID = resolved.OverrideModelID
+			m.resolvedSessionModel.OverrideReasoningEffort = resolved.OverrideReasoningEffort
+			changed = true
+		}
 	}
-	if resolved.ContextWindow > m.resolvedSessionModel.ContextWindow {
-		m.resolvedSessionModel.ContextWindow = resolved.ContextWindow
-		changed = true
-	}
-	if resolved.ModelID != "" &&
-		(resolved.ReasoningEffort != prev.ReasoningEffort ||
-			resolved.RequestedReasoningEffort != prev.RequestedReasoningEffort ||
-			resolved.OverrideProviderID != prev.OverrideProviderID ||
-			resolved.OverrideModelID != prev.OverrideModelID ||
-			resolved.OverrideReasoningEffort != prev.OverrideReasoningEffort) {
-		m.resolvedSessionModel.ReasoningEffort = resolved.ReasoningEffort
-		m.resolvedSessionModel.RequestedReasoningEffort = resolved.RequestedReasoningEffort
-		m.resolvedSessionModel.OverrideProviderID = resolved.OverrideProviderID
-		m.resolvedSessionModel.OverrideModelID = resolved.OverrideModelID
-		m.resolvedSessionModel.OverrideReasoningEffort = resolved.OverrideReasoningEffort
-		changed = true
+	if changed {
+		m.syncOpenSurfacesResolvedModel()
 	}
 	return changed
+}
+
+// resolvedModelObserver is an optional surface hook invoked when the active
+// session's resolved model changes while the modal is open. Surfaces that also
+// depend on Model-owned catalog/provenance state still refresh via their
+// catalog-aware helpers below.
+type resolvedModelObserver interface {
+	onResolvedModelChanged(resolved client.ResolvedModel)
+}
+
+// syncOpenSurfacesResolvedModel propagates an updated resolved session model to
+// any open modal surface that displays the active session's model tuple.
+func (m *Model) syncOpenSurfacesResolvedModel() {
+	if obs, ok := m.modal.(resolvedModelObserver); ok {
+		obs.onResolvedModelChanged(m.resolvedSessionModel)
+	}
+	m.refreshOpenModels()
+	m.refreshOpenEffort()
 }
 
 func (m *Model) renderModalSurface() string {

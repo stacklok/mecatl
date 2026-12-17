@@ -253,11 +253,17 @@ func TestPlanAskRendersModelNames(t *testing.T) {
 	// The setter updates the plan-review model identity; View repopulates its cache.
 	_ = m.View()
 	got := stripANSIstr(m.View().Content)
-	if !strings.Contains(got, "plan model: gpt-5") {
-		t.Errorf("plan modal should show the plan model, got %q", got)
+	if !strings.Contains(got, "plan model: openai/gpt-5 (auto)") {
+		t.Errorf("plan modal should show the full provider/model/effort tuple, got %q", got)
 	}
 	if !strings.Contains(got, "execute model: session default model") {
 		t.Errorf("plan modal should note the execute model runs on the session default, got %q", got)
+	}
+	// Same-model effort update (e.g. plan-mode alias effort or step-down) refreshes the review line.
+	(&m).setResolvedSessionModel(client.ResolvedModel{ModelID: "gpt-5", ProviderID: "openai", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"})
+	got = stripANSIstr(m.View().Content)
+	if !strings.Contains(got, "plan model: openai/gpt-5 (xhigh→high)") {
+		t.Errorf("plan modal should show stepped-down effort, got %q", got)
 	}
 }
 
