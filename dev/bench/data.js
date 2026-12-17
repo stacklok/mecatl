@@ -526157,6 +526157,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797519354587,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "jayunit100.github@gmail.com",
+            "name": "jay vyas",
+            "username": "jayunit100"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "48a927d8ae9ddee07f768d56853a1b6ff82c54d6",
+          "message": "fix(scheduler): detach origin-session notices from the fire path (Fixes #2588) (#2631)\n\nSigned-off-by: jay vyas <jay@apache.org>\nCo-authored-by: Cursor <cursoragent@cursor.com>\nCo-authored-by: Giuseppe Scuglia <peppescg@gmail.com>\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:54:31+01:00",
+          "tree_id": "e164b16da62d7e94963f3dc113fc3772a22dfef7",
+          "url": "https://github.com/stacklok/mecatl/commit/48a927d8ae9ddee07f768d56853a1b6ff82c54d6"
+        },
+        "date": 1797520151608,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13175.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12884,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -683857,6 +683896,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797520146003,
+  "lastUpdate": 1797520152558,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
