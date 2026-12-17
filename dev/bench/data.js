@@ -476858,6 +476858,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797538374358,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f1469b6a2bf125b556d777b3d48325de6fc744af",
+          "message": "fix(deploy): opt the vMCP kind fixture out of ToolHive telemetry (#3343)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:42:27-05:00",
+          "tree_id": "9f322f6f6e0610ac1e2ab4ad96a809512fc8de63",
+          "url": "https://github.com/stacklok/mecatl/commit/f1469b6a2bf125b556d777b3d48325de6fc744af"
+        },
+        "date": 1797540914187,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -686889,6 +686923,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797540908393,
+  "lastUpdate": 1797540915147,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
