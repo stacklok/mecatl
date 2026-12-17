@@ -524569,6 +524569,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797513081481,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6bfa2eaae6bbf15ce59d9c83cf55ead96d3401e0",
+          "message": "docs(execution): document template scope and image digests (#3353)\n\nManual Kind runs of Kubernetes native execution hit four gaps:\n\n- A new template ID stays invisible until the `mecak8s` client's\n  `executionTemplates` in the security manifest names it and the\n  manifest `generation` increases. Without that, the template is\n  missing from `GET /v1/execution-templates` and session creation\n  fails with 404 `placement_selector_not_found`.\n- A derived environment image must be pinned by the registry\n  manifest digest from `docker push` or `imagetools inspect`, not by\n  the local image ID from `docker image inspect`.\n- Image volumes are on by default from Kubernetes 1.35, which the\n  Kind harness already pins, so the native-execution minimum drops\n  from 1.36 to 1.35.\n- The Kind fixture's `mecak8s-values.yaml` used the deprecated\n  `execution.allowedSubjects`. It now uses an equivalent\n  `allowedPrincipals` entry with the fixture's `oidc.issuer`; the\n  chart tests follow.\n\nRelates-to: #3050",
+          "timestamp": "2026-12-17T14:31:28+01:00",
+          "tree_id": "ee1ac9fee76fdb636ec06a9811c6de20a6ba9ab1",
+          "url": "https://github.com/stacklok/mecatl/commit/6bfa2eaae6bbf15ce59d9c83cf55ead96d3401e0"
+        },
+        "date": 1797515042171,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13201.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12910.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -681813,6 +681852,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797515035883,
+  "lastUpdate": 1797515042822,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
