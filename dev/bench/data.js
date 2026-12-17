@@ -529730,6 +529730,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797546458216,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "29fcb50455fce740107bbe50aa6caca77ba2b68d",
+          "message": "build(release): stop stripping quarantine in the Homebrew cask (#3363)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T17:49:15-05:00",
+          "tree_id": "fe9d807f591fe049e2f3491638c5dff6118b9d2c",
+          "url": "https://github.com/stacklok/mecatl/commit/29fcb50455fce740107bbe50aa6caca77ba2b68d"
+        },
+        "date": 1797548552363,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12895.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -688456,6 +688495,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797548547031,
+  "lastUpdate": 1797548553236,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
