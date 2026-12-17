@@ -20,10 +20,13 @@ func TestWorkspaceEnrollmentIsNonBlocking(t *testing.T) {
 		ID: "bundle-1", Status: client.WorkspaceEnrollmentPending, RequiredServices: 2,
 		PresentationURL: "https://provider-private.example/callback?token=token-canary",
 	}}
-	m := New(Deps{Ctx: context.Background(), WorkspaceEnrollment: control, OpenURL: func(context.Context, string) error { return nil }})
+	// Bound without a controller, so no launch enrollment starts and the hint
+	// that remains is the one for a session the TUI cannot connect on its own.
+	m := New(Deps{Ctx: context.Background(), OpenURL: func(context.Context, string) error { return nil }})
 	m = applyAll(m, tea.WindowSizeMsg{Width: 100, Height: 30}, client.SessionReadyMsg{
 		SessionID: "session-1", Capabilities: client.Capabilities{WorkspaceEnrollment: true},
 	})
+	m.deps.WorkspaceEnrollment = control
 
 	if m.phase != phaseIdle || m.modal != nil || !m.prompt.Focused() {
 		t.Fatalf("opening an enrollment session must remain promptable: phase=%v modal=%T focused=%t", m.phase, m.modal, m.prompt.Focused())
@@ -105,7 +108,7 @@ func TestWorkspaceEnrollmentUserCopy(t *testing.T) {
 	if got := friendlyWorkspaceEnrollmentRejection(enginePendingRefusal); !strings.Contains(got, "enable protected tools") || !strings.Contains(got, "/mcp-refresh") {
 		t.Fatalf("rejection = %q", got)
 	}
-	for _, phrase := range []string{"timed out", "uncertain", "/clear", "/mcp-refresh"} {
+	for _, phrase := range []string{"timed out", "uncertain", "/clear", "automatically", "/mcp-refresh"} {
 		if !strings.Contains(workspaceEnrollmentTimeoutNotice, phrase) {
 			t.Fatalf("timeout notice missing %q: %q", phrase, workspaceEnrollmentTimeoutNotice)
 		}
@@ -210,25 +213,6 @@ func TestPromptRefusedWhilePendingIsHeldAndSentOnConnect(t *testing.T) {
 	}
 	if got := promptTexts(send); len(got) != 1 || got[0] != "list PRs" {
 		t.Fatalf("sent prompts = %v, want the held prompt once", got)
-	}
-}
-
-func TestHeldPromptIsReleasedToTheDraftWhenTheEnrollmentIsCancelled(t *testing.T) {
-	m, send := submitWhilePending(t, "list PRs")
-	mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
-		action: "cancel", sessionID: m.sessionID, targetEnrollmentID: "bundle-1",
-		result: client.WorkspaceEnrollment{ID: "bundle-1", Status: client.WorkspaceEnrollmentCancelled},
-	})
-	m = mm.(Model)
-	runBatchLeaves(cmd)
-	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
-		t.Fatalf("cancel kept the held prompt: %q", m.pendingInitialPrompt)
-	}
-	if got := m.prompt.Value(); got != "list PRs" {
-		t.Fatalf("draft = %q, want the released prompt", got)
-	}
-	if got := promptTexts(send); len(got) != 0 {
-		t.Fatalf("cancel sent the prompt: %v", got)
 	}
 }
 
@@ -341,29 +325,43 @@ func TestRefusedPromptIsReportedWhenANewerDraftExists(t *testing.T) {
 	}
 }
 
-// A /models fork switch rebinds through SessionReadyMsg without a reset: the
-// prompt held for the old session's enrollment must not be sent to the new one.
-func TestHeldPromptIsNotSentToASwitchedSession(t *testing.T) {
-	m, send := submitWhilePending(t, "list PRs")
-	mm, cmd := m.Update(client.SessionReadyMsg{SessionID: "sess-forked-0002", Capabilities: client.Capabilities{}})
-	m = mm.(Model)
-	runBatchLeaves(cmd)
-	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
-		t.Fatalf("held prompt survived the switch: %q", m.pendingInitialPrompt)
-	}
-	if got := promptTexts(send); len(got) != 0 {
-		t.Fatalf("the old session's held prompt was sent to the successor: %v", got)
-	}
-	if got := m.prompt.Value(); got != "list PRs" {
-		t.Fatalf("draft = %q, want the released prompt", got)
-	}
-}
-
-func TestHeldPromptIsDroppedOnSessionReset(t *testing.T) {
-	m, _ := submitWhilePending(t, "original")
-	m = m.resetSession()
-	if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
-		t.Fatalf("reset kept the held prompt: %q", m.pendingInitialPrompt)
+// A held prompt belongs to one session's enrollment. When that enrollment is
+// cancelled, or the session is switched (a /models fork rebinds through
+// SessionReadyMsg without a reset) or reset, the prompt is never sent: it goes
+// back to the draft.
+func TestHeldPromptIsNeverSentWhenItsEnrollmentOrSessionEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		end       func(m Model) (Model, tea.Cmd)
+		wantDraft string
+	}{
+		{"enrollment cancelled", func(m Model) (Model, tea.Cmd) {
+			mm, cmd := m.applyWorkspaceEnrollment(workspaceEnrollmentMsg{
+				action: "cancel", sessionID: m.sessionID, targetEnrollmentID: "bundle-1",
+				result: client.WorkspaceEnrollment{ID: "bundle-1", Status: client.WorkspaceEnrollmentCancelled},
+			})
+			return mm.(Model), cmd
+		}, "list PRs"},
+		{"session switched", func(m Model) (Model, tea.Cmd) {
+			mm, cmd := m.Update(client.SessionReadyMsg{SessionID: "sess-forked-0002", Capabilities: client.Capabilities{}})
+			return mm.(Model), cmd
+		}, "list PRs"},
+		{"session reset", func(m Model) (Model, tea.Cmd) { return m.resetSession(), nil }, "list PRs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, send := submitWhilePending(t, "list PRs")
+			m, cmd := tc.end(m)
+			runBatchLeaves(cmd)
+			if m.pendingInitialPrompt != "" || m.promptHeldForEnrollment {
+				t.Fatalf("the held prompt survived: %q", m.pendingInitialPrompt)
+			}
+			if got := promptTexts(send); len(got) != 0 {
+				t.Fatalf("the held prompt was sent: %v", got)
+			}
+			if got := m.prompt.Value(); got != tc.wantDraft {
+				t.Fatalf("draft = %q, want %q", got, tc.wantDraft)
+			}
+		})
 	}
 }
 
@@ -494,13 +492,20 @@ func TestWorkspaceEnrollmentAuthority_Scenario3_TerminalConflictUX(t *testing.T)
 	if connect == nil {
 		t.Fatal("/tools-connect returned no command")
 	}
-	m = applyAll(m, connect())
-	if m.enrollment.Status != client.WorkspaceEnrollmentFailed || !strings.Contains(m.statusMsg, "failed") || !strings.Contains(m.statusMsg, "/mcp-refresh") {
-		t.Fatalf("collision did not show terminal failure and retry: enrollment=%+v status=%q", m.enrollment, m.statusMsg)
+	mm, releaseCmd := m.Update(connect())
+	m = mm.(Model)
+	runBatchLeaves(releaseCmd)
+	if m.enrollment.Status != client.WorkspaceEnrollmentFailed {
+		t.Fatalf("collision did not show terminal failure: enrollment=%+v", m.enrollment)
 	}
-	if m.pendingInitialPrompt != "list my open pull requests" || len(promptTexts(send)) != 0 {
-		t.Fatalf("terminal collision sent retained prompt: pending=%q sent=%v", m.pendingInitialPrompt, promptTexts(send))
+	// A -p prompt is released when the enrollment fails, so -p never hangs.
+	if m.pendingInitialPrompt != "" || len(promptTexts(send)) != 1 {
+		t.Fatalf("terminal collision did not release the -p prompt once: pending=%q sent=%v", m.pendingInitialPrompt, promptTexts(send))
 	}
+	if m.cancelRun != nil {
+		m.cancelRun()
+	}
+	m.phase = phaseIdle
 	control.connect = client.WorkspaceEnrollment{ID: "bundle-retry", Status: client.WorkspaceEnrollmentConnected}
 	control.connectErr = nil
 	mm, retry := m.runToolsConnect()
@@ -508,26 +513,13 @@ func TestWorkspaceEnrollmentAuthority_Scenario3_TerminalConflictUX(t *testing.T)
 	if retry == nil {
 		t.Fatal("terminal collision did not offer explicit /tools-connect retry")
 	}
-	connectedMsg := retry()
-	mm, connectedCmd := m.Update(connectedMsg)
+	mm, _ = m.Update(retry())
 	m = mm.(Model)
-	if connectedCmd == nil {
-		t.Fatal("successful retry did not produce connected state updates")
+	if m.enrollment.Status != client.WorkspaceEnrollmentConnected {
+		t.Fatalf("successful retry did not finalize enrollment: %+v", m.enrollment)
 	}
-	outer, ok := connectedCmd().(tea.BatchMsg)
-	if !ok || len(outer) < 2 {
-		t.Fatalf("connected retry command = %#v, want enrollment and prompt batches", outer)
-	}
-	firstBatchLeaf(t, outer[1])
-	if m.cancelRun != nil {
-		m.cancelRun()
-	}
-	if m.enrollment.Status != client.WorkspaceEnrollmentConnected || m.pendingInitialPrompt != "" {
-		t.Fatalf("successful retry did not finalize enrollment and consume the retained prompt: enrollment=%+v pending=%q", m.enrollment, m.pendingInitialPrompt)
-	}
-	prompts := promptTexts(send)
-	if len(prompts) != 1 || prompts[0] != "list my open pull requests" {
-		t.Fatalf("successful retry sent prompts %q, want the retained prompt exactly once", prompts)
+	if prompts := promptTexts(send); len(prompts) != 1 {
+		t.Fatalf("successful retry sent prompts %q, want only the earlier release", prompts)
 	}
 	if control.connectCalls != 2 {
 		t.Fatalf("connect calls = %d, want initial attempt and explicit retry", control.connectCalls)

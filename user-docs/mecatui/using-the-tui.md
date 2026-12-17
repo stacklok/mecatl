@@ -202,8 +202,13 @@ authorization and return to the TUI. `mecatui` checks the pending request
 automatically.
 
 Each workspace-service request has a 30-second deadline. After a timeout, the
-server's state is uncertain, so `mecatui` stops checking. Run `/clear`, then run
-`/mcp-refresh` in the replacement session as the displayed message directs.
+server's state is uncertain, so `mecatui` stops checking. Run `/clear` to start
+a new session, which connects again automatically, or run `/mcp-refresh`.
+
+`mecatui` opens the browser at most once for each workspace-service connection.
+Over SSH, or on Linux with no display, it shows the link in the footer instead,
+and `ctrl+y` copies it when nothing is selected. The link is not added to the
+conversation and is dropped when the connection ends.
 
 You can still cancel a pending MCP authorization from its card. Presentation
 links are opened or copied only for that interaction and are not retained in the
@@ -405,7 +410,10 @@ until you explicitly refresh that session.
 
 ### Reconnect tools
 
-Run `/mcp-refresh` to start broker setup. Reconnection withdraws the existing
+A new session connects on its own; see
+[Workspace service enrollment](./commands-and-memory.md#workspace-service-enrollment).
+Run `/mcp-refresh` to start broker setup again, for example after you cancelled
+or a connection failed. Reconnection withdraws the existing
 broker tools for the whole bundle. Cancellation or failure leaves them
 unavailable. Setup shows **Setup in progress** and **Cancel setup**; prompts and
 a second refresh are blocked until it settles. A running session or one awaiting

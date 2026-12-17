@@ -15,8 +15,33 @@ embedded session and a remote server can expose different commands.
 
 ## Workspace service enrollment
 
-When the server provides protected workspace services, run `/mcp-refresh` to
-start or recheck the connection. This broker path keeps the existing destructive
+When the server provides protected workspace services, `mecatui` connects them
+for you whenever it starts a new session: at launch, and after `/clear`,
+`/models`, `/effort`, or a worktree switch. If you have to sign in, it opens the
+browser once for that connection. Over SSH, or on Linux with no display, it opens
+no browser: it shows the link in the footer, and `ctrl+y` can copy it. The
+link is not added to the conversation. `mecatui` holds one prompt that you type
+while the connection is pending and sends it when the connection completes. A
+second prompt is refused with a notice. A prompt with attachments is not held:
+while the connection is pending, the server refuses it with a hint to run
+`/mcp-refresh`. If the connection ends
+without connecting, the held prompt returns to the prompt box.
+
+If you switch to another session, the link may already have been opened. Without
+a display, the footer shows the link again. With a display, `mecatui` opens no
+second browser window and shows a hint to run `/mcp-refresh` to open the sign-in
+page again.
+
+When you resume a session, `mecatui` connects only if the server reports that the
+services are not connected. A session that is already connected is left alone,
+because reconnecting withdraws its tools. If the server cannot report the state,
+`mecatui` does nothing and shows a hint to run `/mcp-refresh`. The same hint
+appears when the session is busy with a run at launch.
+
+If you cancel, decline, or let a connection expire, `mecatui` stops connecting
+automatically until you run `/mcp-refresh`. Run `/mcp-refresh` to start or
+recheck the connection yourself, after a failure, or when a tool reports that
+sign-in is needed. This broker path keeps the existing destructive
 reconnection disclosure and browser consent flow. `/tools-connect` is a
 deprecated broker-only alias. Run `/tools-cancel` to cancel a pending connection.
 You can continue editing the prompt while browser consent is pending. If the

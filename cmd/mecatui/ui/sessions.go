@@ -347,5 +347,8 @@ func (m Model) adoptAuthoritativeTranscript(row client.SessionListItem, loaded c
 		cmd = tea.Batch(cmd, m.refreshResolvedModel(row.ID))
 	}
 	cmd = tea.Batch(cmd, (&m).armLiveFeed())
+	// A resumed session: the server's status decides; never a blind connect.
+	m, enrollCmd := m.beginEnrollmentAtLaunch(false)
+	cmd = tea.Batch(cmd, enrollCmd)
 	return m, cmd, true
 }
