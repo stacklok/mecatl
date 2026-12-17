@@ -10,6 +10,8 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-17
+
 ### Added
 
 - **Session inventory and delegation model/effort metadata**: adds additive
@@ -19,6 +21,27 @@ API snapshots live in [`engine/api/`](./api/).
   `session.TeamMemberSpec` (populated on start events from the
   child/branch/member engine's `AppliedReasoningEffort` and `ReasoningEffort`).
   Added (minor).
+
+- **Opt-in omission of unmatched private replay data**: adds
+  `ParametersV1.OmitUnmatchedPrivate` and the `ErrIncompatiblePrivateReplay`
+  sentinel to `kernel/modelrequest`. Added (minor).
+
+### Changed
+
+- **`kernel/modelrequest.Construct` refuses unmatched private replay data**: a
+  retained `ModelResponse.Private` envelope that matches no
+  `ParametersV1.PrivateReplay` selector now fails construction with
+  `ErrIncompatiblePrivateReplay`, where it was silently left out before. Set
+  `OmitUnmatchedPrivate` to keep the previous behavior. Changed (breaking,
+  pre-v1 minor).
+
+## [0.5.1 – 0.20.0]
+
+These entries accumulated under Unreleased while engine v0.5.1 through v0.20.0
+were published, so they are not split by release. Each was released in one of
+those versions; the `engine/vX.Y.Z` tags give the exact contents.
+
+### Added
 
 - **Call-level delegation reasoning effort**: adds the optional
   `ReasoningEffort` field (`json:"reasoning_effort,omitempty"`) to
