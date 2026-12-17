@@ -14,7 +14,9 @@ execution:
   endpoint: mecatl-execution.execution-qualification.svc.cluster.local:8443
   templateID: go
   templateRevision: ""
-  allowedSubjects: [alice]
+  allowedPrincipals:
+  - issuer: https://oidc-issuer.execution-qualification.svc.cluster.local:8443
+    subject: alice
   tlsSecret: execution-client-tls
   caKey: ca.crt
   certKey: tls.crt

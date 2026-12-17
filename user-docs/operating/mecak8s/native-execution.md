@@ -24,7 +24,7 @@ tools.
 
 Start with an [authenticated mecak8s deployment](identity-and-client-access.md)
 and a namespace dedicated to this provider release. The cluster must run
-Kubernetes 1.36 or later, where image volumes are enabled by default: executor
+Kubernetes 1.35 or later, where image volumes are enabled by default: executor
 Pods mount the `mecatl-executor` image as an image volume. You need Helm 3.16 or
 newer, `kubectl`, and an operator-owned system for delivering images and Secrets.
 Production isolation requires a CNI that enforces NetworkPolicy and a
@@ -128,6 +128,28 @@ FROM docker.io/library/python:3.13-slim@sha256:<PYTHON_DIGEST>
 RUN pip install --no-cache-dir <PACKAGES> \
  && echo 'nonroot:x:65532:65532::/workspace:/bin/sh' >> /etc/passwd
 ```
+
+Build the image for your nodes' platform, such as `linux/amd64` or
+`linux/arm64`, push it, and pin the manifest digest that the registry reports:
+
+```sh
+docker build --platform <NODE_PLATFORM> -t registry.example.com/<TEAM>/python-tools:1 .
+docker push registry.example.com/<TEAM>/python-tools:1
+docker buildx imagetools inspect registry.example.com/<TEAM>/python-tools:1
+```
+
+The last line of the `docker push` output,
+`1: digest: sha256:<MANIFEST_DIGEST> size: ...`, and the `Digest` line from
+`imagetools inspect` show the same value. Use it in the recipe:
+
+```yaml
+recipes:
+  coding:
+    image: registry.example.com/<TEAM>/python-tools@sha256:<MANIFEST_DIGEST>
+```
+
+`docker image inspect --format '{{.Id}}'` prints the local image ID instead.
+That ID exists only on your machine, and Kubernetes can't pull an image by it.
 
 A tag or catalog description doesn't pin an image; the provider accepts only a
 digest-pinned `image`. After deployment, check the image through a real session
@@ -277,6 +299,14 @@ historical execution definition still required by the
 one revision per input ID; it does not merge or prune history. Keep provider,
 network, and other Helm values in `execution-values.yaml`, separate from this
 strictly validated template file.
+
+A new template ID also needs client scope. Add it to the `executionTemplates`
+list of the `mecak8s` client in the
+[security manifest](#configure-the-provider-and-execution-templates) and
+increase the manifest's `generation`; the provider refuses a changed client
+policy at the same generation. Until the client is in scope, the template is
+missing from `GET /v1/execution-templates`, and creating a session that selects
+it fails with `404 placement_selector_not_found`.
 
 ## Configure the provider and execution templates
 
