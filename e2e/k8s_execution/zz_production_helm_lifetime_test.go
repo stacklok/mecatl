@@ -710,32 +710,32 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if _, err := revokedClient.Workspace(active).Read(ctx, "revoke-running"); err == nil {
 		t.Fatal("revoked allocation admitted file access")
 	}
-	// The derivative has only one published revision. Remove its default and
+	// The python template has only one published revision. Remove its default and
 	// revoke that last revision through the real Helm ConfigMap/provider restart.
-	utility := values["templates"].(map[string]any)["operator-utility"].(map[string]any)
-	utilityRevision := utility["default"].(string)
-	utilityBinding := "helm-sole-revocation"
-	utilityAllocation, err := revokedClient.EnsureTemplate(ctx, utilityBinding, "operator-utility", utilityRevision, owner, "helm-sole-ensure")
+	python := values["templates"].(map[string]any)["python"].(map[string]any)
+	pythonRevision := python["default"].(string)
+	pythonBinding := "helm-sole-revocation"
+	pythonAllocation, err := revokedClient.EnsureTemplate(ctx, pythonBinding, "python", pythonRevision, owner, "helm-sole-ensure")
 	if err != nil {
 		t.Fatal("create retained sole-revision allocation:", err)
 	}
-	utilityRef := utilityAllocation.Environment
-	utilityReady := waitReady(t, ctx, revokedClient, owner, utilityBinding, utilityRef)
-	utilityPVC := readExecutionStatus(t, ctx, kubeconfig, utilityReady.Environment.ID).PVCUID
-	delete(utility, "default")
-	utility["revisions"].(map[string]any)[utilityRevision].(map[string]any)["revoked"] = true
+	pythonRef := pythonAllocation.Environment
+	pythonReady := waitReady(t, ctx, revokedClient, owner, pythonBinding, pythonRef)
+	pythonPVC := readExecutionStatus(t, ctx, kubeconfig, pythonReady.Environment.ID).PVCUID
+	delete(python, "default")
+	python["revisions"].(map[string]any)[pythonRevision].(map[string]any)["revoked"] = true
 	writeValues()
 	if err := restore(ctx); err != nil {
 		t.Fatal("revoke sole revision through Helm:", err)
 	}
 	soleClient, _ := productionClient(t, ctx, state, kubeconfig)
-	if _, err := soleClient.ValidateTemplate(ctx, "operator-utility", utilityRevision); err == nil {
+	if _, err := soleClient.ValidateTemplate(ctx, "python", pythonRevision); err == nil {
 		t.Fatal("revoked sole revision remained selectable")
 	}
-	if _, err := soleClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: utilityRef, Owner: owner, BindingID: utilityBinding}, Purpose: kubernetes.PurposeSession}); err == nil {
+	if _, err := soleClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: pythonRef, Owner: owner, BindingID: pythonBinding}, Purpose: kubernetes.PurposeSession}); err == nil {
 		t.Fatal("revoked sole revision reattached")
 	}
-	if got := readExecutionStatus(t, ctx, kubeconfig, utilityRef.ID).PVCUID; got != utilityPVC || got == "" {
+	if got := readExecutionStatus(t, ctx, kubeconfig, pythonRef.ID).PVCUID; got != pythonPVC || got == "" {
 		t.Fatal("sole revision revocation lost retained PVC")
 	}
 	logQualificationStage(t, &stageStarted, "publish_new_revision", "cleanup")

@@ -3,8 +3,7 @@ set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 
-# Read literal global ARG defaults as data, never as shell code. Keep the
-# Dockerfiles as the sole source of truth, including when run outside the root.
+# Read pins as data, never as shell code, even when run outside the root.
 read_pin() {
   awk -v name="$2" '
     /^[[:space:]]*FROM[[:space:]]/ { exit }
@@ -16,6 +15,20 @@ read_pin() {
     END { if (count != 1 || invalid) exit 1; print value }
   ' "$repo_root/$1" || {
     echo "$1 must define exactly one global $2 default" >&2
+    exit 1
+  }
+}
+
+read_image() {
+  awk '
+    /^[[:space:]]*image:/ {
+      count++
+      value = $2
+      if ($0 !~ /^    image: [^[:space:]]+$/) invalid = 1
+    }
+    END { if (count != 1 || invalid) exit 1; print value }
+  ' "$repo_root/$1" || {
+    echo "$1 must have exactly one plain image" >&2
     exit 1
   }
 }
@@ -47,19 +60,17 @@ check_platforms() {
 }
 
 provider_go=$(read_pin build/execution-provider/Dockerfile GO_IMAGE)
-workload_go=$(read_pin build/execution-workload/Dockerfile GO_IMAGE)
 executor_go=$(read_pin build/execution-executor/Dockerfile GO_IMAGE)
 provider_runtime=$(read_pin build/execution-provider/Dockerfile RUNTIME_IMAGE)
-workload_runtime=$(read_pin build/execution-workload/Dockerfile RUNTIME_IMAGE)
 check_image provider/GO_IMAGE "$provider_go"
-check_image workload/GO_IMAGE "$workload_go"
 check_image executor/GO_IMAGE "$executor_go"
 check_image provider/RUNTIME_IMAGE "$provider_runtime"
-check_image workload/RUNTIME_IMAGE "$workload_runtime"
-if [ "$provider_go" != "$workload_go" ] || [ "$provider_go" != "$executor_go" ]; then
+environment=$(read_image deploy/execution-templates/recipes.example.yaml)
+check_image environment "$environment"
+if [ "$provider_go" != "$executor_go" ]; then
   echo "execution images must use the same Go builder pin" >&2
   exit 1
 fi
 check_platforms GO_IMAGE "$provider_go"
 check_platforms provider/RUNTIME_IMAGE "$provider_runtime"
-check_platforms workload/RUNTIME_IMAGE "$workload_runtime"
+check_platforms environment "$environment"

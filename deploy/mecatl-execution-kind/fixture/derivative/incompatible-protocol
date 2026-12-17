@@ -1,8 +1,0 @@
-#!/bin/sh
-# Serve Files without the admitted Commands service.
-[ "${1:-}" = serve ] || exit 64
-for arg do
-	shift
-	[ "$arg" = -commands ] || set -- "$@" "$arg"
-done
-exec /usr/local/libexec/mecatl-executor-server "$@"

@@ -633,9 +633,9 @@ func TestChartRetainedLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	if len(retained) != 14 {
+	if len(retained) != 12 {
 		t.Fatalf(
-			"retained resources=%d, want eleven ConfigMaps, two workload policies, "+
+			"retained resources=%d, want nine ConfigMaps, two workload policies, "+
 				"and executor ServiceAccount",
 			len(retained),
 		)
@@ -1190,7 +1190,7 @@ func toStrings(values []any) []string {
 func renderLifetime(t *testing.T, objects map[string]map[string]any, extra ...string) (map[string]map[string]any, error) {
 	t.Helper()
 	values := filepath.Join(t.TempDir(), "templates.yaml")
-	cmd := exec.Command("go", "run", "../../execution-templates", "../../mecatl-execution-kind/template-recipes.yaml", "example.invalid/workload@sha256:"+strings.Repeat("a", 64), "example.invalid/derivative@sha256:"+strings.Repeat("b", 64), "example.invalid/incompatible@sha256:"+strings.Repeat("c", 64), values)
+	cmd := exec.Command("go", "run", "../../execution-templates", "../../mecatl-execution-kind/template-recipes.yaml", "example.invalid/workload@sha256:"+strings.Repeat("a", 64), values)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("render canonical fixture templates: %v: %s", err, out)
 	}

@@ -326,65 +326,6 @@ func TestKindExecutionQualification(t *testing.T) {
 	logQualificationStage(t, &stageStarted, "reattach_prompt", "complete")
 }
 
-func TestKindExecutionDerivativeUtility(t *testing.T) {
-	state, kubeconfig, ctx, cancel := requireProduction(t)
-	defer cancel()
-	client, _ := productionClient(t, ctx, state, kubeconfig)
-	tokenForward := portForward(t, ctx, kubeconfig, "service/oidc-issuer", 8443)
-	alice := fixtureToken(t, ctx, tokenForward.addr, filepath.Join(state, "pki"), "alice")
-	tokenForward.stop()
-	agentForward := portForward(t, ctx, kubeconfig, "service/mecak8s", 8081)
-	defer agentForward.stop()
-	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
-	for _, tc := range []struct {
-		id      string
-		present bool
-	}{{"go", false}, {"operator-utility", true}} {
-		revision := kindTemplateRevision(t, ctx, client, tc.id)
-		sessionID := createSessionTemplate(t, ctx, agentForward.addr, alice, tc.id, revision)
-		ref := environmentForBinding(t, ctx, kubeconfig, sessionID)
-		ready := waitReady(t, ctx, client, owner, sessionID, ref)
-		rc, release := acquireRun(t, ctx, client, owner, sessionID, ready, "operator-utility-"+tc.id)
-		utility := "/usr/local/bin/mecatl-operator-utility"
-		result, err := runCommand(ctx, client, rc, utility, 30*time.Second)
-		release()
-		if err != nil {
-			t.Fatalf("%s bound Shell: %v", tc.id, err)
-		}
-		if tc.present {
-			if result.ExitCode != 0 || result.Stdout != "mecatl-operator-utility-v1\n" {
-				t.Fatalf("derivative utility not executed through bound Shell: exit=%d output=%q",
-					result.ExitCode, result.Stdout)
-			}
-		} else if result.ExitCode == 0 ||
-			strings.Contains(result.Stdout, "mecatl-operator-utility-v1") {
-			t.Fatal("unique utility is present in supported base image")
-		}
-	}
-	// The image's /mecatl-executor drops Commands; the provider runs /.mecatl's instead.
-	t.Run("environment_image_cannot_replace_executor", func(t *testing.T) {
-		id := "incompatible-derivative"
-		revision := kindTemplateRevision(t, ctx, client, id)
-		sessionID := createSessionTemplate(t, ctx, agentForward.addr, alice, id, revision)
-		ref := environmentForBinding(t, ctx, kubeconfig, sessionID)
-		ready := waitReady(t, ctx, client, owner, sessionID, ref)
-		rc, release := acquireRun(t, ctx, client, owner, sessionID, ready, id)
-		defer release()
-		result, err := runCommand(ctx, client, rc, "cat /proc/1/cmdline", 30*time.Second)
-		if err != nil || result.ExitCode != 0 ||
-			!strings.HasPrefix(result.Stdout, "/.mecatl/mecatl-executor\x00serve\x00") {
-			t.Fatalf("executor did not run from /.mecatl: exit=%d cmdline=%q err=%v",
-				result.ExitCode, result.Stdout, err)
-		}
-		utility := "/usr/local/bin/mecatl-operator-utility"
-		result, err = runCommand(ctx, client, rc, utility, 30*time.Second)
-		if err != nil || result.ExitCode != 0 || result.Stdout != "mecatl-operator-utility-v1\n" {
-			t.Fatalf("environment image replaced the executor: exit=%d err=%v",
-				result.ExitCode, err)
-		}
-	})
-}
-
 // The shipped TUI transport and selection client runs against the authenticated
 // mock-model fixture; the interactive terminal itself is covered by UI tests.
 func TestKindExecutionTUIClientMockJourney(t *testing.T) {

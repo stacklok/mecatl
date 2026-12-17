@@ -89,14 +89,16 @@ one. For tools that need the lookup, add this optional line to the image's
 nonroot:x:65532:65532::/workspace:/bin/sh
 ```
 
-:::note[`mecatl-execution-workload` is deprecated]
+### Use the Brood Box base image
 
-`ghcr.io/stacklok/mecatl/mecatl-execution-workload` is published for one more
-release as a ready-made environment image, then removed. An image you built
-`FROM` it keeps working as an environment image; the provider doesn't use the
-executor copy it contains.
+If you don't have an environment image of your own, use the Brood Box base
+image. It meets the contract unmodified. Mecatl qualifies one digest-pinned
+reference to it for each release: the `image` line of
+[`deploy/execution-templates/recipes.example.yaml`](https://github.com/stacklok/mecatl/blob/main/deploy/execution-templates/recipes.example.yaml)
+in the source matching your provider release. Copy that line into your recipe.
 
-:::
+It's a Wolfi-based development image with Git, Go, Python, Node.js, GCC, Make,
+curl, jq, and ripgrep on its `PATH`, and an `/etc/passwd` entry for UID 65532.
 
 ### Example: run commands in `python:3.13-slim`
 
@@ -174,8 +176,12 @@ recipes without fixture-specific image substitution.
 
 Create `recipes.yaml`. Each `recipes.<ID>` entry contains execution fields plus
 `maxEnvironments`, optional `display` metadata, and an optional
-`workspaceRetention` of `Retain` or `Delete`, the default. Replace the
-placeholders:
+`workspaceRetention` of `Retain` or `Delete`, the default. To start from the
+[Brood Box base image](#use-the-brood-box-base-image), copy
+`deploy/execution-templates/recipes.example.yaml`: it contains this recipe with
+the qualified image in place of `<ENVIRONMENT_IMAGE>`. Otherwise replace
+`<ENVIRONMENT_IMAGE>` with your own environment image's digest-pinned reference.
+In both cases, replace the class placeholders:
 
 ```yaml
 recipes:
@@ -184,7 +190,7 @@ recipes:
     display:
       name: Coding workspace
       description: Approved development toolchain
-    image: <ENVIRONMENT_IMAGE>@sha256:<ENVIRONMENT_DIGEST>
+    image: <ENVIRONMENT_IMAGE>
     storageClass: <STORAGE_CLASS>
     storageSize: 2Gi
     cpuRequest: 100m
@@ -239,7 +245,7 @@ templates:
           name: Coding workspace
           description: Approved development toolchain
         execution:
-          image: <ENVIRONMENT_IMAGE>@sha256:<ENVIRONMENT_DIGEST>
+          image: <ENVIRONMENT_IMAGE>
           storageClass: <STORAGE_CLASS>
           storageSize: 2Gi
           cpuRequest: 100m
@@ -667,8 +673,9 @@ session capabilities that include `filesystem` and `foreground-command`, so
 operator permission rule to **Ask** for the tool command, following
 [Permissions and posture](/features/security-and-execution/permissions-and-posture.md).
 Choose a harmless, deterministic invocation of a tool from your environment
-image; the example below assumes the `python:3.13-slim` image, where
-`python --version` reports a known version without network access.
+image; the example below uses `python --version`, which reports a known
+version without network access in both the Brood Box base image and
+`python:3.13-slim`.
 
 1. Connect to the authenticated deployment with
    [mecatui](/mecatui/remote-servers.md) or [Studio](/operating/studio.md).

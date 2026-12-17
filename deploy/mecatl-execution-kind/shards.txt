@@ -33,7 +33,6 @@
 2 TestKindExecutionQualification 222
 2 TestKindExecutionTUIClientMockJourney 135
 2 TestKindExecutionProductionQuotaSaturation 43
-2 TestKindExecutionDerivativeUtility 40
 2 TestKindExecutionProductionPendingDeleteOutageRecovery 28
 2 TestKindExecutionProductionWorkspaceRetentionDelete
 2 TestKindExecutionThirdPartyEnvironmentImage

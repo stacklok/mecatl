@@ -51,8 +51,6 @@ func main() {
 				"administrator":  true,
 				"executionTemplates": []string{
 					"go",
-					"incompatible-derivative",
-					"operator-utility",
 					"python",
 					"quota-cas",
 					"quota-kube",

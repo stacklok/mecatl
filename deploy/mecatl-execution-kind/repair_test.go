@@ -244,18 +244,16 @@ func TestCanonicalTemplateFixtureTracksWorkloadDigest(t *testing.T) {
 	for _, marker := range []string{"a", "b"} {
 		image := "example.invalid/workload@sha256:" + strings.Repeat(marker, 64)
 		path := filepath.Join(t.TempDir(), "templates.yaml")
-		derivative := "example.invalid/derivative@sha256:" + strings.Repeat("c", 64)
-		incompatible := "example.invalid/incompatible@sha256:" + strings.Repeat("d", 64)
 		python := "example.invalid/python@sha256:" + strings.Repeat("e", 64)
+		defaultEnv := "example.invalid/default@sha256:" + strings.Repeat("f", 64)
 		cmd := exec.Command(
 			"go",
 			"run",
 			"../execution-templates",
 			"template-recipes.yaml",
 			image,
-			derivative,
-			incompatible,
 			python,
+			defaultEnv,
 			path,
 		)
 		out, err := cmd.CombinedOutput()
@@ -267,45 +265,18 @@ func TestCanonicalTemplateFixtureTracksWorkloadDigest(t *testing.T) {
 			t.Fatal("rendered chart values disagree with provider loader:", err)
 		}
 		revision := strings.TrimSpace(string(out))
-		if revision != registry.DefaultRevision("go") || revision == previous || registry.DefaultRevision("operator-utility") == "" || registry.DefaultRevision("operator-utility") == revision {
+		if revision != registry.DefaultRevision("go") || revision == previous {
 			t.Fatalf("fixture images did not produce distinct canonical revisions: %s", revision)
 		}
-		if registry.DefaultRevision("incompatible-derivative") == "" || registry.DefaultRevision("incompatible-derivative") == registry.DefaultRevision("operator-utility") {
-			t.Fatal("incompatible fixture must have its own exact image revision")
-		}
 		pythonRevision := registry.DefaultRevision("python")
-		if pythonRevision == "" || pythonRevision == revision ||
-			pythonRevision == registry.DefaultRevision("operator-utility") {
+		if pythonRevision == "" || pythonRevision == revision {
 			t.Fatal("python fixture must have its own exact image revision")
 		}
+		deleteRevision := registry.DefaultRevision("workspace-delete")
+		if deleteRevision == "" || deleteRevision == revision || deleteRevision == pythonRevision {
+			t.Fatal("default environment fixture must have its own exact image revision")
+		}
 		previous = revision
-	}
-}
-
-func TestIncompatibleDerivativeFixtureDropsCommandsService(t *testing.T) {
-	script, err := os.ReadFile("fixture/derivative/incompatible-protocol")
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	server := filepath.Join(root, "server")
-	writeFixture(t, server, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n", 0o700)
-	fixture := filepath.Join(root, "fixture")
-	const installed = "/usr/local/libexec/mecatl-executor-server"
-	if !strings.Contains(string(script), installed) {
-		t.Fatal("fixture no longer wraps the installed executor server")
-	}
-	writeFixture(t, fixture, strings.ReplaceAll(string(script), installed, server), 0o700)
-	out, err := exec.Command("sh", fixture, "serve", "-listen=:1", "-files", "-commands",
-		"-max-file-bytes=1").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := string(out); got != "serve\n-listen=:1\n-files\n-max-file-bytes=1\n" {
-		t.Fatalf("server arguments=%q", got)
-	}
-	if exec.Command("sh", fixture).Run() == nil {
-		t.Fatal("fixture accepted a mode other than serve")
 	}
 }
 
@@ -415,34 +386,6 @@ func TestProductionHelmInstallsCurrentCRDAndCanonicalTemplates(t *testing.T) {
 	}
 }
 
-func TestDerivativeBuildUsesVerifiedLocalBaseForDockerAndPodman(t *testing.T) {
-	build := scriptRange(t, "run.sh", "# Give BuildKit a resolvable, run-unique local name", "\nimage_step_done incompatible_derivative_build")
-	for _, runtime := range []string{"docker", "podman"} {
-		t.Run(runtime, func(t *testing.T) {
-			root := t.TempDir()
-			bin := filepath.Join(root, runtime)
-			writeFixture(t, bin, `#!/bin/sh
-set -eu
-case "$1" in
-image) test "$2" = inspect; printf 'sha256:%064d\n' 0 ;;
-tag) test "$2" = "$WORKLOAD_TAG"; test "$3" = "$BASE_REF" ;;
-build)
-  test "$2" = "$PULL_POLICY"
-  shift 2
-  if [ "$1" = --target ]; then test "$2" = incompatible; shift 2; fi
-  test "$1" = --build-arg; test "$2" = "EXECUTOR_BASE=$BASE_REF" ;;
-*) exit 1 ;;
-esac
-`, 0o700)
-			base := "localhost/mecatl-execution-base:qual-owned"
-			out, err := runStep(t, root, "set -eu\nimage_step_done() { :; }\n"+build, "PATH="+root+":"+os.Getenv("PATH"), "runtime="+runtime, "run_id=owned", "workload_tag=localhost/workload:e2e", "WORKLOAD_TAG=localhost/workload:e2e", "BASE_REF="+base, "PULL_POLICY="+map[string]string{"docker": "--pull=false", "podman": "--pull=never"}[runtime], "root="+root)
-			if err != nil {
-				t.Fatalf("derivative local FROM: %v: %s", err, out)
-			}
-		})
-	}
-}
-
 // Run the actual clean-environment live entrypoint and shared digest against
 // an owned offline fixture. Fake executables reject private-data projections.
 func TestQualifiedLiveHandoffRejectsDriftBeforeCredentialLoader(t *testing.T) {
@@ -477,7 +420,9 @@ func TestQualifiedLiveHandoffRejectsDriftBeforeCredentialLoader(t *testing.T) {
 				proof.WriteString(name + "=ko.local/" + name + "@" + digest + "\n")
 				aliases.WriteString("ko.local/" + name + "@" + digest + " type " + digest + "\nko.local/" + name + ":head type " + digest + "\n")
 			}
-			aliases.WriteString("localhost/mecatl-execution-workload:e2e type " + digest + "\nlocalhost/mecatl-execution-workload@" + digest + " type " + digest + "\n")
+			goImage := "localhost/mecatl-execution-go"
+			aliases.WriteString(goImage + ":e2e type " + digest + "\n")
+			aliases.WriteString(goImage + "@" + digest + " type " + digest + "\n")
 			writeFixture(t, filepath.Join(state, "images/proof"), proof.String(), 0o600)
 			writeFixture(t, filepath.Join(root, "aliases"), aliases.String(), 0o600)
 			writeFixture(t, filepath.Join(root, "fault"), "", 0o600)
@@ -704,13 +649,13 @@ handoff_digest
 }
 
 var fixtureImages = []string{
-	"provider", "agent", "oidc", "netprobe", "workload", "derivative", "incompatible", "executor",
-	"upgrade_provider", "upgrade_executor", "python",
+	"provider", "agent", "oidc", "netprobe", "go", "executor",
+	"upgrade_provider", "upgrade_executor", "python", "default_env",
 }
 
 func TestProductionThenLiveImageAlias(t *testing.T) {
 	// The alias fixture exercises the load loop without the runner's timing helper.
-	production := "image_step_done() { :; }\n" +
+	production := "image_step_done() { :; }\n. \"$root/deploy/mecatl-execution-kind/images.sh\"\n" +
 		scriptRange(t, "run.sh", "load_index=0\nfor item in", "printf '%s\\n' \"provider=")
 	live := scriptRange(t, "live.sh", ". \"$root/deploy/mecatl-execution-kind/images.sh\"", "\nif [ \"$qualified\" = 1 ]; then")
 	helper, err := os.ReadFile("images.sh")
@@ -847,7 +792,7 @@ helm_kube() {
   printf '%s\n' "$profile" >> "$MARKER"
 }
 `+live, "root="+root, "state="+root, "MARKER="+marker, "KUBE_MARKER="+kubeMarker, "DEV_MARKER="+devMarker,
-		"agent_image=ko.local/mecak8s@"+digest, "provider_image=synthetic", "workload_image=synthetic", "go_image=synthetic",
+		"agent_image=ko.local/mecak8s@"+digest, "provider_image=synthetic",
 		"kubeconfig=synthetic", "context=synthetic", "go_revision=v1-"+strings.Repeat("a", 64),
 		"cluster=owned", "MECATL_EXECUTION_CREDENTIAL_FILE=unused")
 	if err != nil {
