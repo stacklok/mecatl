@@ -475784,6 +475784,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797528376357,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "280093410+toolhive-release-app[bot]@users.noreply.github.com",
+            "name": "toolhive-release-app[bot]",
+            "username": "toolhive-release-app[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "43beb99d8759426cecc5a933edbc25c21fd54913",
+          "message": "Release TypeScript SDK v0.9.0 (#3359)\n\nCo-authored-by: github-actions[bot] <github-actions[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-17T18:18:52+01:00",
+          "tree_id": "c74039aa9a63ee8d4fc47b006eb466da260c60e0",
+          "url": "https://github.com/stacklok/mecatl/commit/43beb99d8759426cecc5a933edbc25c21fd54913"
+        },
+        "date": 1797529147223,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -685356,6 +685390,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797529142097,
+  "lastUpdate": 1797529148125,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
