@@ -18,12 +18,13 @@
 # No `pull_request_target` (the pwn-request pattern): this is a scheduled job that
 # runs against the main branch only, never against untrusted PR code.
 #
-# The branch push and the PR use a release App token, not GITHUB_TOKEN: the org
-# does not let GITHUB_TOKEN open PRs, and a PR it opens starts no workflows, so
-# the ci.yml gate above would never run. RELEASE_APP_PRIVATE_KEY lives in the
-# `release` environment, whose deployment-branch policy restricts it to `main`, so
-# a modified copy of this workflow dispatched from a branch cannot mint the token.
-# The token is minted only after the catalog has been regenerated and has changed.
+# The commit, the branch push and the PR belong to the release App, not to
+# GITHUB_TOKEN: the org does not let GITHUB_TOKEN open PRs, and a PR it opens
+# starts no workflows, so the ci.yml gate above would never run.
+# RELEASE_APP_PRIVATE_KEY lives in the `release` environment, whose
+# deployment-branch policy restricts it to `main`, so a modified copy of this
+# workflow dispatched from a branch cannot mint the token. The token is minted
+# only after the catalog has been regenerated and has changed.
 name: catalog-refresh
 
 on:
@@ -121,11 +122,15 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Commit as the App's bot user, so the commit is attributed to the App
+          # that pushes it and opens the PR.
+          app_user_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${app_user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
           branch="bot/catalog-refresh-$(date -u +%Y%m%d)"
           git checkout -b "$branch"
           git add internal/adapter/providercatalog/models.dev.curated.json
