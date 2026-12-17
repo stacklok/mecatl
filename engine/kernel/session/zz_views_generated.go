@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 2cd9b00eaf9d9cbab47e33f41167f355b61d6f35e3d5b657863b31f224a028ab.
+// Selected view layouts, source policy and documentation fingerprint: 3dc65d45896ffa5ffa6f9f7bd4e8bac0d5bc27f3126f22d7a20080fdb1e3316a.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -2183,11 +2183,11 @@ func (v ToolDefinitionView) ArgumentSchema() dtogenViews.Bytes {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 var _ = (*struct {
 	RunID         uint64                         "cbor:\"r\" view:\"-\""
 	RequestID     uint64                         "cbor:\"q\" view:\"-\""
@@ -2218,11 +2218,11 @@ func (v ToolDispositionView) MutableClone() dtogenType0.ToolDisposition {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Returned optionally retains observed terminal return, exclusive with other branches.
 func (v ToolDispositionView) Returned() (ToolReturnedView, bool) {
@@ -2242,11 +2242,11 @@ func (v ToolDispositionView) Returned() (ToolReturnedView, bool) {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // NotInvoked optionally retains known non-invocation, exclusive with other branches.
 func (v ToolDispositionView) NotInvoked() (ToolNotInvokedView, bool) {
@@ -2266,11 +2266,11 @@ func (v ToolDispositionView) NotInvoked() (ToolNotInvokedView, bool) {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Indeterminate optionally retains uncertain outcome, exclusive with other branches.
 func (v ToolDispositionView) Indeterminate() (ToolIndeterminateView, bool) {
@@ -2290,11 +2290,11 @@ func (v ToolDispositionView) Indeterminate() (ToolIndeterminateView, bool) {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Diagnostic is optional human-readable context, at most 16384 UTF-8 bytes.
 // For example: "required argument 'path' is missing" or "executor disconnected

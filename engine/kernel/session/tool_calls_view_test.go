@@ -103,18 +103,22 @@ func TestRunToolCallsAcrossResponses(t *testing.T) {
 			run := s.Snapshot().ActiveRun()
 			first := toolCallViewResponse(t, s, 4, 17, 31)
 			interactionSubmit(t, s, func(b *SessionCommit) {
-				for i := range 3 {
-					intent := toolCallViewIntent(31)
-					if i == 2 {
-						intent.Prerequisites = []uint64{2, 1}
-					}
-					interactionCheck(t, b.AddToolInvocation(first[i], intent))
+				for i := range 2 {
+					interactionCheck(t, b.AddToolInvocation(first[i], toolCallViewIntent(31)))
 				}
 			})
 			interactionSubmit(t, s, func(b *SessionCommit) {
-				for i, outcome := range []ToolDisposition{toolCallViewReturned(17, 31), toolOutcome("returned"), toolOutcome("indeterminate"), toolOutcome("not invoked")} {
-					interactionCheck(t, b.AddToolDisposition(first[i], outcome))
-				}
+				interactionCheck(t, b.AddToolDisposition(first[0], toolCallViewReturned(17, 31)))
+				interactionCheck(t, b.AddToolDisposition(first[1], toolOutcome("returned")))
+			})
+			interactionSubmit(t, s, func(b *SessionCommit) {
+				intent := toolCallViewIntent(31)
+				intent.Prerequisites = []uint64{2, 1}
+				interactionCheck(t, b.AddToolInvocation(first[2], intent))
+			})
+			interactionSubmit(t, s, func(b *SessionCommit) {
+				interactionCheck(t, b.AddToolDisposition(first[2], toolOutcome("indeterminate")))
+				interactionCheck(t, b.AddToolDisposition(first[3], toolOutcome("not invoked")))
 			})
 			second := toolCallViewResponse(t, s, 3, 17, 31)
 			if end == "active" || end == "ordinary" {

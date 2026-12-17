@@ -384,14 +384,14 @@ A failed status read reports unknown rather than unowned.
 The owning host acquires the claim through the storage adapter before loading continuation and reports ready only after loading.
 It reports released/unloaded only after local execution stops and local tree state is unloaded, with a durable handoff marker for an active tree.
 
-The host acquires and renews the claim on a coarse cadence.
-On every append, the storage adapter atomically checks the expected head, writer epoch, **and unexpired claim** against the backend's ownership time.
-A matching epoch after expiry is not permission to append.
+The host acquires and renews the claim on a coarse cadence; groups are created lazily on first `Claim`.
+On every append, the storage adapter atomically checks the expected head and the current unreleased writer **generation** (pure fencing tokens): backend wall-clock expiry only makes takeover eligible, while each owner enforces conservative local lease validity from its own clock and stops locally at expiry.
+`Renew` likewise succeeds after expiry if no successor has claimed, serializing cleanly with takeover.
 
-If an owner reacquires a lapsed claim before anyone else, it atomically advances the epoch.
+If an owner reacquires a released or expired claim before anyone else, `Claim` atomically mints a strictly higher generation.
 This is a new fenced acquisition, not a retroactive extension of authority.
 The owner may reuse its loaded engine after verifying the durable head and reconciling uncertain in-flight transitions; a full rebuild is not inherently required.
-A pre-expiry stale append must not inherit the new claim.
+A stale append carrying an older generation is rejected after takeover.
 
 These checks must not require a Kubernetes API call for every token, event, or commit.
 Backends without a shared transactional write boundary fail the distributed contract rather than falling back to best-effort checks.
@@ -1001,9 +1001,9 @@ New fork attempts have fresh identities; the fork's own reported usage begins at
 Cross-session accounting counts inherited attempts once by origin, including through fork-of-fork lineage.
 UI treatment of inherited versus new usage and a future `/usage` command remain separate decisions.
 
-Session history owns usage from work executed as part of its runs, not every auxiliary operation that happens to inspect it.
-Reflection and other work without a session writer need a separate durable state/accounting owner in a future design, with purpose/type and provenance adequate for a joined usage view.
-Do not mutate the source session solely to attribute independent work; the exact auxiliary accounting contract is outside this proposal.
+Session history owns usage from work executed for that session, including idle session-level commits (for example, background compaction or late-arriving accounting corrections) when the session writer holds ownership; withdrawal policy and authority are caller-owned.
+Reflection and other independent work without a session writer need a separate durable state/accounting owner in a future design, with purpose/type and provenance adequate for a joined usage view.
+Do not mutate the source session solely to attribute unrelated work; the exact auxiliary accounting contract is outside this proposal.
 
 #### Delegation detail budget
 
@@ -1118,21 +1118,10 @@ This coordination stays server-side, without a Kubernetes dependency in engine c
 
 ##### Renewal uncertainty and limited speculation
 
-A failed or timed-out claim renewal is uncertainty, not permission to start another tool.
-Started model requests and tool calls may settle, but only an epoch-checked commit confirms their outcomes.
-
-One narrow exception permits a next LLM request whose complete logical input and continuation were committed while ownership was valid.
-It reads that already committed request without adding new uncommitted transformations or hook outputs.
-Its streamed output stays provisional until the model response commits under a valid epoch and expected head.
-Before that commit, it cannot trigger a tool, a second model request, or confirmed usage.
-Discard the response if takeover wins.
-This exception may duplicate provider cost; it is not a generally read-only operation.
-Never build a new model request from uncommitted state.
-
-A successful ordinary append with the current epoch confirms that operation's write authority.
-If storage cannot confirm the append, stop dependent work.
-After renewal confirms the same epoch, the owner reads the head, reconciles in-flight outcomes, and resumes in place.
-A newer epoch is a hard stop.
+Every model request and tool call (`ToolInvocation`) is gated behind a confirmed generation-fenced append immediately before execution admission.
+Because that pre-execution append already blocks or fails if storage is unreachable and proves current generation ownership if it succeeds, transient `Renew` retries do not require an extra pre-append admission latch; local execution stops once the owner's conservative local lease deadline expires.
+Started model requests and tool calls may settle, and only a generation-checked commit confirms their outcomes.
+If storage cannot confirm an append, stop dependent work and reconcile against committed history; a newer epoch is a hard stop.
 
 Even apparently read-only tools require committed intent before dispatch and committed results before continuation.
 A future side-effect-free read exception needs an explicit purity and privacy contract.

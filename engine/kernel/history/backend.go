@@ -16,8 +16,8 @@ import (
 // not decode commits or classify retries. All errors return zero results; an error
 // may leave acceptance unknown. A known acceptance must not be masked by late
 // cancellation.
-// Expected-head checks serialize appends; this contract does not yet provide
-// writer ownership acquisition or fencing.
+// Expected-head checks serialize appends; writer ownership acquisition and
+// generation fencing live at the group-storage layer (groupstorage.Backend).
 //
 // Inputs stay stable until return. Accepted bytes and returned byte slices are
 // independently owned. Reads enforce all byte/count bounds before allocating,

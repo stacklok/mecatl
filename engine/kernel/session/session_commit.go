@@ -475,9 +475,12 @@ func (appendError) Is(target error) bool { return target == ErrAcceptanceUnknown
 // acceptance evidence by itself; Accepted is the definitive acceptance signal.
 // Success reports this proposal's reference, not a potentially newer observed
 // head; a newer Head leaves this object reload-required (ReloadRequired is true
-// even with a nil error). Conflict and expiry close the batch and require fresh
-// load; expiry is not rejection. If accepted application fails, the result has
-// Accepted set and the error is ErrAcceptedApply.
+// even with a nil error). If the backend reports a head behind this Session's
+// last accepted sequence or with a different CID at the same sequence,
+// SubmitCommit returns ErrAcceptanceUnknown wrapping history.ErrCorrupt and
+// keeps the proposal frozen. Conflict and expiry close the batch and require
+// fresh load; expiry is not rejection. If accepted application fails, the
+// result has Accepted set and the error is ErrAcceptedApply.
 func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (CommitResult, error) {
 	if b == nil || b.owner != s {
 		return CommitResult{}, ErrBatch
@@ -503,6 +506,9 @@ func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (CommitRes
 	result, err := s.history.Append(ctx, s.state.view.sessionID.ResourceID(), p.commit)
 	if err != nil {
 		return CommitResult{Proposal: p.ref}, appendError{cause: err}
+	}
+	if known := s.state.view.head; result.Head.Sequence < known.Sequence || (result.Head.Sequence == known.Sequence && result.Head != known) {
+		return CommitResult{Proposal: p.ref}, appendError{cause: history.ErrCorrupt}
 	}
 	switch result.Status {
 	case history.StatusAccepted:

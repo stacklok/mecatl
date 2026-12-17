@@ -10,9 +10,9 @@ import (
 var ErrInvalid = errors.New("invalid history value")
 
 // ErrCorrupt reports backend bytes or indexed evidence that cannot be verified.
-// Decode failures include stored DTOs outside this instance's codec field/count
-// limits, not just physical corruption. No authoritative verdict or partial page
-// accompanies this error.
+// CID- and index-verified stored commits that exceed this instance's codec
+// field/count limits return codec.ErrLimitExceeded instead of ErrCorrupt. No
+// authoritative verdict or partial page accompanies this error.
 var ErrCorrupt = errors.New("corrupt history backend result")
 
 // ErrNotFound reports that a history does not exist.

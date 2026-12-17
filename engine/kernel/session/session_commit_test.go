@@ -686,3 +686,71 @@ func TestSessionCommitConflictExpiryAndNewerHead(t *testing.T) {
 		})
 	}
 }
+
+func TestSubmitCommitDetectsHeadRegression(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		obs  func(root history.CommitRef) history.Observation
+	}{
+		{
+			name: "regressed-to-empty",
+			obs:  func(history.CommitRef) history.Observation { return history.Observation{} },
+		},
+		{
+			name: "regressed-to-earlier-sequence",
+			obs:  func(root history.CommitRef) history.Observation { return history.Observation{Head: root} },
+		},
+		{
+			name: "rewritten-known-head",
+			obs: func(root history.CommitRef) history.Observation {
+				alt := root
+				alt.Sequence = 2
+				return history.Observation{Head: alt}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := mem.NewUnfenced()
+			var override *history.Observation
+			backend := &regressingBackend{Backend: base, override: &override}
+			hp := history.Policy{CommitLimits: testLimits(), RetryWindow: 16, MaxPageBytes: testLimits().MaxBytes, MaxPageCommits: 2}
+			h, err := history.New(backend, hp)
+			mustBatch(t, err)
+			s := boundSession(t, h, sessionPolicy())
+			b1 := beginBatch(t, s)
+			mustBatch(t, b1.Create())
+			run := batchRun(t, b1)
+			root := submitBatch(t, s, b1)
+			b2 := beginBatch(t, s)
+			batchInput(t, b2, run, []byte("acknowledged"))
+			known := submitBatch(t, s, b2)
+
+			b3 := beginBatch(t, s)
+			batchInput(t, b3, run, []byte("next"))
+			obs := tc.obs(root)
+			override = &obs
+
+			res, err := s.SubmitCommit(context.Background(), b3)
+			if !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, history.ErrCorrupt) || res.Accepted || res.ReloadRequired || res.Proposal.Sequence != known.Sequence+1 {
+				t.Fatalf("SubmitCommit on regressed head = %+v, %v; want ErrAcceptanceUnknown wrapping history.ErrCorrupt", res, err)
+			}
+			if s.Snapshot().Head() != known {
+				t.Fatalf("head mutated to %v; want %v", s.Snapshot().Head(), known)
+			}
+		})
+	}
+}
+
+type regressingBackend struct {
+	history.Backend
+	override **history.Observation
+}
+
+func (b *regressingBackend) Append(ctx context.Context, id resourceid.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
+	if *b.override != nil {
+		obs := **b.override
+		*b.override = nil
+		return obs, nil
+	}
+	return b.Backend.Append(ctx, id, expected, c)
+}

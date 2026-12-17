@@ -168,9 +168,7 @@ For example, if the write may have succeeded but its acknowledgement was lost, t
 Ownership loss stops the old engine; a successor reconstructs accepted history rather than repairing it from old-owner memory.
 No generic tentative aggregate, rollback layer, or universal prepare/accept/apply scheme is required.
 For a transition, committing before changing authoritative in-memory state can suffice; ordinary internal computation does not automatically need a commit.
-Speculative tool execution, even for file edits, remains outside this design.
-
-The narrow existing renewal-uncertainty exception permits only a request whose complete input was already committed, with provisional output and no dependent work until valid acceptance; it is not general speculation.
+Every model request and tool call requires a confirmed generation-fenced append before execution admission; speculative tool execution, even for file edits, remains outside this design.
 See [distributed recovery](session-commit-history.md#distributed-recovery-and-evidence), including its pending-approval exception and scheduler responsibilities.
 Graceful compatible-replica tree handoff is [later work](session-commit-history.md#compatible-replica-active-tree-handoff-later-phase), not first-cutover crash recovery.
 

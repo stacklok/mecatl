@@ -28,18 +28,19 @@ func settledToolCallViews(t testing.TB, responses, count, field, sibling int) ma
 	for range responses {
 		ids := toolCallViewResponse(t, s, count, field, sibling)
 		interactionSubmit(t, s, func(b *SessionCommit) {
-			for i, id := range ids {
-				invocation := toolCallViewIntent(sibling)
-				if i > 0 {
-					invocation.Prerequisites = []uint64{1}
-				}
-				interactionCheck(t, b.AddToolInvocation(id, invocation))
-			}
+			interactionCheck(t, b.AddToolInvocation(ids[0], toolCallViewIntent(sibling)))
 		})
 		interactionSubmit(t, s, func(b *SessionCommit) {
 			interactionCheck(t, b.AddToolDisposition(ids[0], toolCallViewReturned(field, sibling)))
 		})
 		if len(ids) > 1 {
+			interactionSubmit(t, s, func(b *SessionCommit) {
+				for _, id := range ids[1:] {
+					invocation := toolCallViewIntent(sibling)
+					invocation.Prerequisites = []uint64{1}
+					interactionCheck(t, b.AddToolInvocation(id, invocation))
+				}
+			})
 			interactionSubmit(t, s, func(b *SessionCommit) {
 				for _, id := range ids[1:] {
 					interactionCheck(t, b.AddToolDisposition(id, toolCallViewReturned(field, sibling)))

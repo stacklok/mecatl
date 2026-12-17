@@ -81,3 +81,4 @@ type ToolCallView struct{}
 type ToolDefinitionView struct{}
 type ToolResultView struct{}
 type UserMessageView struct{}
+var ErrIncompatiblePrivateReplay error

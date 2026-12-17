@@ -84,11 +84,11 @@ These are the precise ownership, durability, reconstruction, and observation qua
 
 ### Append acceptance and ownership
 
-The storage adapter accepts immutable transitions, assigns session-wide positions, and enforces expected-head and writer checks.
-Distributed appends atomically check the expected head, current writer epoch, and **unexpired root-tree ownership claim** using backend ownership time.
-Matching an expired epoch is insufficient.
+The storage adapter accepts immutable transitions, checks author-supplied sequences against expected heads, and enforces writer generation fencing.
+Distributed appends atomically check the expected head and current unreleased writer **generation** (pure fencing tokens); backend wall-clock expiry only makes takeover (`Claim`) eligible, while owners enforce conservative local lease validity from their own clock and stop locally at expiry.
+Groups are created lazily on first `Claim`.
 A root and active delegated descendants share one ownership domain; independent child transfer is outside this design.
-Reacquiring a lapsed claim advances the epoch and reconciles the durable head and uncertain transitions.
+Reacquiring a released or expired claim mints a strictly higher generation and reconciles the durable head and uncertain transitions.
 Fencing rejects stale writes; it does not prove an old process or external call stopped.
 Kubernetes leases/watches can be advisory signals, never a second authority.
 
@@ -98,6 +98,7 @@ Every adapter declares what acceptance survives: Mecatl restart, adapter failure
 A volatile queue or inner savepoint cannot establish outermost acceptance.
 Confirmed projections, acknowledgements, and notifications follow that acceptance.
 Missing previously acknowledged history is a storage-contract failure: stop writes, loads, and confirmed projections rather than repairing from local memory or reusing a position.
+The storage authority must preserve monotonic lease generations and acknowledged writes across failures; `session` and `sessiongate` additionally fail closed if an append observation or reload regresses behind or diverges from the last accepted head.
 
 ### Checkpoints and authorized display
 

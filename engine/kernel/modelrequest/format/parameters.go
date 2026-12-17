@@ -6,8 +6,11 @@ import (
 )
 
 // ParametersV1 contains chronological-v1 construction choices, not request data.
-// Zero explicitly omits all private envelopes. Nil and empty lists encode alike.
-// Assignment shares selectors; Clone detaches them.
+// Zero selects no private envelopes and fails closed if history contains any
+// retained ModelResponse.Private envelope; set OmitUnmatchedPrivate to omit
+// unmatched envelopes explicitly (for example, on an intentional cross-provider
+// switch). Nil and empty selector lists encode alike. Assignment shares
+// selectors; Clone detaches them.
 //
 // Provisional: this exact allow-list is best-effort authorization, not proof of
 // adapter replay compatibility. Reassess with actual adapter policy discovery;
@@ -15,6 +18,12 @@ import (
 //
 //dtogen:include
 type ParametersV1 struct {
+	// OmitUnmatchedPrivate explicitly authorizes omitting retained
+	// ModelResponse.Private envelopes that match no PrivateReplay selector.
+	// When false (the default), an unmatched Private envelope fails construction
+	// with modelrequest.ErrIncompatiblePrivateReplay instead of being dropped
+	// silently.
+	OmitUnmatchedPrivate bool `cbor:"o,omitempty"`
 	// PrivateReplay selects whole envelopes by exact source API/model and envelope
 	// metadata. Order cannot reorder conversation; duplicate matches do not duplicate
 	// envelopes. Nil and empty both select none, never ambient defaults.

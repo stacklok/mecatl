@@ -18,7 +18,8 @@ import (
 // active run at that boundary; reconstruction grants no invocation authority.
 // Lookup and construction scan the pinned records without backend I/O or lifecycle
 // replay. Limits govern parameters and projected output, not unrelated history.
-// Unsupported recipes, malformed data and CID mismatches return a zero Request;
+// Unsupported recipes, malformed data, CID mismatches, and unmatched retained
+// private replay envelopes (ErrIncompatiblePrivateReplay) return a zero Request;
 // they do not affect ordinary session inspection.
 func Reconstruct(snapshot session.Snapshot, requestID session.ModelRequestID, limits codec.Limits) (Request, error) {
 	if _, err := codec.NewBudget(limits); err != nil {

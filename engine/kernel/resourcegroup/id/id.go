@@ -32,8 +32,9 @@ func (v GroupID) validateCBOR() error {
 }
 
 // NewGroupID generates a group identity, panicking if secure randomness is
-// unavailable. It reserves nothing; storage must enforce create-only uniqueness
-// and prevent reuse after deletion.
+// unavailable. It reserves nothing: groups are created lazily on their first
+// groupstorage.Backend.Claim, storage must prevent reuse of a deleted GroupID,
+// and monotonic lease generations prevent reuse of an older claim token.
 func NewGroupID() GroupID {
 	return GroupID{value: resourceid.New(groupKind)}
 }

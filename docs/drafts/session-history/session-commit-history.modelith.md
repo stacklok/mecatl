@@ -48,7 +48,7 @@ The private, versioned, append-only ordered facts of a `Session`. An accepted po
 **Invariants**
 
 - **single-history-authority** — Continuation and retained display facts derive from `CommittedHistory`; summaries, checkpoints, and optional diagnostic logs are not separate authorities.
-- **fenced-append** — An append to `CommittedHistory` checks the expected head and rejects stale writers under the backend's declared operating mode; distributed appends atomically check the current epoch and unexpired `OwnershipClaim`, while single-process local storage enforces write serialization and available file-lock protection.
+- **fenced-append** — An append to `CommittedHistory` checks the expected head and rejects stale writers under the backend's declared operating mode; distributed appends atomically check the current `OwnershipClaim` epoch while expiry governs takeover eligibility and local owner admission deadlines, and single-process local storage enforces write serialization and available file-lock protection.
 - **retained-compaction-history** — Compaction changes model continuation but preserves earlier `CommittedHistory` for authorized display and forks.
 - **lost-commit-fails-closed** — Missing previously acknowledged `CommittedHistory` stops writes and confirmed projections; local memory cannot overwrite history to repair it.
 - **commit-before-confirmed-publication** — Confirmed `ClientProjection` updates and notifications follow successful outermost acceptance into `CommittedHistory`; a savepoint or failed append is not a committed boundary.
@@ -499,7 +499,7 @@ erDiagram
 
 **Invariants touched**
 
-- **fenced-append** — An append to `CommittedHistory` checks the expected head and rejects stale writers under the backend's declared operating mode; distributed appends atomically check the current epoch and unexpired `OwnershipClaim`, while single-process local storage enforces write serialization and available file-lock protection.
+- **fenced-append** — An append to `CommittedHistory` checks the expected head and rejects stale writers under the backend's declared operating mode; distributed appends atomically check the current `OwnershipClaim` epoch while expiry governs takeover eligibility and local owner admission deadlines, and single-process local storage enforces write serialization and available file-lock protection.
 - **expiry-is-not-quiescence** — Expired `OwnershipClaim` authority does not prove tools or the former replica stopped; reacquisition advances the epoch and reconciles the durable head.
 - **intent-before-dispatch** — A `Run` commits the completed assistant response and its requested tool calls, and each tool call's effective authorized intent after trusted rewrites, including required `HookInvocation` evidence, before tool dispatch, and commits the canonical tool result before dependent model continuation.
 - **no-uncertain-tool-retry** — Recovery distinguishes requested-not-dispatched tools from intent-with-unknown-outcome tools and never automatically reruns an uncertain ordinary tool; absent intent excludes tool dispatch but does not prove pre-intent hooks had no effects.

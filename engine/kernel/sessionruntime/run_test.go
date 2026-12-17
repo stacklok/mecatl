@@ -561,7 +561,9 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 		return modelexec.Outcome{Response: textResponse("done")}, nil
 	}
 	p := newPrepared(t, inv, nil) // Config.ToolExecutor is nil
-	res, err := runWait(p.rt, userRun("hello"))
+	in := userRun("hello")
+	in.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
+	res, err := runWait(p.rt, in)
 	if err != nil || res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCompleted ||
 		res.ModelSteps != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
 		t.Fatalf("run = %+v, %v", res, err)
@@ -594,7 +596,9 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 		}
 	}
 	// The Session is idle: the next run proceeds normally.
-	if res, err := runWait(p.rt, userRun("next")); err != nil || res.EndReason != session.RunEndedCompleted {
+	nextIn := userRun("next")
+	nextIn.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
+	if res, err := runWait(p.rt, nextIn); err != nil || res.EndReason != session.RunEndedCompleted {
 		t.Fatalf("next Run() = %+v, %v", res, err)
 	}
 }
@@ -1045,7 +1049,7 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		}
 		// Because the run closed cleanly, a subsequent Run succeeds rather than
 		// failing with session.ErrTransition.
-		next, err := runWait(p.rt, sessionruntime.RunInput{})
+		next, err := runWait(p.rt, sessionruntime.RunInput{Parameters: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}})
 		if err != nil || next.EndReason != session.RunEndedCompleted {
 			t.Fatalf("follow-up Run() = %+v, %v", next, err)
 		}

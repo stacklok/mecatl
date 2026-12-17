@@ -292,9 +292,6 @@ func TestReadRejectsCorruptBackendResults(t *testing.T) {
 		{"commit-byte-cap", func(_ *[]history.ByteCommit, _ *history.ReadRequest, p *history.Policy) {
 			p.CommitLimits.MaxBytes = len(root.Bytes) - 1
 		}},
-		{"field-cap", func(_ *[]history.ByteCommit, _ *history.ReadRequest, p *history.Policy) {
-			p.CommitLimits.MaxByteStringBytes = 1
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			p := corePolicy()
@@ -316,6 +313,48 @@ func TestReadRejectsCorruptBackendResults(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadDistinguishesPolicyLimitFromCorruption(t *testing.T) {
+	id := resourceid.New("FOO")
+	root := byteCommit(t, dto(id, history.CommitRef{}, "root"))
+	r := history.ReadRequest{Through: root.Ref, MaxCommits: 1}
+
+	p := corePolicy()
+	p.CommitLimits.MaxByteStringBytes = 1
+
+	t.Run("verified-bytes-exceeding-field-limit", func(t *testing.T) {
+		h := newHistory(t, scriptedBackend{read: func(_ context.Context, _ resourceid.ID, _ history.ByteReadRequest) ([]history.ByteCommit, error) {
+			return []history.ByteCommit{{Ref: root.Ref, Bytes: append([]byte(nil), root.Bytes...)}}, nil
+		}}, p)
+		got, err := h.Read(context.Background(), id, r)
+		if !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, history.ErrCorrupt) || !reflect.DeepEqual(got, history.Page{}) {
+			t.Fatalf("Read = %+v, %v; want codec.ErrLimitExceeded", got, err)
+		}
+	})
+
+	t.Run("corrupted-bytes-exceeding-field-limit-stay-corrupt", func(t *testing.T) {
+		corrupted := append([]byte(nil), root.Bytes...)
+		corrupted[len(corrupted)-1] ^= 0xff
+		h := newHistory(t, scriptedBackend{read: func(_ context.Context, _ resourceid.ID, _ history.ByteReadRequest) ([]history.ByteCommit, error) {
+			return []history.ByteCommit{{Ref: root.Ref, Bytes: corrupted}}, nil
+		}}, p)
+		got, err := h.Read(context.Background(), id, r)
+		if !errors.Is(err, history.ErrCorrupt) || errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(got, history.Page{}) {
+			t.Fatalf("Read = %+v, %v; want history.ErrCorrupt", got, err)
+		}
+	})
+
+	t.Run("misplaced-verified-bytes-exceeding-field-limit-stay-corrupt", func(t *testing.T) {
+		other := byteCommit(t, dto(id, history.CommitRef{}, "other"))
+		h := newHistory(t, scriptedBackend{read: func(_ context.Context, _ resourceid.ID, _ history.ByteReadRequest) ([]history.ByteCommit, error) {
+			return []history.ByteCommit{{Ref: other.Ref, Bytes: append([]byte(nil), other.Bytes...)}}, nil
+		}}, p)
+		got, err := h.Read(context.Background(), id, r)
+		if !errors.Is(err, history.ErrCorrupt) || errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(got, history.Page{}) {
+			t.Fatalf("Read = %+v, %v; want history.ErrCorrupt", got, err)
+		}
+	})
 }
 
 func TestReadValidatesAvailableBoundariesWithoutGenesisScan(t *testing.T) {
