@@ -2598,6 +2598,17 @@ func WithScheduledRelationship(scheduleName string, origin session.SessionID) Cr
 // and a client re-authenticating would not fix it.
 var errOwnerlessCreate = fmt.Errorf("%w: ownership enforcement requires a verified caller principal to create a session", ErrFailedPrecondition)
 
+// refuseOwnerlessCreate returns errOwnerlessCreate when ownership is enforced and
+// the create has no verified caller. Only an explicit WithOwner(nil) (a
+// system-owned session, such as the fire of an ownerless schedule) stays
+// ownerless.
+func (s *Service) refuseOwnerlessCreate(ctx context.Context, opts createSessionOpts) error {
+	if s.cfg.OwnershipEnforced && !opts.ownerSet && session.PrincipalFromContext(ctx) == nil {
+		return errOwnerlessCreate
+	}
+	return nil
+}
+
 // resolveOwner picks the owner a create stamps: the explicit WithOwner value
 // when the option was passed (nil included — see WithOwner), else the verified
 // principal riding the context. An absent principal yields nil — the ownerless
@@ -3253,13 +3264,13 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 	// The owner stamped on the new session: the explicit WithOwner injection, else
 	// the verified principal on the context, else nil (the ownerless no-auth path).
 	owner := resolveOwner(ctx, opts)
-	// With ownership enforced, a create with no verified caller would save a
-	// session nobody can reach, so refuse it before anything is bound or saved.
-	// Only an explicit WithOwner(nil) (a system-owned session, such as the fire of
-	// an ownerless schedule) stays ownerless; every entry point (gRPC, HTTP, ACP,
-	// in-process) goes through here.
-	if s.cfg.OwnershipEnforced && owner == nil && !opts.ownerSet {
-		return nil, errOwnerlessCreate
+	// Every entry point (gRPC, HTTP, ACP, in-process) goes through this refusal
+	// before this path binds or saves anything. A binding the caller already made
+	// (WithPlacementBinding) is rolled back here, because the rollback deferred
+	// below is not registered yet.
+	if err := s.refuseOwnerlessCreate(ctx, opts); err != nil {
+		rollbackUnpublishedPlacement(s, opts.placement)
+		return nil, err
 	}
 	// Durable placement allocation is keyed by the final session id. Mint it once
 	// before Bind; the id is never replaced after a remote allocation succeeds.
