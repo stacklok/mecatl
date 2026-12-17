@@ -23,6 +23,12 @@ spec:
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {cpu: 250m, memory: 256Mi}
+  resourceOverrides:
+    proxyDeployment:
+      # Keep the fixture's proxy runner out of ToolHive usage telemetry. The
+      # pinned v0.45.0 operator does not propagate its own opt-out to workloads.
+      env:
+        - {name: TOOLHIVE_SKIP_UPDATE_CHECK, value: "true"}
 ---
 apiVersion: toolhive.stacklok.dev/v1beta1
 kind: MCPOIDCConfig
@@ -182,6 +188,9 @@ spec:
           # Remove this once #6429 ships and move the CA onto the trusted issuer.
           env:
             - {name: SSL_CERT_FILE, value: /config/certs/fixture-ca/ca.crt}
+            # Keep the fixture out of ToolHive telemetry and update checks; the
+            # pinned v0.45.0 operator does not propagate its own opt-out.
+            - {name: TOOLHIVE_SKIP_UPDATE_CHECK, value: "true"}
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {cpu: 500m, memory: 512Mi}
