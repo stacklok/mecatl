@@ -301,9 +301,12 @@ func (s *Service) executionWorkspaceAcquirer(owner *session.Principal, ref sessi
 }
 
 // PlacementProvider owns placement authorization, atomic binding resolution,
-// and private environment construction.
+// and private environment construction. Bind resolves a new placement and
+// Reattach the exact persisted ref of an existing session; every prompt reattaches,
+// so both are required.
 type PlacementProvider interface {
 	Bind(context.Context, PlacementBindRequest) (PlacementBinding, error)
+	PlacementReattacher
 }
 
 type PlacementSuccessorRequest struct {
@@ -365,9 +368,9 @@ type PlacementDiscoverer interface {
 	ListWorktrees(context.Context, PlacementDiscoveryRequest) ([]ScopedWorktree, error)
 }
 
-// PlacementReattacher is the exact persisted-ref half of a placement provider.
-// It is separate from PlacementProvider so legacy providers cannot accidentally
-// receive a reattachment request through Bind and follow their current default.
+// PlacementReattacher is the exact persisted-ref half of a placement provider,
+// which PlacementProvider embeds. It is its own method, never a Bind request, so
+// a provider cannot answer a reattachment by following its current default.
 type PlacementReattacher interface {
 	Reattach(context.Context, PlacementReattachRequest) (PlacementBinding, error)
 }
@@ -871,8 +874,8 @@ func (b *PlacementBinder) Bind(ctx context.Context, req PlacementBindRequest) (P
 	return binding, nil
 }
 
-// Reattach resolves only the exact persisted ref. Providers without the
-// explicit reattachment capability fail closed; Bind is never used as fallback.
+// Reattach resolves only the exact persisted ref; Bind is never used as
+// fallback.
 func (b *PlacementBinder) Reattach(ctx context.Context, req PlacementReattachRequest) (PlacementBinding, error) {
 	if b == nil || b.provider == nil {
 		return PlacementBinding{}, fmt.Errorf("%w: PlacementProvider is required", ErrConfig)
@@ -880,12 +883,8 @@ func (b *PlacementBinder) Reattach(ctx context.Context, req PlacementReattachReq
 	if !req.Ref.Valid() || req.Scope == "" {
 		return PlacementBinding{}, ErrInvalidPlacementSelection
 	}
-	provider, ok := b.provider.(PlacementReattacher)
-	if !ok {
-		return PlacementBinding{}, fmt.Errorf("%w: PlacementProvider does not support exact reattachment", ErrPlacementUnavailable)
-	}
 	req.Principal = req.Principal.Clone()
-	binding, err := provider.Reattach(ctx, req)
+	binding, err := b.provider.Reattach(ctx, req)
 	if err != nil {
 		return PlacementBinding{}, sanitizePlacementProviderError(err)
 	}

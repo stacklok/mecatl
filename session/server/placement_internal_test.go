@@ -61,14 +61,17 @@ func TestInvariant_persisted_placement_reattaches_exactly(t *testing.T) {
 	if _, err := binder.Reattach(context.Background(), PlacementReattachRequest{Ref: ref, Scope: "tenant"}); !errors.Is(err, ErrInvalidPlacementBinding) {
 		t.Fatalf("runner/workspace mismatch = %v, want ErrInvalidPlacementBinding", err)
 	}
-	legacy, err := NewPlacementBinder(placementProviderFunc(func(context.Context, PlacementBindRequest) (PlacementBinding, error) {
+	// A failed Reattach never falls back to Bind.
+	binds := 0
+	refusing, err := NewPlacementBinder(placementProviderFunc(func(context.Context, PlacementBindRequest) (PlacementBinding, error) {
+		binds++
 		return PlacementBinding{}, nil
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := legacy.Reattach(context.Background(), PlacementReattachRequest{Ref: ref, Scope: "tenant"}); !errors.Is(err, ErrPlacementUnavailable) {
-		t.Fatalf("missing reattacher = %v, want ErrPlacementUnavailable", err)
+	if _, err := refusing.Reattach(context.Background(), PlacementReattachRequest{Ref: ref, Scope: "tenant"}); !errors.Is(err, ErrPlacementNotFound) || binds != 0 {
+		t.Fatalf("refused reattach = %v after %d binds, want ErrPlacementNotFound and no Bind", err, binds)
 	}
 }
 

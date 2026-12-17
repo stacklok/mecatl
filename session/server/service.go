@@ -615,10 +615,8 @@ type Config struct {
 	// persisted EnvironmentRef, and ListWorktrees issues source-scoped ephemeral
 	// selectors. app.Build always supplies the trusted local default; alternative
 	// composition may supply one provider that owns worktree or remote placements.
-	// It is mandatory, and it must also implement PlacementReattacher: every
-	// prompt and every reload of a saved session resolves the session's placement
-	// through Reattach, never through Bind, so NewService refuses a provider
-	// without it (ErrConfig).
+	// It is mandatory. Every prompt and every reload of a saved session resolves
+	// the session's placement through Reattach, never through Bind.
 	PlacementProvider PlacementProvider
 	// PlacementScope is the trusted deployment scope supplied to every provider
 	// Bind. It must be non-empty when PlacementProvider is configured.
@@ -2027,19 +2025,13 @@ func checkRequiredConfig(cfg Config) error {
 	case cfg.OwnershipEnforced && !port.SupportsSessionCreate(cfg.Store):
 		return fmt.Errorf("%w: ownership enforcement requires a session store with atomic create capability", ErrConfig)
 	}
-	if cfg.PlacementProvider != nil {
-		if _, ok := cfg.PlacementProvider.(PlacementReattacher); !ok {
-			return fmt.Errorf("%w: PlacementProvider must implement PlacementReattacher (Reattach)", ErrConfig)
-		}
-	}
 	return nil
 }
 
 // NewService validates cfg and constructs a Service.
 //
 // A host outside this repository needs, at least: Engine (the shared engine),
-// Store, PlacementProvider (implementing PlacementReattacher too) and
-// PlacementScope. Every other field is optional and its zero value turns its
+// Store, PlacementProvider (Bind and Reattach) and PlacementScope. Every other field is optional and its zero value turns its
 // feature off; GetCompatibilityInfo then reports that feature as off. Set
 // SharedEngineRoot to the workspace root the shared Engine was assembled for:
 // every session whose placement root differs from it is built through
@@ -2048,9 +2040,8 @@ func checkRequiredConfig(cfg Config) error {
 // Engine runs, because the server echoes them and never recomputes them.
 //
 // NewService returns an error wrapping ErrConfig for a configuration that could
-// not serve: a missing Engine, Store, PlacementProvider or PlacementScope; a
-// PlacementProvider without Reattach; IdentityBroker without
-// IdentityDefinitions; and OwnershipEnforced with a Store that cannot create
+// not serve: a missing Engine, Store, PlacementProvider or PlacementScope;
+// IdentityBroker without IdentityDefinitions; and OwnershipEnforced with a Store that cannot create
 // atomically (see port.SupportsSessionCreate).
 func NewService(cfg Config) (*Service, error) {
 	if err := checkRequiredConfig(cfg); err != nil {

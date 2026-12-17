@@ -21,8 +21,7 @@ import (
 	"github.com/stacklok/mecatl/session/server"
 )
 
-// bindOnlyHostProvider implements only the declared PlacementProvider method,
-// as a host that read the interface alone would write it.
+// bindOnlyHostProvider is the Bind half of reattachingHostProvider.
 type bindOnlyHostProvider struct{}
 
 func (bindOnlyHostProvider) Bind(context.Context, server.PlacementBindRequest) (server.PlacementBinding, error) {
@@ -38,19 +37,12 @@ func (reattachingHostProvider) Reattach(_ context.Context, req server.PlacementR
 	return server.PlacementBinding{Ref: req.Ref, Environment: tool.MustEnvironment(req.Ref, memfs.NewWorkspace(req.Ref.ID), memledger.New(), nil)}, nil
 }
 
-// A provider without Reattach could create sessions but every prompt on them
-// would fail with ErrPlacementUnavailable (503), because the binder never falls
-// back to Bind. NewService refuses it at startup instead.
-func TestNewServiceRefusesPlacementProviderWithoutReattach(t *testing.T) {
+// A host provider creates through Bind, and the prompt then resolves the
+// session's placement through Reattach (the binder never falls back to Bind).
+// A provider without Reattach does not compile: PlacementProvider requires it.
+func TestHostProviderPromptReattaches(t *testing.T) {
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Model: "m"})
 	svc, err := server.NewService(server.Config{
-		Engine: eng, Store: memstore.New(), PlacementProvider: bindOnlyHostProvider{}, PlacementScope: "host", SharedEngineRoot: "/ws",
-	})
-	if !errors.Is(err, server.ErrConfig) || !strings.Contains(err.Error(), "Reattach") || svc != nil {
-		t.Fatalf("NewService(bind-only provider) = %v, %v; want ErrConfig naming Reattach", svc, err)
-	}
-
-	svc, err = server.NewService(server.Config{
 		Engine: eng, Store: memstore.New(), PlacementProvider: reattachingHostProvider{}, PlacementScope: "host", SharedEngineRoot: "/ws",
 	})
 	if err != nil {

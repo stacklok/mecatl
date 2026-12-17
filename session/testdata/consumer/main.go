@@ -124,14 +124,11 @@ func (h *holdTool) Execute(ctx context.Context, in session.ToolCall, _ tool.Envi
 var _ tool.Tool = (*holdTool)(nil)
 
 // hostPlacement is the host's PlacementProvider: every session binds to one
-// in-memory workspace. It implements PlacementReattacher too, which every
-// prompt uses to resolve the session's placement.
+// in-memory workspace, and every prompt resolves the session's placement through
+// Reattach.
 type hostPlacement struct{}
 
-var (
-	_ server.PlacementProvider   = hostPlacement{}
-	_ server.PlacementReattacher = hostPlacement{}
-)
+var _ server.PlacementProvider = hostPlacement{}
 
 func (hostPlacement) Bind(_ context.Context, req server.PlacementBindRequest) (server.PlacementBinding, error) {
 	if req.Selector.Kind == server.PlacementSelectorNoFS {
@@ -153,13 +150,6 @@ func binding(ref session.EnvironmentRef) (server.PlacementBinding, error) {
 		return server.PlacementBinding{}, err
 	}
 	return server.PlacementBinding{Ref: ref, Environment: env}, nil
-}
-
-// bindOnlyPlacement implements only the declared PlacementProvider method.
-type bindOnlyPlacement struct{}
-
-func (bindOnlyPlacement) Bind(ctx context.Context, req server.PlacementBindRequest) (server.PlacementBinding, error) {
-	return hostPlacement{}.Bind(ctx, req)
 }
 
 // saveOnlyStore hides the atomic Create of the store it wraps.
@@ -640,9 +630,9 @@ func (h *host) affinity(ctx context.Context, id string) error {
 }
 
 // i: NewService refuses OwnershipEnforced with a store that cannot create
-// atomically, and a PlacementProvider without Reattach; a host that sets
-// OwnershipEnforced puts a verified principal on every request through its
-// edge, and a CreateSession request without one is refused.
+// atomically; a host that sets OwnershipEnforced puts a verified principal on
+// every request through its edge, and a CreateSession request without one is
+// refused.
 func ownership(ctx context.Context, base server.Config) error {
 	cfg := base
 	cfg.SessionEngine = nil
@@ -650,11 +640,6 @@ func ownership(ctx context.Context, base server.Config) error {
 	cfg.Store = saveOnlyStore{SessionStore: memstore.New()}
 	if svc, err := server.NewService(cfg); !errors.Is(err, server.ErrConfig) || !strings.Contains(err.Error(), "atomic create") || svc != nil {
 		return fmt.Errorf("NewService(ownership, store without atomic create) = %v, want an error wrapping ErrConfig naming atomic create", err)
-	}
-	bindOnly := base
-	bindOnly.PlacementProvider = bindOnlyPlacement{}
-	if svc, err := server.NewService(bindOnly); !errors.Is(err, server.ErrConfig) || !strings.Contains(err.Error(), "Reattach") || svc != nil {
-		return fmt.Errorf("NewService(PlacementProvider without Reattach) = %v, want an error wrapping ErrConfig naming Reattach", err)
 	}
 
 	store := memstore.New()
@@ -707,7 +692,7 @@ func ownership(ctx context.Context, base server.Config) error {
 	if _, err := client.GetSession(as("bob"), &mecatlv1.GetSessionRequest{SessionId: created.GetSessionId()}); status.Code(err) != codes.NotFound {
 		return fmt.Errorf("bob reads alice's session = %v, want NotFound", err)
 	}
-	fmt.Println("step i: ok (NewService refuses a store without atomic create and a provider without Reattach; ownership needs the edge's principal)")
+	fmt.Println("step i: ok (NewService refuses a store without atomic create; ownership needs the edge's principal)")
 	return nil
 }
 

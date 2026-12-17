@@ -17,11 +17,15 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
   `resourceurl`, `sessionretention`, `sysprincipal`), moved out of the root
   module's `internal/` tree. The module never requires the root module, so an
   outside Go service can serve the Harness API from it.
+- **`PlacementProvider` requires `Reattach`.** The interface embeds
+  `PlacementReattacher`, so a provider without `Reattach` no longer compiles;
+  every prompt and every reload of a saved session resolves its placement
+  through it.
 - **Construction checks.** `NewService` refuses, with an error wrapping
-  `ErrConfig`, a `PlacementProvider` without `Reattach` and `OwnershipEnforced`
-  with a store that cannot create atomically. With `OwnershipEnforced`, a
-  create without a verified caller is refused with `ErrFailedPrecondition`
-  (gRPC `FailedPrecondition`, HTTP 412) instead of saving a session nobody can
-  reach; an explicit `WithOwner(nil)` still creates a system-owned session.
+  `ErrConfig`, `OwnershipEnforced` with a store that cannot create atomically.
+  With `OwnershipEnforced`, a create without a verified caller is refused with
+  `ErrFailedPrecondition` (gRPC `FailedPrecondition`, HTTP 412) instead of saving
+  a session nobody can reach; an explicit `WithOwner(nil)` still creates a
+  system-owned session.
 - **Reference host.** `session/testdata/consumer` is a complete outside host
   that CI builds and runs from a module outside `github.com/stacklok/`.
