@@ -133,20 +133,33 @@ func (c *fakeClock) waitForDeadline(at time.Time) error {
 // appendHook intercepts one History append; next performs the real append.
 type appendHook func(ctx context.Context, next func() (history.Observation, error)) (history.Observation, error)
 
-// hookBackend counts appends and lets tests intercept them.
+// hookBackend counts appends, records their proposals, and lets tests
+// intercept them.
 type hookBackend struct {
 	history.Backend
 	appends atomic.Int32
 	hook    atomic.Pointer[appendHook]
+	mu      sync.Mutex
+	refs    []history.CommitRef // proposal of every Append, in call order
 }
 
 func (b *hookBackend) Append(ctx context.Context, rid id.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
 	b.appends.Add(1)
+	b.mu.Lock()
+	b.refs = append(b.refs, c.Ref)
+	b.mu.Unlock()
 	next := func() (history.Observation, error) { return b.Backend.Append(ctx, rid, expected, c) }
 	if h := b.hook.Load(); h != nil {
 		return (*h)(ctx, next)
 	}
 	return next()
+}
+
+// proposals returns a copy of every Append's proposal, in call order.
+func (b *hookBackend) proposals() []history.CommitRef {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]history.CommitRef(nil), b.refs...)
 }
 
 func (b *hookBackend) setHook(h appendHook) {

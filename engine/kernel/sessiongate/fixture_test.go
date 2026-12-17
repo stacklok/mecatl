@@ -3,6 +3,7 @@ package sessiongate_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -125,20 +126,33 @@ func (c *fakeClock) WaitForDeadline(t *testing.T, at time.Time) {
 // appendHook intercepts one History append; next performs the real append.
 type appendHook func(ctx context.Context, next func() (history.Observation, error)) (history.Observation, error)
 
-// barrierBackend counts appends and lets tests block or fail them.
+// barrierBackend counts appends, records their proposals, and lets tests block
+// or fail them.
 type barrierBackend struct {
 	history.Backend
 	appends atomic.Int32
 	hook    atomic.Pointer[appendHook]
+	mu      sync.Mutex
+	refs    []history.CommitRef
 }
 
 func (b *barrierBackend) Append(ctx context.Context, rid id.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
 	b.appends.Add(1)
+	b.mu.Lock()
+	b.refs = append(b.refs, c.Ref)
+	b.mu.Unlock()
 	next := func() (history.Observation, error) { return b.Backend.Append(ctx, rid, expected, c) }
 	if h := b.hook.Load(); h != nil {
 		return (*h)(ctx, next)
 	}
 	return next()
+}
+
+// proposals returns the CommitRef of every append in call order.
+func (b *barrierBackend) proposals() []history.CommitRef {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.refs)
 }
 
 func (b *barrierBackend) setHook(h appendHook) {
@@ -293,6 +307,9 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 		t.Fatalf("create Commit() = %v", err)
 	}
 	f.backend.appends.Store(0)
+	f.backend.mu.Lock()
+	f.backend.refs = nil
+	f.backend.mu.Unlock()
 	return f
 }
 

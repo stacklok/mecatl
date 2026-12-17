@@ -3,7 +3,10 @@ package modelexec_test
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/history"
@@ -633,4 +636,236 @@ func TestOutcomeCommitOwnershipErrorsAreNotCaptureFailures(t *testing.T) {
 			t.Fatalf("Shutdown() = %v", err)
 		}
 	})
+}
+
+// heldAppend holds the first append it intercepts until release closes or the
+// attempt context ends (reporting that context's error); later appends pass
+// through. With lostAck it appends on entry, so an attempt that ends before
+// release loses the acknowledgement of an accepted write; otherwise such an
+// attempt fails before write. newHeldAppend registers an idempotent release
+// cleanup; create it after newFixture so it runs before Manager.Shutdown.
+type heldAppend struct {
+	lostAck bool
+	entered chan struct{}
+	ch      chan struct{}
+	once    sync.Once
+	fired   atomic.Bool
+}
+
+func newHeldAppend(t *testing.T, lostAck bool) *heldAppend {
+	h := &heldAppend{lostAck: lostAck, entered: make(chan struct{}), ch: make(chan struct{})}
+	t.Cleanup(h.release)
+	return h
+}
+
+func (h *heldAppend) release() { h.once.Do(func() { close(h.ch) }) }
+
+func (h *heldAppend) hook(ctx context.Context, next func() (history.Observation, error)) (history.Observation, error) {
+	if !h.fired.CompareAndSwap(false, true) {
+		return next()
+	}
+	var obs history.Observation
+	if h.lostAck {
+		var err error
+		if obs, err = next(); err != nil {
+			return obs, err
+		}
+	}
+	close(h.entered)
+	select {
+	case <-h.ch:
+		if h.lostAck {
+			return obs, nil
+		}
+		return next()
+	case <-ctx.Done():
+		return history.Observation{}, ctx.Err()
+	}
+}
+
+type interactionOutcome struct {
+	res modelexec.Result
+	err error
+}
+
+// goExecute runs it.Execute(opCtx) off the test goroutine.
+func goExecute(opCtx context.Context, it *modelexec.Interaction) <-chan interactionOutcome {
+	ch := make(chan interactionOutcome, 1)
+	go func() {
+		res, err := it.Execute(opCtx)
+		ch <- interactionOutcome{res, err}
+	}()
+	return ch
+}
+
+// within waits for ch with a wall-clock safety net that never orders events.
+func within[T any](t *testing.T, ch <-chan T, desc string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(testTimeout):
+		var zero T
+		t.Fatalf("timed out waiting for %s", desc)
+		return zero
+	}
+}
+
+// promptly runs fn off the test goroutine and fails unless it returns, proving
+// fn does not wait for the held append.
+func promptly(t *testing.T, desc string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); fn() }()
+	within(t, done, desc)
+}
+
+// requireGateRefuses checks that competing Commit and Admit fail fast with want.
+func requireGateRefuses(t *testing.T, f *fixture, want error) {
+	t.Helper()
+	promptly(t, "competing Commit and Admit", func() {
+		if _, err := f.gate.Commit(prepareRun); !errors.Is(err, want) {
+			t.Errorf("competing Commit() = %v, want %v", err, want)
+		}
+		if adm, err := f.gate.Admit(context.Background()); !errors.Is(err, want) {
+			if adm != nil {
+				adm.Release()
+			}
+			t.Errorf("competing Admit() = %v, want %v", err, want)
+		}
+	})
+}
+
+// expireCommit waits until the in-flight commit attempt waits on its
+// CommitTimeout, then advances the gate clock past it.
+func (f *fixture) expireCommit(t *testing.T) {
+	t.Helper()
+	deadline := f.gateClock.Now().Add(commitTimeout)
+	if err := f.gateClock.waitForDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	f.gateClock.Advance(commitTimeout)
+}
+
+func TestCancelDuringHeldRequestCommitWinsAdmission(t *testing.T) {
+	f := newFixture(t)
+	held := newHeldAppend(t, false)
+	f.backend.setHook(held.hook)
+	inv := returning(modelexec.Outcome{Response: textResponse("ok")})
+	it := newInteraction(t, f, inv, stepInput())
+	opCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := goExecute(opCtx, it)
+	within(t, held.entered, "request append")
+	promptly(t, "opCtx cancel and Snapshot", func() {
+		cancel()
+		if snap, err := f.gate.Snapshot(); err != nil || countRecords(snap).requests != 0 {
+			t.Errorf("Snapshot() during held request append = %+v, %v", countRecords(snap), err)
+		}
+	})
+	held.release()
+	got := within(t, done, "Interaction.Execute")
+	if !errors.Is(got.err, context.Canceled) || got.res.Stage != modelexec.StageAdmission || got.res.Invoked || inv.calls != 0 {
+		t.Fatalf("Execute() = %+v, %v (calls %d); want context.Canceled at admission", got.res, got.err, inv.calls)
+	}
+	if !got.res.RequestCommit.Accepted || got.res.RequestID == (session.ModelRequestID{}) {
+		t.Fatalf("accepted request not preserved: %+v", got.res)
+	}
+	if c := countRecords(f.loaded(t)); c.requests != 1 || c.responses != 0 || c.failures != 0 {
+		t.Fatalf("records = %+v", c)
+	}
+}
+
+func TestCancelDuringHeldOutcomeCommitPreservesResponse(t *testing.T) {
+	f := newFixture(t)
+	held := newHeldAppend(t, false)
+	inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+		f.backend.setHook(held.hook) // the next append is the outcome commit
+		return modelexec.Outcome{Response: textResponse("kept")}, nil
+	}}
+	it := newInteraction(t, f, inv, stepInput())
+	opCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := goExecute(opCtx, it)
+	within(t, held.entered, "outcome append")
+	promptly(t, "opCtx cancel", cancel)
+	held.release()
+	got := within(t, done, "Interaction.Execute")
+	if got.err != nil || got.res.Stage != modelexec.StageCompleted || !got.res.Invoked || inv.calls != 1 ||
+		got.res.OutcomeKind != modelexec.OutcomeResponse || !got.res.OutcomeCommit.Accepted {
+		t.Fatalf("Execute() = %+v, %v (calls %d); want accepted response", got.res, got.err, inv.calls)
+	}
+	for _, s := range []session.Snapshot{f.snapshot(t), f.loaded(t)} {
+		requireResponse(t, s, got.res.RequestID, *textResponse("kept"))
+	}
+}
+
+func TestCommitTimeoutDuringHeldCommitKeepsProposal(t *testing.T) {
+	for _, outcome := range []bool{false, true} {
+		for _, lostAck := range []bool{false, true} {
+			name := "request"
+			if outcome {
+				name = "outcome"
+			}
+			if lostAck {
+				name += " lost ack"
+			} else {
+				name += " failed before write"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newFixture(t)
+				held := newHeldAppend(t, lostAck)
+				inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+					if outcome {
+						f.backend.setHook(held.hook)
+					}
+					return modelexec.Outcome{Response: textResponse("ok")}, nil
+				}}
+				if !outcome {
+					f.backend.setHook(held.hook)
+				}
+				commit := func(r modelexec.Result) session.CommitResult {
+					if outcome {
+						return r.OutcomeCommit
+					}
+					return r.RequestCommit
+				}
+				wantCalls := 0
+				if outcome {
+					wantCalls = 1
+				}
+				it := newInteraction(t, f, inv, stepInput())
+
+				done := goExecute(context.Background(), it)
+				within(t, held.entered, "held append")
+				requireGateRefuses(t, f, sessiongate.ErrBusy)
+				f.expireCommit(t)
+				paused := within(t, done, "paused Interaction.Execute")
+				proposal := commit(paused.res).Proposal
+				if !errors.Is(paused.err, session.ErrAcceptanceUnknown) || !errors.Is(paused.err, context.DeadlineExceeded) ||
+					proposal == (history.CommitRef{}) || commit(paused.res).Accepted || inv.calls != wantCalls {
+					t.Fatalf("Execute() = %+v, %v (calls %d); want ErrAcceptanceUnknown with a proposal", paused.res, paused.err, inv.calls)
+				}
+				refs := f.backend.proposals()
+				if refs[len(refs)-1] != proposal {
+					t.Fatalf("held append proposal = %v, want %v", refs[len(refs)-1], proposal)
+				}
+				requireGateRefuses(t, f, sessiongate.ErrPendingCommit)
+
+				retryAt := len(refs)
+				res, err := it.RetryCommit(context.Background())
+				if err != nil || res.Stage != modelexec.StageCompleted || inv.calls != 1 || commit(res).Proposal != proposal || !commit(res).Accepted {
+					t.Fatalf("RetryCommit() = %+v, %v (calls %d)", res, err, inv.calls)
+				}
+				if refs := f.backend.proposals(); refs[retryAt] != proposal {
+					t.Fatalf("retried proposal = %v, want exact %v", refs[retryAt], proposal)
+				}
+				if c := countRecords(f.loaded(t)); c.requests != 1 || c.responses != 1 {
+					t.Fatalf("records = %+v", c)
+				}
+			})
+		}
+	}
 }

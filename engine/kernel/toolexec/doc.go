@@ -39,14 +39,15 @@
 //
 // In Batch, a single coordinator goroutine (the caller's goroutine) owns all
 // Classify, Prepare, Snapshot, Commit, Retry, and Admit calls while worker
-// goroutines run only Executor.Execute for multi-call read waves. Because
-// Prepare and storage commits serialize on that coordinator goroutine, a slow
-// Prepare or a blocked storage append delays committing ready sibling outcomes
-// until it returns (deeper storage-wait responsiveness is tracked in #2894).
-// Storage attempts are bounded by the gate's ownership context and commit
-// timeout rather than a caller wait context.
+// goroutines run only Executor.Execute for multi-call read waves. Blocked or
+// paused storage appends do not block cancellation signaling or collection of
+// already-admitted worker outcomes, though collected outcomes remain transient
+// until their ToolDisposition commits are accepted and never authorize
+// dependent waves. Storage attempts are bounded by the gate's ownership context
+// and commit timeout rather than a caller wait context.
 //
-// Provisional: hooks/asks, live tool progress, spill seams, and parkable
-// long-running tools remain deferred; revisit the Executor contract and Stage
+// Provisional: Executor.Prepare remains sequential on Batch's coordinator
+// goroutine; hooks/asks, live tool progress, spill seams, and parkable
+// long-running tools remain deferred. Revisit the Executor contract and Stage
 // vocabulary when those slices are designed.
 package toolexec

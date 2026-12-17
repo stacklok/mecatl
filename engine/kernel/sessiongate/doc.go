@@ -25,10 +25,12 @@
 // background work that outlives a call or turn should not hold an Admission.
 // Held admissions do not occupy the commit slot (callers needing exclusive
 // execution serialize above the gate); they pin the Session against Reload
-// (ErrBusy) and hold up Shutdown's drain until released.
+// (ErrBusy) and hold up Shutdown's drain until released. In-flight storage
+// appends never block Snapshot, Admission.Release, or cancellation and Shutdown
+// signaling to Admission.Context.
 //
 // Provisional: queueing, steering, and commit-slot admission fairness remain
-// absent; revisit them when storage-wait responsiveness (#2894) or queued
-// input is designed. Multiple concurrent Admissions are used by toolexec.Batch
-// for overlapping read-only tool waves while serializing commits above the gate.
+// absent; revisit them when queued input or steering is designed. Multiple
+// concurrent Admissions are used by toolexec.Batch for overlapping read-only
+// tool waves while serializing commits above the gate.
 package sessiongate

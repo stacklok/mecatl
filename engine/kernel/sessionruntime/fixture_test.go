@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -38,6 +39,19 @@ type storage struct {
 
 	mu    sync.Mutex
 	bound map[engineid.ID]history.Backend
+	log   []appendRecord // every intercepted append, in call order
+}
+
+// appendRecord is one intercepted append's expected head and proposal.
+type appendRecord struct {
+	expected, proposal history.CommitRef
+}
+
+// appendLog returns a copy of every intercepted append, in call order.
+func (s *storage) appendLog() []appendRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.log)
 }
 
 // instrument installs a storage on h; call it before creating Managers.
@@ -94,6 +108,9 @@ type hookHistory struct {
 
 func (b *hookHistory) Append(ctx context.Context, rid engineid.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
 	b.s.appends.Add(1)
+	b.s.mu.Lock()
+	b.s.log = append(b.s.log, appendRecord{expected: expected, proposal: c.Ref})
+	b.s.mu.Unlock()
 	next := func(ctx context.Context) (history.Observation, error) { return b.Backend.Append(ctx, rid, expected, c) }
 	if h := b.s.hook.Load(); h != nil {
 		return (*h)(ctx, next)

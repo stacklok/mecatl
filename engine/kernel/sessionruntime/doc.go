@@ -47,7 +47,9 @@
 // reported ReloadRequired; it never runs automatically and grants no
 // invocation authority. Shutdown cancels the active run, lets it record its
 // interruption while the lease is still held, and bounds unresolved work by
-// its drain context.
+// its drain context. Observation, cancellation, and Shutdown signaling never
+// wait on in-flight storage appends, and outcomes collected while storage waits
+// remain transient until their commits are accepted.
 //
 // # Subscriptions
 //
