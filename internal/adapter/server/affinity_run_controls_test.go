@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -325,9 +326,35 @@ func affinityPrompt(t *testing.T, r *affinityReplica, id session.SessionID, text
 	done := make(chan []*mecatlv1.Event, 1)
 	go func() {
 		defer resp.Body.Close()
-		done <- parseSSE(t, bufio.NewReader(resp.Body))
+		// Decode off the test goroutine: report a decode error with Errorf, which is
+		// safe here, and still deliver what was read so the caller never waits out
+		// affinityWait.
+		events, err := readAffinitySSE(bufio.NewReader(resp.Body))
+		if err != nil {
+			t.Errorf("prompt on %s: %v", r.name, err)
+		}
+		done <- events
 	}()
 	return done
+}
+
+// readAffinitySSE decodes the data lines of an SSE body until the stream ends and
+// returns the first decode error instead of failing the test.
+func readAffinitySSE(r *bufio.Reader) ([]*mecatlv1.Event, error) {
+	var out []*mecatlv1.Event
+	for {
+		line, err := r.ReadString('\n')
+		if data, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "data: "); ok {
+			var ev mecatlv1.Event
+			if jerr := json.Unmarshal([]byte(data), &ev); jerr != nil {
+				return out, fmt.Errorf("decode SSE data %q: %w", data, jerr)
+			}
+			out = append(out, &ev)
+		}
+		if err != nil {
+			return out, nil
+		}
+	}
 }
 
 func awaitAffinity[T any](t *testing.T, ch <-chan T, step string) T {
@@ -530,7 +557,9 @@ func TestAffinityRunControlsOnOtherReplica(t *testing.T) {
 			if got := affinityStop(replay); got != string(session.StopEndTurn) {
 				t.Fatalf("HTTP events replay on B ends with stop %q, want A's %q", got, session.StopEndTurn)
 			}
-			replayStream, err := c.b.grpc.StreamSessionEvents(ctx, &mecatlv1.StreamSessionEventsRequest{SessionId: string(id)})
+			replayCtx, replayCancel := context.WithTimeout(affinityCtx(context.Background(), id), affinityWait)
+			defer replayCancel()
+			replayStream, err := c.b.grpc.StreamSessionEvents(replayCtx, &mecatlv1.StreamSessionEventsRequest{SessionId: string(id)})
 			if err != nil {
 				t.Fatalf("StreamSessionEvents on B: %v", err)
 			}
@@ -731,6 +760,11 @@ func TestAffinityCancelOnOtherReplicaWhileRunAwaitsAsk(t *testing.T) {
 	}
 	wantHTTPAnswer(t, "HTTP resolve-ask on B while A's run awaits that ask", affinityPost(t, c.b, id, "/controls/resolve-ask",
 		map[string]string{"expected_run_id": runID, "ask_id": ask.AskID, "verdict": "deny"}), http.StatusConflict, "session_leased_elsewhere")
+	_, err = c.b.grpc.ResolveRunAsk(ctx, &mecatlv1.ResolveRunAskRequest{
+		SessionId: string(id), ExpectedRunId: runID, AskId: ask.AskID,
+		Verdict: mecatlv1.ApprovalVerdict_APPROVAL_VERDICT_DENY,
+	})
+	wantGRPCAnswer(t, "gRPC ResolveRunAsk on B while A's run awaits that ask", err, codes.FailedPrecondition, "session_leased_elsewhere")
 	if live, ok := c.a.svc.LookupRun(id); !ok || live.RunID() != runID {
 		t.Fatal("a control sent to B ended A's run")
 	}
@@ -805,8 +839,23 @@ func TestAffinityLiveStreamIsProcessLocal(t *testing.T) {
 	if seen := publishUntil(c.b, onB, "from B"); slices.ContainsFunc(seen, func(s string) bool { return strings.HasPrefix(s, "from A") }) {
 		t.Fatalf("live stream on B received %q, an event published on A", seen)
 	}
-	if got := awaitAffinity(t, onA, "the second event on A's live stream"); got != "from A again" && got != "from A" {
-		t.Fatalf("live stream on A received %q, want A's own events", got)
+	// publishUntil may have left an extra "from A" buffered: read until the
+	// post-subscribe event arrives, so the check fails if it never reached A.
+	for deadlineA := time.After(affinityWait); ; {
+		select {
+		case got, ok := <-onA:
+			if !ok {
+				t.Fatal(`live stream on A ended before "from A again"`)
+			}
+			if got == "from A again" {
+				return
+			}
+			if got != "from A" {
+				t.Fatalf("live stream on A received %q, want A's own events", got)
+			}
+		case <-deadlineA:
+			t.Fatal(`timed out waiting for "from A again" on the live stream of A`)
+		}
 	}
 }
 

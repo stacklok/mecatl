@@ -366,6 +366,8 @@ requests to the replica that runs it, using `X-Mecatl-Session-ID`:
 - steer, cancel-steer, and cancel: the HTTP `controls/steer`, `controls/cancel-steer`,
   and `controls/cancel` routes and the `SteerRun`, `CancelRunSteer`, and `CancelRun`
   RPCs;
+- resolving an ask of a live run: the HTTP `controls/resolve-ask` and
+  `controls/resolve-plan-ask` routes and the `ResolveRunAsk` and `ResolvePlanAsk` RPCs;
 - the run's own stream, which is the HTTP prompt response or the `Converse` stream, and
   the steer frames sent on it;
 - `StreamSessionLive`, whose fan-out is process-local: it carries only the events that
@@ -383,7 +385,7 @@ A replica answers from its own registry. On a replica that does not run the live
 | Steer or cancel-steer naming the run | `stale_run_control`: HTTP 409, gRPC `ABORTED` |
 | Cancel naming the run | `stale_run_control`; `no_active_run` (HTTP 409, gRPC `FAILED_PRECONDITION`) when the stored session is awaiting that run, for example on a permission ask |
 | Prompt, or a `Converse` stream's opening prompt | `session_leased_elsewhere` (HTTP 409, gRPC `FAILED_PRECONDITION`) while the other replica holds the lease |
-| Resolving the pending ask of a run that waits on it (`controls/resolve-ask`) | `session_leased_elsewhere` while the other replica holds the lease |
+| Resolving the pending ask of a run that waits on it (`controls/resolve-ask`, `ResolveRunAsk`) | `session_leased_elsewhere` (HTTP 409, gRPC `FAILED_PRECONDITION`) while the other replica holds the lease |
 | `Service.Steer` without a run ID (Go API; the routing call behind a `Converse` steer frame) | `ErrSessionLeasedElsewhere` while the other replica holds the lease. With the lease free it promotes the steer into a new run on this replica. On the wire a `Converse` stream must open with a prompt or a retry, so this steer cannot reach a replica that has no run of its own. |
 | `StreamSessionLive` | Opens, but never carries an event the other replica publishes |
 

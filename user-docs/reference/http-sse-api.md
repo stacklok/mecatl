@@ -504,7 +504,8 @@ $ curl -s -X POST http://127.0.0.1:8081/v1/sessions/<SESSION_ID>/controls/resolv
 `verdict` is `allow_once`, `allow_always`, or `deny`. For a contextual
 guardrail ask, also pass the `review_id` and `guardrail_kind` from the ask. If the named run has
 finished or been replaced, the server returns `409` with the problem code
-`stale_run_control`.
+`stale_run_control`. On a replica that does not run the run, the server returns
+`409 session_leased_elsewhere` while the other replica holds the session lease.
 
 ### Approve a presented plan (`plan:approve`)
 
@@ -547,7 +548,9 @@ $ curl -s -X POST http://127.0.0.1:8081/v1/sessions/<SESSION_ID>/controls/cancel
 ```
 
 The run terminates with a `result` whose `stop` is `cancelled`. If the named run
-is no longer live, the server returns `409 stale_run_control`.
+is no longer live, the server returns `409 stale_run_control`. On a replica that does
+not run the run, the server returns `409 stale_run_control`, or `409 no_active_run` when
+the stored session is awaiting that run, for example on a permission ask.
 
 ### Steer a running session
 

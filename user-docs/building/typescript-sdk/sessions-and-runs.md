@@ -289,8 +289,10 @@ typed `UnsupportedFeatureError` before the SDK sends a control RPC.
 
 Every operation is strict about `runId`. A run that ended, is cancelling, or was
 replaced returns the server's typed `stale_run_control` error. On a server with
-several replicas, a replica that does not run the run returns the same error
-while the run is live on another replica. The SDK adds the session-affinity
+several replicas, a replica that does not run the run answers `stale_run_control`
+to a steer or cancel-steer while the run is live on another replica. While that run
+awaits an ask, `cancel` returns `no_active_run` and `resolveAsk` returns
+`session_leased_elsewhere`. The SDK adds the session-affinity
 header to these calls when the session ID can be represented, so route them
 through a gateway that pins on it, and retry there before you start a new run. The
 [run controls across replicas](https://github.com/stacklok/mecatl/blob/main/docs/architecture/deployment-and-hardening.md#run-controls-across-replicas)
