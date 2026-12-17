@@ -463,17 +463,44 @@ func TestScalableReflectionEvidence_Scenario8_EngineAPIAndLayeringGates(t *testi
 		t.Fatalf("read engine changelog: %v", err)
 	}
 	changelog := string(changelogBytes)
-	changedStart := strings.Index(changelog, "### Changed\n")
-	if changedStart < 0 {
+	sections := changedSections(changelog)
+	if len(sections) == 0 {
 		t.Fatal("engine changelog has no Changed section")
 	}
-	changed := changelog[changedStart:]
-	if next := strings.Index(changed[len("### Changed\n"):], "\n### "); next >= 0 {
-		changed = changed[:len("### Changed\n")+next]
+	classified := false
+	for _, changed := range sections {
+		if strings.Contains(changed, "Versioned bounded reflection evidence materialization") &&
+			strings.Contains(changed, "Input") && strings.Contains(changed, "EvidenceRef") {
+			classified = true
+			break
+		}
 	}
-	if !strings.Contains(changed, "Versioned bounded reflection evidence materialization") ||
-		!strings.Contains(changed, "Input") || !strings.Contains(changed, "EvidenceRef") {
-		t.Error("engine changelog Changed section does not classify the reflection Input/EvidenceRef compatibility changes")
+	if !classified {
+		t.Error("no engine changelog Changed section classifies the reflection Input/EvidenceRef compatibility changes")
+	}
+}
+
+// changedSections returns the body of every "### Changed" section in an engine
+// changelog, each ending at the next "### " or "## " heading. A changelog
+// carries one per released version, so a check for a specific entry must not
+// assume it sits in the first one.
+func changedSections(changelog string) []string {
+	const heading = "### Changed\n"
+	var sections []string
+	for rest := changelog; ; {
+		start := strings.Index(rest, heading)
+		if start < 0 {
+			return sections
+		}
+		body := rest[start+len(heading):]
+		end := len(body)
+		for _, next := range []string{"\n### ", "\n## "} {
+			if i := strings.Index(body, next); i >= 0 && i < end {
+				end = i
+			}
+		}
+		sections = append(sections, body[:end])
+		rest = body[end:]
 	}
 }
 

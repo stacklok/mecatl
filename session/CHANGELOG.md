@@ -8,6 +8,8 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
 ### Added
 
 - **The session module.** First release of `github.com/stacklok/mecatl/session`:
