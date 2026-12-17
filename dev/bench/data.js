@@ -526951,6 +526951,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797525830249,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "28e3d941ce20406763655298220c07ca9ecef180",
+          "message": "chore(session): create the module and move the server package and its leaf dependencies into it (#3346)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T18:13:09+01:00",
+          "tree_id": "18c133a1cd9f2421ecc32248049e6e795f766042",
+          "url": "https://github.com/stacklok/mecatl/commit/28e3d941ce20406763655298220c07ca9ecef180"
+        },
+        "date": 1797528382936,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13168,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12878,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -684879,6 +684918,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797528377225,
+  "lastUpdate": 1797528383876,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
