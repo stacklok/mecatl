@@ -478290,6 +478290,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797548546057,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0ebba679d8872654958438bd6ebd62b9e491a899",
+          "message": "docs(changelog): record engine v0.21.0 and session v0.1.0 (#3364)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T18:32:22-05:00",
+          "tree_id": "95941d83b5ab5eb8b418f5582a1dcc932b38d0a9",
+          "url": "https://github.com/stacklok/mecatl/commit/0ebba679d8872654958438bd6ebd62b9e491a899"
+        },
+        "date": 1797551078649,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -688933,6 +688967,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797551072214,
+  "lastUpdate": 1797551079551,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
