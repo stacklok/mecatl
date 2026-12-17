@@ -104,7 +104,8 @@ the assessment and rationale, major or feature changes, operator approval for an
 break, and upgrade implications. Record the same decision in a plan when one is
 used; a plan is not a prerequisite. Assess Go source and stored-data compatibility
 separately; a Go rename alone does not require a wire-major bump, and a wire bump
-does not authorize loss of persisted state.
+does not authorize loss of persisted state. The Go API of the `session` module,
+which serves this contract, has its own [policy](../../session/COMPATIBILITY.md).
 
 ## Runs and the live stream
 

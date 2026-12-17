@@ -4,7 +4,9 @@
 (`session/server`, package `server`) and the packages it needs (`agentcredential`,
 `childstore`, `creatediag`, `mcpapi`, `mcpbroker`, `resourceurl`, `sessionretention`,
 `sysprincipal`). The root module requires it; outside hosts import it to serve the
-Harness API without the root module. It is not tagged yet (#3197).
+Harness API without the root module. It is experimental and not tagged yet
+(#3197); [COMPATIBILITY.md](COMPATIBILITY.md) states its policy and
+[CHANGELOG.md](CHANGELOG.md) records its Go API changes.
 
 ## Commands
 

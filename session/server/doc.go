@@ -21,4 +21,8 @@
 // Required-field validation is enforced here in Go (the proto carries
 // buf.validate annotations for documentation and future runtime enforcement;
 // wiring the protovalidate runtime is a deferred follow-up).
+//
+// The session module is experimental: its Go API carries no compatibility
+// promise between minor versions, while the Harness API follows the wire
+// policy and APIMajor. See the module's COMPATIBILITY.md.
 package server
