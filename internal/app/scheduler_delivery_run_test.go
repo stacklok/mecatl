@@ -275,6 +275,12 @@ type ownerSwapStore struct {
 	after  *session.Principal
 }
 
+// Create forwards the wrapped store's atomic create: the service enforces
+// ownership, and NewService refuses a store that cannot create atomically.
+func (s *ownerSwapStore) Create(ctx context.Context, sess *session.Session) error {
+	return s.SessionStore.(port.SessionCreator).Create(ctx, sess)
+}
+
 func (s *ownerSwapStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
 	sess, err := s.SessionStore.Load(ctx, id)
 	if err != nil || id != s.id {

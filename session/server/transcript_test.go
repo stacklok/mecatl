@@ -66,6 +66,15 @@ func (s *transcriptStore) Save(ctx context.Context, sess *session.Session) error
 	return s.inner.Save(ctx, sess)
 }
 
+// Create forwards the inner store's atomic create, so a service with ownership
+// enforced accepts the store (NewService refuses a store that cannot create).
+func (s *transcriptStore) Create(ctx context.Context, sess *session.Session) error {
+	s.mu.Lock()
+	s.saves++
+	s.mu.Unlock()
+	return s.inner.(port.SessionCreator).Create(ctx, sess)
+}
+
 func (s *transcriptStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
 	s.mu.Lock()
 	s.loads++

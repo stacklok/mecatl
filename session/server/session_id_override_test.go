@@ -9,6 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -134,21 +138,76 @@ func TestOwnershipServiceCannotCreateWithoutAtomicStoreCapability(t *testing.T) 
 		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(),
 		Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model",
 	})
+	// NewService refuses the configuration, so a host learns of the mistake at
+	// startup and not from its first create.
 	svc, err := newPlacementTestService(server.Config{
 		Engine: shared, Store: legacy, OwnershipEnforced: true,
 
 		NewID: func() session.SessionID { return "must-not-upsert" },
 	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
+	if !errors.Is(err, server.ErrConfig) || !strings.Contains(err.Error(), "atomic create") {
+		t.Fatalf("NewService(save-only ownership store) = %v, want ErrConfig naming atomic create", err)
 	}
-	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice"}
-	_, err = svc.CreateSession(session.WithPrincipal(context.Background(), &alice), session.ModeDefault, session.Limits{})
-	if !errors.Is(err, server.ErrConfig) {
-		t.Fatalf("CreateSession(save-only ownership store) = %v, want ErrConfig", err)
+	if svc != nil {
+		t.Fatalf("NewService(save-only ownership store) returned a service with error %v", err)
 	}
 	if _, err := legacy.Load(context.Background(), "must-not-upsert"); !errors.Is(err, port.ErrSessionNotFound) {
 		t.Fatalf("save-only store was mutated: %v", err)
+	}
+}
+
+func TestOwnershipServiceAcceptsAtomicCreateStore(t *testing.T) {
+	shared := agent.NewEngine(agent.Deps{
+		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(),
+		Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model",
+	})
+	svc, err := newPlacementTestService(server.Config{Engine: shared, Store: memstore.New(), OwnershipEnforced: true})
+	if err != nil {
+		t.Fatalf("NewService(memstore, ownership) = %v, want nil", err)
+	}
+	t.Cleanup(svc.Close)
+	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice"}
+	if _, err := svc.CreateSession(session.WithPrincipal(context.Background(), &alice), session.ModeDefault, session.Limits{}); err != nil {
+		t.Fatalf("CreateSession(memstore, ownership): %v", err)
+	}
+}
+
+// With ownership enforced a session nobody owns is unreachable, so create
+// refuses a caller without a verified principal instead of saving one.
+func TestOwnershipServiceRefusesCreateWithoutPrincipal(t *testing.T) {
+	store := memstore.New()
+	shared := agent.NewEngine(agent.Deps{
+		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(),
+		Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model",
+	})
+	svc, err := newPlacementTestService(server.Config{
+		Engine: shared, Store: store, OwnershipEnforced: true,
+		NewID: func() session.SessionID { return "ownerless" },
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	t.Cleanup(svc.Close)
+	_, err = svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
+	if !errors.Is(err, server.ErrFailedPrecondition) || !strings.Contains(err.Error(), "verified caller principal") {
+		t.Fatalf("CreateSession(no principal, ownership) = %v, want ErrFailedPrecondition naming the principal", err)
+	}
+	if _, err := store.Load(context.Background(), "ownerless"); !errors.Is(err, port.ErrSessionNotFound) {
+		t.Fatalf("ownerless create saved a session: %v", err)
+	}
+	// The same create over the wire maps to FailedPrecondition.
+	_, err = server.NewHarnessServer(svc).CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("gRPC CreateSession(no principal, ownership) = %v, want FailedPrecondition", err)
+	}
+	// Without ownership the ownerless create stays the compatibility path.
+	open, err := newPlacementTestService(server.Config{Engine: shared, Store: memstore.New()})
+	if err != nil {
+		t.Fatalf("NewService(no ownership): %v", err)
+	}
+	t.Cleanup(open.Close)
+	if _, err := open.CreateSession(context.Background(), session.ModeDefault, session.Limits{}); err != nil {
+		t.Fatalf("CreateSession(no principal, no ownership): %v", err)
 	}
 }
 

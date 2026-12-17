@@ -88,7 +88,12 @@ type ProviderSelector struct {
 	ReasoningEffort string
 }
 
-// SessionEngineResult is what a SessionEngineFactory returns: the built
+// SessionEngineResult is what a SessionEngineFactory returns. A host factory
+// sets at least Engine, Close, ProviderID, ModelID, Capabilities and
+// BuiltForMode; the other fields belong to specific factories (debug,
+// agent-bound, broker, client MCP) and stay zero otherwise.
+//
+// It carries the built
 // per-session engine, the per-session resolved input Capabilities (a NEUTRAL
 // port.ProviderCapabilities computed in composition as the catalog ∩ adapter
 // intersection for the session's resolved provider+model — see internal/app
@@ -131,13 +136,15 @@ type SessionEngineResult struct {
 	// changed, and a model that accepts the level gets it again.
 	RequestedReasoningEffort string
 	// BuiltForMode is the session PermissionMode the factory RESOLVED THE MODEL FOR
-	// (the mode→model re-resolution). The factory echoes back the
-	// mode it was handed — the SAME single-source discipline as ProviderID/ModelID —
-	// so the Service can stamp sessionEngine.builtForMode from this one value and later
-	// detect a stale engine (sess.Mode != se.builtForMode) without re-resolving any
-	// model itself. The empty value (a factory that predates the mode axis) is
-	// session.ModeDefault-equivalent: the Service treats "" as "no mode pin" and the
-	// stale check degrades to never-rebuild-on-mode.
+	// (the mode→model re-resolution). The factory must set it to the mode it was
+	// handed — the SAME single-source discipline as ProviderID/ModelID — so the
+	// Service can stamp sessionEngine.builtForMode from this one value and later
+	// detect a stale engine (sess.Mode != se.builtForMode) and rebuild it at the
+	// next run entry, without re-resolving any model itself. A host that returns
+	// another mode makes every run entry rebuild the engine. The empty value (a
+	// factory that predates the mode axis) is "no mode pin": the stale check is
+	// off and a mode change never rebuilds the engine, so a plan-mode model
+	// switch made by the factory does not happen.
 	BuiltForMode session.PermissionMode
 	// DebugMCPTools is the exact direct-tool ceiling resolved by a debug factory.
 	// It contains model-facing tool names only and is persisted on the session.
@@ -566,7 +573,11 @@ type Config struct {
 	// Its zero value preserves the ownerless compatibility path. When enabled,
 	// create retries compare the verified issuer/subject pair before exposing an
 	// existing caller-selected ID, and the store must implement port.SessionCreator
-	// so no generated, forked, or scheduled session can overwrite an existing snapshot.
+	// so no generated, forked, or scheduled session can overwrite an existing
+	// snapshot; NewService refuses a store that cannot create atomically
+	// (ErrConfig). The host's edge must put the verified caller on every request
+	// context (session.WithPrincipal): a create without one is refused with
+	// ErrFailedPrecondition, because a session nobody owns would be unreachable.
 	OwnershipEnforced bool
 	// Audit, when non-nil, records two things. With OwnershipEnforced on, it
 	// records each check that an API request's caller owns a host session.
@@ -602,7 +613,10 @@ type Config struct {
 	// persisted EnvironmentRef, and ListWorktrees issues source-scoped ephemeral
 	// selectors. app.Build always supplies the trusted local default; alternative
 	// composition may supply one provider that owns worktree or remote placements.
-	// It is mandatory.
+	// It is mandatory, and it must also implement PlacementReattacher: every
+	// prompt and every reload of a saved session resolves the session's placement
+	// through Reattach, never through Bind, so NewService refuses a provider
+	// without it (ErrConfig).
 	PlacementProvider PlacementProvider
 	// PlacementScope is the trusted deployment scope supplied to every provider
 	// Bind. It must be non-empty when PlacementProvider is configured.
@@ -774,6 +788,11 @@ type Config struct {
 	// server holds only this value and never recomputes the resolution in a handler.
 	// The zero value (empty ids) is the safe default for a child/member service with
 	// no provider; a client maps it to a no-model-segment header.
+	//
+	// SetModel on a session that runs on the server default needs ProviderID
+	// here: it names the provider the new model belongs to. With it empty,
+	// SetModel naming a model returns ErrInvalidArgument ("the session's provider
+	// cannot be determined, so model_id is ambiguous").
 	DefaultResolvedModel ResolvedModel
 
 	// DefaultModelPending is true when the DEFAULT/shared engine booted with an
@@ -888,11 +907,30 @@ type Config struct {
 	// selector AND/OR client-provided streaming-HTTP MCP servers (the ACP
 	// session/new mcpServers). It is the seam that lets a session bind its OWN
 	// provider/model or mount its OWN MCP tools without leaking them (or the
-	// provider registry) into the shared Engine every other session uses. When nil,
-	// a non-default selector or non-empty MCP specs are rejected with
-	// ErrInvalidArgument; a session with the zero selector and no client MCP always
-	// uses the shared Engine (zero overhead). The composition root (internal/app)
-	// supplies it.
+	// provider registry) into the shared Engine every other session uses. A
+	// session with the zero selector and no client MCP, placed at
+	// SharedEngineRoot, uses the shared Engine (zero overhead).
+	//
+	// The factory returns a SessionEngineResult with a non-nil Engine and a
+	// non-nil Close, and fills ProviderID, ModelID and Capabilities with what that
+	// engine runs: the server echoes them on the wire and never recomputes them.
+	// BuiltForMode must be the mode the factory was handed; the server compares
+	// it with the session's mode to find an engine left stale by a mode change,
+	// and the empty value turns that check off.
+	//
+	// When nil, these are refused or off: a non-default selector, client MCP
+	// servers and the no-filesystem profile (ErrInvalidArgument), a create whose
+	// placement root differs from SharedEngineRoot, rebuilding a saved session's
+	// per-session engine after a restart, and SetModel (ErrFailedPrecondition;
+	// the session_model_switch capability reports off).
+	//
+	// SetModel rule: SetModel accepts any model id when Models and ModelInventory
+	// list no model for the session's provider (it is passed to the factory
+	// verbatim, as a create selector is), and refuses an id the provider's listed
+	// models do not carry. It needs a provider it can determine: the session's
+	// own ProviderID, or DefaultResolvedModel.ProviderID for a session on the
+	// server default; with neither it returns ErrInvalidArgument. A missing
+	// model_id (and no reasoning_effort) is ErrInvalidArgument too.
 	SessionEngine SessionEngineFactory
 	// SessionEngineWithTools is required when MCPBroker is wired. It receives the
 	// exact wrappers owned by the local broker attachment.
@@ -1966,10 +2004,14 @@ func normalizeServerImplementation(value string) string {
 	return value
 }
 
-// checkRequiredConfig refuses a cfg missing a required dependency. An
+// checkRequiredConfig refuses a cfg missing a required dependency, or one that
+// would fail every request of some kind instead of failing at startup. An
 // identity broker requires the references of its definitions: every agent
 // would otherwise register by name only, which the broker refuses, so every
-// run would fail at run entry.
+// run would fail at run entry. Ownership enforcement requires a store that
+// creates atomically: every create would otherwise fail. A placement provider
+// must reattach: every prompt and every reload of a saved session resolves its
+// placement through Reattach, and the binder never falls back to Bind.
 func checkRequiredConfig(cfg Config) error {
 	switch {
 	case cfg.Engine == nil:
@@ -1978,11 +2020,34 @@ func checkRequiredConfig(cfg Config) error {
 		return fmt.Errorf("%w: Store is required", ErrConfig)
 	case cfg.IdentityBroker != nil && len(cfg.IdentityDefinitions) == 0:
 		return fmt.Errorf("%w: IdentityDefinitions is required with IdentityBroker", ErrConfig)
+	case cfg.OwnershipEnforced && !port.SupportsSessionCreate(cfg.Store):
+		return fmt.Errorf("%w: ownership enforcement requires a session store with atomic create capability", ErrConfig)
+	}
+	if cfg.PlacementProvider != nil {
+		if _, ok := cfg.PlacementProvider.(PlacementReattacher); !ok {
+			return fmt.Errorf("%w: PlacementProvider must implement PlacementReattacher (Reattach)", ErrConfig)
+		}
 	}
 	return nil
 }
 
 // NewService validates cfg and constructs a Service.
+//
+// A host outside this repository needs, at least: Engine (the shared engine),
+// Store, PlacementProvider (implementing PlacementReattacher too) and
+// PlacementScope. Every other field is optional and its zero value turns its
+// feature off; GetCompatibilityInfo then reports that feature as off. Set
+// SharedEngineRoot to the workspace root the shared Engine was assembled for:
+// every session whose placement root differs from it is built through
+// SessionEngine, so a host that leaves it empty needs a SessionEngine for every
+// create. Set DefaultResolvedModel and DefaultCapabilities to what the shared
+// Engine runs, because the server echoes them and never recomputes them.
+//
+// NewService returns an error wrapping ErrConfig for a configuration that could
+// not serve: a missing Engine, Store, PlacementProvider or PlacementScope; a
+// PlacementProvider without Reattach; IdentityBroker without
+// IdentityDefinitions; and OwnershipEnforced with a Store that cannot create
+// atomically (see port.SupportsSessionCreate).
 func NewService(cfg Config) (*Service, error) {
 	if err := checkRequiredConfig(cfg); err != nil {
 		return nil, err
@@ -3176,6 +3241,12 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 	// The owner stamped on the new session: the explicit WithOwner injection, else
 	// the verified principal on the context, else nil (the ownerless no-auth path).
 	owner := resolveOwner(ctx, opts)
+	// With ownership enforced an ownerless session is unreachable (ownsResource
+	// admits no caller to it), so refuse the create before anything is bound or
+	// saved instead of returning a session id nobody can use.
+	if s.cfg.OwnershipEnforced && owner == nil {
+		return nil, fmt.Errorf("%w: ownership enforcement requires a verified caller principal to create a session", ErrFailedPrecondition)
+	}
 	// Durable placement allocation is keyed by the final session id. Mint it once
 	// before Bind; the id is never replaced after a remote allocation succeeds.
 	finalID := opts.id
