@@ -277,13 +277,17 @@ func fitOptional(head, optional []splashSection, budget int) map[int]bool {
 // plus the 2-cell indent applied to splash info rows.
 const cardHorizontalReserve = 8
 
+func effortUnresolved(in Info) bool {
+	return !in.EffortResolved && strings.TrimSpace(in.Effort) == "" && strings.TrimSpace(in.RequestedEffort) == ""
+}
+
 // modelLine composes the canonical "provider/model (effort)" identity line
 // from Info when effort is resolved or explicitly selected, or bare
 // "provider/model" before resolution when no explicit effort is set (so an
 // inherited/unknown effort is never mislabelled as "(auto)"). Returns "" when
 // both Provider and Model are empty.
 func modelLine(in Info) string {
-	if !in.EffortResolved && strings.TrimSpace(in.Effort) == "" && strings.TrimSpace(in.RequestedEffort) == "" {
+	if effortUnresolved(in) {
 		return modeldisplay.QualifiedID(in.Provider, in.Model)
 	}
 	return modeldisplay.Tuple(in.Provider, in.Model, in.Effort, in.RequestedEffort)
@@ -299,7 +303,7 @@ func modelLineFitted(in Info, width int) string {
 	if budget <= 0 {
 		return ""
 	}
-	if !in.EffortResolved && strings.TrimSpace(in.Effort) == "" && strings.TrimSpace(in.RequestedEffort) == "" {
+	if effortUnresolved(in) {
 		base := modeldisplay.QualifiedID(in.Provider, in.Model)
 		if base == "" {
 			return ""

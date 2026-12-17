@@ -118,12 +118,12 @@ func TestModelTupleConsistentAcrossSurfaces(t *testing.T) {
 			sm.deps.Transcript = &fakeSessionTranscriptLoader{}
 			smMod, smCmd := sm.openSessions()
 			sm = feedCmd(t, smMod.(Model), smCmd)
-			sessionsView := stripANSIstr(sm.View().Content)
-			if !strings.Contains(sessionsView, tc.wantTuple) {
-				t.Errorf("/sessions overlay missing active tuple %q:\n%s", tc.wantTuple, sessionsView)
+			sessionsBody := stripANSIstr(sm.renderBody())
+			if !strings.Contains(sessionsBody, tc.wantTuple) {
+				t.Errorf("/sessions overlay missing active tuple %q:\n%s", tc.wantTuple, sessionsBody)
 			}
-			if !strings.Contains(sessionsView, "· legacy-model") || strings.Contains(sessionsView, "(legacy-model)") {
-				t.Errorf("/sessions overlay should show non-active bare model with middle dot, not parens:\n%s", sessionsView)
+			if !strings.Contains(sessionsBody, "· legacy-model") || strings.Contains(sessionsBody, "(legacy-model)") {
+				t.Errorf("/sessions overlay should show non-active bare model with middle dot, not parens:\n%s", sessionsBody)
 			}
 			// Filter by effort token matches the active session row and excludes the non-active row.
 			if st := sessionsSurface(&sm); st != nil {
@@ -137,24 +137,24 @@ func TestModelTupleConsistentAcrossSurfaces(t *testing.T) {
 			// 5. Plan review modal
 			pm := planAskModel(t, true)
 			(&pm).setResolvedSessionModel(tc.resolved)
-			planView := stripANSIstr(pm.View().Content)
-			if !strings.Contains(planView, "plan model: "+tc.wantTuple) {
-				t.Errorf("plan review missing %q:\n%s", "plan model: "+tc.wantTuple, planView)
+			planBody := stripANSIstr(pm.renderBody())
+			if !strings.Contains(planBody, "plan model: "+tc.wantTuple) {
+				t.Errorf("plan review missing %q:\n%s", "plan model: "+tc.wantTuple, planBody)
 			}
 
 			// 6. /models overlay through the real open/render seam
 			mm, mCmd := m.runModels()
 			mmModel := feedCmd(t, mm.(Model), mCmd)
-			modelsView := stripANSIstr(mmModel.View().Content)
-			if !strings.Contains(modelsView, "current: "+tc.wantTuple) {
-				t.Errorf("/models overlay missing %q:\n%s", "current: "+tc.wantTuple, modelsView)
+			modelsBody := stripANSIstr(mmModel.renderBody())
+			if !strings.Contains(modelsBody, "current: "+tc.wantTuple) {
+				t.Errorf("/models overlay missing %q:\n%s", "current: "+tc.wantTuple, modelsBody)
 			}
 
 			// 7. /effort overlay title bar
 			em, _ := m.runEffort()
-			effortView := stripANSIstr(em.(Model).View().Content)
-			if !strings.Contains(effortView, tc.wantTuple) {
-				t.Errorf("/effort overlay missing %q:\n%s", tc.wantTuple, effortView)
+			effortBody := stripANSIstr(em.(Model).renderBody())
+			if !strings.Contains(effortBody, tc.wantTuple) {
+				t.Errorf("/effort overlay missing %q:\n%s", tc.wantTuple, effortBody)
 			}
 
 			// 8. /diagnostics report
@@ -192,7 +192,7 @@ func TestModelTupleLiveSyncOpenOverlays(t *testing.T) {
 	mm, cmd := mModels.runModels()
 	mModels = feedCmd(t, mm.(Model), cmd)
 	(&mModels).setResolvedSessionModel(updated)
-	if got := stripANSIstr(mModels.View().Content); !strings.Contains(got, "current: "+wantTuple) {
+	if got := stripANSIstr(mModels.renderBody()); !strings.Contains(got, "current: "+wantTuple) {
 		t.Fatalf("open /models did not refresh on setResolvedSessionModel:\n%s", got)
 	}
 
@@ -202,7 +202,7 @@ func TestModelTupleLiveSyncOpenOverlays(t *testing.T) {
 	em, _ := mEffort.runEffort()
 	mEffort = em.(Model)
 	(&mEffort).setResolvedSessionModel(updated)
-	if got := stripANSIstr(mEffort.View().Content); !strings.Contains(got, wantTuple) {
+	if got := stripANSIstr(mEffort.renderBody()); !strings.Contains(got, wantTuple) {
 		t.Fatalf("open /effort did not refresh on setResolvedSessionModel:\n%s", got)
 	}
 
@@ -228,8 +228,8 @@ func TestModelTupleLiveSyncOpenOverlays(t *testing.T) {
 	if len(st.filtered) != 1 {
 		t.Fatalf("filter after live update matched %d rows, want 1", len(st.filtered))
 	}
-	if got := stripANSIstr(mSess.View().Content); !strings.Contains(got, wantTuple) {
-		t.Fatalf("open /sessions view missing updated tuple %q:\n%s", wantTuple, got)
+	if got := stripANSIstr(mSess.renderBody()); !strings.Contains(got, wantTuple) {
+		t.Fatalf("open /sessions body missing updated tuple %q:\n%s", wantTuple, got)
 	}
 
 	// Queued plan ask behind a non-plan ask receives the updated resolved model.
@@ -239,12 +239,21 @@ func TestModelTupleLiveSyncOpenOverlays(t *testing.T) {
 	(&mAsk).setResolvedSessionModel(updated)
 	// Approve the front Shell ask to pop the queued PresentPlan ask.
 	mAsk, _ = pressKey(mAsk, tea.KeyPressMsg{Code: 'a', Text: "a"})
-	if got := stripANSIstr(mAsk.View().Content); !strings.Contains(got, "plan model: "+wantTuple) {
+	if got := stripANSIstr(mAsk.renderBody()); !strings.Contains(got, "plan model: "+wantTuple) {
 		t.Fatalf("queued plan ask did not receive live resolved model update:\n%s", got)
 	}
 
 	// Direct-assignment ready paths (modelSetReadyMsg and effortHandoffReadyMsg)
-	// also sync an already-open surface with the verbatim resolved snapshot.
+	// also sync an already-open surface on a same-model effort change, verified
+	// against renderBody() so neither the header nor status receipt can mask it.
+	sameModelUpdated := client.ResolvedModel{
+		ProviderID:               initial.ProviderID,
+		ModelID:                  initial.ModelID,
+		ReasoningEffort:          "high",
+		RequestedReasoningEffort: "xhigh",
+	}
+	const wantSameModelTuple = "openai/gpt-5 (xhigh→high)"
+
 	mInPlace := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
 	mInPlace.resolvedSessionModel = initial
 	emInPlace, _ := mInPlace.runEffort()
@@ -254,11 +263,11 @@ func TestModelTupleLiveSyncOpenOverlays(t *testing.T) {
 	mInPlaceUpdated, _ := mInPlace.Update(modelSetReadyMsg{
 		token:     7,
 		sessionID: mInPlace.sessionID,
-		sel:       client.ModelSelection{ProviderID: updated.ProviderID, ModelID: updated.ModelID, ReasoningEffort: updated.ReasoningEffort},
-		snapshot:  client.SessionSnapshot{ResolvedModel: updated},
+		sel:       client.ModelSelection{ProviderID: sameModelUpdated.ProviderID, ModelID: sameModelUpdated.ModelID, ReasoningEffort: sameModelUpdated.ReasoningEffort},
+		snapshot:  client.SessionSnapshot{ResolvedModel: sameModelUpdated},
 	})
-	if got := stripANSIstr(mInPlaceUpdated.(Model).View().Content); !strings.Contains(got, wantTuple) {
-		t.Fatalf("modelSetReadyMsg did not sync open /effort surface:\n%s", got)
+	if got := stripANSIstr(mInPlaceUpdated.(Model).renderBody()); !strings.Contains(got, wantSameModelTuple) {
+		t.Fatalf("modelSetReadyMsg did not sync open /effort body:\n%s", got)
 	}
 
 	mHandoff := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
@@ -271,10 +280,10 @@ func TestModelTupleLiveSyncOpenOverlays(t *testing.T) {
 		token:    9,
 		sourceID: mHandoff.sessionID,
 		targetID: "sess-handoff-2",
-		snapshot: client.SessionSnapshot{ResolvedModel: updated, State: "idle"},
+		snapshot: client.SessionSnapshot{ResolvedModel: sameModelUpdated, State: "idle"},
 	})
-	if got := stripANSIstr(mHandoffUpdated.(Model).View().Content); !strings.Contains(got, wantTuple) {
-		t.Fatalf("effortHandoffReadyMsg did not sync open /effort surface:\n%s", got)
+	if got := stripANSIstr(mHandoffUpdated.(Model).renderBody()); !strings.Contains(got, wantSameModelTuple) {
+		t.Fatalf("effortHandoffReadyMsg did not sync open /effort body:\n%s", got)
 	}
 }
 
@@ -324,16 +333,14 @@ func TestModelTupleNarrowTerminalDegradesGracefully(t *testing.T) {
 	mm, mCmd := m.runModels()
 	mMod := feedCmd(t, mm.(Model), mCmd)
 	mMod = applyAll(mMod, tea.WindowSizeMsg{Width: 52, Height: 28})
-	modelsView := stripANSIstr(mMod.View().Content)
-	assertRenderedFits(t, modelsView, 52, 28)
-	if !strings.Contains(modelsView, "(xhigh→high)") {
-		t.Fatalf("narrow /models provenance lost effort suffix:\n%s", modelsView)
+	assertRenderedFits(t, stripANSIstr(mMod.View().Content), 52, 28)
+	if modelsBody := stripANSIstr(mMod.renderBody()); !strings.Contains(modelsBody, "(xhigh→high)") {
+		t.Fatalf("narrow /models provenance body lost effort suffix:\n%s", modelsBody)
 	}
 	mModTail := applyAll(mMod, tea.WindowSizeMsg{Width: 64, Height: 28})
-	modelsTailView := stripANSIstr(mModTail.View().Content)
-	assertRenderedFits(t, modelsTailView, 64, 28)
-	if !strings.Contains(modelsTailView, "(xhigh→high) · server default") {
-		t.Fatalf("medium /models provenance dropped tail before needed:\n%s", modelsTailView)
+	assertRenderedFits(t, stripANSIstr(mModTail.View().Content), 64, 28)
+	if modelsTailBody := stripANSIstr(mModTail.renderBody()); !strings.Contains(modelsTailBody, "(xhigh→high) · server default") {
+		t.Fatalf("medium /models provenance body dropped tail before needed:\n%s", modelsTailBody)
 	}
 
 	// 4. Narrow /sessions overlay elides the active tuple so (xhigh→high) stays intact on one line.
@@ -347,19 +354,17 @@ func TestModelTupleNarrowTerminalDegradesGracefully(t *testing.T) {
 	sm, sCmd := mSess.openSessions()
 	mSess = feedCmd(t, sm.(Model), sCmd)
 	mSess = applyAll(mSess, tea.WindowSizeMsg{Width: 48, Height: 24})
-	sessView := stripANSIstr(mSess.View().Content)
-	assertRenderedFits(t, sessView, 48, 24)
-	if !strings.Contains(sessView, "(xhigh→high)") {
-		t.Fatalf("narrow /sessions active row split or lost effort suffix:\n%s", sessView)
+	assertRenderedFits(t, stripANSIstr(mSess.View().Content), 48, 24)
+	if sessBody := stripANSIstr(mSess.renderBody()); !strings.Contains(sessBody, "(xhigh→high)") {
+		t.Fatalf("narrow /sessions active row body split or lost effort suffix:\n%s", sessBody)
 	}
 
 	// 5. Narrow /effort overlay preserves effort; ultra-narrow drops title suffix cleanly.
 	em, _ := m.runEffort()
 	em = applyAll(em.(Model), tea.WindowSizeMsg{Width: 44, Height: 24})
-	effortView := stripANSIstr(em.(Model).View().Content)
-	assertRenderedFits(t, effortView, 44, 24)
-	if !strings.Contains(effortView, "(xhigh→high)") {
-		t.Fatalf("narrow /effort overlay lost effort suffix:\n%s", effortView)
+	assertRenderedFits(t, stripANSIstr(em.(Model).View().Content), 44, 24)
+	if effortBody := stripANSIstr(em.(Model).renderBody()); !strings.Contains(effortBody, "(xhigh→high)") {
+		t.Fatalf("narrow /effort overlay body lost effort suffix:\n%s", effortBody)
 	}
 	emTiny := applyAll(em.(Model), tea.WindowSizeMsg{Width: 22, Height: 24})
 	tinyView := stripANSIstr(emTiny.renderBody())

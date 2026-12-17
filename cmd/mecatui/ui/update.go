@@ -1001,7 +1001,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.createModelSelection = client.ModelSelection{}
 		m.modelCatalog.active = client.ModelSelection{}
 		m.liveSessionKeepsClearedPick = false
-		notice := "saved model " + terminaltext.Sanitize(modelSelLabel(msg.rejected)) +
+		notice := "saved model " + modelSelLabel(msg.rejected) +
 			" was rejected by the server (" + terminaltext.Sanitize(msg.err.Error()) +
 			") — using the server default"
 		// Name the model+effort tuple the session actually fell back to, when known —

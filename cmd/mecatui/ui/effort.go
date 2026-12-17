@@ -10,7 +10,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
-	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
 )
@@ -46,11 +45,11 @@ import (
 
 // effortDefault is the picker label for the unset (server/alias/slot default)
 // selection, which maps to "" on the wire and in persisted state.
-// effortAuto is the picker label for the provider-default tier, sent as the
-// explicit "auto" token.
+// effortAuto is the wire token and picker label for the provider-default tier,
+// kept as a local literal so display-label changes cannot alter the wire value.
 const (
 	effortDefault = "default"
-	effortAuto    = modeldisplay.EffortAuto
+	effortAuto    = "auto"
 )
 
 const (
