@@ -737,7 +737,8 @@ type Config struct {
 	// carry when requested ("" for Auto) is asked for: "" when the model doesn't
 	// accept it. An agent-bound session persists its requested level, so GetSession
 	// uses it to echo what that session's model gets before its engine is rebuilt.
-	// It must be side-effect free; nil echoes no effort.
+	// It must be side-effect free; nil echoes the persisted level as applied,
+	// reporting no step-down.
 	AppliedReasoningEffort func(providerID, modelID, requested string) string
 
 	// Posture is the SERVER-WIDE operator posture-ladder tier as a string

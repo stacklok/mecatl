@@ -465,3 +465,22 @@ func newMetadataTestStore(t *testing.T) (*Store, *miniredis.Miniredis) {
 	t.Cleanup(func() { _ = st.Close() })
 	return st, mr
 }
+
+func TestPageSessionMetadataPreservesProviderAndReasoningEffort(t *testing.T) {
+	st, _ := newMetadataTestStore(t)
+	ctx := context.Background()
+	s := session.New("s-redis-meta", session.ModeAccept, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/work", Revision: "in-tree-v1"}, session.Limits{}, time.Now().UTC())
+	s.ProviderID = "openai"
+	s.ModelID = "gpt-5"
+	s.ReasoningEffort = "high"
+	if err := st.Save(ctx, s); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	page, err := st.PageSessionMetadata(ctx, port.SessionMetadataPageRequest{Limit: 10})
+	if err != nil {
+		t.Fatalf("PageSessionMetadata: %v", err)
+	}
+	if len(page.Sessions) != 1 || page.Sessions[0].ProviderID != "openai" || page.Sessions[0].ModelID != "gpt-5" || page.Sessions[0].ReasoningEffort != "high" {
+		t.Fatalf("PageSessionMetadata = %+v, want openai/gpt-5 high", page.Sessions)
+	}
+}
