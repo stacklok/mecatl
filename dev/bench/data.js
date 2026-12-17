@@ -475068,6 +475068,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797520145191,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c86158b01ba65eaa6bf615c046f8b3ea044e44b2",
+          "message": "feat(kernel): reconcile kernel implementation gaps and design drafts (#3339) (#3344)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-17T08:29:46-08:00",
+          "tree_id": "5f2b4227ce408e55474d76a0d98f15c49dfa5ddb",
+          "url": "https://github.com/stacklok/mecatl/commit/c86158b01ba65eaa6bf615c046f8b3ea044e44b2"
+        },
+        "date": 1797525822141,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -684334,6 +684368,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797525815267,
+  "lastUpdate": 1797525823369,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
