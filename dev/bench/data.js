@@ -471488,6 +471488,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797492096368,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "15907c54d79273bd82bb39e04009ed846ada5b1c",
+          "message": "chore(execution): replace the workload image with a Brood Box default (#3250)\n\nEnvironment images no longer carry the executor: the provider mounts\nit from `mecatl-executor` at `/.mecatl`. The workload image was kept\nfor one release as a ready-made environment image with a deprecation\nnotice; stop building and publishing it, and recommend its base,\n`ghcr.io/stacklok/brood-box/base`, as the default environment image.\n\n- Delete `build/execution-workload/Dockerfile` and drop it from the\n  `publish-execution-images` release matrix, the no-publish\n  `execution-images.yml` build, and the `k8s-e2e.yml` path filters.\n- Add `deploy/execution-templates/recipes.example.yaml`, the `coding`\n  recipe operators copy, as the single source of the recommended\n  digest. A `renovate.json` regex custom manager tracks its `image`\n  line, the Kind harness pulls the default environment image from it,\n  and `validate-execution-base-images.sh` checks it for a tagged\n  digest and linux/amd64 and arm64 in place of the workload pins.\n  `k8s-e2e.yml` already reruns on changes under\n  `deploy/execution-templates/`.\n- Kind qualification: the `go`, `quota-cas` and `quota-kube` templates\n  run in an unmodified `golang` image, the executor builder's\n  Renovate-tracked `GO_IMAGE` pin, pulled by digest and pinned like\n  the `python` image; the executor builds use the same pin. The\n  `workspace-delete` template, which exercises recipe defaults through\n  `mecak8s` sessions, runs the Brood Box pin on the shards that own\n  its test. The proof key `workload` becomes `go`, and `default_env`\n  is added.\n- Remove the obsolete derivative fixture and its `operator-utility`\n  and `incompatible-derivative` templates. A utility added to an\n  environment image is a special case of the unmodified `python`\n  image test, and the provider runs `/.mecatl/mecatl-executor` by\n  absolute path, so an image's own `/mecatl-executor` is irrelevant.\n  The Helm lifetime test revokes the `python` template's sole\n  revision instead.\n- `live.sh` no longer rebuilds an image: the executor the workload\n  image carried now comes from the provider's executor image.\n- Docs recommend the Brood Box base as the ready-made environment\n  image and point to the example recipe's `image` line instead of\n  repeating the digest, as does the chart's commented example. Remove\n  the deprecation notice. The `cut-release` skill confirms the pin is\n  the qualified default.\n\nPublished tags of the workload image remain pullable, and templates\npinned to one keep working. Deployed objects such as the\n`<release>-workload-default-deny` NetworkPolicy keep their names.\n\nCloses: #3240",
+          "timestamp": "2026-12-17T07:12:04Z",
+          "tree_id": "4b6493703043f43ed327c2315e8c02b927f2d976",
+          "url": "https://github.com/stacklok/mecatl/commit/15907c54d79273bd82bb39e04009ed846ada5b1c"
+        },
+        "date": 1797492898930,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -679224,6 +679258,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797492893461,
+  "lastUpdate": 1797492899766,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
