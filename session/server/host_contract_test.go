@@ -139,3 +139,33 @@ func TestCreateOffSharedEngineRootNeedsSessionEngine(t *testing.T) {
 		}
 	}
 }
+
+// A SessionEngine factory that returns no Engine is refused at the factory
+// boundary with ErrInternal, and whatever it returned is closed: otherwise the
+// create would register a nil engine and the first prompt would panic.
+func TestSessionEngineWithoutEngineIsRefused(t *testing.T) {
+	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Model: "m"})
+	store := memstore.New()
+	closed := 0
+	svc, err := server.NewService(server.Config{
+		Engine: eng, Store: store, PlacementProvider: reattachingHostProvider{}, PlacementScope: "host",
+		NewID: func() session.SessionID { return "no-engine" },
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+			return server.SessionEngineResult{ProviderID: "p", ModelID: "m", Close: func() error { closed++; return nil }}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	t.Cleanup(svc.Close)
+	_, err = svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
+	if !errors.Is(err, server.ErrInternal) || !strings.Contains(err.Error(), "returned no Engine") {
+		t.Fatalf("CreateSession(factory without Engine) = %v, want ErrInternal naming the missing Engine", err)
+	}
+	if closed != 1 {
+		t.Fatalf("factory result closed %d times, want 1", closed)
+	}
+	if _, err := store.Load(context.Background(), "no-engine"); err == nil {
+		t.Fatal("a create refused for a missing Engine saved the session")
+	}
+}

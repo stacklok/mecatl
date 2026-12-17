@@ -19,9 +19,9 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
   outside Go service can serve the Harness API from it.
 - **Construction checks.** `NewService` refuses, with an error wrapping
   `ErrConfig`, a `PlacementProvider` without `Reattach` and `OwnershipEnforced`
-  with a store that cannot create atomically. With `OwnershipEnforced`, the
-  gRPC and HTTP `CreateSession` handlers refuse a request without a principal
-  (`FailedPrecondition`, HTTP 412); in-process creates keep their ownerless
-  paths.
+  with a store that cannot create atomically. With `OwnershipEnforced`, a
+  create without a verified caller is refused with `ErrFailedPrecondition`
+  (gRPC `FailedPrecondition`, HTTP 412) instead of saving a session nobody can
+  reach; an explicit `WithOwner(nil)` still creates a system-owned session.
 - **Reference host.** `session/testdata/consumer` is a complete outside host
   that CI builds and runs from a module outside `github.com/stacklok/`.

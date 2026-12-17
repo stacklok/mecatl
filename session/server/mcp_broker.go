@@ -35,7 +35,22 @@ func brokerTools(local *localBrokerAttachment) []tool.Tool {
 	return tools
 }
 
+// callSessionEngine calls the configured per-session engine factory and refuses a
+// result without an Engine, closing whatever the factory returned: the factory is a
+// host contract, and a nil Engine would otherwise be registered and dereferenced at
+// the first prompt.
 func (s *Service) callSessionEngine(ctx context.Context, id session.SessionID, owner *session.Principal, acquire ExecutionWorkspaceAcquirer, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string, forkSource ...session.SessionID) (SessionEngineResult, error) {
+	res, err := s.invokeSessionEngine(ctx, id, owner, acquire, sel, specs, profile, workspace, mode, sessionTools, sessionToolKeys, forkSource...)
+	if err != nil || res.Engine != nil {
+		return res, err
+	}
+	if res.Close != nil {
+		_ = res.Close()
+	}
+	return SessionEngineResult{}, fmt.Errorf("%w: the session-engine factory returned no Engine", ErrInternal)
+}
+
+func (s *Service) invokeSessionEngine(ctx context.Context, id session.SessionID, owner *session.Principal, acquire ExecutionWorkspaceAcquirer, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, workspace string, mode session.PermissionMode, sessionTools []tool.Tool, sessionToolKeys []string, forkSource ...session.SessionID) (SessionEngineResult, error) {
 	if s.cfg.SessionContextEngine != nil {
 		var source session.SessionID
 		if len(forkSource) > 0 {

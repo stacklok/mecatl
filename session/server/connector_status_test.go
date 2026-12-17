@@ -227,6 +227,12 @@ func TestBrokerMCPStatus_Scenario1_Capabilities(t *testing.T) {
 					if _, err := NewHarnessServer(svc).CreateSession(ctx, &mecatlv1.CreateSessionRequest{}); status.Code(err) != codes.FailedPrecondition {
 						t.Fatalf("ownerless create gRPC = %v, want FailedPrecondition", err)
 					}
+					// The gRPC compatibility projection still reports the
+					// capability off to a caller without a principal.
+					grpcCompatibility, err := NewHarnessServer(svc).GetCompatibilityInfo(ctx, &mecatlv1.GetCompatibilityInfoRequest{})
+					if err != nil || grpcCompatibility.GetCapabilities().GetMcpConnectorStatus() != want {
+						t.Fatalf("gRPC compatibility capability mismatch for an ownerless caller: %v", err)
+					}
 					continue
 				}
 				if rec.Code != http.StatusCreated {

@@ -99,10 +99,18 @@ func (*holdTool) Spec() tool.ToolSpec {
 func (*holdTool) ReadOnly() bool { return true }
 
 func (h *holdTool) Execute(ctx context.Context, in session.ToolCall, _ tool.Environment) (session.ToolResult, error) {
+	// Take started under the lock and clear it, so a second Hold call in one armed
+	// run (a retry, or a script that calls Hold twice) never closes it again.
 	h.mu.Lock()
 	started, release := h.started, h.release
+	h.started = nil
 	h.mu.Unlock()
-	close(started)
+	if release == nil {
+		return session.NewToolError(in.ID, "Hold was called before the test armed it"), nil
+	}
+	if started != nil {
+		close(started)
+	}
 	select {
 	case <-release:
 		return session.NewToolResult(in.ID, "held ok"), nil

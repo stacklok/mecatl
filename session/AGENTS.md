@@ -48,10 +48,10 @@ Harness API without the root module. It is experimental and not tagged yet
 - `NewService` refuses, with an error wrapping `ErrConfig`, a configuration that
   could not serve: no `Engine`, `Store`, `PlacementProvider` or `PlacementScope`;
   a `PlacementProvider` without `Reattach`; `OwnershipEnforced` with a store that
-  cannot create atomically. With `OwnershipEnforced`, the gRPC and HTTP
-  `CreateSession` handlers refuse a request without a principal
-  (`ErrFailedPrecondition`); in-process creates keep their ownerless paths
-  (`WithOwner(nil)` for ownerless scheduled fires, the ACP adapter).
+  cannot create atomically. With `OwnershipEnforced`, every create without a
+  verified caller is refused (`ErrFailedPrecondition`) in the shared create path,
+  whatever the entry point (gRPC, HTTP, ACP, in-process); only an explicit
+  `WithOwner(nil)` (the fire of an ownerless schedule) stays ownerless.
 - `Service.appendEvent` in `server/service.go` is the only place that stamps
   `session.Event.Actor`, from the verified caller in the request context, not from
   ownership. Engine emit sites leave `Actor` nil; do not add a second stamping path.

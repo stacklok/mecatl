@@ -807,9 +807,9 @@ tasks:
       - sh .github/scripts/server-consumer.sh
 
   test:session-consumer:
-    desc: Build and run session/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network; last line PASS). SIBLINGS=checkout (default, CI) takes engine, contracts and identitybroker from the checkout; SIBLINGS=published takes the versions session/go.mod pins from the proxy (run it when publishing the session module).
+    desc: Build and run session/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network; last line PASS). SIBLINGS=checkout (default, CI) takes every repository module in the host's graph (engine, contracts, identitybroker, agentdef) from the checkout; SIBLINGS=published takes the versions session/go.mod pins from the proxy (run it when publishing the session module). SESSION_CONSUMER_SIBLINGS in the environment works too.
     vars:
-      SIBLINGS: '{{.SIBLINGS | default "checkout"}}'
+      SIBLINGS: '{{.SIBLINGS | default .SESSION_CONSUMER_SIBLINGS | default "checkout"}}'
     cmds:
       - SESSION_CONSUMER_SIBLINGS={{.SIBLINGS}} sh .github/scripts/session-consumer.sh
 

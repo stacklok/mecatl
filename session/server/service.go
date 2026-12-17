@@ -576,10 +576,10 @@ type Config struct {
 	// so no generated, forked, or scheduled session can overwrite an existing
 	// snapshot; NewService refuses a store that cannot create atomically
 	// (ErrConfig). The host's edge must put the verified caller on every request
-	// context (session.WithPrincipal): a CreateSession request over gRPC or HTTP
-	// without one is refused with ErrFailedPrecondition, because a session nobody
-	// owns would be unreachable. In-process creates (CreateSession*, WithOwner)
-	// are not refused.
+	// context (session.WithPrincipal): a create without one is refused with
+	// ErrFailedPrecondition, because a session nobody owns would be unreachable,
+	// whatever the entry point (gRPC, HTTP, ACP, in-process). Only an explicit
+	// WithOwner(nil) creates an ownerless, system-owned session.
 	OwnershipEnforced bool
 	// Audit, when non-nil, records two things. With OwnershipEnforced on, it
 	// records each check that an API request's caller owns a host session.
@@ -913,9 +913,11 @@ type Config struct {
 	// session with the zero selector and no client MCP, placed at
 	// SharedEngineRoot, uses the shared Engine (zero overhead).
 	//
-	// The factory returns a SessionEngineResult with a non-nil Engine and a
-	// non-nil Close, and fills ProviderID, ModelID and Capabilities with what that
-	// engine runs: the server echoes them on the wire and never recomputes them.
+	// The factory returns a SessionEngineResult with a non-nil Engine (the server
+	// refuses one without, with ErrInternal, and calls its Close) and a Close when
+	// the engine holds resources to release (nil means nothing to release), and
+	// fills ProviderID, ModelID and Capabilities with what that engine runs: the
+	// server echoes them on the wire and never recomputes them.
 	// BuiltForMode must be the mode the factory was handed; the server compares
 	// it with the session's mode to find an engine left stale by a mode change,
 	// and the empty value turns that check off.
@@ -2588,19 +2590,13 @@ func WithScheduledRelationship(scheduleName string, origin session.SessionID) Cr
 	}
 }
 
-// refuseOwnerlessWireCreate refuses a CreateSession API request (gRPC or HTTP)
-// that carries no verified caller while ownership is enforced: the session it
-// would save is ownerless, and ownsResource admits no caller to an ownerless
-// session, so the client would get an id it can never use. Only the two wire
-// handlers call it. In-process creates keep their ownerless paths: a scheduled
-// fire of an ownerless schedule passes WithOwner(nil), and the ACP adapter
-// creates without a principal.
-func (s *Service) refuseOwnerlessWireCreate(ctx context.Context) error {
-	if s.cfg.OwnershipEnforced && session.PrincipalFromContext(ctx) == nil {
-		return fmt.Errorf("%w: ownership enforcement requires a verified caller principal to create a session", ErrFailedPrecondition)
-	}
-	return nil
-}
+// errOwnerlessCreate refuses a create that would save a session nobody can reach:
+// with ownership enforced, ownsResource admits no caller to an ownerless session.
+// It is ErrFailedPrecondition, like the other "verified principal unavailable"
+// refusals (attempts, learning), not Unauthenticated: the request reached the
+// service, so the host's edge, not the client's credential, is what is missing,
+// and a client re-authenticating would not fix it.
+var errOwnerlessCreate = fmt.Errorf("%w: ownership enforcement requires a verified caller principal to create a session", ErrFailedPrecondition)
 
 // resolveOwner picks the owner a create stamps: the explicit WithOwner value
 // when the option was passed (nil included — see WithOwner), else the verified
@@ -3257,6 +3253,14 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 	// The owner stamped on the new session: the explicit WithOwner injection, else
 	// the verified principal on the context, else nil (the ownerless no-auth path).
 	owner := resolveOwner(ctx, opts)
+	// With ownership enforced, a create with no verified caller would save a
+	// session nobody can reach, so refuse it before anything is bound or saved.
+	// Only an explicit WithOwner(nil) (a system-owned session, such as the fire of
+	// an ownerless schedule) stays ownerless; every entry point (gRPC, HTTP, ACP,
+	// in-process) goes through here.
+	if s.cfg.OwnershipEnforced && owner == nil && !opts.ownerSet {
+		return nil, errOwnerlessCreate
+	}
 	// Durable placement allocation is keyed by the final session id. Mint it once
 	// before Bind; the id is never replaced after a remote allocation succeeds.
 	finalID := opts.id

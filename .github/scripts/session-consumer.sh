@@ -8,7 +8,8 @@
 # SESSION_CONSUMER_SIBLINGS picks where the other repository modules come from:
 # - checkout (the default, and what CI runs): every repository module in the
 #   host's graph (engine, contracts, identitybroker, agentdef) is replaced with the
-#   checkout, as server-tests-standalone.sh does. A pull request that adds an
+#   checkout before anything is resolved, as server-tests-standalone.sh does, so
+#   a new engine or contracts package or an unpublished sibling pin still builds. A pull request that adds an
 #   engine or contracts API and uses it in the server stays green; the skew against
 #   the published versions is caught at publication.
 # - published: every repository module session/go.mod pins comes from the module
@@ -19,6 +20,8 @@
 # Fails when:
 # - (published) a repository module the session module requires is selected at
 #   another version than session/go.mod pins, or is replaced;
+# - the reference host imports anything but the session, engine and contracts
+#   modules, gRPC, protobuf and the standard library;
 # - the module graph holds the root module, or the build closure holds a forbidden
 #   module (the root module, ngrok, gopsutil, k8s.io, redis, the MCP SDK, toolhive,
 #   toolhive-core);
@@ -86,6 +89,35 @@ go mod init example.test/sessionhost >/dev/null 2>&1
 go mod edit \
 	-require="$prefix/session@v0.0.0" \
 	-replace="$prefix/session=$root/session"
+
+if [ "$siblings" = checkout ]; then
+	# Replace the repository modules with the checkout BEFORE the first tidy, so the
+	# published pins are never resolved: a change that adds an engine or contracts
+	# package, or pins a sibling version that is not published yet, still builds.
+	# Start from the modules session/go.mod pins, then add any repository module
+	# their go.mod files bring in (engine brings agentdef) until nothing changes.
+	while read -r module required; do
+		go mod edit -replace="$module=$root/${module#"$prefix"/}"
+	done <"$dir/pins"
+	pass=0
+	while :; do
+		pass=$((pass + 1))
+		if ! go list -mod=mod -m -f '{{.Path}}{{if .Replace}} replaced{{end}}' all >"$dir/graph-siblings"; then
+			echo "session consumer: the module graph does not resolve with the repository modules from the checkout" >&2
+			exit 1
+		fi
+		awk -v p="$prefix/" -v s="$prefix/session" 'index($1, p) == 1 && $1 != s && $2 != "replaced" { print $1 }' \
+			"$dir/graph-siblings" >"$dir/to-replace"
+		[ -s "$dir/to-replace" ] || break
+		if [ "$pass" -gt 5 ]; then
+			echo "session consumer: replacing the repository modules with the checkout did not settle" >&2
+			exit 1
+		fi
+		while read -r module; do
+			go mod edit -replace="$module=$root/${module#"$prefix"/}"
+		done <"$dir/to-replace"
+	done
+fi
 if ! go mod tidy; then
 	echo "session consumer: go mod tidy failed; the session module or its pins do not resolve for an outside host" >&2
 	exit 1
@@ -109,32 +141,30 @@ if [ "$siblings" = published ]; then
 		fi
 	done <"$dir/pins"
 else
-	# Replace every repository module in the graph with the checkout. Replacing one
-	# can bring in another (engine brings agentdef), so repeat until nothing changes.
-	pass=0
-	while :; do
-		pass=$((pass + 1))
-		go list -m -f '{{.Path}}{{if .Replace}} replaced{{end}}' all >"$dir/graph-siblings"
-		awk -v p="$prefix/" -v s="$prefix/session" 'index($1, p) == 1 && $1 != s && $2 != "replaced" { print $1 }' \
-			"$dir/graph-siblings" >"$dir/to-replace"
-		[ -s "$dir/to-replace" ] || break
-		if [ "$pass" -gt 5 ]; then
-			echo "session consumer: replacing the repository modules with the checkout did not settle" >&2
-			exit 1
-		fi
-		while read -r module; do
-			go mod edit -replace="$module=$root/${module#"$prefix"/}"
-		done <"$dir/to-replace"
-		go mod tidy
-	done
 	go list -m -f '{{.Path}}{{with .Replace}} => {{.Path}}{{end}}' all >"$dir/replaced"
 	grep "^$prefix/.* => " "$dir/replaced" | sed 's/^/session consumer: checkout /' >&2 || true
-	# The root module must still not be in the module graph after the replacements.
-	if go list -m "$prefix" >/dev/null 2>&1; then
-		echo "session consumer: the host's module graph holds the root module $prefix" >&2
-		exit 1
-	fi
 fi
+
+# The reference host imports only the session, engine and contracts modules,
+# gRPC, protobuf and the standard library (it sits under testdata, so depguard
+# never sees it). A standard-library path has no dot in its first element.
+go list -f '{{join .Imports "\n"}}' . >"$dir/imports"
+while read -r imported; do
+	case "$imported" in
+	"$prefix/session" | "$prefix/session/"* | "$prefix/engine" | "$prefix/engine/"* | \
+		"$prefix/contracts" | "$prefix/contracts/"* | \
+		google.golang.org/grpc | google.golang.org/grpc/* | \
+		google.golang.org/protobuf | google.golang.org/protobuf/*) ;;
+	*)
+		case "${imported%%/*}" in
+		*.*)
+			echo "session consumer: the reference host imports $imported; it may import only the session, engine and contracts modules, gRPC, protobuf and the standard library" >&2
+			exit 1
+			;;
+		esac
+		;;
+	esac
+done <"$dir/imports"
 
 go build ./...
 go vet ./...
