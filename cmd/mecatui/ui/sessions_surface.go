@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/renderfmt"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
@@ -1570,15 +1571,27 @@ func sessionRowText(s client.SessionListItem, handle string, current, activityIn
 		line += "  " + handle
 	}
 	if current {
-		rm := activeModel
-		rm.ModelID = cmp.Or(activeModel.ModelID, s.ModelID)
-		tuple := resolvedTuple(rm)
-		if rowWidth > 0 && tuple != "" {
-			// Elide the model prefix so the (effort) suffix never splits across
-			// wrapped lines on narrow terminals.
-			budget := max(ansi.StringWidth(" ("+resolvedEffortLabel(rm)+")")+2, rowWidth-ansi.StringWidth("  ·   [current]"))
-			if budget < rowWidth {
-				tuple = elideResolvedTuple(rm, budget)
+		var tuple string
+		if activeModel.ModelID == "" && activeModel.ProviderID == "" &&
+			activeModel.ReasoningEffort == "" && activeModel.RequestedReasoningEffort == "" {
+			// Nothing about the active session's resolved model is known yet: show
+			// only the summary's model, never a provider or effort we cannot vouch
+			// for. A partial resolution still merges with the summary's model ID.
+			tuple = modeldisplay.QualifiedID("", s.ModelID)
+			if budget := rowWidth - ansi.StringWidth("  ·   [current]"); rowWidth > 0 && budget > 0 {
+				tuple = ansi.Truncate(tuple, budget, "…")
+			}
+		} else {
+			rm := activeModel
+			rm.ModelID = cmp.Or(activeModel.ModelID, s.ModelID)
+			tuple = resolvedTuple(rm)
+			if rowWidth > 0 && tuple != "" {
+				// Elide the model prefix so the (effort) suffix never splits across
+				// wrapped lines on narrow terminals.
+				budget := max(resolvedMinTupleWidth(rm), rowWidth-ansi.StringWidth("  ·   [current]"))
+				if budget < rowWidth {
+					tuple = elideResolvedTuple(rm, budget)
+				}
 			}
 		}
 		if tuple != "" {

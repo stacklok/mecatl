@@ -20,6 +20,10 @@ const (
 	// stepDownArrow joins requested and applied effort tiers when a model does
 	// not accept the requested level (e.g. "xhigh→high" or "xhigh→auto").
 	stepDownArrow = "→"
+
+	// minModelCells is the fewest cells the provider/model part may be elided to
+	// (one character plus the ellipsis) while the "(effort)" suffix stays intact.
+	minModelCells = 2
 )
 
 // QualifiedID formats the canonical provider/model identity. Slashes inside
@@ -81,15 +85,26 @@ func ElideTuple(provider, model, applied, requested string, maxWidth int) string
 	if base == "" {
 		return ""
 	}
-	suffix := " (" + EffortLabel(applied, requested) + ")"
+	suffix := effortSuffix(applied, requested)
 	full := base + suffix
 	if ansi.StringWidth(full) <= maxWidth {
 		return full
 	}
-	if avail := maxWidth - ansi.StringWidth(suffix); avail >= 2 {
+	if avail := maxWidth - ansi.StringWidth(suffix); avail >= minModelCells {
 		return ansi.Truncate(base, avail, "…") + suffix
 	}
 	return ansi.Truncate(full, maxWidth, "…")
+}
+
+// MinTupleWidth is the narrowest width at which ElideTuple still keeps the
+// "(effort)" suffix intact: the suffix plus a minimally elided model prefix.
+// Callers use it to decide whether to elide or fall back to plain truncation.
+func MinTupleWidth(applied, requested string) int {
+	return ansi.StringWidth(effortSuffix(applied, requested)) + minModelCells
+}
+
+func effortSuffix(applied, requested string) string {
+	return " (" + EffortLabel(applied, requested) + ")"
 }
 
 // cleanSingleLine strips terminal controls before trimming whitespace so

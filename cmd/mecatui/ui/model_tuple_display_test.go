@@ -165,6 +165,12 @@ func TestModelTupleConsistentAcrossSurfaces(t *testing.T) {
 		})
 	}
 
+	// Nothing resolved yet: the row shows the summary's model only, with no
+	// invented provider or "(auto)" effort.
+	if got := sessionRowText(fallbackRowForTest(), "sess-1", true, false, client.ResolvedModel{}, 0); strings.Contains(got, "(auto)") || !strings.Contains(got, "  · stored-model  [current]") {
+		t.Errorf("unresolved active row = %q, want bare model without effort", got)
+	}
+
 	// Active-row fallback in /sessions when activeModel.ModelID is empty falls back to s.ModelID.
 	fallbackRow := client.SessionListItem{ID: "sess-1", Title: "Fallback", State: "idle", Turns: 1, ModelID: "stored-model"}
 	if got := sessionRowText(fallbackRow, "sess-1", true, false, client.ResolvedModel{ProviderID: "openai", ReasoningEffort: "high"}, 0); !strings.Contains(got, "openai/stored-model (high)") {
@@ -526,5 +532,29 @@ func TestQualifiedModelLabelAndScheduleBoundaries(t *testing.T) {
 				t.Errorf("scheduleSetupAuthorizationText = %q, want %q", auth, tc.want)
 			}
 		})
+	}
+}
+
+func fallbackRowForTest() client.SessionListItem {
+	return client.SessionListItem{ID: "sess-1", Title: "Fallback", State: "idle", Turns: 1, ModelID: "stored-model"}
+}
+
+// The narrow-width elision is asserted on the overlay's own text: the status
+// header also carries the tuple, so a full-view substring check cannot tell
+// whether the row or title bar kept its (effort) suffix on one line.
+func TestSessionRowElidesModelKeepsEffortSuffix(t *testing.T) {
+	row := client.SessionListItem{ID: "s", Title: "Chat", State: "idle", Turns: 1, ModelID: "anthropic/claude-sonnet-4-5"}
+	rm := client.ResolvedModel{ProviderID: "openrouter", ModelID: row.ModelID, ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"}
+	got := sessionRowText(row, "", true, false, rm, 40)
+	if !strings.Contains(got, "… (xhigh→high)  [current]") {
+		t.Fatalf("narrow active row = %q, want elided model then intact (xhigh→high) suffix", got)
+	}
+}
+
+func TestEffortTitleSuffixElidesModelKeepsEffortSuffix(t *testing.T) {
+	s := &effortState{currentModel: client.ResolvedModel{ProviderID: "openrouter", ModelID: "anthropic/claude-sonnet-4-5", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"}}
+	got := s.titleModelSuffix(30)
+	if ansi.StringWidth(got) > 30 || !strings.Contains(got, "…") || !strings.HasSuffix(got, " (xhigh→high)") {
+		t.Fatalf("titleModelSuffix(30) = %q, want elided model and intact (xhigh→high) within 30 cells", got)
 	}
 }

@@ -891,8 +891,7 @@ func fitModelsProvenanceLine(picker modelsState, prov string, width int, constra
 	const prefix = "current: "
 	if picker.provenanceTuple != "" && prov == prefix+picker.provenanceTuple+picker.provenanceTail {
 		tail := terminaltext.SanitizeSingleLine(picker.provenanceTail)
-		effortSuffixW := ansi.StringWidth(" (" + resolvedEffortLabel(picker.resolved) + ")")
-		if tupleBudget := width - ansi.StringWidth(prefix) - ansi.StringWidth(tail); tupleBudget >= effortSuffixW+2 {
+		if tupleBudget := width - ansi.StringWidth(prefix) - ansi.StringWidth(tail); tupleBudget >= resolvedMinTupleWidth(picker.resolved) {
 			return prefix + elideResolvedTuple(picker.resolved, tupleBudget) + tail
 		}
 		if tupleBudget := width - ansi.StringWidth(prefix); tupleBudget >= 2 {

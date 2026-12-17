@@ -745,10 +745,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m = m.resetSessionDerived()
 		mm, cmd, handled := m.applySessionReady(ready)
 		m = mm.(Model)
-		// setResolvedSessionModel's merge is model-ID-keyed: a same-model update only
-		// raises the known context window and leaves ReasoningEffort untouched, but an
-		// effort switch's whole point is a new ReasoningEffort at the SAME model — so
-		// the fork's resolved snapshot must be applied verbatim here, not merged.
+		// setResolvedSessionModel merges a same-model update (it raises the context
+		// window and copies effort fields), so a field the successor snapshot lowers
+		// or clears would survive. Apply the fork's snapshot verbatim instead.
 		m.resolvedSessionModel = resolved
 		(&m).syncOpenSurfacesResolvedModel()
 		m.sessionState = msg.snapshot.State

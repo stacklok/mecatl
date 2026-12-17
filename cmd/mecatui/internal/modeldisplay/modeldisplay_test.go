@@ -116,3 +116,19 @@ func TestElideTuplePreservesEffortWhenRoomPermits(t *testing.T) {
 		t.Fatalf("wide = %q (width %d), want width <= 16 and suffix (high)", wide, w)
 	}
 }
+
+func TestMinTupleWidthMatchesElideTuple(t *testing.T) {
+	minW := modeldisplay.MinTupleWidth("high", "xhigh")
+	// " (xhigh→high)" is 13 cells, plus the 2-cell minimal model prefix.
+	if minW != 15 {
+		t.Fatalf("MinTupleWidth = %d, want 15", minW)
+	}
+	atMin := modeldisplay.ElideTuple("openrouter", "anthropic/claude-sonnet-4-5", "high", "xhigh", minW)
+	if !strings.HasSuffix(atMin, " (xhigh→high)") || ansi.StringWidth(atMin) > minW {
+		t.Fatalf("ElideTuple at MinTupleWidth = %q, want intact suffix within %d", atMin, minW)
+	}
+	below := modeldisplay.ElideTuple("openrouter", "anthropic/claude-sonnet-4-5", "high", "xhigh", minW-1)
+	if strings.HasSuffix(below, " (xhigh→high)") && ansi.StringWidth(below) > minW-1 {
+		t.Fatalf("ElideTuple below MinTupleWidth overflowed: %q", below)
+	}
+}

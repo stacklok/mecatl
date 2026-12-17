@@ -214,6 +214,10 @@ func elideResolvedTuple(rm client.ResolvedModel, maxWidth int) string {
 	return modeldisplay.ElideTuple(rm.ProviderID, rm.ModelID, rm.ReasoningEffort, rm.RequestedReasoningEffort, maxWidth)
 }
 
+func resolvedMinTupleWidth(rm client.ResolvedModel) int {
+	return modeldisplay.MinTupleWidth(rm.ReasoningEffort, rm.RequestedReasoningEffort)
+}
+
 func resolvedEffortLabel(rm client.ResolvedModel) string {
 	return modeldisplay.EffortLabel(rm.ReasoningEffort, rm.RequestedReasoningEffort)
 }
