@@ -475426,6 +475426,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797525822141,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "28e3d941ce20406763655298220c07ca9ecef180",
+          "message": "chore(session): create the module and move the server package and its leaf dependencies into it (#3346)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T18:13:09+01:00",
+          "tree_id": "18c133a1cd9f2421ecc32248049e6e795f766042",
+          "url": "https://github.com/stacklok/mecatl/commit/28e3d941ce20406763655298220c07ca9ecef180"
+        },
+        "date": 1797528376357,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -684845,6 +684879,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797528370252,
+  "lastUpdate": 1797528377225,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
