@@ -27,8 +27,8 @@ github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 h1:XA01Vk/wv
 github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0/go.mod h1:OmDBASR4679mdNQnz2pUhc2G8CO2JrUAVFDRBDP/hJE=
 github.com/shirou/gopsutil/v4 v4.26.11 h1:o1ZqIGUDTc3L0t245IEnQI3Yso8EVFunN/Kb2DpqTsc=
 github.com/shirou/gopsutil/v4 v4.26.11/go.mod h1:hBBe7kP+fLoN6mB78ZXDHZ2sYFI25yHyrErDVCvNb2M=
-github.com/stacklok/mecatl/engine v0.19.0 h1:QAKkKP95oLqLxkBy6Mbz+yJIm2L0McuEFokFe3k86C0=
-github.com/stacklok/mecatl/engine v0.19.0/go.mod h1:ep1aCY8sWLXJlXeYS7ll0rDR//HSt0brSSHizA6NC6w=
+github.com/stacklok/mecatl/engine v0.20.0 h1:7HcL0Yyl4tAwTZO4wJZJk8wrbgihzqd+7QIWFXH/Hwk=
+github.com/stacklok/mecatl/engine v0.20.0/go.mod h1:khTK5CA8KBfahsn9fVoGYx/hL2h02iYorCReOyiH6mI=
 github.com/stacklok/toolhive-core v0.0.65 h1:aT8INRfSpzz6uA6nW1g6fy/oj2gJ+uhiTegz5BPSybQ=
 github.com/stacklok/toolhive-core v0.0.65/go.mod h1:Qp6UhodFK4qwBaUKnuUsElsXXxZb8Lk7vYTOUMe8Kj0=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=

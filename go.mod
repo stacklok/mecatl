@@ -43,7 +43,7 @@ require (
 	github.com/stacklok/mecatl/authn/oidc v0.4.0
 	github.com/stacklok/mecatl/contracts v0.1.0
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
-	github.com/stacklok/mecatl/engine v0.19.0
+	github.com/stacklok/mecatl/engine v0.20.0
 	github.com/stacklok/mecatl/identitybroker v0.2.0
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0

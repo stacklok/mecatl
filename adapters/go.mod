@@ -8,7 +8,7 @@ require (
 	github.com/gofrs/flock v0.13.2
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
-	github.com/stacklok/mecatl/engine v0.19.0
+	github.com/stacklok/mecatl/engine v0.20.0
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
 	github.com/stacklok/toolhive-core/redisconn v0.0.65
 	go.uber.org/goleak v1.3.0
