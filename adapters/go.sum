@@ -46,8 +46,8 @@ github.com/stacklok/mecatl/agentdef v0.1.0 h1:h4/JHJCLQhSCvBb6wO5jThkDezBcSNMO39
 github.com/stacklok/mecatl/agentdef v0.1.0/go.mod h1:0TlB2gTLbCLz4q2JDioE+KYdkClc7wtRaZBt1UgliE4=
 github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1 h1:nMMyiiXSGI0w5utD1T7QOUx19tExidQvE4MVO6WELUU=
 github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1/go.mod h1:4wups5RwaL8yITmkYG1IQfGaEc8/yoqT44TxvbyNrhg=
-github.com/stacklok/mecatl/engine v0.20.0 h1:7HcL0Yyl4tAwTZO4wJZJk8wrbgihzqd+7QIWFXH/Hwk=
-github.com/stacklok/mecatl/engine v0.20.0/go.mod h1:khTK5CA8KBfahsn9fVoGYx/hL2h02iYorCReOyiH6mI=
+github.com/stacklok/mecatl/engine v0.21.0 h1:h52sxY81o/mqvoMxCL98J89GC+Oti4HnyYWAaep2/50=
+github.com/stacklok/mecatl/engine v0.21.0/go.mod h1:khTK5CA8KBfahsn9fVoGYx/hL2h02iYorCReOyiH6mI=
 github.com/stacklok/mecatl/internal/adaptersupport v0.1.1 h1:PCMTFrLYGBghpPOB9025qFKgKqNFjEggXEZ0cU1NGDk=
 github.com/stacklok/mecatl/internal/adaptersupport v0.1.1/go.mod h1:kRGtH4uRNeYIBpDSdPJegadk0z3mNvpZUIIlVW4wuLw=
 github.com/stacklok/toolhive-core/redisconn v0.0.65 h1:GHc1TZ2XYZnXJS1baq6LAzxR0nygZPiI1AfTZwwHPdg=

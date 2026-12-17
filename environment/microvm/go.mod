@@ -9,7 +9,7 @@ require (
 	github.com/gofrs/flock v0.13.2
 	github.com/google/go-containerregistry v0.22.1
 	github.com/stacklok/go-microvm v0.0.46
-	github.com/stacklok/mecatl/engine v0.20.0
+	github.com/stacklok/mecatl/engine v0.21.0
 	github.com/stacklok/toolhive-core v0.0.65
 	golang.org/x/sys v0.51.0
 )

@@ -5,9 +5,9 @@ go 1.27.3
 require (
 	github.com/stacklok/go-microvm v0.0.46
 	github.com/stacklok/mecatl v0.0.52
-	github.com/stacklok/mecatl/engine v0.20.0
+	github.com/stacklok/mecatl/engine v0.21.0
 	github.com/stacklok/mecatl/environment/microvm v0.0.0
-	github.com/stacklok/mecatl/session v0.0.0
+	github.com/stacklok/mecatl/session v0.1.0
 	go.uber.org/goleak v1.3.0
 )
 
@@ -198,7 +198,7 @@ require (
 	github.com/spiffe/go-spiffe/v2 v2.10.0 // indirect
 	github.com/stacklok/mecatl/adapters v0.2.3 // indirect
 	github.com/stacklok/mecatl/agentdef v0.1.0 // indirect
-	github.com/stacklok/mecatl/contracts v0.1.0 // indirect
+	github.com/stacklok/mecatl/contracts v0.2.0 // indirect
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1 // indirect
 	github.com/stacklok/mecatl/identitybroker v0.2.0 // indirect
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1 // indirect
