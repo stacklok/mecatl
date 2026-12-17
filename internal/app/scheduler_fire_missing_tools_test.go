@@ -17,9 +17,9 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
+	"github.com/stacklok/mecatl/internal/syscaller"
 	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 // missingToolsBroker is an MCP broker whose attachments install a scheduled

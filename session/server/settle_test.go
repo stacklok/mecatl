@@ -13,7 +13,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/session/sysprincipal"
 )
 
 // crashOrphanedSession builds a StateRunning session whose trailing assistant
@@ -56,7 +56,7 @@ func TestSettleIfStaleAbandonsRunningSessionThenNoOps(t *testing.T) {
 
 	svc := newSettleService(t, store)
 
-	staleCtx := syscaller.Context(ctx, syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(ctx, sysprincipal.StaleSessionReconcileSubject)
 	settled, err := svc.SettleIfStale(staleCtx, id)
 	if err != nil {
 		t.Fatalf("SettleIfStale: %v", err)
@@ -120,7 +120,7 @@ func TestSettleIfStaleSkipsGenuinelyLiveSession(t *testing.T) {
 		t.Fatalf("overwrite Save: %v", err)
 	}
 
-	settled, err := svc.SettleIfStale(syscaller.Context(ctx, syscaller.RootStaleSessionReconcile), sess.ID)
+	settled, err := svc.SettleIfStale(systemContext(ctx, sysprincipal.StaleSessionReconcileSubject), sess.ID)
 	if err != nil {
 		t.Fatalf("SettleIfStale: %v", err)
 	}

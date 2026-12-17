@@ -34,7 +34,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/cronparse"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/internal/syscaller"
 )
 
 // FireFunc is the composition-supplied callback a scheduler invokes for each

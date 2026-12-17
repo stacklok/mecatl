@@ -22,7 +22,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	identitybroker "github.com/stacklok/mecatl/identitybroker/contract"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/session/sysprincipal"
 )
 
 // PrincipalValidator verifies a bearer credential and returns the caller it
@@ -528,14 +528,15 @@ func (a *Authenticator) identify(ctx context.Context, bearer string, present boo
 //     presenting mecatl:internal as its issuer, or the system grant, is
 //     byte-identical to a syscaller-stamped harness goroutine at every consumer
 //     — including the isolation track (#368), which will read it to decide.
-//     Only session/syscaller mints those, and it never goes through this edge.
+//     Only the root module's internal/syscaller mints those, and it never goes
+//     through this edge.
 func admissiblePrincipal(p *session.Principal) bool {
 	switch {
 	case p == nil, p.Issuer == "", p.Subject == "":
 		return false
 	case !p.GrantType.Valid(), p.GrantType == session.GrantTypeSystem:
 		return false
-	case p.Issuer == syscaller.Issuer:
+	case p.Issuer == sysprincipal.Issuer:
 		return false
 	case !p.IdentityWellFramed():
 		return false

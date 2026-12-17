@@ -94,11 +94,11 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/tools"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 	"github.com/stacklok/mecatl/internal/buildinfo"
+	"github.com/stacklok/mecatl/internal/syscaller"
 	"github.com/stacklok/mecatl/provider/openai"
 	"github.com/stacklok/mecatl/session/agentcredential"
 	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 // defaultContextWindowTokens is the model context window the loop uses to decide

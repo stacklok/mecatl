@@ -7,13 +7,13 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/session/sysprincipal"
 )
 
 func staleReconcileAuthorized(ctx context.Context) bool {
 	principal := session.PrincipalFromContext(ctx)
-	return principal != nil && principal.Issuer == syscaller.Issuer &&
-		principal.Subject == string(syscaller.RootStaleSessionReconcile) &&
+	return principal != nil && principal.Issuer == sysprincipal.Issuer &&
+		principal.Subject == sysprincipal.StaleSessionReconcileSubject &&
 		principal.GrantType == session.GrantTypeSystem
 }
 

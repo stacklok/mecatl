@@ -1,78 +1,14 @@
 package server
 
-import (
-	"github.com/stacklok/mecatl/session/syscaller"
-)
+// The guards for root-module surfaces, memory.CallerStore and the
+// internal/syscaller.Root registry of system principals, and their tables are in
+// internal/serverintegration (#3195); server.ValidateClassifiedNames validates
+// each entry there. The Service surface guard (ClassifyServiceBoundaries) and the
+// shared comparison helpers stay in classification.go.
 
-// This file holds the classification guard for syscaller.Root, a surface that
-// lives outside package server. It is test-only on purpose: the guard reflects
-// over a type of another internal package, and keeping it in the non-test build
-// would make the server package import that package for the sake of a test. The
-// Service surface guard (ClassifyServiceBoundaries) and the shared comparison
-// helpers stay in classification.go. The guard for memory.CallerStore, a
-// root-module type, and its table are in internal/serverintegration (#3195);
-// server.ValidateClassifiedNames validates each entry there.
-
-// systemAccessTable classifies each session/syscaller.Root's explicit
-// shared-infrastructure scope: the NARROW operation set
-// that root's system principal may perform. A system principal is NEVER a
-// universal ownership bypass — every other caller-owned boundary (GetSession,
-// GetSchedule, …) denies it exactly like any other non-matching identity
-// (TestCallerSeparation_Scenario4_SystemPrincipalIsNotUniversalBypass).
-//
-// Adding a new session/syscaller.Root requires an entry here or
-// TestInvariant_owned_access_is_classified fails, naming the root.
-var systemAccessTable = map[syscaller.Root]ClassificationEntry{
-	syscaller.RootChildGC: {
-		KindSharedInfrastructure,
-		"session retention sweep: deletes only aged, already-terminal snapshots by age/freshness, never reads or exposes a caller's live content",
-	},
-	syscaller.RootMemoryConsolidation: {
-		KindSharedInfrastructure,
-		"project-memory dream consolidation: never starts when ownership is enforced; otherwise operates on the raw single-tenant store, so one namespace exists and no cross-caller boundary can be crossed",
-	},
-	syscaller.RootUserModelConsolidation: {
-		KindSharedInfrastructure,
-		"user-model dream consolidation: never starts when ownership is enforced; otherwise operates on the raw single-tenant store's user/ namespace, so no cross-caller boundary exists",
-	},
-	syscaller.RootScheduler: {
-		KindSharedInfrastructure,
-		"tick/fire/delivery/reconcile loop: keeps scheduler context for claims, bookkeeping, diagnostics, and event attribution; only run-entry calls for an already-captured schedule owner receive that owner context, so no general system bypass or impersonation path exists",
-	},
-	syscaller.RootJWKSRefresh: {
-		KindSharedInfrastructure,
-		"background JWKS key refresh for the token validator; touches no session/schedule/team/memory record at all",
-	},
-	syscaller.RootModelCatalogRefresh: {
-		KindSharedInfrastructure,
-		"one-shot startup live-model-catalog fetch and swap; reads provider APIs and publishes a process-wide model registry snapshot, identical for every caller, touching no session/schedule/team/memory record at all",
-	},
-	syscaller.RootStaleSessionReconcile: {
-		KindSharedInfrastructure,
-		"stale-session repair: may enumerate metadata and settle only owned, running, non-scheduled crash orphans through the root-authorized narrow server seam, AND (issue #1334) clear this process's own lease-loss tombstones for awaiting/cancelled sessions via a bounded trial-Acquire; cannot read transcripts or use caller memory",
-	},
-}
-
-// ClassifySystemBoundaries walks every registered session/syscaller.Root
-// (the explicit shared-infrastructure system-principal scopes).
-func ClassifySystemBoundaries() []error {
-	table := make(map[string]ClassificationEntry, len(systemAccessTable))
-	for root, entry := range systemAccessTable {
-		table[string(root)] = entry
-	}
-	names := make([]string, 0, len(syscaller.Roots))
-	for _, root := range syscaller.Roots {
-		names = append(names, string(root))
-	}
-	return classifyNames("syscaller.Root", table, names).Errors()
-}
-
-// ClassifyAllBoundaries runs every server-owned classified surface's guard and returns the
-// concatenated findings — the single entry point
+// ClassifyAllBoundaries runs every server-owned classified surface's guard (the
+// Service's) and returns its findings — the single entry point
 // TestInvariant_owned_access_is_classified drives (AC5.1).
 func ClassifyAllBoundaries() []error {
-	var errs []error
-	errs = append(errs, ClassifyServiceBoundaries()...)
-	errs = append(errs, ClassifySystemBoundaries()...)
-	return errs
+	return ClassifyServiceBoundaries()
 }

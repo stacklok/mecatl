@@ -7,10 +7,10 @@ import (
 
 // TestInvariant_owned_access_is_classified pins AC5.1:
 // the classification guard resolves EVERY current designated
-// application-facade (*Service), in-memory-registry/event-relay (also
-// *Service) and shared-system (syscaller.Root) boundary to exactly one valid
-// table entry. The cache/index boundary (memory.CallerStore) is a root-module
-// type; its half of this test, under the same name, is in
+// application-facade (*Service) and in-memory-registry/event-relay (also
+// *Service) boundary to exactly one valid table entry. The cache/index boundary
+// (memory.CallerStore) and the shared-system boundary (syscaller.Root) are
+// root-module types; their half of this test, under the same name, is in
 // internal/serverintegration (#3195). Model-facing tools are guarded at their
 // real composition registration sites in internal/app.
 func TestInvariant_owned_access_is_classified(t *testing.T) {
@@ -118,14 +118,6 @@ func TestCallerSeparation_Scenario5_ExemptionsAreExplicitAndNarrow(t *testing.T)
 			if err := entry.validate(); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
-		}
-	}
-	for root, entry := range systemAccessTable {
-		if err := entry.validate(); err != nil {
-			t.Errorf("%s: %v", root, err)
-		}
-		if entry.Kind == KindCallerOwned {
-			t.Errorf("%s: a system-principal root must never be classified caller-owned (no universal bypass)", root)
 		}
 	}
 }

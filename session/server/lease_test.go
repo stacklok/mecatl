@@ -20,7 +20,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/session/sysprincipal"
 )
 
 // fakeLease is a programmable port.SessionLease for the server-layer lease tests.
@@ -448,7 +448,7 @@ func TestStaleSessionSweepRecoversAfterSelfInflictedLeaseLoss(t *testing.T) {
 		return port.Lease{}, port.ErrLeaseHeld // self-inflicted or real — flocklease can't tell.
 	}
 	lease.mu.Unlock()
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	deadline := time.Now().Add(2 * time.Second)
 	lostOwnershipObserved := false
 	for !lostOwnershipObserved && time.Now().Before(deadline) {
@@ -595,7 +595,7 @@ func TestStaleSessionSweepRefusesWhenGenuinelyHeldElsewhere(t *testing.T) {
 	lease.acquireErr = port.ErrLeaseHeld
 	lease.mu.Unlock()
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	settled, err := svc.SettleIfStale(staleCtx, sess.ID)
 	if !errors.Is(err, server.ErrSessionLeasedElsewhere) {
 		t.Fatalf("SettleIfStale while genuinely held elsewhere = (%v, %v), want (false, ErrSessionLeasedElsewhere)", settled, err)
@@ -904,7 +904,7 @@ func TestReconcileLeaseLossTombstoneRecoversCancelledSession(t *testing.T) {
 		t.Fatalf("StartRun before reconcile = %v, want ErrSessionLeasedElsewhere", err)
 	}
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	ids, err := svc.LostOwnershipCandidates(staleCtx)
 	if err != nil {
 		t.Fatalf("LostOwnershipCandidates: %v", err)
@@ -1035,7 +1035,7 @@ func TestOnLeaseLostSerializesAgainstReconcileTrial(t *testing.T) {
 		t.Fatal("onLeaseLost never called Release")
 	}
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	reconcileDone := make(chan struct{})
 	go func() {
 		defer close(reconcileDone)
@@ -1219,7 +1219,7 @@ func TestCloseSessionSerializesAgainstReconcileTrial(t *testing.T) {
 	}
 	lease.mu.Unlock()
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	reconcileDone := make(chan struct{})
 	go func() {
 		defer close(reconcileDone)
@@ -1409,7 +1409,7 @@ func TestReconcileLeaseLossTombstoneRecoversAwaitingSession(t *testing.T) {
 		t.Fatalf("Approve before reconcile = %v, want ErrSessionLeasedElsewhere", err)
 	}
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	cleared, err := svc.ReconcileLeaseLossTombstone(staleCtx, sess.ID)
 	if err != nil {
 		t.Fatalf("ReconcileLeaseLossTombstone: %v", err)
@@ -1510,7 +1510,7 @@ func TestReconcileLeaseLossTombstoneRefusesWhenGenuinelyHeldElsewhere(t *testing
 	lease.acquireErr = port.ErrLeaseHeld
 	lease.mu.Unlock()
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	cleared, err := svc.ReconcileLeaseLossTombstone(staleCtx, sess.ID)
 	if err != nil {
 		t.Fatalf("ReconcileLeaseLossTombstone while genuinely held elsewhere: %v", err)
@@ -1595,7 +1595,7 @@ func TestReconcileLeaseLossTombstoneFailSafeOnGenericError(t *testing.T) {
 	lease.acquireErr = errors.New("boom")
 	lease.mu.Unlock()
 
-	staleCtx := syscaller.Context(context.Background(), syscaller.RootStaleSessionReconcile)
+	staleCtx := systemContext(context.Background(), sysprincipal.StaleSessionReconcileSubject)
 	cleared, err := svc.ReconcileLeaseLossTombstone(staleCtx, sess.ID)
 	if err != nil {
 		t.Fatalf("ReconcileLeaseLossTombstone on a generic trial error: %v", err)

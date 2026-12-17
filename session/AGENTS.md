@@ -3,7 +3,7 @@
 `session/` is the module `github.com/stacklok/mecatl/session`: the session server
 (`session/server`, package `server`) and the packages it needs (`agentcredential`,
 `childstore`, `creatediag`, `mcpapi`, `mcpbroker`, `resourceurl`, `sessionretention`,
-`syscaller`). The root module requires it; outside hosts import it to serve the
+`sysprincipal`). The root module requires it; outside hosts import it to serve the
 Harness API without the root module. It is not tagged yet (#3197).
 
 ## Commands

@@ -21,7 +21,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/session/sysprincipal"
 )
 
 // --- the offline fake verifier ----------------------------------------------
@@ -885,9 +885,9 @@ func TestCallerIdentityEdgeRejectsMalformedPrincipal(t *testing.T) {
 		"wholly empty":        {},
 		"unset grant type":    {Issuer: edgeAlice.Issuer, Subject: "alice"},
 		"bogus grant type":    {Issuer: edgeAlice.Issuer, Subject: "alice", GrantType: session.GrantType("anonymous")},
-		"internal issuer":     {Issuer: syscaller.Issuer, Subject: "childgc", GrantType: session.GrantTypeUser},
+		"internal issuer":     {Issuer: sysprincipal.Issuer, Subject: "childgc", GrantType: session.GrantTypeUser},
 		"system grant":        {Issuer: edgeAlice.Issuer, Subject: "alice", GrantType: session.GrantTypeSystem},
-		"internal issuer sys": {Issuer: syscaller.Issuer, Subject: "scheduler", GrantType: session.GrantTypeSystem},
+		"internal issuer sys": {Issuer: sysprincipal.Issuer, Subject: "scheduler", GrantType: session.GrantTypeSystem},
 	}
 
 	v := fakeValidator{ok: map[string]session.Principal{"good": edgeAlice}}

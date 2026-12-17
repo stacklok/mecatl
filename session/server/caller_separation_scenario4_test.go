@@ -7,7 +7,6 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
 )
 
 func TestCallerSeparation_Scenario4_SystemPrincipalIsNotUniversalBypass(t *testing.T) {
@@ -17,7 +16,7 @@ func TestCallerSeparation_Scenario4_SystemPrincipalIsNotUniversalBypass(t *testi
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	system := syscaller.Context(context.Background(), syscaller.RootScheduler)
+	system := systemContext(context.Background(), "scheduler") // internal/syscaller.RootScheduler
 	if _, err := svc.GetSession(system, owned.ID); !errors.Is(err, server.ErrNotFound) {
 		t.Fatalf("scheduler system principal read caller-owned session: %v, want ErrNotFound", err)
 	}

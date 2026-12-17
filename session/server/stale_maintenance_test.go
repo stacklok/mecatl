@@ -12,7 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/syscaller"
+	"github.com/stacklok/mecatl/session/sysprincipal"
 )
 
 func TestStaleMaintenanceBoundaryEnumeratesOwnedCandidatesOnly(t *testing.T) {
@@ -51,7 +51,7 @@ func TestStaleMaintenanceBoundaryEnumeratesOwnedCandidatesOnly(t *testing.T) {
 		t.Fatalf("unauthorized SettleIfStale = (%v, %v), want refusal", settled, err)
 	}
 
-	maintenanceCtx := syscaller.Context(ctx, syscaller.RootStaleSessionReconcile)
+	maintenanceCtx := systemContext(ctx, sysprincipal.StaleSessionReconcileSubject)
 	candidates, err := svc.StaleRunningCandidates(maintenanceCtx)
 	if err != nil {
 		t.Fatalf("StaleRunningCandidates: %v", err)
