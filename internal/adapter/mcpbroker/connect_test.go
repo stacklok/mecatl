@@ -28,7 +28,7 @@ import (
 	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	contract "github.com/stacklok/mecatl/session/mcpbroker"
 )
 
 // The tests in this file drive the connect link (connect.go). None is

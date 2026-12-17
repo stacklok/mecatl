@@ -59,12 +59,10 @@ on:
       - internal/app/mcp_broker_construction.go
       - internal/adapter/mcp/gateway*.go
       - internal/adapter/mcpbroker/**
-      - internal/mcpbroker/**
-      - internal/agentcredential/**
       - internal/adapter/mcpauthority/**
       - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
-      - internal/adapter/server/**
+      - session/**
       - agentdef/**
       - authn/oidc/**
       - mcp/oauthlogin/**
@@ -107,12 +105,10 @@ on:
       - internal/app/mcp_broker_construction.go
       - internal/adapter/mcp/gateway*.go
       - internal/adapter/mcpbroker/**
-      - internal/mcpbroker/**
-      - internal/agentcredential/**
       - internal/adapter/mcpauthority/**
       - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
-      - internal/adapter/server/**
+      - session/**
       - agentdef/**
       - authn/oidc/**
       - mcp/oauthlogin/**
@@ -283,7 +279,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'engine/go.sum', 'adapters/go.sum', 'internal/adaptersupport/go.sum', 'contracts/go.sum', 'contracts/gen/go/mecatl/driver/go.sum') }}
+          key: k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'engine/go.sum', 'session/go.sum', 'adapters/go.sum', 'internal/adaptersupport/go.sum', 'contracts/go.sum', 'contracts/gen/go/mecatl/driver/go.sum') }}
           restore-keys: |
             k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0

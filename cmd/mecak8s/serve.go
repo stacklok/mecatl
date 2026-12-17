@@ -23,12 +23,12 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
 	"github.com/stacklok/mecatl/internal/adapter/tlsreload"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
-	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
+	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // brokerControlVerifiedIdentity reports whether the API verifies the caller,

@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // classifiedCatalog binds caller-separation metadata to successful tool

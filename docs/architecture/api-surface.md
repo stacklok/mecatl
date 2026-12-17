@@ -3,7 +3,7 @@
 > Part of the [Mecatl architecture guide](../architecture.md).
 
 Clients reach the agent loop through wire surfaces that all drive one surface-agnostic
-`server.Service` (`internal/adapter/server`). This chapter covers how they share it, how
+`server.Service` (`session/server`). This chapter covers how they share it, how
 contracts are generated and versioned, what the event streams promise, and the session
 commands, scheduler, and clients built on top. For RPCs and routes, see the
 [gRPC](../../user-docs/reference/grpc-api.md) and
@@ -93,7 +93,7 @@ contract rather than adding requirements to ordinary legacy records.
 For a breaking change, explain the old and proposed contracts, affected clients,
 and client/server upgrade implications to the operator. Obtain explicit approval
 before implementing the incompatible behavior or bumping the major. Coordinate
-`server.APIMajor` (`internal/adapter/server/features.go`), supported client majors,
+`server.APIMajor` (`session/server/features.go`), supported client majors,
 and gRPC/HTTP endpoint changes. Specify how compatibility discovery stays
 reachable across the transition so old clients receive an actionable refusal.
 Add mismatch and transport-parity tests, and describe the upgrade in release notes.
@@ -104,7 +104,8 @@ the assessment and rationale, major or feature changes, operator approval for an
 break, and upgrade implications. Record the same decision in a plan when one is
 used; a plan is not a prerequisite. Assess Go source and stored-data compatibility
 separately; a Go rename alone does not require a wire-major bump, and a wire bump
-does not authorize loss of persisted state.
+does not authorize loss of persisted state. The Go API of the `session` module,
+which serves this contract, has its own [policy](../../session/COMPATIBILITY.md).
 
 ## Runs and the live stream
 

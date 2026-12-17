@@ -8,16 +8,20 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/internal/adapter/memory"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
-// TestInvariant_owned_access_is_classified is the half of the server tests'
-// classification guard that reflects over memory.CallerStore, a root-module
-// type: every exported CallerStore method resolves to exactly one valid table
-// entry, and every caller-owned one takes a context.Context first. The Service
-// and syscaller.Root halves stay in the server tests under the same name.
+// TestInvariant_owned_access_is_classified is the part of the server tests'
+// classification guard that covers root-module types. For memory.CallerStore,
+// every exported method resolves to exactly one valid table entry, and every
+// caller-owned one takes a context.Context first; every syscaller.Root resolves
+// to exactly one valid shared-infrastructure entry
+// (system_classification_test.go). The Service half stays in the server tests
+// under the same name.
 func TestInvariant_owned_access_is_classified(t *testing.T) {
-	if errs := ClassifyCallerStoreBoundaries(); len(errs) > 0 {
+	errs := ClassifyCallerStoreBoundaries()
+	errs = append(errs, ClassifySystemBoundaries()...)
+	if len(errs) > 0 {
 		for _, err := range errs {
 			t.Error(err)
 		}

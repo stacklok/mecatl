@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/placement"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestKindExecutionExpiredRunAllowsFinalReferenceRetireAndDelete(t *testing.T) {

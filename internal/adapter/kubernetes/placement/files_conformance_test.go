@@ -21,10 +21,10 @@ import (
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/executor/fake"
 	commandsserver "github.com/stacklok/mecatl/internal/executor/server/commands"
 	filesserver "github.com/stacklok/mecatl/internal/executor/server/files"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // osfsExecutor serves the executor Files service over osfs at root.

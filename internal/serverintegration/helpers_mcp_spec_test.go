@@ -2,8 +2,8 @@ package serverintegration
 
 import (
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/mcpapi"
+	"github.com/stacklok/mecatl/session/mcpapi"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // mcpSpecs hands adapter configs to the server as the opaque specs it takes.

@@ -9,7 +9,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/identitybroker"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/agentcredential"
+	"github.com/stacklok/mecatl/session/agentcredential"
 )
 
 // gatewayDeclinedNote is appended to a gateway call's result when the

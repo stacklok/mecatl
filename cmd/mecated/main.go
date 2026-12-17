@@ -51,7 +51,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/microvmmanager"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/productmetrics"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/skills"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
@@ -60,7 +59,8 @@ import (
 	"github.com/stacklok/mecatl/internal/buildinfo"
 	"github.com/stacklok/mecatl/internal/cliconfig"
 	"github.com/stacklok/mecatl/internal/configgen"
-	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
+	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 var (

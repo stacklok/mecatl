@@ -1,0 +1,44 @@
+# AGENTS.md: session module
+
+`session/` is the module `github.com/stacklok/mecatl/session`: the session server
+(`session/server`, package `server`) and the packages it needs (`agentcredential`,
+`childstore`, `creatediag`, `mcpapi`, `mcpbroker`, `resourceurl`, `sessionretention`,
+`sysprincipal`). The root module requires it; outside hosts import it to serve the
+Harness API without the root module. It is experimental and not tagged yet
+(#3197); [COMPATIBILITY.md](COMPATIBILITY.md) states its policy and
+[CHANGELOG.md](CHANGELOG.md) records its Go API changes.
+
+## Commands
+
+- Focused test: `cd session && go test ./server/ -run <Test>`.
+- `task test:server-tests-standalone` builds the module, tests included, with
+  `GOWORK=off`, taking the sibling modules from the checkout.
+- `task test:session-standalone` builds and tests with `GOWORK=off` against the
+  sibling versions `session/go.mod` pins. It fails until the engine API the server
+  uses is published.
+- `task server:closure` prints what `session/server` reaches in this repository.
+
+## The module never imports the root
+
+- `session/go.mod` never requires the root module and has no `replace` line; the
+  publication tool rejects one.
+- Non-test imports follow the strict depguard rule `session-module` in the root
+  `.golangci.yml`. A test that needs a root package, a real store backend (the
+  `adapters` module), or files of the checkout outside `session/` belongs in
+  `internal/serverintegration`, or uses a module-side fake (`servertest`,
+  `engine/adapter/mem*`). The module's tests pass outside the monorepo.
+- `internal/apicheck` guards it: `TestSessionModuleReachesNoRootPackage` (the whole
+  module, tests included), `TestServerImportClosure` with
+  `testdata/server_closure.txt` (what the server reaches in other repository modules;
+  it only shrinks) and `TestSessionMCPBrokerContractClosure` (`mcpbroker` reaches only
+  `engine/*`, the contracts module, `agentcredential` and `identitybroker/contract`).
+- `task test:server-consumer` builds the server against the published `engine` and
+  `agentdef`; the CI step is advisory until `test:session-standalone` replaces it.
+
+## Invariants
+
+- `Service.appendEvent` in `server/service.go` is the only place that stamps
+  `session.Event.Actor`, from the verified caller in the request context, not from
+  ownership. Engine emit sites leave `Actor` nil; do not add a second stamping path.
+- Wire behavior follows the
+  [wire API compatibility rule](../.claude/rules/wire-api-compatibility.md).

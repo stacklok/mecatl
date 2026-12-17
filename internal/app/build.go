@@ -86,7 +86,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/providercatalog"
 	"github.com/stacklok/mecatl/internal/adapter/reflectionstore"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/sessiondebug"
 	"github.com/stacklok/mecatl/internal/adapter/skills"
 	"github.com/stacklok/mecatl/internal/adapter/skillstore"
@@ -94,11 +93,12 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
 	"github.com/stacklok/mecatl/internal/adapter/tools"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
-	"github.com/stacklok/mecatl/internal/agentcredential"
 	"github.com/stacklok/mecatl/internal/buildinfo"
-	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
 	"github.com/stacklok/mecatl/internal/syscaller"
 	"github.com/stacklok/mecatl/provider/openai"
+	"github.com/stacklok/mecatl/session/agentcredential"
+	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // defaultContextWindowTokens is the model context window the loop uses to decide
@@ -1179,7 +1179,7 @@ type Config struct {
 	// MaxAllowedMode is the server ceiling: the most-permissive mode a session on
 	// this server is allowed to enter. SetMode rejects a mode above this ceiling.
 	// It is set by foldPermissionMode from the permission-mode token. Empty means
-	// no ceiling (all modes reachable). See internal/adapter/server/service.go SetMode.
+	// no ceiling (all modes reachable). See session/server/service.go SetMode.
 	MaxAllowedMode session.PermissionMode
 	// permissionModeName is the token the operator chose, for messages. Set by
 	// foldPermissionMode; empty when only the deprecated surface was used.

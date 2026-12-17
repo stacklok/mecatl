@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestReattachReturnsExactDetachOwner(t *testing.T) {

@@ -26,7 +26,7 @@ import (
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/fixture"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestNativeBorrowedSchedulePublishesDistinctFireReferences(t *testing.T) {

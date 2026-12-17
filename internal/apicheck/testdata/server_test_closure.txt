@@ -1,20 +1,13 @@
-# Packages of the root module that the tests of internal/adapter/server reach
+# Packages of the root module that the tests of session/server reach
 # (`go list -test -deps`, internal and external test packages), outside the server
-# itself and internal/adapter/server/servertest. Checked by TestServerTestImportClosure
+# itself and session/server/servertest. Checked by TestServerTestImportClosure
 # in server_test_closure_test.go (#3195). The list only shrinks: each PR that moves a
 # test file out of the server's directory, or swaps what it imports, deletes the lines
 # that became stale (go test ./internal/apicheck -run TestServerTestImportClosure
 # -update does it).
 #
-# Since #3195 every line is also listed in server_closure.txt, and the test fails on
-# a line that is not: the server tests reach no root package that the non-test
-# build does not reach. These packages move with the server at the cut (#3196),
-# which empties this file.
-repo     internal/adapter/childstore
-repo     internal/adapter/resourceurl
-repo     internal/agentcredential
-repo     internal/creatediag
-repo     internal/mcpapi
-repo     internal/mcpbroker
-repo     internal/sessionretention
-repo     internal/syscaller
+# Every line must also be listed in server_closure.txt, and the test fails on a
+# line that is not: the server tests reach no root package that the non-test
+# build does not reach. The packages listed here until #3196 moved with the
+# server into the session module, so the file lists none; the session module
+# reaches no root-module package (TestSessionModuleReachesNoRootPackage).

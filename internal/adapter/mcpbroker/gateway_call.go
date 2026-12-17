@@ -14,8 +14,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/identitybroker"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/agentcredential"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	"github.com/stacklok/mecatl/session/agentcredential"
+	contract "github.com/stacklok/mecatl/session/mcpbroker"
 )
 
 const (

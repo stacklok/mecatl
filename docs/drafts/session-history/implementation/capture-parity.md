@@ -64,7 +64,7 @@ Evidence: [snapshot fields](../../../../engine/adapter/sessnap/sessnap.go),
 [principal identity](../../../../engine/session/principal.go),
 [user-message provenance](../../../../engine/session/conversation.go),
 [user-prompt and terminal event payloads](../../../../engine/session/event.go),
-[server actor stamping](../../../../internal/adapter/server/service.go),
+[server actor stamping](../../../../session/server/service.go),
 [kernel creation](../../../../engine/kernel/session/created.go),
 [kernel logical actors](../../../../engine/kernel/session/attributed_input.go), and
 [kernel interruption at the assessment revision](https://github.com/stacklok/mecatl/blob/b40c45289e8f7bbec8d1826f50896b8e735c2021/engine/kernel/session/run_interrupted.go).

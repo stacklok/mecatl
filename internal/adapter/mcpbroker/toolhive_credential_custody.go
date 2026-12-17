@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/credentialenvelope"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	contract "github.com/stacklok/mecatl/session/mcpbroker"
 )
 
 const (
@@ -334,7 +334,7 @@ func (c *credentialCustody) Resolve(ctx context.Context, assertion custodyAssert
 }
 
 func (c *credentialCustody) validRequest(request custodyRequest) error {
-	if validateGuard(request.Guard) != nil || !contract.ValidContinuityAttemptDeadline(c.clock.Now(), request.AttemptDeadline) {
+	if validateGuard(request.Guard) != nil || !ValidContinuityAttemptDeadline(c.clock.Now(), request.AttemptDeadline) {
 		return errCustodyUnavailable
 	}
 	return nil
@@ -416,12 +416,12 @@ func validateRecord(record custodyRecord) error {
 	return nil
 }
 func validateGuard(guard custodyGuard) error {
-	if !contract.ValidLogicalSessionID(guard.SessionID) || !guard.Incarnation.Valid() || guard.OwnerPartition == ([32]byte{}) || guard.WorkloadPartition == ([32]byte{}) || guard.ProfileDigest == ([32]byte{}) || len(guard.Providers) == 0 || len(guard.Providers) > contract.MaxContinuityProviders {
+	if !contract.ValidLogicalSessionID(guard.SessionID) || !guard.Incarnation.Valid() || guard.OwnerPartition == ([32]byte{}) || guard.WorkloadPartition == ([32]byte{}) || guard.ProfileDigest == ([32]byte{}) || len(guard.Providers) == 0 || len(guard.Providers) > MaxContinuityProviders {
 		return errCustodyUnavailable
 	}
 	prior := ""
 	for _, provider := range guard.Providers {
-		if !contract.ValidContinuityProvider(provider) || provider <= prior {
+		if !ValidContinuityProvider(provider) || provider <= prior {
 			return errCustodyUnavailable
 		}
 		prior = provider

@@ -41,6 +41,11 @@ func mecatlRequirements(mod goModFile) []string {
 // block, with a comment or in any other legal form is seen as the tool sees it.
 func readGoMod(t *testing.T, repo, path string) goModFile {
 	t.Helper()
+	// The go tool reads the file in a child process, which the test cache does not
+	// see; read it here so a cached PASS does not outlive an edit of the go.mod.
+	if _, err := os.ReadFile(path); err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
 	cmd := checkoutGoCommand(repo, repo, "mod", "edit", "-json", path)
 	output, err := cmd.Output()
 	if err != nil {

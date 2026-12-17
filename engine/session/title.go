@@ -13,7 +13,7 @@ import (
 // (where IsInjectedTurn0Fragment lives) — the layering rule pins it to $gostd.
 //
 // Two read-time consumers of Title — the server layer's lazy ListSessions/
-// GetSession fallback (internal/adapter/server) and the event-sourced Fold
+// GetSession fallback (session/server) and the event-sourced Fold
 // (engine/adapter/eventsource) — can import engine/session but NOT engine/agent,
 // so the predicate they need (a genuine user prompt vs a synthesised compaction
 // summary) must live HERE, exported. The loop's own isGenuineUserTurn (engine/

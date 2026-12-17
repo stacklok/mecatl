@@ -24,9 +24,9 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // TestHostedAS1RoutesMountWithoutConflicts pins that the hosted AS-1's routes
