@@ -528142,6 +528142,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797532970781,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a6b95c03b9d9992d7782c6f0e1f2cb01040d34b8",
+          "message": "feat(execution): expose `ReleaseReference` (#3360)\n\nA session host that deletes a session needs to remove its published\nenvironment reference so a Delete-retention environment is reclaimed.\nThe provider RPC exists and needs only `mayAttestOwner`, but the public\nclient did not expose it.\n\n`Client.ReleaseReference` takes the same `ReferenceRequest` as\n`CommitReference` and `AbortReference`. A repeat release succeeds, a\npending reference is refused with `conflict`, and a missing\nenvironment, another owner or another revision returns `not_found`. A\nrun in progress does not block the release.\n\nThe two-step `PrepareReferenceDelete` / `ConfirmReferenceDelete` stays\ninternal: it lets a host cancel a delete it has not committed yet, which\na host that already removed its own record does not need.",
+          "timestamp": "2026-12-17T21:00:48+01:00",
+          "tree_id": "dfc71f6e35ddb037e49e35c04947478b8ea34973",
+          "url": "https://github.com/stacklok/mecatl/commit/a6b95c03b9d9992d7782c6f0e1f2cb01040d34b8"
+        },
+        "date": 1797538381560,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13167.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12878.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -686412,6 +686451,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797538375256,
+  "lastUpdate": 1797538382701,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
