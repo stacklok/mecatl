@@ -85,6 +85,52 @@ builds:
       - -X github.com/stacklok/mecatl/internal/buildinfo.BuildID=v{{ .Version }}
       - -X github.com/stacklok/mecatl/internal/adapter/productmetrics.bakedKey={{ .Env.MECATL_METRICS_INGEST_KEY }}
 
+# Developer ID signing and notarization for the darwin binaries, through
+# GoReleaser's embedded quill, so no macOS runner is needed. Both are opt-in on
+# repository secrets the release workflow passes through:
+#   - MACOS_SIGN_ENABLED (derived from APPLE_CERTIFICATE being set) turns the
+#     pipe on. envOrDefault keeps `task release:snapshot`, which never sets it,
+#     unsigned and token-free.
+#   - GoReleaser signs and then skips notarizing when any of the three
+#     `notarize` values is empty, so the certificate alone gives sign-only.
+#     envOrDefault on those values also keeps sign-only working outside
+#     Actions, where unset secrets are not exported as empty variables.
+# With the API key, the release waits for Apple's verdict. A rejected or invalid
+# binary fails the release, and so does a verdict that has not arrived within
+# `timeout`: quill returns an error on timeout, which GoReleaser treats as
+# fatal. Apple keeps working on the submission, so re-running the release is
+# safe. Binaries within one entry are notarized one at a time, but separate
+# entries run concurrently (--parallelism 2), so mecated and mecatui have one
+# entry each. Each entry holds two darwin binaries (amd64 and arm64), so
+# worst case is 2 x 10m = 20m of notarization, inside publish-cli's 60-minute
+# budget. A bare Mach-O cannot have a ticket stapled, so Gatekeeper fetches it
+# online on first launch.
+notarize:
+  macos:
+    - enabled: '{{ envOrDefault "MACOS_SIGN_ENABLED" "false" }}'
+      ids: [mecated]
+      sign:
+        certificate: "{{ .Env.APPLE_CERTIFICATE }}"
+        password: '{{ envOrDefault "APPLE_CERTIFICATE_PASSWORD" "" }}'
+      notarize:
+        issuer_id: '{{ envOrDefault "APPLE_ISSUER_ID" "" }}'
+        key_id: '{{ envOrDefault "APPLE_KEY_ID" "" }}'
+        # Base64 of the App Store Connect .p8 key.
+        key: '{{ envOrDefault "APPLE_API_KEY" "" }}'
+        wait: true
+        timeout: 10m
+    - enabled: '{{ envOrDefault "MACOS_SIGN_ENABLED" "false" }}'
+      ids: [mecatui]
+      sign:
+        certificate: "{{ .Env.APPLE_CERTIFICATE }}"
+        password: '{{ envOrDefault "APPLE_CERTIFICATE_PASSWORD" "" }}'
+      notarize:
+        issuer_id: '{{ envOrDefault "APPLE_ISSUER_ID" "" }}'
+        key_id: '{{ envOrDefault "APPLE_KEY_ID" "" }}'
+        key: '{{ envOrDefault "APPLE_API_KEY" "" }}'
+        wait: true
+        timeout: 10m
+
 # NOTE: no `gomod:` block, deliberately. Release builds use this checkout's
 # `go.work`, as `task build` does, so sibling modules compile together from the
 # release source. A `gomod.proxy` build would resolve published requirements
