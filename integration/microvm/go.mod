@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/stacklok/go-microvm v0.0.46
 	github.com/stacklok/mecatl v0.0.52
-	github.com/stacklok/mecatl/engine v0.19.0
+	github.com/stacklok/mecatl/engine v0.20.0
 	github.com/stacklok/mecatl/environment/microvm v0.0.0
 	go.uber.org/goleak v1.3.0
 )
