@@ -34,6 +34,17 @@ module as described in [module publication](module-publication.md) and adopt the
 new pin to fix it. The CI step is advisory and goes away when the
 session module builds with `GOWORK=off` against published pins.
 
+`task test:session-consumer` proves the session module from an outside host. It
+copies `session/testdata/consumer/main.go`, a reference host, into a throwaway
+module whose path is not under `github.com/stacklok/`, with `GOWORK=off`. Only the
+untagged session module comes from the checkout; `engine`, `contracts` and
+`identitybroker` come from the module proxy at the versions `session/go.mod` pins.
+It fails when one of them is selected at another version or replaced, when the
+module graph holds the root module or the build closure holds a forbidden module,
+and when the program, which serves gRPC and HTTP and drives a session through
+create, prompt, steer, cancel, `SetModel` and delete, does not print `PASS`. The
+CI step in the Build job fails the job.
+
 ## Develop and validate a cross-module change
 
 1. Inspect the affected modules' `go.mod` files and their dependents. Assess public

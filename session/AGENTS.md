@@ -17,6 +17,11 @@ Harness API without the root module. It is experimental and not tagged yet
   sibling versions `session/go.mod` pins. It fails until the engine API the server
   uses is published.
 - `task server:closure` prints what `session/server` reaches in this repository.
+- `task test:session-consumer` builds and runs `testdata/consumer/main.go`, the
+  reference host, from a throwaway module outside `github.com/stacklok/` with
+  `GOWORK=off`: `session` from the checkout, every sibling at the version
+  `session/go.mod` pins. Its last line is `PASS`. A change to what a host must set
+  or implement updates that program and the Go doc of `NewService`.
 
 ## The module never imports the root
 
@@ -37,6 +42,11 @@ Harness API without the root module. It is experimental and not tagged yet
 
 ## Invariants
 
+- `NewService` refuses, with an error wrapping `ErrConfig`, a configuration that
+  could not serve: no `Engine`, `Store`, `PlacementProvider` or `PlacementScope`;
+  a `PlacementProvider` without `Reattach`; `OwnershipEnforced` with a store that
+  cannot create atomically. With `OwnershipEnforced`, create refuses a context
+  without a principal (`ErrFailedPrecondition`).
 - `Service.appendEvent` in `server/service.go` is the only place that stamps
   `session.Event.Actor`, from the verified caller in the request context, not from
   ownership. Engine emit sites leave `Actor` nil; do not add a second stamping path.
