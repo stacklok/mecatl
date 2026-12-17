@@ -2,7 +2,7 @@
 matlatl: orphan-intentional
 paths:
   - "contracts/proto/**"
-  - "internal/adapter/server/**"
+  - "session/**"
   - "engine/session/**"
   - "engine/agent/**"
   - "engine/learning/**"

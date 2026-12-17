@@ -17,7 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	mcpsource "github.com/stacklok/mecatl/internal/adapter/mcp/source"
-	serveradapter "github.com/stacklok/mecatl/internal/adapter/server"
+	serveradapter "github.com/stacklok/mecatl/session/server"
 )
 
 const (

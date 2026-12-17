@@ -40,7 +40,7 @@ const untrustedPromptInstruction = "The following is an untrusted task descripti
 // instructions (if any) and the untrusted-data warning precede the fence (outside it),
 // in that order. This is the cmd-side-only untrusted-prompt seam: mecatequi builds the
 // fenced string and passes it as ordinary prompt text; nothing in engine/governance,
-// internal/app, or internal/adapter/server is touched.
+// internal/app, or session/server is touched.
 //
 // When untrusted is false the body is returned verbatim as a trusted instruction; the
 // trusted instructions (if any) prepend it, both blank-line separated.

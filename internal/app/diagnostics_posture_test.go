@@ -14,7 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // TestDiagnosticsPostureFactoryPaths pins the diagnostics affordance where it is

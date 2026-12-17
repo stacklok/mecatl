@@ -9,7 +9,7 @@ import (
 	"unicode"
 
 	"github.com/stacklok/mecatl/engine/session"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	contract "github.com/stacklok/mecatl/session/mcpbroker"
 )
 
 const maxConnectorRows = 256

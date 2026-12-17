@@ -13,8 +13,8 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/openaicompat"
 	"github.com/stacklok/mecatl/internal/adapter/openrouter"
 	"github.com/stacklok/mecatl/internal/adapter/providercatalog"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/provider/anthropic"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 const liveModelRefreshTimeout = 10 * time.Second

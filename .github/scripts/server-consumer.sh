@@ -21,7 +21,7 @@ prefix=github.com/stacklok/mecatl/
 engine=${prefix}engine
 agentdef=${prefix}agentdef
 remote=${SERVER_CONSUMER_REMOTE:-origin}
-server=github.com/stacklok/mecatl/internal/adapter/server
+server=github.com/stacklok/mecatl/session/server
 
 # Emit "path version" for every require directive of the root go.mod, single-line
 # or block form, indirect or not. Replace, exclude, and retract are ignored.

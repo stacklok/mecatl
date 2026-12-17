@@ -1,6 +1,7 @@
 package serverintegration
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"sort"
@@ -57,4 +58,27 @@ func setDifference(left, right map[string]struct{}) []string {
 	}
 	sort.Strings(difference)
 	return difference
+}
+
+func sourceCaptureSet(t *testing.T, source string, pattern *regexp.Regexp, label string) map[string]struct{} {
+	t.Helper()
+	matches := pattern.FindAllStringSubmatch(source, -1)
+	if len(matches) == 0 {
+		t.Fatalf("locate %s", label)
+	}
+	values := make(map[string]struct{}, len(matches))
+	for _, match := range matches {
+		if _, duplicate := values[match[1]]; duplicate {
+			t.Fatalf("duplicate %s value %q", label, match[1])
+		}
+		values[match[1]] = struct{}{}
+	}
+	return values
+}
+
+func readSDKScenario11JSON(t *testing.T, file string, target any) {
+	t.Helper()
+	if err := json.Unmarshal(readSDKScenario11File(t, file), target); err != nil {
+		t.Fatalf("parse JSON %s: %v", file, err)
+	}
 }

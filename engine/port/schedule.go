@@ -834,11 +834,11 @@ type ScheduleStore interface {
 // Schedule tool (engine/agent) consumes to manage scheduled tasks. It exposes
 // exactly the verbs the tool needs — create/inspect/list/update/pause/resume/
 // delete/fire/list-fires — and is satisfied by composition with the existing
-// schedule surface of the server service (internal/adapter/server.Service),
+// schedule surface of the server service (session/server.Service),
 // whose methods have these EXACT signatures. The injection precedent is the
 // Subagent tool's WithSubagentStore(port.SessionStore): a consumer-defined
 // port satisfied in composition, so engine/agent NEVER imports
-// internal/adapter/server, an adapter, proto, or gRPC. It is NOT
+// session/server, an adapter, proto, or gRPC. It is NOT
 // port.ScheduleStore (the durable registry port the tick loop polls) — the
 // manager is the validated create-seam + fire-seam SURFACE (CreateSchedule
 // validates fail-closed and computes the first fire; FireNow claims + runs a

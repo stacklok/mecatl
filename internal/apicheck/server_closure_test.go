@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// The session server package (internal/adapter/server) is meant to leave the root
-// module (#3093). That works only when it stops reaching the rest of the root
-// module. This ratchet records what it reaches today in
+// The session server package (session/server) left the root module for the
+// session module (#3093, #3196). An outside host builds it only while it reaches
+// no package of the root module. This ratchet records what it reaches today in
 // testdata/server_closure.txt. The file can only shrink: a package of this
 // repository that is not listed fails the test, and so does such a line the
 // server no longer reaches, so a PR that removes an import deletes the matching
@@ -24,20 +24,24 @@ import (
 // and does not fail it, because nobody can run -update on a bot's branch. What the
 // server imports from this repository is what must not grow.
 //
-// The numbers come from the same query a reader can run by hand from the root of a
-// checkout (standard library, engine and the server itself are not counted). It is
+// The packages of the session module itself (the server and the packages that
+// moved with it) are not listed: what they reach is. The numbers come from the
+// same query a reader can run by hand from the root of a checkout (standard
+// library, engine and the session module's own packages are not counted). It is
 // pinned to linux/amd64 without cgo: some dependencies (gopsutil and the packages
 // it pulls in) bring different modules per platform, and the guard must give the
 // same answer on a laptop and on CI.
 //
 //	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOWORK="$PWD/go.work" go list -deps \
 //	  -f '{{if not .Standard}}{{.Module.Path}} {{.ImportPath}} {{.Dir}}{{end}}' \
-//	  ./internal/adapter/server
+//	  github.com/stacklok/mecatl/session/server
 
 const (
-	serverClosurePackage = "github.com/stacklok/mecatl/internal/adapter/server"
+	serverClosurePackage = "github.com/stacklok/mecatl/session/server"
 	serverClosureRoot    = "github.com/stacklok/mecatl"
 	serverClosureEngine  = "github.com/stacklok/mecatl/engine"
+	// The session module holds the server and the packages that moved with it.
+	serverClosureSession = "github.com/stacklok/mecatl/session"
 	// The contracts module holds the generated Harness API code, the session-affinity
 	// contract and two operator protocols (execution/v1, executor/v1) that are not
 	// client contracts. The server requires it, like the engine and the identity
@@ -89,10 +93,11 @@ func compareClosure(allowed, reached []closureEntry) (added, stale []closureEntr
 }
 
 // classifyClosurePackage maps one `go list` line (module path, import path) to an
-// allowlist entry. ok is false for the server itself and for engine packages: the
-// engine module is bounded by its own layering test.
+// allowlist entry. ok is false for the packages of the session module, the
+// server's own, and for engine packages: the engine module is bounded by its own
+// layering test.
 func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok bool) {
-	if modulePath == serverClosureEngine || importPath == serverClosurePackage {
+	if modulePath == serverClosureEngine || modulePath == serverClosureSession || importPath == serverClosurePackage {
 		return closureEntry{}, false
 	}
 	// A package of the root module, or of another module of this repository
@@ -193,13 +198,13 @@ func serverClosure(t *testing.T) []closureEntry {
 	repo := repoRoot(t)
 	cmd := checkoutGoCommand(repo, repo, "list", "-deps",
 		"-f", "{{if not .Standard}}{{.Module.Path}} {{.ImportPath}} {{.Dir}}{{end}}",
-		"./internal/adapter/server")
+		serverClosurePackage)
 	cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -deps ./internal/adapter/server: %v\n%s", err, stderr.String())
+		t.Fatalf("go list -deps %s: %v\n%s", serverClosurePackage, err, stderr.String())
 	}
 	seen := make(map[string]bool)
 	var reached []closureEntry
@@ -210,7 +215,7 @@ func serverClosure(t *testing.T) []closureEntry {
 		}
 		modulePath, importPath, dir := fields[0], fields[1], fields[2]
 		if modulePath == serverClosureRoot || strings.HasPrefix(modulePath, serverClosureRoot+"/") {
-			// The server itself and the packages it imports from this checkout.
+			// The server, the session module and the packages they import from this checkout.
 			readSources(t, dir)
 		}
 		e, ok := classifyClosurePackage(modulePath, importPath)
@@ -348,7 +353,12 @@ func TestClassifyClosurePackage(t *testing.T) {
 		want        closureEntry
 		wantOK      bool
 	}{
-		{serverClosureRoot, serverClosurePackage, closureEntry{}, false},
+		{serverClosureSession, serverClosurePackage, closureEntry{}, false},
+		// The packages that moved with the server are the module's own.
+		{serverClosureSession, serverClosureSession + "/mcpbroker", closureEntry{}, false},
+		{serverClosureSession, serverClosureSession + "/agentcredential", closureEntry{}, false},
+		// A root package of the same name is not: it fails the test unless listed.
+		{serverClosureRoot, serverClosureRoot + "/internal/mcpbroker", closureEntry{kind: kindRepo, name: "internal/mcpbroker"}, true},
 		{serverClosureEngine, serverClosureEngine + "/port", closureEntry{}, false},
 		{serverClosureRoot, serverClosureRoot + "/internal/adapter/skills", closureEntry{kind: kindRepo, name: "internal/adapter/skills"}, true},
 		{serverClosureRoot, serverClosureRoot + "/mcp/oauthlogin", closureEntry{kind: kindRepo, name: "mcp/oauthlogin"}, true},

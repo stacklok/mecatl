@@ -25,7 +25,7 @@ through [module publication](module-publication.md). Unreleased revisions can
 use sibling APIs that are not available at their declared published versions.
 
 `task test:server-consumer` shows that skew for the session server. It builds
-`internal/adapter/server` and its closure in a throwaway module that selects
+`session/server` and its closure in a throwaway module that selects
 `engine` and `agentdef` from the module proxy, never from the checkout, and
 replaces only sibling modules whose pinned version has no tag yet. It fails when
 the server uses an API that is not in the published version of `engine`, or of
@@ -37,8 +37,9 @@ session module builds with `GOWORK=off` against published pins.
 ## Develop and validate a cross-module change
 
 1. Inspect the affected modules' `go.mod` files and their dependents. Assess public
-   Go changes under the [engine](../engine/COMPATIBILITY.md) or
-   [adapter](../adapters/COMPATIBILITY.md) compatibility policy. Assess
+   Go changes under the [engine](../engine/COMPATIBILITY.md),
+   [adapter](../adapters/COMPATIBILITY.md) or
+   [session](../session/COMPATIBILITY.md) compatibility policy. Assess
    [wire compatibility](architecture/api-surface.md#wire-api-compatibility) and
    stored-data compatibility separately when those contracts change.
 2. Develop coordinated source changes together, keeping sibling requirements at

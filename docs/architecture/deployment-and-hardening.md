@@ -7,13 +7,13 @@ becomes the owner of what it creates, where credentials are kept, load and shutd
 behavior, and how the three server deployment shapes differ. Permissions, posture, shell
 checks, and workspace trust are in [governance](governance.md); where a session's files
 and commands live is in [microVM environments](microvm-environments.md). The server is
-`internal/adapter/server`, wired by the roots in `cmd/`; the engine never sees a token,
+`session/server` (the `session` module), wired by the roots in `cmd/`; the engine never sees a token,
 a listener, or a certificate.
 
 ## Edge authentication
 
 Three optional mechanisms are enforced by the gRPC interceptors and HTTP middleware in
-`internal/adapter/server/authn.go`:
+`session/server/authn.go`:
 
 - **Static bearer token.** One shared secret, compared in constant time. It yields no
   caller identity: one credential, zero subjects.
@@ -412,7 +412,7 @@ option on, the lease is released once the run settles (the exceptions are in
 [session lease and single-writer](observability.md#session-lease-and-single-writer)),
 the next prompt can land on any replica, and that replica then runs the new run and owns
 its controls.
-`internal/adapter/server/affinity_run_controls_test.go` pins each answer in this section.
+`session/server/affinity_run_controls_test.go` pins each answer in this section.
 
 ## Deployment shapes
 

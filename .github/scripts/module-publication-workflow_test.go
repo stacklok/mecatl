@@ -265,8 +265,8 @@ func needs(j job, want string) bool {
 
 func TestPublicationProofChain(t *testing.T) {
 	w := load(t, "publish-modules")
-	modules := []string{"agentdef", "identitybroker", "engine", "contracts", "contracts/gen/go/mecatl/driver", "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic", "provider/openai", "provider/openaichat", "adapters"}
-	names := []string{"agentdef", "identitybroker", "engine", "contracts", "driver", "ssefilter", "adaptersupport", "oidc", "anthropic", "openai", "openaichat", "adapters"}
+	modules := []string{"agentdef", "identitybroker", "engine", "contracts", "contracts/gen/go/mecatl/driver", "provider/ssefilter", "internal/adaptersupport", "authn/oidc", "provider/anthropic", "provider/openai", "provider/openaichat", "adapters", "session"}
+	names := []string{"agentdef", "identitybroker", "engine", "contracts", "driver", "ssefilter", "adaptersupport", "oidc", "anthropic", "openai", "openaichat", "adapters", "session"}
 	previous := "preflight"
 	for i, name := range names {
 		j := w.Jobs[name]
@@ -286,7 +286,7 @@ func TestPublicationProofChain(t *testing.T) {
 		}
 		previous = name
 	}
-	for name, prerequisite := range map[string]string{"reconcile": "adapters", "adoption-pr": "reconcile"} {
+	for name, prerequisite := range map[string]string{"reconcile": "session", "adoption-pr": "reconcile"} {
 		j := w.Jobs[name]
 		if !needs(j, prerequisite) || j.If != "${{ !inputs.preflight_only }}" {
 			t.Fatalf("%s bypasses preflight-only, public proof or reconciliation failure", name)

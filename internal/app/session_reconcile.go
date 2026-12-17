@@ -2,7 +2,7 @@ package app
 
 // session_reconcile.go wires the composition-level sweep that repairs
 // sessions crash-orphaned in StateRunning (issue #475). Step 2
-// (internal/adapter/server.Service.SessionStale/SettleIfStale) already owns
+// (session/server.Service.SessionStale/SettleIfStale) already owns
 // the staleness DECISION and the repair WRITE; this file is the composition
 // CALLER that finds candidates and drives them through those two exported
 // seams — the childgc.go idiom (startup sweep + ticker, sharing ctx) applied
@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // staleSessionSweepInterval is the ticker cadence for the sweep. A

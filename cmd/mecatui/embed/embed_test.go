@@ -25,9 +25,9 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
 	"github.com/stacklok/mecatl/internal/app"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 // driveTurn dials the embedded server's UNIX socket as a raw gRPC client, creates
@@ -762,7 +762,7 @@ func startEmbeddedBuiltServer(t *testing.T, cfg app.Config) (target string, buil
 //
 // OriginSessionID reach: the v1 CreateScheduleRequest.ScheduleSpec proto has
 // NO origin_session_id field (the wire carries no such field by design — see
-// engine/CHANGELOG.md + internal/adapter/server/grpc_schedule.go's
+// engine/CHANGELOG.md + session/server/grpc_schedule.go's
 // protoToScheduleSpec, which never maps it). OriginSessionID is stamped ONLY by
 // the in-loop Schedule tool, from the run context (engine/agent/scheduletool.go
 // + engine/agent/sessionorigin.go). The canned UseMock provider cannot drive a

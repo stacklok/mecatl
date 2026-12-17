@@ -1,33 +1,11 @@
 repo     identitybroker/contract
-repo     internal/adapter/childstore
-repo     internal/adapter/resourceurl
-repo     internal/agentcredential
-repo     internal/creatediag
-repo     internal/mcpapi  # leaf, stdlib only; moves into the module at the cut (#3191), at a path outside any internal/ of the server, because the MCP adapter imports it
-repo     internal/mcpbroker
-repo     internal/sessionretention
-repo     internal/syscaller
 contract contracts/gen/go/mecatl/v1  # #3190: served by the contracts module
 contract contracts/sessionaffinity  # #3190: served by the contracts module
 module   buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go
-module   github.com/asaskevich/govalidator
-module   github.com/cespare/xxhash/v2
-module   github.com/go-jose/go-jose/v4
-module   github.com/go-logr/logr
-module   github.com/go-logr/stdr
 module   github.com/goccy/go-yaml
 module   github.com/golang-jwt/jwt/v5
-module   github.com/google/uuid
 module   github.com/robfig/cron/v3
-module   github.com/stacklok/toolhive  # stays in the first tag
-module   github.com/stacklok/toolhive-core  # stays in the first tag
-module   go.opentelemetry.io/auto/sdk
-module   go.opentelemetry.io/otel
-module   go.opentelemetry.io/otel/log
-module   go.opentelemetry.io/otel/metric
-module   go.opentelemetry.io/otel/trace
 module   golang.org/x/net
-module   golang.org/x/oauth2
 module   golang.org/x/sync
 module   golang.org/x/sys
 module   golang.org/x/text

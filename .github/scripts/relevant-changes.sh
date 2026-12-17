@@ -125,7 +125,7 @@ irrelevant() {
       case "$1" in
         environment/microvm/*|integration/microvm/*|engine/*|internal/adapter/microvm/*|internal/adapter/microvmmanager/*|internal/app/*|cmd/mecated/*|cmd/mecatui/*|go.mod|go.sum|go.work|Taskfile.yml|.golangci.yml|.github/workflows/ci.yml|.github/workflows/microvm-e2e.yml|.github/scripts/relevant-changes.sh|.github/scripts/relevant-changes_test.sh|.github/scripts/relevant-changes-workflow_test.sh|.github/scripts/microvm-ci-release_test.sh|.github/scripts/install-microvm-release.sh)
           return 1 ;;
-        README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|authn/*|provider/*|contracts/*|deploy/*|examples/*|perf/*|cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|internal/adapter/*|internal/apicheck/*|internal/buildinfo/*|internal/codex/*|internal/fixture/*|internal/test/*)
+        README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|authn/*|provider/*|contracts/*|deploy/*|examples/*|perf/*|cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|internal/adapter/*|session/*|internal/apicheck/*|internal/buildinfo/*|internal/codex/*|internal/fixture/*|internal/test/*)
           return 0 ;;
       esac
       return 1
@@ -142,7 +142,7 @@ irrelevant() {
       ;;
     server_skew)
       case "$1" in
-        internal/*|contracts/*|mcp/*|\
+        internal/*|session/*|contracts/*|mcp/*|\
         go.mod|go.sum|go.work|Taskfile.yml|.github/workflows/ci.yml|\
         .github/scripts/server-consumer.sh|.github/scripts/server-consumer_test.sh|\
         .github/scripts/relevant-changes.sh)

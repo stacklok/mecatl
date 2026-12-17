@@ -14,6 +14,8 @@ use ./internal/adaptersupport
 
 use ./identitybroker
 
+use ./session
+
 use ./engine
 
 use ./authn/oidc

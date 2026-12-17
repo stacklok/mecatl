@@ -24,7 +24,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	microvmadapter "github.com/stacklok/mecatl/internal/adapter/microvm"
 	"github.com/stacklok/mecatl/internal/adapter/microvmmanager"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 type placementTestDaemon struct {

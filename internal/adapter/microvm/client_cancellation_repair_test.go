@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestAcquisitionCancellationReleasesEveryReturnedOwner(t *testing.T) {
