@@ -4,6 +4,21 @@ Notable changes to `@stacklok-oss/mecatl-sdk` are recorded here.
 
 For installation and API entry points, see the [TypeScript SDK README](./README.md).
 
+## [0.9.0](https://www.npmjs.com/package/%40stacklok-oss%2Fmecatl-sdk/v/0.9.0)
+
+- chore(deps): update tooling dependencies (#3230) ([`573a58d`](https://github.com/stacklok/mecatl/commit/573a58d5b3e73c95bc9985ef9be57f646094dce3))
+- chore(deps): lock file maintenance (#3255) ([`0a356e8`](https://github.com/stacklok/mecatl/commit/0a356e879b81e5966cd64e543919864550ca945d))
+- chore(deps): update playwright to v1.66.0 (#3143) ([`c66fde8`](https://github.com/stacklok/mecatl/commit/c66fde89cbde6db5a3da05e70094a9d6b05b7c3c))
+- build(deps): keep Slack bot and SDK tests in sync with Renovate (#3268) ([`dfc8a84`](https://github.com/stacklok/mecatl/commit/dfc8a849fa38ab01f1b20db2ce928dea90ddb768))
+- build(deps): negate Slack bot lockfile in Renovate examples rule (#3269) ([`913296f`](https://github.com/stacklok/mecatl/commit/913296f3d74b20795eede5bb94a019acd142e6ab))
+- chore(deps): update javascript dependencies (#3142) ([`fc8df5f`](https://github.com/stacklok/mecatl/commit/fc8df5fc24b6a19aa64e9c1fb61e4fa3d98c2fae))
+- feat(tui,server): allow resetting session/saved model and reasoning effort to server defaults (#3218) ([`aab69d4`](https://github.com/stacklok/mecatl/commit/aab69d439209c6bea6342b414b559132d5864293))
+- feat(sdk): expose agentDefinitionName, transcript point lookup, and mcpRefresh (#3279) ([`e0e4ec7`](https://github.com/stacklok/mecatl/commit/e0e4ec75473f943dea62facd9b873691ac4e72e1))
+- fix(sdk): force semver 7.8.6 for API Extractor (GHSA-rfgr-cjwv-66j6) (#3333) ([`c189386`](https://github.com/stacklok/mecatl/commit/c18938629890f4201e7cc9142c576322a27d079e))
+- feat(wire,tui): carry provider and effort on session summaries and delegation events (#3348) ([`3bbedc5`](https://github.com/stacklok/mecatl/commit/3bbedc586c51c5fbb6ba2b9d945977cea5fce558))
+
+[Compare changes](https://github.com/stacklok/mecatl/compare/sdk/typescript/v0.8.0...sdk/typescript/v0.9.0)
+
 ## [0.8.0](https://www.npmjs.com/package/%40stacklok-oss%2Fmecatl-sdk/v/0.8.0)
 
 - chore(deps): update tooling dependencies (#2941) ([`b11ef2c`](https://github.com/stacklok/mecatl/commit/b11ef2c2432d8d3c2d240b9cad0f74f164ac7ebb))
