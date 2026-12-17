@@ -54,6 +54,16 @@ type TokenIdentity struct {
 	Issuer, Subject, ClientID, ID string
 }
 
+// The outcomes of an AuditRequest. They equal ToolHive's audit.OutcomeSuccess,
+// audit.OutcomeDenied and audit.OutcomeError, which the root module's audit
+// recorder writes; a root module test (internal/apicheck) guards them against
+// drift, so this module does not require ToolHive for three strings.
+const (
+	AuditOutcomeSuccess = "success"
+	AuditOutcomeDenied  = "denied"
+	AuditOutcomeError   = "error"
+)
+
 // AuditRequest is one API request at the server's edge.
 type AuditRequest struct {
 	// Transport is "grpc" or "http".
@@ -64,8 +74,9 @@ type AuditRequest struct {
 	Path string
 	// Peer is the network address the request came from.
 	Peer string
-	// Outcome is "success" when the API admitted the request, "denied" when it refused it, and "error" when it
-	// could not check it.
+	// Outcome is AuditOutcomeSuccess ("success") when the API admitted the
+	// request, AuditOutcomeDenied ("denied") when it refused it, and
+	// AuditOutcomeError ("error") when it could not check it.
 	Outcome string
 	// Code is a fixed code saying why the request was refused or could not
 	// be checked, such as "expired"; empty when it was admitted.

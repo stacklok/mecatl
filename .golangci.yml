@@ -1460,9 +1460,9 @@ linters:
         # **/session/** also matches engine/session and engine/kernel/session,
         # hence the two exclusions (a new engine directory named session needs
         # one too; a broader '!**/engine/**.go' excluded the module's own files
-        # in a test run, so it is not used). toolhive/pkg/oauthproto (through
-        # resourceurl) and toolhive-core/audit (through server/authn.go) ship in
-        # the first tag on purpose; a later optional change removes them.
+        # in a test run, so it is not used). The module needs no ToolHive
+        # package: resourceurl and server keep the few ToolHive constants they
+        # use locally, and internal/apicheck guards them against drift.
         session-module:
           list-mode: strict
           files:
@@ -1477,8 +1477,6 @@ linters:
             - github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1$
             - github.com/stacklok/mecatl/contracts/sessionaffinity$
             - github.com/stacklok/mecatl/identitybroker/contract$
-            - github.com/stacklok/toolhive-core/audit$
-            - github.com/stacklok/toolhive/pkg/oauthproto$
             - golang.org/x/time/rate$
             - google.golang.org/genproto/googleapis/rpc/errdetails$
             - google.golang.org/grpc

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stacklok/toolhive-core/audit"
 	"golang.org/x/time/rate"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -720,17 +719,17 @@ func (a *Authenticator) admitGRPC(ctx context.Context, method string) (context.C
 func auditVerdict(c codes.Code) (outcome, code string) {
 	switch c {
 	case codes.OK:
-		return audit.OutcomeSuccess, ""
+		return AuditOutcomeSuccess, ""
 	case codes.ResourceExhausted:
-		return audit.OutcomeDenied, "rate_limited"
+		return AuditOutcomeDenied, "rate_limited"
 	case codes.Unavailable:
-		return audit.OutcomeError, "identity_unavailable"
+		return AuditOutcomeError, "identity_unavailable"
 	case codes.Canceled:
-		return audit.OutcomeError, "canceled"
+		return AuditOutcomeError, "canceled"
 	case codes.DeadlineExceeded:
-		return audit.OutcomeError, "deadline_exceeded"
+		return AuditOutcomeError, "deadline_exceeded"
 	default:
-		return audit.OutcomeDenied, bearerRejectedReason
+		return AuditOutcomeDenied, bearerRejectedReason
 	}
 }
 

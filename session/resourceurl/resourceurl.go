@@ -9,11 +9,15 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/stacklok/toolhive/pkg/oauthproto"
 )
 
 const httpsScheme = "https"
+
+// WellKnownOAuthResourcePath is the RFC 9728 well-known path of a protected
+// resource's metadata. It equals ToolHive's WellKnownOAuthResourcePath;
+// a root module test (internal/apicheck) guards the two against drift, so this
+// module does not require ToolHive for one constant.
+const WellKnownOAuthResourcePath = "/.well-known/oauth-protected-resource"
 
 // Canonical validates and canonicalizes an RFC 9728 HTTPS resource. Root slash,
 // host case, and the default HTTPS port have one stable representation.
@@ -63,11 +67,11 @@ func MetadataURL(raw string) string {
 	}
 	path := u.EscapedPath()
 	if path == "" || path == "/" {
-		u.Path, u.RawPath = oauthproto.WellKnownOAuthResourcePath, ""
+		u.Path, u.RawPath = WellKnownOAuthResourcePath, ""
 		return u.String()
 	}
-	u.Path = oauthproto.WellKnownOAuthResourcePath + u.Path
-	u.RawPath = oauthproto.WellKnownOAuthResourcePath + path
+	u.Path = WellKnownOAuthResourcePath + u.Path
+	u.RawPath = WellKnownOAuthResourcePath + path
 	return u.String()
 }
 
