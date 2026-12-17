@@ -523378,6 +523378,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797496754661,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3ad72099f377a7f212f47e1cc599c2bbfe1eff3b",
+          "message": "docs(server): document and test the steer and cancel affinity contract (#3335)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T12:11:02+01:00",
+          "tree_id": "db6b6ac45309ca30b838c522d65ddef8a928d7e0",
+          "url": "https://github.com/stacklok/mecatl/commit/3ad72099f377a7f212f47e1cc599c2bbfe1eff3b"
+        },
+        "date": 1797506760134,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13196.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12906,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -680280,6 +680319,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797506754641,
+  "lastUpdate": 1797506761352,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
