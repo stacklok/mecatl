@@ -472204,6 +472204,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797496747450,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3ad72099f377a7f212f47e1cc599c2bbfe1eff3b",
+          "message": "docs(server): document and test the steer and cancel affinity contract (#3335)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T12:11:02+01:00",
+          "tree_id": "db6b6ac45309ca30b838c522d65ddef8a928d7e0",
+          "url": "https://github.com/stacklok/mecatl/commit/3ad72099f377a7f212f47e1cc599c2bbfe1eff3b"
+        },
+        "date": 1797506753433,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -680246,6 +680280,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797506748069,
+  "lastUpdate": 1797506754641,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
