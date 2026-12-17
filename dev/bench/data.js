@@ -525363,6 +525363,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797515882964,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f04f781fa6a4d87ecc795b486bc147fb91b45367",
+          "message": "build(release): sign and notarize darwin binaries (#3340)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T16:29:47+02:00",
+          "tree_id": "b043fd998e16c178c3a1462ae0c60256ce15d40c",
+          "url": "https://github.com/stacklok/mecatl/commit/f04f781fa6a4d87ecc795b486bc147fb91b45367"
+        },
+        "date": 1797518590694,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13166,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12877.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -682835,6 +682874,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797518584568,
+  "lastUpdate": 1797518591884,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
