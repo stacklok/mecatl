@@ -474352,6 +474352,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797518583413,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0dc82c24255e47028300a94950dbf0c307d1de16",
+          "message": "chore(ci): publish mecatequi results with the release app token (#3355)\n\nCo-authored-by: toolhive-release-app[bot] <280093410+toolhive-release-app[bot]@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:34:27+01:00",
+          "tree_id": "b9224400d805d2247fa3389c3a125b3034aa0f0c",
+          "url": "https://github.com/stacklok/mecatl/commit/0dc82c24255e47028300a94950dbf0c307d1de16"
+        },
+        "date": 1797519347411,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -683312,6 +683346,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797519341228,
+  "lastUpdate": 1797519348207,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
