@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"io/fs"
@@ -389,11 +389,6 @@ func githubSingleStarTagMatch(t *testing.T, pattern, tag string) bool {
 	return matched
 }
 
-func sdkScenario11ReleaseWorkflow(t *testing.T) string {
-	t.Helper()
-	return filepath.Join(repoRoot(t), ".github", "workflows", "release-sdk-typescript.yml")
-}
-
 func readSDKScenario11YAML(t *testing.T, file string, target any) {
 	t.Helper()
 	if err := yaml.Unmarshal(readSDKScenario11File(t, file), target); err != nil {
@@ -408,21 +403,4 @@ func sortedSDKScenario11Keys[V any](values map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-func sdkScenario11RunContaining(job sdkScenario11Job, fragment string) int {
-	for i, step := range job.Steps {
-		if strings.Contains(step.Run, fragment) {
-			return i
-		}
-	}
-	return -1
-}
-
-func sdkScenario11Action(job sdkScenario11Job, prefix string) *sdkScenario11Step {
-	index := sdkScenario11ActionIndex(job, prefix)
-	if index < 0 {
-		return nil
-	}
-	return &job.Steps[index]
 }

@@ -1,13 +1,10 @@
 package server_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,14 +63,8 @@ func TestSDKRunControls_Scenario1_FeatureRegistryParity(t *testing.T) {
 	if !containsString(features, server.FeaturePromptFreeControls) {
 		t.Fatalf("compatibility features = %v, want %q", features, server.FeaturePromptFreeControls)
 	}
-
-	typed, err := os.ReadFile(filepath.Join(repoRoot(t), "sdk", "typescript", "src", "server.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(typed, []byte(`PromptFreeControls: "prompt_free_controls"`)) {
-		t.Fatal("TypeScript ServerFeature is missing prompt_free_controls")
-	}
+	// The TypeScript half of this check lives in internal/serverintegration under
+	// the same name: the SDK is outside this module.
 }
 
 func TestSDKRunControls_Scenario1_RehydratedResolveIsBounded(t *testing.T) {

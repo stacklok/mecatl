@@ -1,10 +1,9 @@
-package server
+package serverintegration
 
 import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"testing"
 )
@@ -21,13 +20,8 @@ func TestSDKTypescriptCore_Scenario3_ErrorCodeParity(t *testing.T) {
 		regexp.MustCompile(`^[a-z0-9_]+$`),
 	)
 
-	wire := map[string]struct{}{genericErrorEntry.Code: {}}
-	for _, entry := range errorRegistry {
-		wire[entry.Code] = struct{}{}
-	}
-	for _, entry := range httpStatusEntries {
-		wire[entry.Code] = struct{}{}
-	}
+	// The server's error registries, pinned by the session/server test of the same name.
+	wire := sdkParityGolden(t, "error_codes.golden")
 
 	missing := setDifference(wire, typed)
 	extra := setDifference(typed, wire)
@@ -65,15 +59,4 @@ func parseTypescriptStringManifest(t *testing.T, path, begin, end string, valid 
 		t.Fatalf("%s manifest is empty", path)
 	}
 	return values
-}
-
-func setDifference(left, right map[string]struct{}) []string {
-	var difference []string
-	for value := range left {
-		if _, ok := right[value]; !ok {
-			difference = append(difference, value)
-		}
-	}
-	sort.Strings(difference)
-	return difference
 }

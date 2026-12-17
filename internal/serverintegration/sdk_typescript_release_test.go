@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"os"
@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 type sdkRPCCatalogRow struct {
@@ -156,7 +157,20 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 	t.Parallel()
 
 	rows := parseSDKRPCCatalog(t, sdkRPCCatalogSource(t))
-	serviceType := reflect.TypeOf((*Service)(nil))
+	serviceType := reflect.TypeOf((*server.Service)(nil))
+	// The server's access table classifies exactly the exported *Service methods
+	// (ForTest helpers aside), each with a valid entry, when
+	// ClassifyServiceBoundaries reports nothing; the classified set is then the
+	// exported method set.
+	if errs := server.ClassifyServiceBoundaries(); len(errs) != 0 {
+		t.Fatalf("*Service access classification: %v", errs)
+	}
+	classified := make(map[string]struct{}, serviceType.NumMethod())
+	for i := range serviceType.NumMethod() {
+		if name := serviceType.Method(i).Name; !strings.HasSuffix(name, "ForTest") {
+			classified[name] = struct{}{}
+		}
+	}
 	mapped := make(map[string]struct{}, len(rows))
 	mappedAccess := make(map[string]struct{}, len(rows))
 	for _, row := range rows {
@@ -165,7 +179,7 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		}
 		mapped[row.backingService] = struct{}{}
 		if row.backingService == "serverInfoResponse" {
-			serverInfoSource, err := os.ReadFile("serverinfo.go")
+			serverInfoSource, err := os.ReadFile(filepath.Join(repoRoot(t), "session", "server", "serverinfo.go"))
 			if err != nil {
 				t.Fatalf("read server-info projection source: %v", err)
 			}
@@ -177,15 +191,11 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		if _, ok := serviceType.MethodByName(row.backingService); !ok {
 			t.Errorf("catalog row %q names missing exported *Service method %q", row.key, row.backingService)
 		}
-		entry, ok := serviceAccessTable[row.backingService]
-		if !ok {
+		if _, ok := classified[row.backingService]; !ok {
 			t.Errorf("catalog row %q names unclassified *Service method %q", row.key, row.backingService)
 			continue
 		}
 		mappedAccess[row.backingService] = struct{}{}
-		if err := entry.validate(); err != nil {
-			t.Errorf("catalog row %q names invalid classification for *Service.%s: %v", row.key, row.backingService, err)
-		}
 	}
 
 	nonRPCServiceMethods := stringSet(
@@ -274,10 +284,6 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		"StorageReady",
 		"WithAuthorizedSession",
 	)
-	classified := make(map[string]struct{}, len(serviceAccessTable))
-	for name := range serviceAccessTable {
-		classified[name] = struct{}{}
-	}
 	assertSDKStringSetsEqual(
 		t,
 		"classified non-RPC Service complement",

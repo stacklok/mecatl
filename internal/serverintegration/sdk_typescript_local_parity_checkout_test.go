@@ -1,12 +1,12 @@
-package server
+package serverintegration
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/session/server"
 )
 
 func TestSDKTypescriptLocal_Scenario9_ReadyDocSchemaParity(t *testing.T) {
@@ -61,8 +61,8 @@ func TestSDKTypescriptLocal_Scenario9_ClientMCPFeatureIdParity(t *testing.T) {
 		regexp.MustCompile(`(?m)^const CLIENT_MCP_ON_CREATE_FEATURE = "([a-z0-9_]+)";$`),
 		"TypeScript client-MCP feature",
 	)
-	if typed != FeatureMCPServersOnCreate {
-		t.Fatalf("Go/TypeScript client-MCP feature drift: TypeScript=%q Go=%q", typed, FeatureMCPServersOnCreate)
+	if typed != server.FeatureMCPServersOnCreate {
+		t.Fatalf("Go/TypeScript client-MCP feature drift: TypeScript=%q Go=%q", typed, server.FeatureMCPServersOnCreate)
 	}
 }
 
@@ -137,32 +137,6 @@ func TestSDKTypescriptLocal_Scenario9_SpawnFlagParity(t *testing.T) {
 			!strings.Contains(checkBody, "return checkLifetimeSocketpairFD(fd)") {
 			t.Fatal("TypeScript passes Node/Bun's socketpair-backed lifetime pipe, but checkLifetimePipeFD no longer admits and validates S_IFSOCK")
 		}
-	}
-}
-
-type localParityPaths struct {
-	clientMCPSource     string
-	clientSource        string
-	daemonHostingSource string
-	lifetimeFDSource    string
-	mecatedMainSource   string
-	spawnSource         string
-	toolHostSource      string
-	toolSource          string
-}
-
-func sdkTypescriptLocalParityPaths(t *testing.T) localParityPaths {
-	t.Helper()
-	root := repoRoot(t)
-	return localParityPaths{
-		clientMCPSource:     filepath.Join(root, "internal", "adapter", "mcp", "clientmcp.go"),
-		clientSource:        filepath.Join(root, "sdk", "typescript", "src", "client.ts"),
-		daemonHostingSource: filepath.Join(root, "cmd", "mecated", "daemonhosting.go"),
-		lifetimeFDSource:    filepath.Join(root, "cmd", "mecated", "lifetimefd_unix.go"),
-		mecatedMainSource:   filepath.Join(root, "cmd", "mecated", "main.go"),
-		spawnSource:         filepath.Join(root, "sdk", "typescript", "src", "spawn.ts"),
-		toolHostSource:      filepath.Join(root, "sdk", "typescript", "src", "tool-host.ts"),
-		toolSource:          filepath.Join(root, "sdk", "typescript", "src", "tool.ts"),
 	}
 }
 

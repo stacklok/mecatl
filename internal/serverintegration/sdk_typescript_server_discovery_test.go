@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"path/filepath"
@@ -34,10 +34,8 @@ func TestSDKServerDiscovery_Scenario4_ConstantRegistryParity(t *testing.T) {
 		regexp.MustCompile(`(?m)^  [A-Za-z][A-Za-z0-9]*: "([a-z0-9_]+)",$`),
 		"TypeScript server features",
 	)
-	wireFeatures := make(map[string]struct{}, len(allFeatures))
-	for _, feature := range allFeatures {
-		wireFeatures[feature] = struct{}{}
-	}
+	// The server's feature registry, pinned by the session/server test of the same name.
+	wireFeatures := sdkParityGolden(t, "features.golden")
 	assertParitySets(t, "Go/TypeScript server-feature registry", wireFeatures, typedFeatures)
 
 	typedPostures := sourceCaptureSet(

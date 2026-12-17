@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"encoding/json"

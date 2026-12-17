@@ -1,7 +1,6 @@
-package server
+package serverintegration
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -139,9 +138,8 @@ type eventParityPaths struct {
 
 func sdkTypescriptEventParityPaths(t *testing.T) eventParityPaths {
 	t.Helper()
-	// The package directory is the working directory of the test binary.
-	serverDir := "."
 	root := repoRoot(t)
+	serverDir := filepath.Join(root, "session", "server")
 	return eventParityPaths{
 		eventSource:   filepath.Join(root, "engine", "session", "event.go"),
 		grpcSource:    filepath.Join(serverDir, "grpc.go"),
@@ -168,26 +166,4 @@ func sessionEventKinds(t *testing.T, path string) (map[string]string, map[string
 		byKind[match[2]] = struct{}{}
 	}
 	return byName, byKind
-}
-
-func readParitySource(t *testing.T, path string) string {
-	t.Helper()
-	source, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read parity source %s: %v", path, err)
-	}
-	return string(source)
-}
-
-func sourceBetween(t *testing.T, source, begin, end string) string {
-	t.Helper()
-	start := strings.Index(source, begin)
-	if start < 0 {
-		t.Fatalf("source does not contain %q", begin)
-	}
-	finish := strings.Index(source[start:], end)
-	if finish < 0 {
-		t.Fatalf("source after %q does not contain %q", begin, end)
-	}
-	return source[start : start+finish]
 }

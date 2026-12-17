@@ -1,4 +1,4 @@
-package server
+package serverintegration
 
 import (
 	"path/filepath"
@@ -161,13 +161,4 @@ func constantsByValue(t *testing.T, path string, pattern *regexp.Regexp) map[str
 		values[match[1]] = struct{}{}
 	}
 	return values
-}
-
-func singleSourceValue(t *testing.T, source string, pattern *regexp.Regexp, label string) string {
-	t.Helper()
-	matches := pattern.FindAllStringSubmatch(source, -1)
-	if len(matches) != 1 {
-		t.Fatalf("locate exactly one %s, got %d", label, len(matches))
-	}
-	return matches[0][1]
 }
