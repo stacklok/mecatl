@@ -471846,6 +471846,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797492898930,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eb97e6949b4e219ee82210f5db86e2444aec16cc",
+          "message": "feat(tui): integrate reasoning effort selection into /models UI (#3286)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Gemini 4 Neon <noreply@google.com>",
+          "timestamp": "2026-12-17T09:26:30+01:00",
+          "tree_id": "5c030a459816ee676231cb648f4c50b5a915ae32",
+          "url": "https://github.com/stacklok/mecatl/commit/eb97e6949b4e219ee82210f5db86e2444aec16cc"
+        },
+        "date": 1797496747450,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -679735,6 +679769,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797496741082,
+  "lastUpdate": 1797496748491,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
