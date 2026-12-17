@@ -681662,9 +681662,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797513066874,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "328978+blkt@users.noreply.github.com",
+            "name": "Michelangelo Mori",
+            "username": "blkt"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6bfa2eaae6bbf15ce59d9c83cf55ead96d3401e0",
+          "message": "docs(execution): document template scope and image digests (#3353)\n\nManual Kind runs of Kubernetes native execution hit four gaps:\n\n- A new template ID stays invisible until the `mecak8s` client's\n  `executionTemplates` in the security manifest names it and the\n  manifest `generation` increases. Without that, the template is\n  missing from `GET /v1/execution-templates` and session creation\n  fails with 404 `placement_selector_not_found`.\n- A derived environment image must be pinned by the registry\n  manifest digest from `docker push` or `imagetools inspect`, not by\n  the local image ID from `docker image inspect`.\n- Image volumes are on by default from Kubernetes 1.35, which the\n  Kind harness already pins, so the native-execution minimum drops\n  from 1.36 to 1.35.\n- The Kind fixture's `mecak8s-values.yaml` used the deprecated\n  `execution.allowedSubjects`. It now uses an equivalent\n  `allowedPrincipals` entry with the fixture's `oidc.issuer`; the\n  chart tests follow.\n\nRelates-to: #3050",
+          "timestamp": "2026-12-17T14:31:28+01:00",
+          "tree_id": "ee1ac9fee76fdb636ec06a9811c6de20a6ba9ab1",
+          "url": "https://github.com/stacklok/mecatl/commit/6bfa2eaae6bbf15ce59d9c83cf55ead96d3401e0"
+        },
+        "date": 1797515028254,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 785,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3111,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32206,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2207,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1797515020660,
+  "lastUpdate": 1797515028941,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
