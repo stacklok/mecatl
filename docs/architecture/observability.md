@@ -58,7 +58,7 @@ trace context only. Terminal events are emitted with an already-cancelled contex
 so a sink that checked `ctx.Err()` would drop them.
 
 `port.EventLog` is durable per-session storage, read back in append order. The
-loop never calls it. The server relay in `internal/adapter/server` appends every
+loop never calls it. The server relay in `session/server` appends every
 event it observes, including ones skipped on the client wire such as approvals,
 user prompts, and compaction archives. It appends on a cancel-detached context, so
 a disconnecting client cannot abort the durable write, and stamps each event with
@@ -118,7 +118,7 @@ resumed. The JSONL store replaces snapshots atomically under a per-session file
 lock shared with its sidecars. Optional capabilities are found by type
 assertion. `port.PrunableStore` is the retention mechanism; policy lives in
 `internal/app/childgc.go`, and all cleanup goes through
-`internal/sessionretention/planner.go`, which protects running, awaiting, live,
+`session/sessionretention/planner.go`, which protects running, awaiting, live,
 and leased sessions. See [session storage
 operations](../../user-docs/operating/session-storage-operations.md).
 

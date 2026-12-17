@@ -46,8 +46,13 @@ on the Go toolchain version that `go.work` declares.
 
 - **`engine`** is the core plus reference adapters. It never imports the root module,
   so a library consumer pulls in only a handful of small dependencies.
-- **The root module** holds the host: heavy adapters, the API server, composition, and
-  the binaries.
+- **The root module** holds the host: heavy adapters, composition, and the binaries.
+  `internal/app` and the `cmd` mains import the API server from `session`.
+- **`session`** is the session layer: the gRPC and HTTP API server (`session/server`)
+  and the packages it needs. It imports `engine`, `contracts`, `identitybroker` and a
+  short list of third-party modules, never the root module, so an outside service can
+  serve the Harness API from it. It is experimental, with no compatibility promise
+  between minor versions.
 - **`provider/*`** modules each pair the engine with one vendor SDK, so an embedder
   fetches only the providers it uses.
 - **`adapters`** publishes the `jsonlstore` and `redisstore` stores and the
@@ -115,7 +120,7 @@ sequenceDiagram
   S-->>C: relay public events
 ```
 
-1. The gRPC and HTTP adapters (`internal/adapter/server`) and the ACP adapter
+1. The gRPC and HTTP adapters (`session/server`) and the ACP adapter
    (`internal/adapter/acp`) hand the prompt to the same `server.Service`.
 2. The service loads the session, confirms this process holds its lease, reattaches
    its execution environment, and mints a run ID.
@@ -155,11 +160,21 @@ skips the server and calls `Engine.Run` directly.
 | Path | Contents |
 | --- | --- |
 | `internal/app` | `app.Build`, the shared assembly of engine and service. The `cmd` mains and their shared `internal/cliconfig` wiring import it |
-| `internal/adapter/server` | gRPC, HTTP/SSE, ownership, scheduling, and the run relay |
 | `internal/adapter/*` | Host adapters: file system and shell (`osfs`, `tools`), stores and leases, MCP, telemetry, settings (`permconfig`), provider resilience, compaction (`tokenizer`), memory, and more |
 | `internal/configgen`, `internal/apicheck` | Generators and gates for the configuration reference and API snapshots |
 | `internal/buildinfo` | The build identity stamped into every binary |
 | `contracts/` | Protobuf sources (`proto/`) and generated Go code (`gen/`) for the public, driver, and execution APIs |
+
+### Session module (`session/`)
+
+| Path | Contents |
+| --- | --- |
+| `server` | The API server: gRPC, HTTP/SSE, ownership, scheduling, and the run relay. `server/servertest` holds its test fixtures |
+| `mcpbroker`, `mcpapi` | The MCP broker contract the server consumes, and the MCP value types it shares with the MCP client adapter |
+| `agentcredential` | In-memory identity broker credentials of registered agents |
+| `childstore` | The store wrapper that admits each child session after it is saved and before it runs |
+| `resourceurl` | The canonical protected-resource URL identity |
+| `sessionretention`, `creatediag`, `sysprincipal` | The retention selection policy, remote-create progress records, and the system-principal names the server reads |
 
 ### Binaries (`cmd/`)
 
