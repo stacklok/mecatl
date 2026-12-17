@@ -523775,6 +523775,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797506760134,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f0a2ddb1fb5ba52a04b4a4588106b418106a49b0",
+          "message": "feat(tui): consistently display provider/model (effort) tuples across surfaces (#3347)\n\nSigned-off-by: Samuele Verzi <samu@stacklok.com>\nCo-authored-by: Gemini 4 Neon <noreply@google.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T13:21:37+01:00",
+          "tree_id": "0e2cfb619bf43e26c7440303b496ffcf8327d84e",
+          "url": "https://github.com/stacklok/mecatl/commit/f0a2ddb1fb5ba52a04b4a4588106b418106a49b0"
+        },
+        "date": 1797510925476,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13203,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -680791,6 +680830,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797510919887,
+  "lastUpdate": 1797510926621,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
