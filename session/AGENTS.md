@@ -38,7 +38,8 @@ Harness API without the root module. It is experimental and not tagged yet
   module, tests included), `TestServerImportClosure` with
   `testdata/server_closure.txt` (what the server reaches in other repository modules;
   it only shrinks) and `TestSessionMCPBrokerContractClosure` (`mcpbroker` reaches only
-  `engine/*`, the contracts module, `agentcredential` and `identitybroker/contract`).
+  `engine/*`, `contracts/sessionaffinity`, `agentcredential` and
+  `identitybroker/contract`).
 - `task test:server-consumer` builds the server against the published `engine` and
   `agentdef`; the CI step is advisory until `test:session-standalone` replaces it.
 

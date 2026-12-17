@@ -72,7 +72,7 @@ direct_requires() {
 	awk '
 		/^require \(/ { block = 1; next }
 		block && /^\)/ { block = 0; next }
-		block && !/\/\/ indirect/ { print $1 }
+		block && NF >= 2 && $1 !~ /^\/\// && !/\/\/ indirect/ { print $1 }
 		!block && /^require / && !/\/\/ indirect/ { print $2 }
 	' "$dir/$1.mod" | sort >"$dir/$1"
 }
