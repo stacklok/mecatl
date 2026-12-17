@@ -528936,6 +528936,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797540920612,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "radoslav@stacklok.com",
+            "name": "Radoslav Dimitrov",
+            "username": "rdimitrov"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1a7cdfab65be61dec95313af5a53d6cc2babd427",
+          "message": "Merge pull request #3361 from stacklok/module-publication/50157188637-1\n\nAdopt published Go module metadata",
+          "timestamp": "2026-12-17T23:58:37+02:00",
+          "tree_id": "92892b02a81da524dfd298c0d0d1cb5f510b7ea1",
+          "url": "https://github.com/stacklok/mecatl/commit/1a7cdfab65be61dec95313af5a53d6cc2babd427"
+        },
+        "date": 1797545509495,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13183.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -687434,6 +687473,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797545501333,
+  "lastUpdate": 1797545510792,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
