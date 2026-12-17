@@ -115,7 +115,9 @@ func markReady(t *testing.T, d dynamic.Interface, id string) {
 	}
 }
 
-func TestHostLifecycleAgainstProviderStore(t *testing.T) {
+// serveStore serves the provider over the real Store and a fake cluster.
+func serveStore(t *testing.T) (dynamic.Interface, *execution.Client, string) {
+	t.Helper()
 	d := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
@@ -133,23 +135,35 @@ func TestHostLifecycleAgainstProviderStore(t *testing.T) {
 		fixture.Options{Executor: executor},
 	)
 	t.Cleanup(srv.Stop)
-	client := connect(t, srv)
+	return d, connect(t, srv), revision
+}
 
+func ensureStoreTemplate(
+	t *testing.T,
+	client *execution.Client,
+	revision string,
+) execution.EnsureEnvironmentResponse {
+	t.Helper()
+	ensured, err := client.EnsureTemplate(
+		t.Context(),
+		"binding",
+		templateID,
+		revision,
+		hostOwner,
+		"op-ensure",
+		execution.CapabilityFilesystem,
+		execution.CapabilityForegroundCommand,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ensured
+}
+
+func TestHostLifecycleAgainstProviderStore(t *testing.T) {
+	d, client, revision := serveStore(t)
 	ensureTemplate := func() execution.EnsureEnvironmentResponse {
-		ensured, err := client.EnsureTemplate(
-			t.Context(),
-			"binding",
-			templateID,
-			revision,
-			hostOwner,
-			"op-ensure",
-			execution.CapabilityFilesystem,
-			execution.CapabilityForegroundCommand,
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ensured
+		return ensureStoreTemplate(t, client, revision)
 	}
 	ensured := ensureTemplate()
 	id := ensured.Environment.ID
@@ -205,5 +219,58 @@ func TestHostLifecycleAgainstProviderStore(t *testing.T) {
 	next := startRun(t, client, ref, "run-2")
 	if err := client.ReleaseRun(t.Context(), next.claim); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHostReleasedReferenceAgainstProviderStore(t *testing.T) {
+	d, client, revision := serveStore(t)
+	ensured := ensureStoreTemplate(t, client, revision)
+	id := ensured.Environment.ID
+	markReady(t, d, id)
+	ref := execution.ReferenceRequest{
+		Environment: ensured.Environment,
+		Owner:       hostOwner,
+		BindingID:   "binding",
+		OperationID: "op-ensure",
+	}
+	if err := client.ReleaseReference(t.Context(), ref); refusalCode(err) != execution.CodeConflict {
+		t.Fatalf("release of a pending reference = %v", err)
+	}
+	if err := client.CommitReference(t.Context(), ref); err != nil {
+		t.Fatal(err)
+	}
+	otherOwner, otherRevision := ref, ref
+	otherOwner.Owner = execution.Owner{Issuer: "issuer", Subject: "bob"}
+	otherRevision.Environment.Revision = "other"
+	for _, stranger := range []execution.ReferenceRequest{otherOwner, otherRevision} {
+		if err := client.ReleaseReference(t.Context(), stranger); refusalCode(err) != execution.CodeNotFound {
+			t.Fatalf("release of %+v = %v", stranger, err)
+		}
+	}
+	refs, _, _ := unstructured.NestedSlice(environment(t, d, id).Object, "status", "references")
+	if len(refs) != 1 {
+		t.Fatalf("references after foreign releases = %v", refs)
+	}
+	h := startRun(t, client, ref, "run")
+	for range 2 {
+		if err := client.ReleaseReference(t.Context(), ref); err != nil {
+			t.Fatalf("release during a run = %v", err)
+		}
+	}
+	refs, _, _ = unstructured.NestedSlice(environment(t, d, id).Object, "status", "references")
+	if len(refs) != 0 {
+		t.Fatalf("references after release = %v", refs)
+	}
+	_, err := client.Attach(t.Context(), attachRequest(ref))
+	if refusalCode(err) != execution.CodeNotFound {
+		t.Fatalf("attach after release = %v", err)
+	}
+	if err := client.ReleaseRun(t.Context(), h.claim); err != nil {
+		t.Fatal(err)
+	}
+	gone := ref
+	gone.Environment.ID = "missing"
+	if err := client.ReleaseReference(t.Context(), gone); refusalCode(err) != execution.CodeNotFound {
+		t.Fatalf("release on a missing environment = %v", err)
 	}
 }

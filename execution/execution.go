@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 )
 
@@ -81,6 +82,17 @@ func (c *Client) CommitReference(ctx context.Context, req ReferenceRequest) erro
 // AbortReference drops the reference.
 func (c *Client) AbortReference(ctx context.Context, req ReferenceRequest) error {
 	return c.client.AbortReference(ctx, req)
+}
+
+// ReleaseReference removes a published reference; retries are safe.
+func (c *Client) ReleaseReference(ctx context.Context, req ReferenceRequest) error {
+	return c.client.ReleaseReference(ctx, kubernetes.ReferenceReleaseRequest{
+		Context: RequestContext{
+			Environment: req.Environment,
+			Owner:       req.Owner,
+			BindingID:   req.BindingID,
+		},
+	})
 }
 
 // Attach reattaches an environment.
