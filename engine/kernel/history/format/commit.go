@@ -22,8 +22,8 @@ type Commit struct {
 	// Every int64 value is valid, including zero (the Unix epoch) and negatives.
 	Timestamp int64 `cbor:"t"`
 	// InstanceID identifies the diagnostic writer instance that prepared this
-	// commit. It is required and nonzero; it does not establish authority or
-	// global uniqueness.
+	// commit. It is required and nonzero; it uses the full DRISL unsigned 64-bit
+	// integer range and does not establish authority or global uniqueness.
 	InstanceID uint64 `cbor:"i"`
 	// HistoryID is the owning resource's generic ID, present only for a root
 	// commit. Present-zero is invalid. Its kind is not restricted by History;

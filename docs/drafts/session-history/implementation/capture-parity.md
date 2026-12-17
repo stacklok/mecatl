@@ -2,8 +2,11 @@
 
 This assessment compares the isolated kernel at `b40c45289e8f7bbec8d1826f50896b8e735c2021`
 with the legacy persisted session snapshot and durable event log on 2026-11-05.
-It is an implementation review aid to revisit as the kernel grows and before
-production cutover, not a specification of complete kernel behavior. Read it with
+It is a dated snapshot predating the implemented `ModelResponse`,
+`ToolInvocation`, `ToolDisposition`, `UsageReport`, `BulkToolCloseout`, and
+commit/record timestamp slices; consult `engine/kernel/README.md` and package
+Godoc for current kernel coverage, and revisit parity before production
+cutover. Read it with
 [execution kernel and capability boundaries](kernel.md) when assigning missing
 facts to the kernel, a driver, or host composition.
 

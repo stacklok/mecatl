@@ -77,7 +77,7 @@ entities:
       - id: single-history-authority
         statement: Continuation and retained display facts derive from `CommittedHistory`; summaries, checkpoints, and optional diagnostic logs are not separate authorities.
       - id: fenced-append
-        statement: An append to `CommittedHistory` checks the expected head and rejects stale writers under the backend's declared operating mode; distributed appends atomically check the current epoch and unexpired `OwnershipClaim`, while single-process local storage enforces write serialization and available file-lock protection.
+        statement: An append to `CommittedHistory` checks the expected head and rejects stale writers under the backend's declared operating mode; distributed appends atomically check the current `OwnershipClaim` epoch while expiry governs takeover eligibility and local owner admission deadlines, and single-process local storage enforces write serialization and available file-lock protection.
       - id: retained-compaction-history
         statement: Compaction changes model continuation but preserves earlier `CommittedHistory` for authorized display and forks.
       - id: lost-commit-fails-closed

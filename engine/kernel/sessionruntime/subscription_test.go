@@ -14,6 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
@@ -1039,7 +1040,9 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 		t.Fatalf("B RequestedCalls = %v, want %v", endB.Result.RequestedCalls, res.RequestedCalls)
 	}
 
-	failing := startRun(t, p.rt, userRun("again"))
+	again := userRun("again")
+	again.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
+	failing := startRun(t, p.rt, again)
 	sc.finish(t, modelexec.Outcome{}, nil)
 	res, err = failing.Wait(context.Background())
 	if !errors.Is(err, modelexec.ErrCaptureFailed) || res.CaptureFailure == nil || res.CaptureFailure.Evidence == nil {
@@ -1058,7 +1061,9 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 
 	// A paused result is detached per subscriber too.
 	p.store.setHook(nth(3, lostAckAppend)) // the closeout's ack is lost
-	pausing := startRun(t, p.rt, oneStep("third"))
+	third := oneStep("third")
+	third.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
+	pausing := startRun(t, p.rt, third)
 	sc.finish(t, modelexec.Outcome{Response: richResponse()}, nil)
 	res, err = pausing.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || res.Stage != sessionruntime.RunStageCloseout || len(res.RequestedCalls) != 3 {

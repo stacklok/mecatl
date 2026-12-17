@@ -18,7 +18,7 @@ func TestConversationItemUnion(t *testing.T) {
 			v.Assistant = &format.AssistantMessage{}
 		}
 		if mask&4 != 0 {
-			v.ToolResult = result("id").ToolResult
+			v.ToolResult = result("").ToolResult
 		}
 		valid := mask == 1 || mask == 2 || mask == 4
 		wire, err := codec.Encode(v, limits())

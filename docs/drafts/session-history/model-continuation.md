@@ -61,7 +61,7 @@ They qualify the examples without making raw transport capture a goal.
 
 ### Complete logical input and acceptance boundaries
 
-A **logical model input** is the complete effective request: effective system instructions, ordered messages/media, tool declarations, model selection and behavior-affecting parameters, and relevant private provider continuation.
+A **logical model input** is the complete effective request: effective standing system instructions (`RootInstructions`, `UserInstructions`), ordered messages/media (including mid-conversation supplemental instruction contributions projected chronologically into conversation as `<supplemental-instructions>` to preserve prompt-cache prefix stability), tool declarations, model selection and behavior-affecting parameters, and relevant private provider continuation.
 Retain values or immutable prior-record references that reconstruct it without current prompt templates, hook configuration, or mutable external content.
 Request-only transformations cannot escape capture merely because stored conversation did not change.
 Canonical model outputs, tool calls/results, reported usage, and permitted transformation provenance have their respective acceptance boundaries.
@@ -79,7 +79,9 @@ A client can see authorized canonical conversation without receiving this privat
 For unchanged history/effective configuration and a compatible provider codec, reload preserves the cache-relevant historical representation.
 Decoded JSON semantic equality is insufficient.
 Preserve nested tool-argument key order, whitespace inside strings, historical message/tool-call/result ordering, canonical identities, provider pairing tokens, item IDs, and opaque replay payloads.
-Restore retained bindings instead of minting replacements; replay-free fallback pairing tokens are deterministic from retained identity and occurrence context.
+Restore retained bindings instead of minting replacements.
+Empty provider call IDs are preserved verbatim in session history and logical model requests (where calls and results pair positionally in requested-call order), while duplicate nonempty provider call IDs within the same model response are rejected at capture; cross-response reuse remains valid.
+When a target provider wire protocol requires nonempty call IDs for replay-free history, the provider adapter derives deterministic wire-valid fallback tokens from retained identities and occurrence context.
 Separately check rebuilt prompts, tool declaration order, model settings, cache-key configuration, and breakpoint placement.
 Deliberate configuration/provider/context changes are not equivalent-input reloads.
 
@@ -101,12 +103,13 @@ The model's output and its required replay data must be accepted together and de
 Incomplete or mismatched replay data cannot authorize dependent execution.
 After a restart, compaction, fork, or provider switch, the LLM adapter must be able to interpret the retained replay data and make any required conversions.
 If it cannot interpret data needed to continue, it must stop dependent execution and report the problem rather than silently drop the data.
+In the kernel's `chronological` v1 constructor, unmatched `ModelResponse.Private` envelopes fail closed (`ErrIncompatiblePrivateReplay`) unless `ParametersV1.OmitUnmatchedPrivate` explicitly authorizes omission; `ModelResponse.Private` remains a provisional response-wide envelope pending high-fidelity provider adapter integration (`#2667`).
 
 ## Cache-stable reconstruction check
 
 This is the detailed validation boundary, not a requirement to obtain a cache hit in a live provider test.
 Compare the real storage round trip and actual provider request construction using fresh adapters, not just a serializer or hand-built object.
-Exercise full replay and checkpoint-plus-suffix, stored replay and replay-free fallback pairing.
+Exercise full replay and checkpoint-plus-suffix, stored replay and adapter-level replay-free fallback pairing.
 Nested nonlexicographic keys and string whitespace must survive; deliberately reorder keys or change string content as negative controls.
 Provider-specific comparisons can allow established formatting/escaping equivalences, but [tested route tolerances](session-commit-history-prior-art.md#provider-cache-stability-across-session-reload) do not authorize arbitrary normalization or paid live requests in offline tests.
 Successful parsing does not establish cache equivalence.

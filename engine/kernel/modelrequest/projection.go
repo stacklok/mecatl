@@ -1,7 +1,6 @@
 package modelrequest
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
@@ -126,14 +125,9 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 
 func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format.AssistantMessage, error) {
 	out := &format.AssistantMessage{}
-	seen := make(map[string]bool)
 	for i := 0; i < v.Items().Len(); i++ {
 		item := v.Items().At(i)
 		if call, ok := item.Call(); ok {
-			if call.ProviderCallID() == "" || seen[call.ProviderCallID()] {
-				return nil, errors.New("missing or duplicate response provider call ID")
-			}
-			seen[call.ProviderCallID()] = true
 			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: call.ProviderCallID(), Name: call.Name(), Arguments: call.Arguments().Copy()}})
 			continue
 		}
@@ -152,7 +146,11 @@ func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format
 			out.Items = append(out.Items, format.AssistantItem{Output: block})
 		}
 	}
-	if private, ok := s.private(v); ok {
+	private, ok, err := s.private(v)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
 		owned := private.MutableClone()
 		out.Private = &owned
 	}

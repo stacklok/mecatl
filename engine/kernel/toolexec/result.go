@@ -150,8 +150,8 @@ type StepInput struct {
 	CallID session.RequestedCallID
 	// Prerequisites optionally names distinct calls of the same response with
 	// a smaller request-relative component, recorded in order on the
-	// ToolInvocation. A Returned disposition requires every prerequisite to be
-	// settled in an earlier commit; the caller must schedule accordingly.
+	// ToolInvocation. ToolInvocation admission requires every prerequisite to be
+	// settled in an earlier accepted commit; the caller must schedule accordingly.
 	Prerequisites []session.RequestedCallID
 	// Limits bounds payloads handed to and returned by the Executor. Required;
 	// New rejects invalid limits.

@@ -324,9 +324,11 @@ func (g *Gate) Retry() (session.CommitResult, error) {
 //
 // The callback's context ends with ctx, group ownership, or an expired
 // Shutdown drain. A callback error is returned as is; a nil Session or one with
-// a different SessionID returns ErrInvalid. Shutdown during the callback
-// discards its result. On success the new Session, its snapshot, and a cleared
-// reload requirement are installed together.
+// a different SessionID returns ErrInvalid. A reloaded Session whose head
+// regresses behind or diverges from the gate's last accepted head returns
+// session.ErrIdentity without replacing the current Session. Shutdown during
+// the callback discards its result. On success the new Session, its snapshot,
+// and a cleared reload requirement are installed together.
 func (g *Gate) Reload(ctx context.Context) error {
 	if !g.valid() || ctx == nil || g.cfg.Reload == nil {
 		return ErrInvalid
@@ -378,6 +380,11 @@ func (g *Gate) Reload(ctx context.Context) error {
 	defer g.mu.Unlock()
 	if err := g.ownedLocked(); err != nil {
 		return err
+	}
+	if prevHead := g.snapshot.Head(); prevHead.Sequence > 0 {
+		if _, err := snap.RecordsBetween(prevHead, snap.Head()); err != nil {
+			return session.ErrIdentity
+		}
 	}
 	g.sess = loaded
 	g.snapshot = snap

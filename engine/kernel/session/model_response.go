@@ -42,8 +42,9 @@ const (
 )
 
 // RequestedCall retains an exact provider call ID, name and opaque arguments,
-// not necessarily JSON. Missing/duplicate provider IDs remain observations;
-// kernel occurrence IDs still govern membership and settlement.
+// not necessarily JSON. Empty provider IDs remain valid observations, while
+// duplicate nonempty IDs within one response are rejected; cross-response reuse
+// remains valid, and kernel occurrence IDs still govern membership and settlement.
 // Assignment borrows arguments; Clone detaches them.
 type RequestedCall = sessionformat.RequestedCall
 

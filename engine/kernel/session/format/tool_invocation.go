@@ -43,11 +43,12 @@ type ToolInvocation struct {
 	// call components strictly earlier than CallID. Equality and canonical bytes
 	// preserve list order; duplicates are invalid. Nil and empty are equivalent.
 	// Each entry names a direct happens-before prerequisite whose settlement in an
-	// earlier accepted commit the passive aggregate enforces for Returned
-	// dispositions; wave schedulers record immediate-barrier (transitive-reduction)
-	// edges, so full scheduling order across waves is the transitive closure of
-	// Prerequisites. The aggregate establishes response membership and accepted
-	// settlement; relative components alone prove neither membership nor authority.
+	// earlier accepted commit the passive aggregate enforces before admitting this
+	// ToolInvocation; wave schedulers record immediate-barrier
+	// (transitive-reduction) edges, so full scheduling order across waves is the
+	// transitive closure of Prerequisites. The aggregate establishes response
+	// membership and accepted settlement; relative components alone prove neither
+	// membership nor authority.
 	Prerequisites []uint64 `cbor:"p" cborlimit:"items=4096" view:"manual"`
 }
 

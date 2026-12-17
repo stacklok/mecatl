@@ -32,12 +32,12 @@ special semantic root record. An empty history has no accepted commit.
 
 | Commit | Canonical contents |
 | --- | --- |
-| Root | Format version, HistoryID, null parent, nonempty ordered records |
+| Root | Format version, HistoryID, omitted parent, nonempty ordered records |
 | Successor | Format version, parent commit CID, nonempty ordered records; HistoryID omitted |
 
 Binding HistoryID once avoids repeating it in every commit. Parent hashes carry
-that binding transitively. HistoryID is present exactly when parent is null;
-omission and null are distinct encodings.
+that binding transitively. HistoryID is present exactly when parent is omitted;
+explicit CBOR null is rejected.
 
 A detached successor does not directly identify its history. Membership requires
 ancestry to the root or an already verified ancestor with trusted membership.
@@ -45,9 +45,10 @@ Append processing has a history scope and accepted parent; full reconstruction
 can verify the chain from the root. Copying an object between shards cannot
 change that binding.
 
-No automatic timestamp, random nonce, writer identity, or operational storage
-metadata is part of the selected envelope. Authoritative domain facts belong in
-records; backend observations can remain outside identity bytes.
+Diagnostic preparation metadata (`Timestamp` and writer `InstanceID`) and the
+author-assigned `Sequence` are included in the commit envelope (and `Timestamp`
+on each record) and frozen when a proposal is prepared so retries preserve the
+exact CID; lease generation fencing stays outside the commit hash.
 
 ## Commits group reusable records
 
@@ -122,15 +123,15 @@ access model; MessagePack and ASN.1 DER offered no compensating fit advantage.
 
 ### Envelope evolution and compact keys
 
-Commit fields are `FormatVersion`, `HistoryID`, `Parent`, and `Records`.
+Commit fields are `FormatVersion`, `Timestamp`, `InstanceID`, `HistoryID` (root only), `Parent` (successor only), `Sequence`, and `Records`.
 `FormatVersion` versions the canonical commit/record envelope, not database
 compression or physical layout. The selected starting version is 1; unsupported
 envelope versions and unknown commit/record envelope fields are rejected.
-Versions are positive integers within the signed-64-bit range.
+`FormatVersion`, `Timestamp`, and `Sequence` are signed 64-bit integers (`int64`, with `FormatVersion` and `Sequence` positive), while `InstanceID` and session occurrence ordinals use DRISL's full unsigned 64-bit integer range (`uint64`).
 
 Compact text keys retain the string-keyed DAG-CBOR model while reducing repeated
-names. Commit keys are `v`, `h`, `p`, and `r`; record keys are `k` for kind,
-`v` for kind version, and `p` for payload. These maps are separate, so reuse
+names. Commit keys are `v` (`FormatVersion`), `t` (`Timestamp`), `i` (`InstanceID`), `h` (`HistoryID`, generic `engine/id.ID`), `p` (`Parent`), `s` (`Sequence`), and `r` (`Records`); record keys are `t` (`Timestamp`), `k` (kind),
+`v` (kind version), and `p` (payload). These maps are separate, so reuse
 across maps is unambiguous. Kind names are nonempty UTF-8 strings; no namespace
 grammar is imposed by the envelope.
 Descriptive Go names need not become long wire keys. Integer labels leave the

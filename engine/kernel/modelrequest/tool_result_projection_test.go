@@ -191,7 +191,7 @@ func TestConstructBoundsExcludeUnrelatedHistory(t *testing.T) {
 	limits.MaxBytes = 4096
 	limits.MaxStringBytes = 128
 	limits.MaxByteStringBytes = 128
-	built, err := Construct(f.view(), format.ParametersV1{}, limits)
+	built, err := Construct(f.view(), format.ParametersV1{OmitUnmatchedPrivate: true}, limits)
 	requireConstruction(t, err)
 	if len(built.Request().MutableClone().Conversation) != 1 {
 		t.Fatal("unrelated history rendered")

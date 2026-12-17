@@ -12,6 +12,11 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/views"
 )
 
+// ErrIncompatiblePrivateReplay reports that retained history contains a
+// ModelResponse.Private envelope matched by no ParametersV1.PrivateReplay
+// selector while ParametersV1.OmitUnmatchedPrivate is false.
+var ErrIncompatiblePrivateReplay = errors.New("unmatched private provider replay data")
+
 // Source is the constructor's finite, immutable, internally consistent record
 // source. All records and the active run belong to SessionID. Records is repeatable
 // and agrees with RecordCount/RecordAt; indexing is O(1). Borrowed backing must stay
@@ -31,11 +36,14 @@ type Source interface {
 // request. Adjacent text within each content sequence is joined byte-for-byte;
 // media, message, instruction-block and assistant-item boundaries are preserved.
 // It derives the run from source, never mutable Session state. Idle,
-// pending-model, unsettled-tool and unscoped sources fail. Limits govern parameters
-// and projected output, not unrelated history. Output limits are checked during
-// final encoding, after projection; they do not bound peak construction memory.
-// Parameters must remain stable for the call. No retrieval or invocation occurs.
-// Failure returns zero, never a usable partial request or recipe.
+// pending-model, unsettled-tool and unscoped sources fail. Retained
+// ModelResponse.Private envelopes that match no PrivateReplay selector fail with
+// ErrIncompatiblePrivateReplay unless parameters.OmitUnmatchedPrivate is true.
+// Limits govern parameters and projected output, not unrelated history. Output
+// limits are checked during final encoding, after projection; they do not bound
+// peak construction memory. Parameters must remain stable for the call. No
+// retrieval or invocation occurs. Failure returns zero, never a usable partial
+// request or recipe.
 func Construct(source Source, parameters format.ParametersV1, limits codec.Limits) (ConstructionResult, error) {
 	if err := codec.Check(parameters, limits); err != nil {
 		return ConstructionResult{}, err
@@ -123,6 +131,10 @@ func selectChronological(source Source, parameters format.ParametersV1) (chronol
 }
 
 // inputParts resolves a selected whole submission without copying siblings.
+// Mid-conversation PromptInstructions contributions project chronologically into
+// Conversation inside <supplemental-instructions> rather than mutating the top
+// RootInstructions/UserInstructions fields, preserving prompt-cache prefix
+// stability across turns.
 func (s *chronologicalSelection) inputParts(v session.InputItemView) (views.SliceView[sessionformat.ContentPart, session.ContentPartView], string, error) {
 	if id, ok := v.UserInputID(); ok {
 		input, found := s.inputs[id]
@@ -141,16 +153,19 @@ func (s *chronologicalSelection) inputParts(v session.InputItemView) (views.Slic
 	return inline.Parts(), "supplemental-context", nil
 }
 
-func (s *chronologicalSelection) private(v session.ModelResponseView) (session.OpaqueProviderDataView, bool) {
+func (s *chronologicalSelection) private(v session.ModelResponseView) (session.OpaqueProviderDataView, bool, error) {
 	p, ok := v.Private()
 	if !ok {
-		return session.OpaqueProviderDataView{}, false
+		return session.OpaqueProviderDataView{}, false, nil
 	}
 	origin := s.origins[v.RequestID()]
 	for _, selector := range s.parameters.PrivateReplay {
 		if selector.SourceAPI == origin.API() && selector.SourceModel == origin.Model() && selector.Producer == p.Producer() && selector.Format == p.Format() && selector.Version == p.Version() {
-			return p, true
+			return p, true, nil
 		}
 	}
-	return session.OpaqueProviderDataView{}, false
+	if s.parameters.OmitUnmatchedPrivate {
+		return session.OpaqueProviderDataView{}, false, nil
+	}
+	return session.OpaqueProviderDataView{}, false, ErrIncompatiblePrivateReplay
 }

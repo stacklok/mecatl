@@ -48,22 +48,29 @@ func (s *lifecycleState) replaceToolCall(id RequestedCallID, call activeToolCall
 	s.tools = &activeToolResponse{request: s.tools.request, calls: calls}
 }
 
-// admitToolInvocation requires accepted response membership but not prior
-// prerequisite invocation. Payload validation already proved distinct backward
-// same-response components, so every prerequisite is also a response member.
+// admitToolInvocation requires accepted response membership and settled
+// prerequisites in an earlier accepted commit. Payload validation already
+// proved distinct backward same-response components, so every prerequisite is
+// also a response member.
 func (a *admissionContext) admitToolInvocation(scope sessionid.SessionID, v *sessionformat.ToolInvocation) error {
 	id := RequestedCallID{requestID: requestID(scope, v.RunID, v.RequestID), ordinal: v.CallID}
 	call, ok := a.candidate.toolCall(id)
 	if _, accepted := a.source.toolCall(id); !ok || !accepted || call.invocation != nil || call.settled {
 		return ErrTransition
 	}
+	for _, prerequisite := range v.Prerequisites {
+		if !a.source.tools.calls[prerequisite-1].settled {
+			return ErrTransition
+		}
+	}
 	call.invocation = v
 	a.candidate.replaceToolCall(id, call)
 	return nil
 }
 
-// admitToolDisposition distinguishes accepted prerequisites from candidate
-// pairing. All categories settle; only Returned requires settled prerequisites.
+// admitToolDisposition checks accepted call membership and commitment. All
+// categories settle; Returned and Indeterminate require an accepted
+// ToolInvocation (whose prerequisites were already settled before admission).
 func (a *admissionContext) admitToolDisposition(scope sessionid.SessionID, v sessionformat.ToolDisposition) error {
 	id := RequestedCallID{requestID: requestID(scope, v.RunID, v.RequestID), ordinal: v.CallID}
 	call, ok := a.candidate.toolCall(id)
@@ -71,17 +78,8 @@ func (a *admissionContext) admitToolDisposition(scope sessionid.SessionID, v ses
 	if !ok || !accepted || call.settled {
 		return ErrTransition
 	}
-	if v.Returned != nil || v.Indeterminate != nil {
-		if source.invocation == nil {
-			return ErrTransition
-		}
-		if v.Returned != nil {
-			for _, prerequisite := range source.invocation.Prerequisites {
-				if !a.source.tools.calls[prerequisite-1].settled {
-					return ErrTransition
-				}
-			}
-		}
+	if (v.Returned != nil || v.Indeterminate != nil) && source.invocation == nil {
+		return ErrTransition
 	}
 	call.settled = true
 	a.candidate.replaceToolCall(id, call)

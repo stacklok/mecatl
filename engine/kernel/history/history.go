@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"errors"
 
 	resourceid "github.com/stacklok/mecatl/engine/id"
 	"github.com/stacklok/mecatl/engine/kernel/codec"
@@ -167,8 +168,11 @@ func (h *History) resolve(o Observation, proposal CommitRef) (Resolution, error)
 // Read returns decoded, owned whole commits through a fixed accepted endpoint.
 // It verifies canonical bytes, indexed CID/sequence, and ancestry anchored at
 // request.After, including the upper identity when reached. Any malformed or
-// inconsistent result returns a zero page; it trusts the backend's coherent
-// validation of indexed request boundaries and does not scan from genesis.
+// inconsistent result returns a zero page with ErrCorrupt; CID- and
+// index-verified commits that exceed this instance's codec field/count limits
+// return a zero page with codec.ErrLimitExceeded. It trusts the backend's
+// coherent validation of indexed request boundaries and does not scan from
+// genesis.
 func (h *History) Read(ctx context.Context, id resourceid.ID, request ReadRequest) (Page, error) {
 	if err := checkScope(ctx, id); err != nil {
 		return Page{}, err
@@ -193,13 +197,22 @@ func (h *History) Read(ctx context.Context, id resourceid.ID, request ReadReques
 		if err := ctx.Err(); err != nil {
 			return Page{}, err
 		}
-		c, err := codec.Decode[format.Commit](e.Bytes, h.policy.CommitLimits)
-		if err != nil || contentid.Verify(e.Bytes, e.Ref.CID) != nil {
+		if contentid.Verify(e.Bytes, e.Ref.CID) != nil {
 			return Page{}, ErrCorrupt
 		}
-		if c.Sequence != e.Ref.Sequence || c.Sequence != parent.Sequence+1 ||
+		if e.Ref.Sequence != parent.Sequence+1 || (e.Ref.Sequence == request.Through.Sequence && e.Ref != request.Through) {
+			return Page{}, ErrCorrupt
+		}
+		c, err := codec.Decode[format.Commit](e.Bytes, h.policy.CommitLimits)
+		if err != nil {
+			if errors.Is(err, codec.ErrLimitExceeded) {
+				return Page{}, codec.ErrLimitExceeded
+			}
+			return Page{}, ErrCorrupt
+		}
+		if c.Sequence != e.Ref.Sequence ||
 			(c.Parent != nil && *c.Parent != parent.CID) ||
-			(c.HistoryID != nil && *c.HistoryID != id) || (c.Sequence == request.Through.Sequence && e.Ref != request.Through) {
+			(c.HistoryID != nil && *c.HistoryID != id) {
 			return Page{}, ErrCorrupt
 		}
 		page.Commits[i] = Commit{Ref: e.Ref, Commit: c}

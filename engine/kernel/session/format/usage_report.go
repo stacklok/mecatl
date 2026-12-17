@@ -14,6 +14,8 @@ const (
 	UsageReportActive UsageReportState = "active"
 	// UsageReportWithdrawn excludes this identity, including unknown-work coverage,
 	// without deleting history. A later active report restores the same definition.
+	// Withdrawal authority and policy are caller-owned; no persisted reason field
+	// is carried here.
 	UsageReportWithdrawn UsageReportState = "withdrawn"
 )
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/engine/adapter/history/mem"
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -409,6 +410,54 @@ func TestReload(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		regressed, err := session.New(f.history(t, mem.NewUnfenced()), f.sid, f.sessionConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		diverged, err := session.New(f.history(t, mem.NewUnfenced()), f.sid, f.sessionConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := diverged.BeginCommit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.StartRun(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := diverged.SubmitCommit(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		divergedAhead, err := session.New(f.history(t, mem.NewUnfenced()), f.sid, f.sessionConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dab, err := divergedAhead.BeginCommit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := dab.Create(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dab.StartRun(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := divergedAhead.SubmitCommit(ctx, dab); err != nil {
+			t.Fatal(err)
+		}
+		dab2, err := divergedAhead.BeginCommit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := dab2.EndRun(session.RunEndedInterrupted); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := divergedAhead.SubmitCommit(ctx, dab2); err != nil {
+			t.Fatal(err)
+		}
 		for _, tc := range []struct {
 			name   string
 			reload func(context.Context) (*session.Session, error)
@@ -417,6 +466,9 @@ func TestReload(t *testing.T) {
 			{"error", func(context.Context) (*session.Session, error) { return nil, errLoad }, errLoad},
 			{"nil", func(context.Context) (*session.Session, error) { return nil, nil }, sessiongate.ErrInvalid},
 			{"foreign", func(context.Context) (*session.Session, error) { return foreign, nil }, sessiongate.ErrInvalid},
+			{"regressed", func(context.Context) (*session.Session, error) { return regressed, nil }, session.ErrIdentity},
+			{"diverged", func(context.Context) (*session.Session, error) { return diverged, nil }, session.ErrIdentity},
+			{"diverged-ahead", func(context.Context) (*session.Session, error) { return divergedAhead, nil }, session.ErrIdentity},
 		} {
 			f.reload = tc.reload
 			if err := f.gate.Reload(ctx); !errors.Is(err, tc.want) {

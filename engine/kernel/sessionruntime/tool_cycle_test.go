@@ -1177,9 +1177,14 @@ func TestToolCycleRefusedNextTurnRequestClosesRun(t *testing.T) {
 		reason  session.RunEndedReason
 		err     error
 	}{
-		"duplicate provider call IDs fail construction": {
-			resp:   callsResponse(requested("dup", "read", `{}`), requested("dup", "write", `{}`)),
+		"unmatched private replay data fails construction": {
+			resp: func() *session.ModelResponse {
+				r := callsResponse(requested("call-1", "read", `{}`))
+				r.Private = &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte("opaque")}
+				return r
+			}(),
 			reason: session.RunEndedError,
+			err:    modelrequest.ErrIncompatiblePrivateReplay,
 		},
 		"projected results exceed limits": {
 			resp: oneCall(),

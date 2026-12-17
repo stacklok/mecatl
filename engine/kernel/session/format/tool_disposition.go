@@ -142,11 +142,11 @@ func (v ToolIndeterminate) validateLocal() error {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 //dtogen:include
 //dtogen:validate validateLocal
