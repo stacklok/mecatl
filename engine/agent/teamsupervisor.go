@@ -1155,6 +1155,13 @@ func (s *Supervisor) MemberModel(name string) string {
 	return ""
 }
 
+func (s *Supervisor) memberReasoningEffort(name string) (applied, requested string) {
+	if m, ok := s.members[name]; ok {
+		return m.engine.delegationReasoningEffort()
+	}
+	return "", ""
+}
+
 // CancelMember requests cancellation of ONE member by name: it fires the member's
 // per-member cancel, which unwinds a mid-drive turn (the drive ctx derives from the
 // member ctx → the existing StopCancelled classification in runTurn de-schedules it,

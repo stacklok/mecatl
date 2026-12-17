@@ -7254,6 +7254,7 @@ func childEngineDeps(cfg Config, role string, provider port.LLMProvider, provide
 	return agent.Deps{
 		ProjectInstructionMaxBytes: cfg.ProjectInstructionMaxBytes,
 		LLM:                        provider,
+		AppliedReasoningEffort:     appliedEffortReporter(provider),
 		Catalog:                    cat,
 		// Child/member engines are non-interactive (allow-all floor) and never
 		// learn (nil store disables Learn entirely). childPermPolicy adds the

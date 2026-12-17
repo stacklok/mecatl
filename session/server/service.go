@@ -737,7 +737,8 @@ type Config struct {
 	// carry when requested ("" for Auto) is asked for: "" when the model doesn't
 	// accept it. An agent-bound session persists its requested level, so GetSession
 	// uses it to echo what that session's model gets before its engine is rebuilt.
-	// It must be side-effect free; nil echoes no effort.
+	// It must be side-effect free; nil echoes the persisted level as applied,
+	// reporting no step-down.
 	AppliedReasoningEffort func(providerID, modelID, requested string) string
 
 	// Posture is the SERVER-WIDE operator posture-ladder tier as a string
@@ -11572,10 +11573,19 @@ type SessionSummary struct {
 	// Turns is the persisted model-call count. Zero when the snapshot could not
 	// be loaded.
 	Turns int
+	// ProviderID is the persisted provider id this session ran on, or empty for
+	// legacy rows or sessions without a provider label.
+	ProviderID string
 	// ModelID is the resolved model id this session ran on (bare string, no
 	// provider context). Empty when the session never resolved a model or the
 	// snapshot could not be loaded.
 	ModelID string
+	// ReasoningEffort is the effective reasoning-effort token for this session
+	// (e.g. "auto", "low", ..., "max"), or empty for legacy rows.
+	ReasoningEffort string
+	// RequestedReasoningEffort is the requested reasoning-effort token when the
+	// session's model steps down from it; empty otherwise.
+	RequestedReasoningEffort string
 	// CreatedAtUnix is the creation timestamp in Unix seconds. Zero when the
 	// snapshot could not be loaded.
 	CreatedAtUnix int64
@@ -11894,14 +11904,38 @@ func (s *Service) summaryFromDiscoveryMeta(meta port.SessionDiscoveryMeta) Sessi
 		reasons.Delete = CapabilityReasonStorageUnsupported
 	}
 	caps.ActivityReplay = s.cfg.EventLog != nil
+	appliedEffort, requestedEffort := s.summaryReasoningEffort(meta.ProviderID, meta.ModelID, meta.ReasoningEffort)
 	return SessionSummary{
 		SessionID: string(meta.ID), ModifiedAtUnix: meta.ModifiedAt.Unix(), State: string(meta.State),
-		Turns: meta.Turns, ModelID: meta.ModelID, CreatedAtUnix: created, Title: meta.Title,
+		Turns: meta.Turns, ProviderID: meta.ProviderID, ModelID: meta.ModelID,
+		ReasoningEffort: appliedEffort, RequestedReasoningEffort: requestedEffort,
+		CreatedAtUnix: created, Title: meta.Title,
 		TitleProvenance: meta.TitleProvenance,
 		Owner:           meta.Owner.Clone(), Kind: kind, Relationship: meta.Relationship,
 		Activity:     meta.Activity,
 		Capabilities: caps, Reasons: reasons, ReasonCode: reasons.PublicChat,
 	}
+}
+
+func (s *Service) summaryReasoningEffort(providerID, modelID, persisted string) (applied, requested string) {
+	persisted = strings.TrimSpace(persisted)
+	if persisted == "" {
+		return "", ""
+	}
+	if persisted == reasoningEffortAuto {
+		return reasoningEffortAuto, ""
+	}
+	if s.cfg.AppliedReasoningEffort == nil {
+		return persisted, ""
+	}
+	app := strings.TrimSpace(s.cfg.AppliedReasoningEffort(providerID, modelID, persisted))
+	if app == "" {
+		return reasoningEffortAuto, persisted
+	}
+	if app != persisted {
+		return app, persisted
+	}
+	return app, ""
 }
 
 func (s *Service) summaryFromMeta(meta port.SessionMeta) SessionSummary {
@@ -12014,9 +12048,11 @@ func (s *Service) ListSessions(ctx context.Context) ([]SessionSummary, error) {
 			summary.State = string(sess.State)
 			summary.Turns = sess.Counters.Turns
 			summary.CreatedAtUnix = sess.CreatedAt.Unix()
+			summary.ProviderID = sess.ProviderID
 			if sess.ModelID != "" {
 				summary.ModelID = sess.ModelID
 			}
+			summary.ReasoningEffort, summary.RequestedReasoningEffort = s.summaryReasoningEffort(sess.ProviderID, sess.ModelID, sess.ReasoningEffort)
 			summary.Title = DeriveTitle(sess)
 			summary.TitleProvenance = sess.TitleProvenance
 			summary.TitleMetadata = titlePayload(sess)

@@ -2807,18 +2807,21 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	// child id, and a short, plain-text goal label (sanitization happens in the
 	// UI). No child content.
 	if emit != nil {
+		appliedEffort, requestedEffort := engine.delegationReasoningEffort()
 		emit(session.Event{Type: session.EvSubagentStart, Subagent: &session.SubagentPayload{
-			ParentCallID:           string(call.ID),
-			ChildID:                string(childID),
-			ChildIncarnation:       child.Incarnation(),
-			Goal:                   subagentGoal(args),
-			RoutedCategory:         routedCategory,
-			RoutedModel:            routedModel,
-			Provider:               actualProvider,
-			ExplicitRouterCategory: explicitRouterCategory,
-			RoutingReason:          routingReasonPayload(routingReason),
-			RoutingDecision:        cloneRoutingDecision(routingDecision),
-			Model:                  engine.Model(),
+			ParentCallID:             string(call.ID),
+			ChildID:                  string(childID),
+			ChildIncarnation:         child.Incarnation(),
+			Goal:                     subagentGoal(args),
+			RoutedCategory:           routedCategory,
+			RoutedModel:              routedModel,
+			Provider:                 actualProvider,
+			ExplicitRouterCategory:   explicitRouterCategory,
+			RoutingReason:            routingReasonPayload(routingReason),
+			RoutingDecision:          cloneRoutingDecision(routingDecision),
+			Model:                    engine.Model(),
+			ReasoningEffort:          appliedEffort,
+			RequestedReasoningEffort: requestedEffort,
 		}})
 	}
 
@@ -3072,18 +3075,21 @@ func (t *SubagentTool) startBackground(ctx context.Context, b backgroundChild) s
 	// A5: the start event is emitted SYNCHRONOUSLY before the goroutine spawns, so
 	// subagent.start always precedes the started-result on the stream.
 	if b.emit != nil {
+		appliedEffort, requestedEffort := b.engine.delegationReasoningEffort()
 		b.emit(session.Event{Type: session.EvSubagentStart, Subagent: &session.SubagentPayload{
-			ParentCallID:           string(b.call.ID),
-			ChildID:                string(b.childID),
-			Goal:                   subagentGoal(b.args),
-			Background:             true,
-			RoutedCategory:         b.routedCategory,
-			RoutedModel:            b.routedModel,
-			Provider:               b.provider,
-			ExplicitRouterCategory: b.explicitRouterCategory,
-			RoutingReason:          routingReasonPayload(b.routingReason),
-			RoutingDecision:        cloneRoutingDecision(b.routingDecision),
-			Model:                  b.engine.Model(),
+			ParentCallID:             string(b.call.ID),
+			ChildID:                  string(b.childID),
+			Goal:                     subagentGoal(b.args),
+			Background:               true,
+			RoutedCategory:           b.routedCategory,
+			RoutedModel:              b.routedModel,
+			Provider:                 b.provider,
+			ExplicitRouterCategory:   b.explicitRouterCategory,
+			RoutingReason:            routingReasonPayload(b.routingReason),
+			RoutingDecision:          cloneRoutingDecision(b.routingDecision),
+			Model:                    b.engine.Model(),
+			ReasoningEffort:          appliedEffort,
+			RequestedReasoningEffort: requestedEffort,
 		}})
 	}
 	go t.driveBackground(ctx, b)

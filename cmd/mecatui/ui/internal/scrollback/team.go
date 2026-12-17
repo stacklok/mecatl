@@ -27,6 +27,7 @@ type TeamLane struct {
 	Mutating, Lead                                    bool
 	RoutedCategory, RoutedModel, RoutingReason, Model string
 	Provider, ExplicitRouterCategory                  string
+	ReasoningEffort, RequestedReasoningEffort         string
 	Routing                                           RoutingDecision
 	Current                                           string
 	ToolCount                                         int

@@ -228,6 +228,8 @@ message SessionMetadataEntry {
   string origin_incarnation = 26;
   string debug_target_incarnation = 27;
   string activity_state = 29;
+  string provider_id = 30;
+  string reasoning_effort = 31;
 }
 
 message PageSessionMetadataResponse {

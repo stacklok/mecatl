@@ -588,25 +588,27 @@ func (e branchEmitter) start(join string, branchCount int) {
 // the concrete MODEL id this branch ACTUALLY runs on (issue #112), independent
 // of whether the router fired — inherited default or routed. When routed,
 // model == routedModel.
-func (e branchEmitter) branchStart(i int, incarnation session.IncarnationID, goal, routedCategory, routedModel, routingReason, model, provider, explicitRouterCategory string, decision *session.RoutingDecision) {
+func (e branchEmitter) branchStart(i int, incarnation session.IncarnationID, goal, routedCategory, routedModel, routingReason, model, provider, explicitRouterCategory, reasoningEffort, requestedEffort string, decision *session.RoutingDecision) {
 	if !e.active() {
 		return
 	}
 	e.emit(session.Event{Type: session.EvParallelBranch, Parallel: &session.ParallelPayload{
-		ParentCallID:           e.parentCallID,
-		Kind:                   session.ParallelBranchStart,
-		BranchIndex:            i,
-		ChildID:                e.branchChildID(i),
-		ChildIncarnation:       incarnation,
-		BranchLabel:            branchLabel(i),
-		Goal:                   truncateGoal(strings.TrimSpace(goal)),
-		RoutedCategory:         routedCategory,
-		RoutedModel:            routedModel,
-		RoutingReason:          routingReasonPayload(routingReason),
-		RoutingDecision:        cloneRoutingDecision(decision),
-		Model:                  model,
-		Provider:               provider,
-		ExplicitRouterCategory: explicitRouterCategory,
+		ParentCallID:             e.parentCallID,
+		Kind:                     session.ParallelBranchStart,
+		BranchIndex:              i,
+		ChildID:                  e.branchChildID(i),
+		ChildIncarnation:         incarnation,
+		BranchLabel:              branchLabel(i),
+		Goal:                     truncateGoal(strings.TrimSpace(goal)),
+		RoutedCategory:           routedCategory,
+		RoutedModel:              routedModel,
+		RoutingReason:            routingReasonPayload(routingReason),
+		RoutingDecision:          cloneRoutingDecision(decision),
+		Model:                    model,
+		Provider:                 provider,
+		ExplicitRouterCategory:   explicitRouterCategory,
+		ReasoningEffort:          reasoningEffort,
+		RequestedReasoningEffort: requestedEffort,
 	}})
 }
 
@@ -1037,7 +1039,7 @@ func cancelledBeforeStart(i int, be branchEmitter, clientCancelled bool) branchR
 	if be.skipRoute != nil {
 		decision = be.skipRoute(session.RoutingReasonAborted)
 	}
-	be.branchStart(i, "", "", "", "", session.RoutingReasonAborted, "", "", "", decision)
+	be.branchStart(i, "", "", "", "", session.RoutingReasonAborted, "", "", "", "", "", decision)
 	be.branchEnd(res, session.StopCancelled, session.Usage{}, 0, 0)
 	return res
 }
@@ -1188,7 +1190,8 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 	// metadata. A fork-failed branch still gets its branch_end so EVERY branch is
 	// represented (no missing event).
 	childIncarnation := session.NewIncarnationID()
-	be.branchStart(i, childIncarnation, prompt, routedCategory, routedModel, routingReason, branchEngine.Model(), branchProvider, selection.explicitCategory(), routingDecision)
+	appliedEffort, requestedEffort := branchEngine.delegationReasoningEffort()
+	be.branchStart(i, childIncarnation, prompt, routedCategory, routedModel, routingReason, branchEngine.Model(), branchProvider, selection.explicitCategory(), appliedEffort, requestedEffort, routingDecision)
 	start := branchEngine.now()
 
 	// The Parallel branch forker is force-copy (copyTree carries the parent's dirty

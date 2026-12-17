@@ -499,6 +499,27 @@ func TestDriverStorageCarriesExactPrivateEnvironmentRef(t *testing.T) {
 	}
 }
 
+func TestDriverStorageCarriesSessionModelAndEffortMetadata(t *testing.T) {
+	in := port.SessionDiscoveryMeta{
+		ID:              "s-effort",
+		ProviderID:      "anthropic",
+		ModelID:         "claude-opus-4-5",
+		ReasoningEffort: "xhigh",
+	}
+	entry, err := metadataToProto(in)
+	if err != nil {
+		t.Fatalf("metadataToProto: %v", err)
+	}
+	if entry.GetProviderId() != "anthropic" || entry.GetModelId() != "claude-opus-4-5" || entry.GetReasoningEffort() != "xhigh" {
+		t.Fatalf("driver entry = (%q, %q, %q)", entry.GetProviderId(), entry.GetModelId(), entry.GetReasoningEffort())
+	}
+	got := metadataFromProto(entry, true)
+	if got.ProviderID != in.ProviderID || got.ModelID != in.ModelID || got.ReasoningEffort != in.ReasoningEffort {
+		t.Fatalf("round-tripped meta = (%q, %q, %q), want (%q, %q, %q)",
+			got.ProviderID, got.ModelID, got.ReasoningEffort, in.ProviderID, in.ModelID, in.ReasoningEffort)
+	}
+}
+
 // TestServerWrapperSaveRejectsBadEnvelope pins the server wrapper's Save
 // pre-validation: every malformed envelope shape — blank session_id, missing
 // snapshot, unknown format, empty payload, undecodable payload, and a

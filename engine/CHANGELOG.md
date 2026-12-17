@@ -12,6 +12,14 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
+- **Session inventory and delegation model/effort metadata**: adds additive
+  `ProviderID` and `ReasoningEffort` fields to `port.SessionDiscoveryMeta`, and
+  adds additive `ReasoningEffort` and `RequestedReasoningEffort` bare-metadata
+  fields to `session.SubagentPayload`, `session.ParallelPayload`, and
+  `session.TeamMemberSpec` (populated on start events from the
+  child/branch/member engine's `AppliedReasoningEffort` and `ReasoningEffort`).
+  Added (minor).
+
 - **Call-level delegation reasoning effort**: adds the optional
   `ReasoningEffort` field (`json:"reasoning_effort,omitempty"`) to
   `agent.TeamMemberArg`, plus `reasoning_effort` tool parameters on `Subagent`,

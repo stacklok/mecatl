@@ -922,6 +922,14 @@ type SubagentPayload struct {
 	// the proto/client wire end-to-end (subagent.start: Subagent.model = field 13),
 	// surfaced via the server mapper.
 	Model string
+	// ReasoningEffort is the effective reasoning-effort token the child runs at
+	// (EvSubagentStart only, for example "auto", "low", ..., "max"), or empty on
+	// historical/unspecified events. Bare metadata (gauntlet #7 safe).
+	ReasoningEffort string
+	// RequestedReasoningEffort is the requested reasoning-effort token when the
+	// child model steps down from it (EvSubagentStart only). Empty when equal to
+	// ReasoningEffort or unset. Bare metadata (gauntlet #7 safe).
+	RequestedReasoningEffort string
 	// ToolName is the name of a child tool that just ran. Set on EvSubagentTool
 	// only. It is the tool NAME alone — never the child's tool args or result.
 	ToolName string
@@ -1081,6 +1089,14 @@ type ParallelPayload struct {
 	Provider string
 	// ExplicitRouterCategory is set only for an explicit model-router selector.
 	ExplicitRouterCategory string
+	// ReasoningEffort is the effective reasoning-effort token the branch runs at
+	// (branch_start only, for example "auto", "low", ..., "max"), or empty on
+	// historical/unspecified events. Bare metadata (gauntlet #7 safe).
+	ReasoningEffort string
+	// RequestedReasoningEffort is the requested reasoning-effort token when the
+	// branch model steps down from it (branch_start only). Empty when equal to
+	// ReasoningEffort or unset. Bare metadata (gauntlet #7 safe).
+	RequestedReasoningEffort string
 	// ToolName is the name of a branch's child tool that just ran. Set on the
 	// branch_tool kind only. It is the tool NAME alone — never branch args/result.
 	ToolName string
@@ -1219,6 +1235,14 @@ type TeamMemberSpec struct {
 	Provider string
 	// ExplicitRouterCategory is set only for an explicit model-router selector.
 	ExplicitRouterCategory string
+	// ReasoningEffort is the effective reasoning-effort token the member runs at
+	// (EvTeamStart roster entry only), or empty on historical/unspecified events.
+	// Bare metadata (gauntlet #7 safe).
+	ReasoningEffort string
+	// RequestedReasoningEffort is the requested reasoning-effort token when the
+	// member model steps down from it (EvTeamStart roster entry only). Empty when
+	// equal to ReasoningEffort or unset. Bare metadata (gauntlet #7 safe).
+	RequestedReasoningEffort string
 	// MemberSessionID and MemberIncarnation are trusted, log-only correlation for the
 	// exact enrolled member lifetime. They are deliberately omitted from every public
 	// wire and debugger JSON projection and must never be derived from the naming scheme.

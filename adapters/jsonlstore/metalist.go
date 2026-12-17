@@ -27,7 +27,9 @@ type metaSnapshot struct {
 	ID              session.SessionID           `json:"id"`
 	State           session.State               `json:"state"`
 	Counters        session.Counters            `json:"counters"`
+	ProviderID      string                      `json:"provider_id,omitempty"`
 	ModelID         string                      `json:"model_id,omitempty"`
+	ReasoningEffort string                      `json:"reasoning_effort,omitempty"`
 	Title           string                      `json:"title,omitempty"`
 	TitleProvenance session.TitleProvenance     `json:"title_provenance,omitempty"`
 	Kind            session.SessionKind         `json:"kind,omitempty"`
@@ -117,7 +119,8 @@ func (st *Store) MetaList(ctx context.Context) ([]port.SessionMeta, error) {
 
 func metaSnapshotFromSession(s *session.Session) metaSnapshot {
 	return metaSnapshot{
-		ID: s.ID, State: s.State, Counters: s.Counters, ModelID: s.ModelID,
+		ID: s.ID, State: s.State, Counters: s.Counters, ProviderID: s.ProviderID,
+		ModelID: s.ModelID, ReasoningEffort: s.ReasoningEffort,
 		Title: s.Title, TitleProvenance: s.TitleProvenance, Kind: s.Kind,
 		Relationship: s.Relationship, EnvironmentRef: s.EnvironmentRef, CreatedAt: s.CreatedAt,
 		Owner: s.Owner,
@@ -231,7 +234,9 @@ func (st *Store) rebuildInventoryRows() ([]port.SessionDiscoveryMeta, error) {
 			if session.ValidateSessionMetadata(kind, m.Relationship) == nil {
 				meta.State = m.State
 				meta.Turns = m.Counters.Turns
+				meta.ProviderID = m.ProviderID
 				meta.ModelID = m.ModelID
+				meta.ReasoningEffort = m.ReasoningEffort
 				meta.Title = m.Title
 				meta.TitleProvenance = m.TitleProvenance
 				meta.EnvironmentRef = m.EnvironmentRef
