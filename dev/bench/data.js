@@ -526554,6 +526554,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797520151608,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c86158b01ba65eaa6bf615c046f8b3ea044e44b2",
+          "message": "feat(kernel): reconcile kernel implementation gaps and design drafts (#3339) (#3344)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-17T08:29:46-08:00",
+          "tree_id": "5f2b4227ce408e55474d76a0d98f15c49dfa5ddb",
+          "url": "https://github.com/stacklok/mecatl/commit/c86158b01ba65eaa6bf615c046f8b3ea044e44b2"
+        },
+        "date": 1797525830249,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13193,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12903.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -684368,6 +684407,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797525823369,
+  "lastUpdate": 1797525831280,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
