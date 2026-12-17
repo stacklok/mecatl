@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/eventsource"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -711,14 +710,10 @@ func askingEventLogServiceOverStore(t *testing.T, store port.SessionStore, log p
 // MUTATION-KILL: deleting the resolvePendingCall emit in engine/agent/dispatch.go
 // drops this EvApproval; the "exactly one resume-path EvApproval" assertion fails.
 func TestEventLogRecordsResumePathVerdict(t *testing.T) {
-	dir := t.TempDir()
 	log := memstore.NewEventLog()
 
 	// svc1: parks at the Write ask, then "dies". A durable awaiting snapshot remains.
-	store1, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store1 := memstore.New()
 	var ran1 atomic.Int64
 	svc1 := askingEventLogServiceOverStore(t, store1, log, permstore.New(), &ran1,
 		mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("w1", "Write", json.RawMessage(`{"path":"a.go"}`)))), false)
@@ -728,12 +723,9 @@ func TestEventLogRecordsResumePathVerdict(t *testing.T) {
 	}
 	askID := driveServiceToAwaiting(t, svc1, sess.ID)
 
-	// "Restart": fresh svc2 over the SAME store dir + SAME EventLog. Its engine has
+	// "Restart": fresh svc2 over the SAME store + SAME EventLog. Its engine has
 	// the continuation turn (the tool call already happened pre-restart).
-	store2, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore reopen: %v", err)
-	}
+	store2 := store1
 	var ran2 atomic.Int64
 	svc2 := askingEventLogServiceOverStore(t, store2, log, permstore.New(), &ran2,
 		mockllm.New(mockllm.TextTurn("done after approval")), true)

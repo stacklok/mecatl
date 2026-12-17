@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -123,11 +122,7 @@ func parkRun(ctx context.Context, t *testing.T, svc *server.Service, id session.
 // (over the same store) via Approve → resumeFromAwaiting; the pending Write executes
 // EXACTLY ONCE and the resumed run reaches a clean StopEndTurn terminal.
 func TestApproveAfterRestartResumesAwaiting(t *testing.T) {
-	dir := t.TempDir()
-	store1, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store1 := memstore.New()
 	ps1 := permstore.New()
 	var ran1 atomic.Int64
 	// svc1's engine: a Write tool call that parks awaiting (one turn only).
@@ -142,13 +137,10 @@ func TestApproveAfterRestartResumesAwaiting(t *testing.T) {
 		t.Fatalf("Write executed %d time(s) pre-approval, want 0 (it must be parked at the ask)", ran1.Load())
 	}
 
-	// "Restart": a fresh Service + store over the SAME dir. Its engine has the
+	// "Restart": a fresh Service over the SAME store. Its engine has the
 	// CONTINUATION turn (the tool call already happened pre-restart). A fresh ran2
 	// counter proves the pending Write executes exactly once on THIS process.
-	store2, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore reopen: %v", err)
-	}
+	store2 := store1
 	ps2 := permstore.New()
 	var ran2 atomic.Int64
 	admissionErr := errors.New("context window unavailable")
@@ -280,8 +272,7 @@ func TestApproveAfterTighterRestartRefusesStoredMode(t *testing.T) {
 // ErrNoActiveRun and is NOT re-entered. Dropping the State!=StateAwaiting gate in
 // resumeFromAwaiting would let the completed session be re-entered (and fail this).
 func TestApproveNonAwaitingYieldsNoActiveRun(t *testing.T) {
-	dir := t.TempDir()
-	store1, _ := jsonlstore.New(dir)
+	store1 := memstore.New()
 	ps := permstore.New()
 	var ran atomic.Int64
 	svc1 := newAskingService(t, store1, ps, &ran, mockllm.New(mockllm.TextTurn("done")), true)
@@ -297,7 +288,7 @@ func TestApproveNonAwaitingYieldsNoActiveRun(t *testing.T) {
 	drainRun(t, run)
 	svc1.FinishRun(sess.ID, run)
 
-	store2, _ := jsonlstore.New(dir)
+	store2 := store1
 	svc2 := newAskingService(t, store2, permstore.New(), new(atomic.Int64), mockllm.New(mockllm.TextTurn("unreachable")), true)
 
 	if err := svc2.Approve(context.Background(), sess.ID, "any-ask", session.VerdictAllowOnce); !errors.Is(err, server.ErrNoActiveRun) {
@@ -345,7 +336,7 @@ func TestApproveFailedSessionYieldsNoActiveRun(t *testing.T) {
 // live registered run resolves the ask over its channel (ApproveRun returns a nil
 // run — there is no new run), and the tool runs in the original run.
 func TestApproveSameProcessUsesLiveRun(t *testing.T) {
-	store := jsonlstoreMust(t)
+	store := memstore.New()
 	ps := permstore.New()
 	var ran atomic.Int64
 	svc := newAskingService(t, store, ps, &ran,
@@ -398,11 +389,7 @@ func TestApproveSameProcessUsesLiveRun(t *testing.T) {
 // allow resumes and executes exactly once; after promotion the stale deny is
 // rejected instead of being delivered to the newer run.
 func TestConcurrentApproveAfterRestartExecutesOnce(t *testing.T) {
-	dir := t.TempDir()
-	store1, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store1 := memstore.New()
 	var ran1 atomic.Int64
 	svc1 := newAskingService(t, store1, permstore.New(), &ran1,
 		mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("w1", "Write", json.RawMessage(`{"path":"a.go"}`)))), false)
@@ -414,10 +401,7 @@ func TestConcurrentApproveAfterRestartExecutesOnce(t *testing.T) {
 
 	// "Restart": a fresh Service over the SAME store. The stale concurrent
 	// control must never reach this continuation; ran2 is the exactly-once oracle.
-	store2, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore reopen: %v", err)
-	}
+	store2 := store1
 	var ran2 atomic.Int64
 	resumeEntered := make(chan struct{})
 	releaseResume := make(chan struct{})
@@ -502,13 +486,4 @@ func TestConcurrentApproveAfterRestartExecutesOnce(t *testing.T) {
 	if final.State != session.StateCompleted {
 		t.Fatalf("resumed session final state = %q, want completed", final.State)
 	}
-}
-
-func jsonlstoreMust(t *testing.T) port.SessionStore {
-	t.Helper()
-	store, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
-	return store
 }

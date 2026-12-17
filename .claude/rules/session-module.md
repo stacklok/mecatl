@@ -15,6 +15,7 @@ and `session/go.mod` never requires the root or carries a `replace` line.
 - `internal/apicheck` guards: `TestSessionModuleReachesNoRootPackage` (tests included),
   `TestServerImportClosure` (`testdata/server_closure.txt`) and
   `TestSessionMCPBrokerContractClosure` for `session/mcpbroker`.
-- A test that needs a root package lives in `internal/serverintegration`.
+- A test that needs a root package, a real store backend (`adapters`) or checkout
+  files outside `session/` lives in `internal/serverintegration`.
 - `task test:server-tests-standalone` builds the module with `GOWORK=off`;
   `task test:session-standalone` does it against the published sibling pins.

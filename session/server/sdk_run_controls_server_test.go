@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
@@ -78,11 +77,7 @@ func TestSDKRunControls_Scenario1_FeatureRegistryParity(t *testing.T) {
 }
 
 func TestSDKRunControls_Scenario1_RehydratedResolveIsBounded(t *testing.T) {
-	dir := t.TempDir()
-	store1, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store1 := memstore.New()
 	var before atomic.Int64
 	svc1 := newAskingService(t, store1, permstore.New(), &before,
 		mockllm.New(mockllm.ToolCallTurn(call("w1", "Write", `{"path":"a.go"}`))), false)
@@ -97,10 +92,7 @@ func TestSDKRunControls_Scenario1_RehydratedResolveIsBounded(t *testing.T) {
 	}
 	runID := parked.RunID()
 
-	store2, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store2 := store1
 	var after atomic.Int64
 	svc2 := newAskingService(t, store2, permstore.New(), &after, mockllm.New(mockllm.TextTurn("done")), true)
 	t.Cleanup(svc2.Close)
@@ -128,8 +120,7 @@ func TestSDKRunControls_Scenario1_RehydratedResolveIsBounded(t *testing.T) {
 func TestSDKRunControls_Scenario1_RehydratedResolveTransfersContextOwnership(t *testing.T) {
 	// This repeats the real restart seam with an immediately-cancelled caller: the
 	// accepted run must finish under Service ownership after the unary ack returns.
-	dir := t.TempDir()
-	store1, _ := jsonlstore.New(dir)
+	store1 := memstore.New()
 	var before atomic.Int64
 	svc1 := newAskingService(t, store1, permstore.New(), &before,
 		mockllm.New(mockllm.ToolCallTurn(call("w1", "Write", `{"path":"a.go"}`))), false)
@@ -143,7 +134,7 @@ func TestSDKRunControls_Scenario1_RehydratedResolveTransfersContextOwnership(t *
 		t.Fatal(err)
 	}
 	runID := parked.RunID()
-	store2, _ := jsonlstore.New(dir)
+	store2 := store1
 	var after atomic.Int64
 	svc2 := newAskingService(t, store2, permstore.New(), &after, mockllm.New(mockllm.TextTurn("done")), true)
 	t.Cleanup(svc2.Close)
@@ -185,7 +176,7 @@ func TestSDKRunControls_Scenario1_StrictHTTPDecode(t *testing.T) {
 }
 
 func TestSDKRunControls_Scenario3_ResolveOrdinaryAsk(t *testing.T) {
-	store := jsonlstoreMust(t)
+	store := memstore.New()
 	var ran atomic.Int64
 	secondRequestEntered := make(chan struct{})
 	releaseSecondRequest := make(chan struct{})

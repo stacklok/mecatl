@@ -21,7 +21,7 @@ import (
 // management surface keep serving create/list/get/update/delete/pause/resume/
 // fire/fires. Driven over the REAL seams: NewHTTPHandler mounted on an
 // httptest server + NewScheduleServer invoked directly, both over a
-// jsonlstore-backed Service (a store that exposes a ScheduleStore).
+// Service over a store that exposes a ScheduleStore.
 func TestScheduleTool_WireSurvivesSettingsCLIRemoval(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	svc, schedStore := newScheduleService(t, now)

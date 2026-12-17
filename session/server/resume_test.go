@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -43,15 +42,11 @@ func newServiceWithStore(t *testing.T, store port.SessionStore) *server.Service 
 }
 
 // TestAutoResumeFromStore creates a session through one Service backed by a
-// jsonlstore, then builds a NEW Service over the SAME store dir (simulating a
+// store, then builds a NEW Service over the SAME store (simulating a
 // process restart) and confirms GetSession resolves the session by loading it
 // from the store.
 func TestAutoResumeFromStore(t *testing.T) {
-	dir := t.TempDir()
-	store, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store := memstore.New()
 
 	// Process 1: create and persist a session.
 	svc1 := newServiceWithStore(t, store)
@@ -60,11 +55,8 @@ func TestAutoResumeFromStore(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	// Process 2: a brand-new Service + store over the same dir (restart).
-	store2, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore reopen: %v", err)
-	}
+	// Process 2: a brand-new Service over the same store (restart).
+	store2 := store
 	svc2 := newServiceWithStore(t, store2)
 
 	got, err := svc2.GetSession(context.Background(), sess.ID)
@@ -83,11 +75,7 @@ func TestAutoResumeFromStore(t *testing.T) {
 // in the store (no in-flight run, e.g. after a restart) return ErrNoActiveRun,
 // while an unknown id returns ErrNotFound.
 func TestApproveFallsBackToStore(t *testing.T) {
-	dir := t.TempDir()
-	store, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store := memstore.New()
 
 	svc1 := newServiceWithStore(t, store)
 	sess, err := svc1.CreateSession(context.Background(), session.ModeDefault, session.Limits{MaxTurns: 3})
@@ -96,7 +84,7 @@ func TestApproveFallsBackToStore(t *testing.T) {
 	}
 
 	// Restart: new Service, no in-flight runs.
-	store2, _ := jsonlstore.New(dir)
+	store2 := store
 	svc2 := newServiceWithStore(t, store2)
 
 	// Known session, no live run -> ErrNoActiveRun.

@@ -1,4 +1,4 @@
-package server_test
+package serverintegration
 
 import (
 	"context"
@@ -8,12 +8,8 @@ import (
 
 	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
-	"github.com/stacklok/mecatl/engine/adapter/mockllm"
-	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
-	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
 )
 
@@ -212,35 +208,4 @@ func TestScheduleSharedCatalog_Scenario1_ServiceDelegates(t *testing.T) {
 	if _, err := noStoreSvc.CreateSchedule(ctx, spec); !errors.Is(err, server.ErrNoScheduleStore) {
 		t.Errorf("no-store CreateSchedule: err=%v, want ErrNoScheduleStore", err)
 	}
-}
-
-// newDelegatingScheduleService builds a Service over the given store with the
-// given extra Config fields applied (mirroring composition: the manager is
-// HANDED to the Service, not self-discovered).
-func newDelegatingScheduleService(t *testing.T, store port.SessionStore, now time.Time, extra server.Config) *server.Service {
-	t.Helper()
-	llm := mockllm.New(mockllm.TextTurn("x"))
-	engine := agent.NewEngine(agent.Deps{
-		LLM:     llm,
-		Catalog: tool.NewCatalog(),
-		Policy:  permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
-		Model:   "test-model",
-		Store:   store,
-	})
-	cfg := server.Config{
-		Engine:           engine,
-		Store:            store,
-		SharedEngineRoot: "/ws",
-
-		Now:                 func() time.Time { return now },
-		DefaultCapabilities: llm.Capabilities(),
-		Diagnostics:         port.NopDiagnostics{},
-		ScheduleManager:     extra.ScheduleManager,
-	}
-	svc, err := newPlacementTestService(cfg)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	t.Cleanup(svc.Close)
-	return svc
 }

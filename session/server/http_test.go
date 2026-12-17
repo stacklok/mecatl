@@ -958,7 +958,7 @@ func TestHTTPRunTeamEmptyTeamOutcomeOnly(t *testing.T) {
 
 // TestHTTPScheduleLifecycle: the schedule REST surface over
 // httptest.NewServer(NewHTTPHandler(svc)) — create+get+fire+pause over a
-// jsonlstore-backed Service, plus the no-store→501 path on a memstore-backed
+// schedule-capable Service, plus the no-store→501 path on a memstore-backed
 // Service. Mirrors the repo's http_test.go convention.
 func TestHTTPScheduleLifecycle(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
@@ -1034,7 +1034,7 @@ func TestHTTPScheduleLifecycle(t *testing.T) {
 	}
 
 	// POST /v1/schedules/http-cron/fire → 412 (no scheduler wired here, but the
-	// jsonlstore DOES expose a ScheduleStore — Create/Get/Pause/Resume above all
+	// store DOES expose a ScheduleStore — Create/Get/Pause/Resume above all
 	// worked — so this is the store-present/scheduler-not-running case: the HTTP
 	// handler delegates to svc.FireNow, which returns ErrSchedulerNotRunning,
 	// distinct from the true no-store ErrNoScheduleStore/501 case exercised by

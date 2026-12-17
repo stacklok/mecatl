@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -54,10 +53,7 @@ func TestScheduleSetupReaderUnavailableWithoutGrants(t *testing.T) {
 		}
 	})
 	t.Run("no identity broker", func(t *testing.T) {
-		store, err := jsonlstore.New(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		store := newScheduleSessionStore()
 		svc, err := NewService(Config{Engine: brokerEngineResult().Engine, Store: store, PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test"})
 		if err != nil {
 			t.Fatal(err)

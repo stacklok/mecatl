@@ -1,4 +1,4 @@
-package server_test
+package serverintegration
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
 // TestEventLogRecordsSubagentFailureCause is issue #319's DURABLE-LOG acceptance: after a
@@ -59,7 +60,7 @@ func TestEventLogRecordsSubagentFailureCause(t *testing.T) {
 		Policy: permpolicy.NewPolicy([]governance.Rule{{Effect: governance.Allow}}, nil),
 		Model:  "test-model"})
 
-	svc, err := newPlacementTestService(server.Config{
+	svc, err := servertest.NewPlacementTestService(server.Config{
 		Engine: engine,
 		Store:  store,
 
@@ -75,7 +76,7 @@ func TestEventLogRecordsSubagentFailureCause(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	client, cleanup := dialGRPC(t, svc)
+	client, cleanup := servertest.DialGRPC(t, svc)
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

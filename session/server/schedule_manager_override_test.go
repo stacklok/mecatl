@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memschedulestore"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
 // TestScheduleManagerConfig_ScheduleStoreOverride pins issue #257: the
@@ -24,7 +24,7 @@ import (
 //     one registry).
 //  2. override nil + accessor-less session store (memstore) → a NIL manager
 //     (byte-identical no-scheduling path — the override did not widen the gate).
-//  3. override nil + accessor-ful session store (jsonlstore) → a NON-NIL
+//  3. override nil + accessor-ful session store (servertest) → a NON-NIL
 //     manager backed by the accessor (byte-identical to the pre-override
 //     discovery).
 func TestScheduleManagerConfig_ScheduleStoreOverride(t *testing.T) {
@@ -56,10 +56,7 @@ func TestScheduleManagerConfig_ScheduleStoreOverride(t *testing.T) {
 	})
 
 	t.Run("nil override + accessor-ful store -> accessor-backed manager (byte-identical)", func(t *testing.T) {
-		store, err := jsonlstore.New(t.TempDir())
-		if err != nil {
-			t.Fatalf("jsonlstore.New: %v", err)
-		}
+		store := servertest.NewSessionStore()
 		mgr := server.NewScheduleManager(server.ScheduleManagerConfig{
 			Store: store,
 			Now:   nowFunc,
@@ -85,15 +82,12 @@ func TestScheduleManagerConfig_ScheduleStoreOverridePreventsSplitBrain(t *testin
 	now := time.Unix(1_700_000_000, 0)
 	nowFunc := func() time.Time { return now }
 
-	// The accessor-ful session store (jsonlstore) exposes its OWN
+	// The accessor-ful session store (servertest) exposes its OWN
 	// ScheduleStore — the LOCAL registry the tick loop would NOT read under
 	// --schedule-store-url. Seed it with a sentinel the manager must NOT see.
-	accessorStore, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("jsonlstore.New: %v", err)
-	}
+	accessorStore := servertest.NewSessionStore()
 	if as := accessorStore.ScheduleStore(); as == nil {
-		t.Fatal("jsonlstore.ScheduleStore() = nil, want non-nil (the accessor the override must shadow)")
+		t.Fatal("ScheduleStore() = nil, want non-nil (the accessor the override must shadow)")
 	} else if err := as.Save(ctx, port.Schedule{
 		Spec: port.ScheduleSpec{
 			Name: "accessor-only", Prompt: "x", Trigger: port.TriggerSpec{Cron: "@every 1h"},

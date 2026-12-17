@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -16,18 +15,15 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
-// newScheduleService builds a Service over a jsonlstore (which exposes a
+// newScheduleService builds a Service over an in-memory store (which exposes a
 // ScheduleStore) for the schedule create-seam tests. It uses a fixed clock so
 // the one-shot-future and cron-next-fire assertions are deterministic.
 func newScheduleService(t *testing.T, now time.Time) (*server.Service, port.ScheduleStore) {
 	t.Helper()
-	dir := t.TempDir()
-	store, err := jsonlstore.New(dir)
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store := servertest.NewSessionStore()
 	engine := agent.NewEngine(agent.Deps{
 		LLM:     mockllm.New(),
 		Catalog: tool.NewCatalog(),

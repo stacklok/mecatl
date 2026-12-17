@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
+	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
@@ -299,7 +299,7 @@ func TestFireDelivery_Scenario6_DeadClientDrainsWithoutWedgingHelper(t *testing.
 	svc.FinishRun(sess.ID, deliveryRun)
 
 	// The delivery run completed, so the durable log should have the tail.
-	// (The jsonlstore is wired as EventLog; we assert the session was persisted.)
+	// (An in-memory EventLog is wired; we assert the session was persisted.)
 	loaded, err := svc.GetSession(ctx, sess.ID)
 	if err != nil {
 		t.Fatalf("GetSession after delivery: %v", err)
@@ -577,18 +577,14 @@ func TestSubscriptionCloseOverlapsPublishHelper(t *testing.T) {
 	unsub()
 }
 
-// newSubscriptionService builds a Service with jsonlstore + mockllm for
+// newSubscriptionService builds a Service with an in-memory store + mockllm for
 // subscription tests. It is the shared scaffolding: the mockllm's turns script
 // the delivery run's acknowledgement.
 func newSubscriptionService(t *testing.T, turns ...mockllm.Turn) *server.Service {
 	t.Helper()
-	storeDir := t.TempDir()
 	workspace := t.TempDir()
 
-	store, err := jsonlstore.New(storeDir)
-	if err != nil {
-		t.Fatalf("jsonlstore.New: %v", err)
-	}
+	store := memstore.New()
 	llm := mockllm.New(turns...)
 
 	engine := agent.NewEngine(agent.Deps{
@@ -604,7 +600,7 @@ func newSubscriptionService(t *testing.T, turns ...mockllm.Turn) *server.Service
 
 		Now:                 time.Now,
 		DefaultCapabilities: llm.Capabilities(),
-		EventLog:            store,
+		EventLog:            memstore.NewEventLog(),
 		Diagnostics:         port.NopDiagnostics{},
 	})
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/eventsource"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/port"
@@ -565,11 +564,12 @@ func TestRunEventRecorderShutdownProjectionIsLifecycleScoped(t *testing.T) {
 	})
 }
 
+// TestRunEventRecorderOversizedEscapedUTF8RoundTripsThroughJSONL pins the
+// recorder's bounded, rune-safe chunking over an in-memory log; the test of the
+// same name in internal/serverintegration runs the same text through a real
+// JSONL log (the session module does not depend on the store adapters).
 func TestRunEventRecorderOversizedEscapedUTF8RoundTripsThroughJSONL(t *testing.T) {
-	log, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	log := memstore.NewEventLog()
 	recorder := NewRunEventRecorder(context.Background(), recorderService(log, port.NopDiagnostics{}), "s1")
 	unit := "\x00\n\t\"\\雪"
 	want := strings.Repeat(unit, maxCoalescedTextBytes/len(unit)+100_000)

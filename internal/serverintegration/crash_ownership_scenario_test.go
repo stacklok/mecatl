@@ -1,4 +1,4 @@
-package server_test
+package serverintegration
 
 import (
 	"context"
@@ -29,6 +29,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
 const crashOwnershipTTL = time.Minute
@@ -221,7 +222,7 @@ func (f *crashOwnershipFixture) newService(
 	cfg := server.Config{
 		Engine:             newEngine(provider),
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{Root: "/workspace", FirstBind: &atomic.Bool{}},
+		PlacementProvider:  servertest.PlacementProvider{Root: "/workspace", FirstBind: &atomic.Bool{}},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/workspace",
 		SessionEngine:      factory,
@@ -608,7 +609,7 @@ func newCrashAwaitingService(
 	svc, err := server.NewService(server.Config{
 		Engine:             eng,
 		Store:              store,
-		PlacementProvider:  testPlacementProvider{Root: "/workspace", FirstBind: &atomic.Bool{}},
+		PlacementProvider:  servertest.PlacementProvider{Root: "/workspace", FirstBind: &atomic.Bool{}},
 		PlacementScope:     "test",
 		SharedEngineRoot:   "/workspace",
 		SessionLease:       lease,

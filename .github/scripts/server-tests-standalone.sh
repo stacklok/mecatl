@@ -14,20 +14,18 @@
 #
 # A sibling module outside the allowed set below fails the check. The allowed set is
 # what the session module may require: the modules its non-test build reaches
-# (engine, contracts, identitybroker) and the test-only requirements #3195 decided
-# (adapters for jsonlstore and redisstore), with the modules they bring.
+# (engine, contracts, identitybroker), with the modules they bring. The tests that
+# need a real store backend (the adapters module) live in internal/serverintegration,
+# and the OIDC startup test lives in authn/oidc.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 prefix=github.com/stacklok/mecatl
 allowed_siblings="
-$prefix/adapters
 $prefix/agentdef
 $prefix/contracts
-$prefix/contracts/gen/go/mecatl/driver
 $prefix/engine
 $prefix/identitybroker
-$prefix/internal/adaptersupport
 "
 
 dir=$(mktemp -d)

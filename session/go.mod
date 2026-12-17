@@ -4,9 +4,7 @@ go 1.27.3
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
-	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/goccy/go-yaml v1.19.2
-	github.com/stacklok/mecatl/adapters v0.2.3
 	github.com/stacklok/mecatl/contracts v0.1.0
 	github.com/stacklok/mecatl/engine v0.19.0
 	github.com/stacklok/mecatl/identitybroker v0.2.0
@@ -19,17 +17,8 @@ require (
 
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7 // indirect
-	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/fsnotify/fsnotify v1.10.1 // indirect
-	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
-	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
-	github.com/redis/go-redis/v9 v9.24.1 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
-	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1 // indirect
-	github.com/stacklok/toolhive-core/redisconn v0.0.65 // indirect
-	github.com/yuin/gopher-lua v1.1.2 // indirect
-	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -469,4 +470,25 @@ func TestSetModelSurvivesLeaseTakeover(t *testing.T) {
 	if built := probeB.built(); len(built) != 1 || built[0] != (server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5-mini"}) {
 		t.Fatalf("replica B built %v, want exactly the switched selector", built)
 	}
+}
+
+// crashOwnershipTTL and crashOwnershipClock are copies of the crash-ownership
+// scenario's (internal/serverintegration/crash_ownership_scenario_test.go).
+const crashOwnershipTTL = time.Minute
+
+type crashOwnershipClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *crashOwnershipClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *crashOwnershipClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
 }

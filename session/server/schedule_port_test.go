@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/cronparse"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -19,6 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
 // This file proves the ScheduleFirer port without importing the concrete
@@ -210,14 +210,11 @@ func TestScheduleFirerAbsent(t *testing.T) {
 	}
 }
 
-// newScheduleServiceWith builds a schedule-capable Service (a jsonlstore backs
-// the ScheduleStore) over the given model provider, with extra Config applied.
+// newScheduleServiceWith builds a schedule-capable Service (an in-memory
+// store backs the ScheduleStore) over the given model provider, with extra Config applied.
 func newScheduleServiceWith(t *testing.T, llm port.LLMProvider, configure func(*server.Config)) *server.Service {
 	t.Helper()
-	store, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store := servertest.NewSessionStore()
 	cfg := server.Config{
 		Engine: agent.NewEngine(agent.Deps{
 			LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test-model", Store: store,

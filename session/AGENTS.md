@@ -21,8 +21,10 @@ Harness API without the root module. It is not tagged yet (#3197).
 - `session/go.mod` never requires the root module and has no `replace` line; the
   publication tool rejects one.
 - Non-test imports follow the strict depguard rule `session-module` in the root
-  `.golangci.yml`. A test that needs a root package belongs in
-  `internal/serverintegration`, or uses a module-side fake.
+  `.golangci.yml`. A test that needs a root package, a real store backend (the
+  `adapters` module), or files of the checkout outside `session/` belongs in
+  `internal/serverintegration`, or uses a module-side fake (`servertest`,
+  `engine/adapter/mem*`). The module's tests pass outside the monorepo.
 - `internal/apicheck` guards it: `TestSessionModuleReachesNoRootPackage` (the whole
   module, tests included), `TestServerImportClosure` with
   `testdata/server_closure.txt` (what the server reaches in other repository modules;

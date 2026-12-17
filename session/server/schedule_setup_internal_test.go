@@ -16,9 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/adapter/memschedulestore"
+	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
@@ -188,7 +189,7 @@ type setupFixture struct {
 	now    time.Time
 }
 
-// newSetupFixture serves schedules from a jsonl store with ownership
+// newSetupFixture serves schedules from an in-memory store with ownership
 // enforced, the scripted broker, and a lister listing github's tools and
 // none of calendar's.
 func newSetupFixture(t *testing.T) *setupFixture {
@@ -227,13 +228,25 @@ func (p *ownedSetupPlacement) DeletePlacement(_ context.Context, req PlacementDe
 	return PlacementDeleteResult{}, nil
 }
 
+// scheduleSessionStore is an in-memory session store with a schedule registry,
+// reached through the ScheduleStore accessor the schedule manager looks for: the
+// servertest.SessionStore these package-internal tests cannot import.
+type scheduleSessionStore struct {
+	*memstore.Store
+	schedules *memschedulestore.Store
+}
+
+func newScheduleSessionStore() *scheduleSessionStore {
+	return &scheduleSessionStore{Store: memstore.New(), schedules: memschedulestore.New()}
+}
+
+func (s *scheduleSessionStore) ScheduleStore() port.ScheduleStore { return s.schedules }
+
 // newSetupFixtureOn is newSetupFixtureWith over placements.
 func newSetupFixtureOn(t *testing.T, grantsEnabled bool, placements PlacementProvider) *setupFixture {
 	t.Helper()
-	store, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := newScheduleSessionStore()
+	var err error
 	f := &setupFixture{
 		broker: &setupBroker{reg: realRegistration(t)},
 		lister: &setupLister{listed: map[string][]string{"github": {"list_issues", "create_issue"}}},
@@ -969,10 +982,7 @@ func TestDeleteStillEndsTheGrantOfAScheduleWithNoDigest(t *testing.T) {
 // TestScheduleSetupWithoutTheIdentityBroker: setup is unavailable and reads
 // carry no setup status.
 func TestScheduleSetupWithoutTheIdentityBroker(t *testing.T) {
-	store, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := newScheduleSessionStore()
 	svc, err := NewService(Config{Engine: brokerEngineResult().Engine, Store: store, PlacementProvider: brokerPlacementProvider{}, PlacementScope: "test"})
 	if err != nil {
 		t.Fatal(err)

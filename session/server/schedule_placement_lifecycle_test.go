@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/adapter/memschedulestore"
@@ -21,6 +20,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
 type schedulePlacementProvider struct {
@@ -63,10 +63,7 @@ func (p *schedulePlacementProvider) DeletePlacement(_ context.Context, req serve
 
 func newSchedulePlacementService(t *testing.T, provider server.PlacementProvider) (*server.Service, port.ScheduleStore) {
 	t.Helper()
-	store, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := servertest.NewSessionStore()
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Model: "test", Store: store})
 	svc, err := server.NewService(server.Config{Engine: eng, Store: store, PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: "/host", Now: func() time.Time { return time.Unix(1_700_000_000, 0) }})
 	if err != nil {

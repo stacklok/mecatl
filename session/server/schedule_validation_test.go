@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -17,6 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/session/server/servertest"
 )
 
 // schedule_validation_test.go pins the two NEW create-seam validations the
@@ -28,16 +28,13 @@ import (
 // internal/app/scheduletool_test.go drive the same rejections THROUGH the
 // tool.
 
-// newValidatedScheduleService builds a Service over a jsonlstore with the
+// newValidatedScheduleService builds a Service over an in-memory store with the
 // given scheduler cadence floor and model inventory, mirroring how
 // composition (internal/app Build) now threads cfg.SchedulerMinInterval +
 // the projected selectable-model snapshot into server.Config.
 func newValidatedScheduleService(t *testing.T, now time.Time, minInterval time.Duration, models []*mecatlv1.ModelInfo) *server.Service {
 	t.Helper()
-	store, err := jsonlstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("jsonlstore: %v", err)
-	}
+	store := servertest.NewSessionStore()
 	engine := agent.NewEngine(agent.Deps{
 		LLM:     mockllm.New(),
 		Catalog: tool.NewCatalog(),

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
@@ -113,11 +112,7 @@ func TestAResumedRunKeepsTheOwnerItStartedWith(t *testing.T) {
 	for name, resume := range resumes {
 		for _, resumer := range []*session.Principal{brokerAlice, runOwnerBob} {
 			t.Run(name+"/resumed by "+resumer.Subject, func(t *testing.T) {
-				dir := t.TempDir()
-				store, err := jsonlstore.New(dir)
-				if err != nil {
-					t.Fatal(err)
-				}
+				store := memstore.New()
 				aliceCtx := session.WithPrincipal(t.Context(), brokerAlice)
 				parking := newRunProbeService(t, store, &runProbeTool{runs: make(chan agentcredential.Run, 1)}, true, false, writeTurn())
 				sess, err := parking.CreateSession(aliceCtx, session.ModeDefault, session.Limits{})
@@ -143,11 +138,8 @@ func TestAResumedRunKeepsTheOwnerItStartedWith(t *testing.T) {
 					}
 				}
 
-				// A restart: a new service over the same directory.
-				reopened, err := jsonlstore.New(dir)
-				if err != nil {
-					t.Fatal(err)
-				}
+				// A restart: a new service over the same store.
+				reopened := store
 				probe := &runProbeTool{runs: make(chan agentcredential.Run, 1)}
 				resuming := newRunProbeService(t, reopened, probe, true, true, mockllm.TextTurn("done"))
 				if err := resume(session.WithPrincipal(t.Context(), resumer), resuming, sess.ID, runID, askID); err != nil {
@@ -179,11 +171,7 @@ func TestANewRunIsOwnedByItsCaller(t *testing.T) {
 		{name: "no verified caller", caller: nil, want: nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			store, err := jsonlstore.New(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
+			store := memstore.New()
 			parking := newRunProbeService(t, store, &runProbeTool{runs: make(chan agentcredential.Run, 1)}, false, false, writeTurn())
 			sess, err := parking.CreateSession(session.WithPrincipal(t.Context(), brokerAlice), session.ModeDefault, session.Limits{})
 			if err != nil {
@@ -201,10 +189,7 @@ func TestANewRunIsOwnedByItsCaller(t *testing.T) {
 			if got := parked.RunOwner(); (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
 				t.Fatalf("run owner = %+v, want %+v", got, tc.want)
 			}
-			reopened, err := jsonlstore.New(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
+			reopened := store
 			probe := &runProbeTool{runs: make(chan agentcredential.Run, 1)}
 			resuming := newRunProbeService(t, reopened, probe, false, true, mockllm.TextTurn("done"))
 			// Bob resumes every case: a resume keeps the recorded owner, and a run

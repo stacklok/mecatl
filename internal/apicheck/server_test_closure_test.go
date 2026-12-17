@@ -30,10 +30,10 @@ import (
 // the whole module, and .github/scripts/server-tests-standalone.sh (task
 // test:server-tests-standalone) builds it with GOWORK=off.
 //
-// Only packages of the root module count. The engine, contracts, adapters,
-// identitybroker and the other modules of this repository, and third-party modules,
-// are what the module may require, so they are not listed here (the non-test
-// closure test lists them). The server package itself and everything
+// Only packages of the root module count. The other modules of this repository
+// the module may require (engine, contracts, identitybroker, and what they bring;
+// .github/scripts/server-tests-standalone.sh holds the list) and
+// third-party modules are not listed here (the non-test closure test lists them). The server package itself and everything
 // under session/server/ (the servertest fixtures) belong to the session module,
 // so they do not count either.
 //
@@ -223,7 +223,7 @@ func TestTestClosureFromGoList(t *testing.T) {
 		goListLine(serverClosureEngine, serverClosureEngine+"/port") +
 		goListLine(serverClosureContracts, serverClosureContracts+"/sessionaffinity") +
 		goListLine(root+"/identitybroker", root+"/identitybroker/contract") +
-		goListLine(root+"/adapters", root+"/adapters/jsonlstore") +
+		goListLine(root+"/authn/oidc", root+"/authn/oidc") +
 		goListLine("github.com/stacklok/toolhive", "github.com/stacklok/toolhive/pkg/auth") +
 		"not a package line\n"
 	reached, dirs := testClosureFromGoList(output)
@@ -267,7 +267,7 @@ func TestTestClosureRejectsAnUnlistedRootPackage(t *testing.T) {
 		{name: "the tests reach what is listed", output: base},
 		{name: "a test file imports a root package that is not listed", output: base + goListLine(root, root+"/internal/adapter/osfs"), wantAdded: []string{"repo internal/adapter/osfs"}},
 		{name: "the same import reached through a test variant", output: base + goListLine(root, root+"/internal/adapter/osfs [github.com/stacklok/mecatl/session/server.test]"), wantAdded: []string{"repo internal/adapter/osfs"}},
-		{name: "a test file imports a module the server module may require", output: base + goListLine(serverClosureEngine, serverClosureEngine+"/adapter/memfs") + goListLine(root+"/adapters", root+"/adapters/jsonlstore")},
+		{name: "a test file imports a module the server module may require", output: base + goListLine(serverClosureEngine, serverClosureEngine+"/adapter/memfs") + goListLine(root+"/identitybroker", root+"/identitybroker/contract")},
 		{name: "a listed package is no longer reached", output: goListLine(root, root+"/internal/adapter/skills"), wantStale: []string{"repo internal/adapter/microvm"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

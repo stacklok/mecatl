@@ -15,8 +15,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/stacklok/mecatl/adapters/jsonlstore"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
@@ -435,11 +435,7 @@ func (s testPrincipalStream) Context() context.Context { return s.ctx }
 // is live.
 func newLiveSubscriptionServiceOwnershipEnforced(t *testing.T, turns ...mockllm.Turn) *server.Service {
 	t.Helper()
-	storeDir := t.TempDir()
-	store, err := jsonlstore.New(storeDir)
-	if err != nil {
-		t.Fatalf("jsonlstore.New: %v", err)
-	}
+	store := memstore.New()
 	llm := mockllm.New(turns...)
 	engine := agent.NewEngine(agent.Deps{
 		LLM:     llm,
@@ -454,7 +450,7 @@ func newLiveSubscriptionServiceOwnershipEnforced(t *testing.T, turns ...mockllm.
 
 		Now:                 time.Now,
 		DefaultCapabilities: llm.Capabilities(),
-		EventLog:            store,
+		EventLog:            memstore.NewEventLog(),
 		Diagnostics:         port.NopDiagnostics{},
 		OwnershipEnforced:   true,
 	})
@@ -660,15 +656,11 @@ func liveEventTypes(evs []*mecatlv1.Event) []string {
 	return out
 }
 
-// newLiveSubscriptionService builds a Service with jsonlstore + mockllm for the
+// newLiveSubscriptionService builds a Service with an in-memory store + mockllm for the
 // live-subscription wire tests (mirrors newSubscriptionService).
 func newLiveSubscriptionService(t *testing.T, turns ...mockllm.Turn) *server.Service {
 	t.Helper()
-	storeDir := t.TempDir()
-	store, err := jsonlstore.New(storeDir)
-	if err != nil {
-		t.Fatalf("jsonlstore.New: %v", err)
-	}
+	store := memstore.New()
 	llm := mockllm.New(turns...)
 	engine := agent.NewEngine(agent.Deps{
 		LLM:     llm,
@@ -683,7 +675,7 @@ func newLiveSubscriptionService(t *testing.T, turns ...mockllm.Turn) *server.Ser
 
 		Now:                 time.Now,
 		DefaultCapabilities: llm.Capabilities(),
-		EventLog:            store,
+		EventLog:            memstore.NewEventLog(),
 		Diagnostics:         port.NopDiagnostics{},
 	})
 	if err != nil {
