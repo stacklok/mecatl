@@ -60,6 +60,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Same gate as `implement` (kept in lockstep — both must match for a run to start).
+    # Bot-authored comments never trigger: `publish` comments with the release App token, and
+    # App-token comments (unlike GITHUB_TOKEN ones) fire `issue_comment`, so a comment that
+    # echoed the mention would re-run this workflow in a loop.
     # CONFIGURABLE TRIGGER: the label + mention default to 'mecatequi' / '@mecatequi' but
     # are overridable via repo Actions variables (Settings → Secrets and variables →
     # Actions → Variables): set MECATEQUI_LABEL / MECATEQUI_MENTION. Both job gates read the
@@ -70,6 +73,7 @@ jobs:
       (
         github.event_name == 'issue_comment' &&
         github.event.issue.pull_request == null &&
+        github.event.comment.user.type != 'Bot' &&
         contains(github.event.comment.body, (vars.MECATEQUI_MENTION || '@mecatequi'))
       )
     # Only issues:write. No contents write, no id-token, no LLM key — this job runs no agent
@@ -122,6 +126,7 @@ jobs:
         (
           github.event_name == 'issue_comment' &&
           github.event.issue.pull_request == null &&
+          github.event.comment.user.type != 'Bot' &&
           contains(github.event.comment.body, (vars.MECATEQUI_MENTION || '@mecatequi'))
         )
       )
@@ -267,21 +272,16 @@ jobs:
     # The privileged job. It applies the patch as DATA and posts text — it never runs
     # agent output as code.
     #
-    # SECURITY: this job holds a STANDING write grant via the broad GITHUB_TOKEN below. The
-    # STRONGER posture is to mint a short-lived GitHub App installation token (a JIT token
-    # scoped to exactly this repo's contents + pull-requests + issues) and pass it as
-    # GH_TOKEN instead, removing the standing grant. Decide this where you edit these perms.
+    # SECURITY: the write token is a short-lived release App installation token scoped to
+    # contents + pull-requests + issues, minted below after the artifacts are downloaded.
+    # GITHUB_TOKEN keeps only `contents: read` for the checkout, so the job holds no standing
+    # write grant, and a PR the App opens starts the repo's CI (one opened with GITHUB_TOKEN
+    # starts no workflows). RELEASE_APP_PRIVATE_KEY lives in the `release` environment, whose
+    # deployment-branch policy restricts it to `main`; issue events always run on the default
+    # branch, so a modified copy of this workflow on another branch cannot mint the token.
+    environment: release
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-    # The LLM key is never set here, and the write token is delivered at JOB level: publish.sh
-    # (wrapped in the mecatequi-publish composite action) reads GH_TOKEN from the process
-    # environment, and JOB-level env reaches a composite action's internal step whereas a
-    # step-level env: on the `uses:` step does NOT. This repo uses the standing GITHUB_TOKEN
-    # grant; the reusable workflow supports the stronger JIT App-token form.
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      contents: read
     steps:
       # Pin to the SAME immutable SHA `implement` diffed against (see that job's checkout)
       # so the patch applies onto the matching tree. persist-credentials:false keeps the
@@ -305,15 +305,33 @@ jobs:
           name: mecatequi-run
           path: ${{ runner.temp }}/mecatequi-run
 
+      - name: Mint the release app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      # publish.sh reads GH_TOKEN from the process environment. A step-level env: on the
+      # `uses:` step below would not reach the composite action's internal step, whereas a
+      # $GITHUB_ENV write is visible to every later step in the job. The token crosses via
+      # env:, never an inline interpolation, and the file write keeps it out of the log.
+      - name: Export the publish token
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: echo "GH_TOKEN=${APP_TOKEN}" >> "${GITHUB_ENV}"
+
       # publish.sh now lives inside the mecatequi-publish composite action (its single home,
       # shared with the reusable workflow); self-use resolves `./` against this repo's
       # checkout. All values cross via the action's inputs -> the env vars publish.sh reads —
       # never an inline interpolation the shell would splice. It applies the patch as DATA
       # (git apply) and never executes agent output. An empty exit-class (implement died
       # before setting its output, or the artifact was missing) is read as setup-failure, so
-      # a failure still posts a comment. GH_TOKEN reaches publish.sh via the JOB-level env
-      # above (a step-level env: on this `uses:` step would not reach the composite's internal
-      # step).
+      # a failure still posts a comment. GH_TOKEN reaches publish.sh through $GITHUB_ENV,
+      # exported by the step above.
       - name: Publish
         uses: ./.github/actions/mecatequi-publish
         with:
