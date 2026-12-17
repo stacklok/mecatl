@@ -40,15 +40,15 @@ require (
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/stacklok/mecatl/adapters v0.2.3
 	github.com/stacklok/mecatl/authn/oidc v0.4.0
-	github.com/stacklok/mecatl/contracts v0.1.0
+	github.com/stacklok/mecatl/contracts v0.2.0
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
-	github.com/stacklok/mecatl/engine v0.20.0
+	github.com/stacklok/mecatl/engine v0.21.0
 	github.com/stacklok/mecatl/identitybroker v0.2.0
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
 	github.com/stacklok/mecatl/provider/anthropic v0.4.0
 	github.com/stacklok/mecatl/provider/openai v0.3.1
 	github.com/stacklok/mecatl/provider/openaichat v0.3.1
-	github.com/stacklok/mecatl/session v0.0.0
+	github.com/stacklok/mecatl/session v0.1.0
 	github.com/stacklok/toolhive v0.80.0
 	github.com/stacklok/toolhive-core v0.0.65
 	github.com/stacklok/typesafe-go v0.1.0
