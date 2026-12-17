@@ -3,6 +3,8 @@ package server_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -172,9 +174,10 @@ func TestOwnershipServiceAcceptsAtomicCreateStore(t *testing.T) {
 	}
 }
 
-// With ownership enforced a session nobody owns is unreachable, so create
-// refuses a caller without a verified principal instead of saving one.
-func TestOwnershipServiceRefusesCreateWithoutPrincipal(t *testing.T) {
+// With ownership enforced a session nobody owns is unreachable, so a
+// CreateSession API request (gRPC or HTTP) without a verified principal is
+// refused instead of saving one.
+func TestOwnershipServiceRefusesWireCreateWithoutPrincipal(t *testing.T) {
 	store := memstore.New()
 	shared := agent.NewEngine(agent.Deps{
 		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(),
@@ -188,26 +191,60 @@ func TestOwnershipServiceRefusesCreateWithoutPrincipal(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 	t.Cleanup(svc.Close)
-	_, err = svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
-	if !errors.Is(err, server.ErrFailedPrecondition) || !strings.Contains(err.Error(), "verified caller principal") {
-		t.Fatalf("CreateSession(no principal, ownership) = %v, want ErrFailedPrecondition naming the principal", err)
+	_, err = server.NewHarnessServer(svc).CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "verified caller principal") {
+		t.Fatalf("gRPC CreateSession(no principal, ownership) = %v, want FailedPrecondition naming the principal", err)
+	}
+	rec := httptest.NewRecorder()
+	server.NewHTTPHandler(svc).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/sessions", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("HTTP create(no principal, ownership) = %d %s, want 412", rec.Code, rec.Body.String())
 	}
 	if _, err := store.Load(context.Background(), "ownerless"); !errors.Is(err, port.ErrSessionNotFound) {
-		t.Fatalf("ownerless create saved a session: %v", err)
+		t.Fatalf("refused ownerless create saved a session: %v", err)
 	}
-	// The same create over the wire maps to FailedPrecondition.
-	_, err = server.NewHarnessServer(svc).CreateSession(context.Background(), &mecatlv1.CreateSessionRequest{})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("gRPC CreateSession(no principal, ownership) = %v, want FailedPrecondition", err)
+	// A caller with a principal creates as before.
+	alice := session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
+	if _, err := server.NewHarnessServer(svc).CreateSession(session.WithPrincipal(context.Background(), &alice), &mecatlv1.CreateSessionRequest{}); err != nil {
+		t.Fatalf("gRPC CreateSession(alice, ownership): %v", err)
 	}
-	// Without ownership the ownerless create stays the compatibility path.
-	open, err := newPlacementTestService(server.Config{Engine: shared, Store: memstore.New()})
+}
+
+// The wire refusal does not reach in-process creates: a scheduled fire of an
+// ownerless schedule passes WithOwner(nil), and the ACP adapter creates without
+// a principal. Both still create an ownerless session under ownership.
+func TestOwnershipServiceKeepsInProcessOwnerlessCreates(t *testing.T) {
+	store := memstore.New()
+	shared := agent.NewEngine(agent.Deps{
+		LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(),
+		Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model",
+	})
+	svc, err := newPlacementTestService(server.Config{Engine: shared, Store: store, OwnershipEnforced: true})
 	if err != nil {
-		t.Fatalf("NewService(no ownership): %v", err)
+		t.Fatalf("NewService: %v", err)
 	}
-	t.Cleanup(open.Close)
-	if _, err := open.CreateSession(context.Background(), session.ModeDefault, session.Limits{}); err != nil {
-		t.Fatalf("CreateSession(no principal, no ownership): %v", err)
+	t.Cleanup(svc.Close)
+	system := session.Principal{Issuer: "mecatl:internal", Subject: "scheduler", GrantType: session.GrantTypeSystem}
+	for name, create := range map[string]func() (*session.Session, error){
+		"WithOwner(nil)": func() (*session.Session, error) {
+			return svc.CreateSessionWithProfile(session.WithPrincipal(context.Background(), &system), session.ModeDefault, session.Limits{},
+				server.ProviderSelector{}, server.ProfileDefault, server.WithSessionID("sched--ownerless"), server.WithOwner(nil))
+		},
+		"no principal": func() (*session.Session, error) {
+			return svc.CreateSessionWithProfile(context.Background(), session.ModeDefault, session.Limits{},
+				server.ProviderSelector{}, server.ProfileDefault, server.WithSessionID("in-process-ownerless"))
+		},
+	} {
+		sess, err := create()
+		if err != nil {
+			t.Fatalf("%s create under ownership: %v", name, err)
+		}
+		if sess.Owner != nil {
+			t.Fatalf("%s create stamped owner %+v, want ownerless", name, sess.Owner)
+		}
+		if _, err := store.Load(context.Background(), sess.ID); err != nil {
+			t.Fatalf("%s create did not save the session: %v", name, err)
+		}
 	}
 }
 

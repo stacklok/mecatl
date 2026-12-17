@@ -604,6 +604,10 @@ func (h *HTTPHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, fmt.Errorf("%w: unrecognised permission mode %q", ErrInvalidArgument, body.Mode))
 		return
 	}
+	if err := h.svc.refuseOwnerlessWireCreate(r.Context()); err != nil {
+		writeServiceError(w, err)
+		return
+	}
 	sess, err := h.svc.CreateSessionWithProfile(r.Context(), mode, limits, sel, profile, opts...)
 	if err != nil {
 		writeServiceError(w, err)

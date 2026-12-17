@@ -628,7 +628,7 @@ func (h *host) affinity(ctx context.Context, id string) error {
 // i: NewService refuses OwnershipEnforced with a store that cannot create
 // atomically, and a PlacementProvider without Reattach; a host that sets
 // OwnershipEnforced puts a verified principal on every request through its
-// edge, and create refuses a request without one.
+// edge, and a CreateSession request without one is refused.
 func ownership(ctx context.Context, base server.Config) error {
 	cfg := base
 	cfg.SessionEngine = nil
@@ -654,8 +654,10 @@ func ownership(ctx context.Context, base server.Config) error {
 		return fmt.Errorf("NewService(ownership, memstore) = %v, want nil", err)
 	}
 	defer owned.Close()
-	if _, err := owned.CreateSession(ctx, session.ModeDefault, session.Limits{}); !errors.Is(err, server.ErrFailedPrecondition) {
-		return fmt.Errorf("create without a principal under ownership = %v, want ErrFailedPrecondition", err)
+	// A CreateSession request that reaches the handler without a principal is
+	// refused: the session would be ownerless and unreachable.
+	if _, err := server.NewHarnessServer(owned).CreateSession(ctx, &mecatlv1.CreateSessionRequest{}); status.Code(err) != codes.FailedPrecondition {
+		return fmt.Errorf("CreateSession request without a principal under ownership = %v, want FailedPrecondition", err)
 	}
 
 	// The host's edge: a PrincipalValidator behind the module's authenticator.
