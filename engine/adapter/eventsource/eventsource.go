@@ -648,6 +648,9 @@ func (f *folder) applyResult(ev session.Event) {
 			f.disposition = ev.Result.Disposition
 			f.progress = ev.Result.Progress
 			f.lastError = ev.Result.Error
+			if ev.Result.ContentRejected {
+				f.messages, _ = session.WithholdRejectedMedia(f.messages)
+			}
 		}
 	}
 	f.ended = !deferredRetry
