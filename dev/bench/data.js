@@ -525760,6 +525760,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797518590694,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0dc82c24255e47028300a94950dbf0c307d1de16",
+          "message": "chore(ci): publish mecatequi results with the release app token (#3355)\n\nCo-authored-by: toolhive-release-app[bot] <280093410+toolhive-release-app[bot]@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:34:27+01:00",
+          "tree_id": "b9224400d805d2247fa3389c3a125b3034aa0f0c",
+          "url": "https://github.com/stacklok/mecatl/commit/0dc82c24255e47028300a94950dbf0c307d1de16"
+        },
+        "date": 1797519354587,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13199,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680.5,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -683346,6 +683385,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797519348207,
+  "lastUpdate": 1797519355496,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
