@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
 	github.com/stacklok/mecatl/contracts v0.1.0
-	github.com/stacklok/mecatl/engine v0.19.0
+	github.com/stacklok/mecatl/engine v0.20.0
 	github.com/stacklok/mecatl/identitybroker v0.2.0
 	go.uber.org/goleak v1.3.0
 	golang.org/x/time v0.16.0
