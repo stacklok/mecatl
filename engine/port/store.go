@@ -248,7 +248,9 @@ type SessionDiscoveryMeta struct {
 	ModifiedAt      time.Time
 	State           session.State
 	Turns           int
+	ProviderID      string
 	ModelID         string
+	ReasoningEffort string
 	CreatedAt       time.Time
 	Title           string
 	TitleProvenance session.TitleProvenance

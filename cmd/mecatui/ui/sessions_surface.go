@@ -1153,10 +1153,8 @@ func filterSessions(sessions []client.SessionListItem, handles map[string]string
 			s.Relationship.ScheduleName, s.Relationship.OriginSessionID,
 			s.Relationship.TeamID, s.Relationship.MemberName,
 		}
-		if activeID != "" && s.ID == activeID {
-			if tuple := resolvedTuple(activeModel); tuple != "" {
-				fields = append(fields, tuple)
-			}
+		if tuple := sessionRowModelTuple(s, activeID != "" && s.ID == activeID, activeModel, 0); tuple != "" {
+			fields = append(fields, tuple)
 		}
 		for _, field := range fields {
 			if strings.Contains(strings.ToLower(field), needle) {
@@ -1559,25 +1557,41 @@ func sessionsPaginationStatus(st sessionsState) string {
 	}
 }
 
-func activeSessionRowTuple(summaryModelID string, activeModel client.ResolvedModel, rowWidth int) string {
-	if activeModel.ModelID == "" && activeModel.ProviderID == "" &&
-		activeModel.ReasoningEffort == "" && activeModel.RequestedReasoningEffort == "" {
-		// Nothing about the active session's resolved model is known yet: show
-		// only the summary's model, never a provider or effort we cannot vouch
-		// for. A partial resolution still merges with the summary's model ID.
-		tuple := modeldisplay.QualifiedID("", summaryModelID)
-		if budget := rowWidth - ansi.StringWidth("  ·   [current]"); rowWidth > 0 && budget > 0 {
+func sessionRowModelTuple(s client.SessionListItem, current bool, activeModel client.ResolvedModel, rowWidth int) string {
+	chrome := "  · "
+	if current {
+		chrome = "  ·   [current]"
+	}
+	var rm client.ResolvedModel
+	hasMeta := false
+	if current && (activeModel.ModelID != "" || activeModel.ProviderID != "" ||
+		activeModel.ReasoningEffort != "" || activeModel.RequestedReasoningEffort != "") {
+		rm = activeModel
+		rm.ModelID = cmp.Or(activeModel.ModelID, s.ModelID)
+		hasMeta = true
+	} else if s.ProviderID != "" || s.ReasoningEffort != "" || s.RequestedReasoningEffort != "" {
+		rm = client.ResolvedModel{
+			ProviderID:               s.ProviderID,
+			ModelID:                  s.ModelID,
+			ReasoningEffort:          s.ReasoningEffort,
+			RequestedReasoningEffort: s.RequestedReasoningEffort,
+		}
+		hasMeta = true
+	}
+	if !hasMeta {
+		// Neither live resolution nor persisted provider/effort metadata is known:
+		// show only the summary's model without inventing a provider or "(auto)".
+		tuple := modeldisplay.QualifiedID("", s.ModelID)
+		if budget := rowWidth - ansi.StringWidth(chrome); rowWidth > 0 && budget > 0 {
 			return ansi.Truncate(tuple, budget, "…")
 		}
 		return tuple
 	}
-	rm := activeModel
-	rm.ModelID = cmp.Or(activeModel.ModelID, summaryModelID)
 	tuple := resolvedTuple(rm)
 	if rowWidth > 0 && tuple != "" {
 		// Elide the model prefix so the (effort) suffix never splits across
 		// wrapped lines on narrow terminals.
-		budget := max(resolvedMinTupleWidth(rm), rowWidth-ansi.StringWidth("  ·   [current]"))
+		budget := max(resolvedMinTupleWidth(rm), rowWidth-ansi.StringWidth(chrome))
 		if budget < rowWidth {
 			return elideResolvedTuple(rm, budget)
 		}
@@ -1596,12 +1610,8 @@ func sessionRowText(s client.SessionListItem, handle string, current, activityIn
 	if handle != "" {
 		line += "  " + handle
 	}
-	if current {
-		if tuple := activeSessionRowTuple(s.ModelID, activeModel, rowWidth); tuple != "" {
-			line += "  · " + tuple
-		}
-	} else if s.ModelID != "" {
-		line += "  · " + terminaltext.SanitizeSingleLine(s.ModelID)
+	if tuple := sessionRowModelTuple(s, current, activeModel, rowWidth); tuple != "" {
+		line += "  · " + tuple
 	}
 	if s.Kind == client.SessionKindUnknown {
 		line += "  [Legacy session — inspect only]"

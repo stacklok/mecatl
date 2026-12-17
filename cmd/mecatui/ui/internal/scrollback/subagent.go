@@ -36,6 +36,7 @@ const MaxTraceEntries = 128 + 12
 // SubagentStart describes a started delegated child.
 type SubagentStart struct {
 	ChildID, Goal, Model, Provider, ExplicitRouterCategory, RoutedCategory, RoutedModel, RoutingReason string
+	ReasoningEffort, RequestedReasoningEffort                                                          string
 	Background                                                                                         bool
 	Routing                                                                                            RoutingDecision
 }

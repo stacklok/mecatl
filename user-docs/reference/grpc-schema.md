@@ -2492,6 +2492,8 @@ Which fields are set depends on the event kind:
 | `child_tool_call_id` | `string` |  |  | Exact branch tool.call/tool.result ID, scoped by branch_index; empty otherwise. |
 | `provider` | `string` |  |  | provider is the concrete provider that actually ran the branch. |
 | `explicit_router_category` | `string` |  |  | explicit_router_category is the requested router category only for an explicit provider:&#34;model-router&#34; selection. Classifier-originated routing leaves it empty. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token the branch runs at (branch_start only), or empty on historical/unspecified events. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the branch model steps down from it (branch_start only); empty otherwise. |
 
 
 
@@ -3234,6 +3236,9 @@ from its ListModels inventory by (provider_id, model_id) if it needs one.
 | `title_metadata` | `SessionTitle` |  |  | title_metadata is the canonical bounded, source-free title lifecycle projection. |
 | `token_usage` | `SessionSummary.TokenUsageEntry` | repeated |  | token_usage is the canonical durable session token accounting. Map keys identify usage types; `main` is ordinary main-session agent usage. Other keys are server-defined and are not enumerated here. |
 | `activity_state` | `string` |  |  | activity_state is the content-free persisted-history projection. It is present only when this server advertises session_activity_inventory. |
+| `provider_id` | `string` |  |  | provider_id is the persisted provider id this session ran on (empty for legacy rows or sessions without a provider label). |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token for this session (e.g. &#34;auto&#34;, &#34;low&#34;, ..., &#34;max&#34;), or empty for legacy rows. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the session&#39;s model steps down from it; empty otherwise. |
 
 
 
@@ -3598,6 +3603,8 @@ Which fields are set depends on the event kind:
 | `child_tool_call_id` | `string` |  |  | Exact child tool.call/tool.result ID, scoped by child_id; empty otherwise. |
 | `provider` | `string` |  |  | provider is the concrete provider that actually ran the child. |
 | `explicit_router_category` | `string` |  |  | explicit_router_category is the requested router category only for an explicit provider:&#34;model-router&#34; selection. Classifier-originated routing leaves it empty. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token the child runs at (subagent.start only), or empty on historical/unspecified events. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the child model steps down from it (subagent.start only); empty otherwise. |
 
 
 
@@ -3722,6 +3729,8 @@ shape — never any member content (no prompt body, no transcript).
 | `routing_decision` | `RoutingDecision` | optional |  | routing_decision is the optional bounded configured-router evidence captured for this member on team.start. Historical roster entries omit it. |
 | `provider` | `string` |  |  | provider is the concrete provider backing the retained member engine. |
 | `explicit_router_category` | `string` |  |  | explicit_router_category is the requested router category only for an explicit provider:&#34;model-router&#34; selection. Classifier-originated routing leaves it empty. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token the member runs at (team.start roster only), or empty on historical/unspecified events. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the member model steps down from it (team.start roster only); empty otherwise. |
 
 
 

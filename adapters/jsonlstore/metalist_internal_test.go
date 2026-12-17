@@ -1,11 +1,14 @@
 package jsonlstore
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/adapter/sessnap"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 )
 
@@ -96,5 +99,34 @@ func TestKnownStatesMatchSessionPackage(t *testing.T) {
 	if got, want := len(knownStates), len(realStates); got != want {
 		t.Errorf("knownStates has %d entries, want %d (the real session.State count) — "+
 			"there is a drifted/dead entry; sync knownStates with engine/session", got, want)
+	}
+}
+
+func TestMetaListAndPagingPreserveProviderAndReasoningEffort(t *testing.T) {
+	ctx := context.Background()
+	st, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	s := session.New("s-jsonl-meta", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1000, 0).UTC())
+	s.ProviderID = "openai"
+	s.ModelID = "gpt-5"
+	s.ReasoningEffort = "high"
+	if err := st.Save(ctx, s); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	rows, err := st.MetaList(ctx)
+	if err != nil {
+		t.Fatalf("MetaList: %v", err)
+	}
+	if len(rows) != 1 || rows[0].ModelID != "gpt-5" {
+		t.Fatalf("MetaList = %+v, want ModelID gpt-5", rows)
+	}
+	page, err := st.PageSessionMetadata(ctx, port.SessionMetadataPageRequest{Limit: 10})
+	if err != nil {
+		t.Fatalf("PageSessionMetadata: %v", err)
+	}
+	if len(page.Sessions) != 1 || page.Sessions[0].ProviderID != "openai" || page.Sessions[0].ModelID != "gpt-5" || page.Sessions[0].ReasoningEffort != "high" {
+		t.Fatalf("PageSessionMetadata = %+v, want openai/gpt-5 high", page.Sessions)
 	}
 }

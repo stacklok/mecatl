@@ -394,6 +394,9 @@ func TestParallelPayloadHasNoContentFields(t *testing.T) {
 		// and never enter the parent's Conversation — the behavioral canary suite
 		// (TestParallelNoContentLeakBehavioral) proves the raw body never crosses.
 		"Text": true, "Detail": true, "InnerKind": true, "ChildToolCallID": true,
+		// Issue #3211: effective and stepped-down requested reasoning effort tokens
+		// on branch_start — bare metadata, never branch content.
+		"ReasoningEffort": true, "RequestedReasoningEffort": true,
 	}
 	rt := reflect.TypeOf(session.ParallelPayload{})
 	for i := 0; i < rt.NumField(); i++ {

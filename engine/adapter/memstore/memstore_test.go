@@ -175,6 +175,29 @@ func onlyEstimatedBytes(t testing.TB, st *memstore.Store) int64 {
 	return page.Sessions[0].EstimatedBytes
 }
 
+func TestPageSessionMetadataPreservesProviderAndReasoningEffort(t *testing.T) {
+	ctx := context.Background()
+	st := memstore.New()
+	s := session.New("s-meta", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1000, 0).UTC())
+	s.ProviderID = "anthropic"
+	s.ModelID = "claude-opus-4-5"
+	s.ReasoningEffort = "xhigh"
+	if err := st.Save(ctx, s); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	page, err := st.PageSessionMetadata(ctx, sessionMetadataRequest())
+	if err != nil {
+		t.Fatalf("PageSessionMetadata: %v", err)
+	}
+	if len(page.Sessions) != 1 {
+		t.Fatalf("page sessions = %d, want 1", len(page.Sessions))
+	}
+	got := page.Sessions[0]
+	if got.ProviderID != "anthropic" || got.ModelID != "claude-opus-4-5" || got.ReasoningEffort != "xhigh" {
+		t.Fatalf("metadata = (%q, %q, %q), want (anthropic, claude-opus-4-5, xhigh)", got.ProviderID, got.ModelID, got.ReasoningEffort)
+	}
+}
+
 func sessionMetadataRequest() port.SessionMetadataPageRequest {
 	return port.SessionMetadataPageRequest{Limit: 10}
 }

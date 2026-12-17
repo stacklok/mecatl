@@ -1302,6 +1302,15 @@ message SessionSummary {
   // activity_state is the content-free persisted-history projection. It is
   // present only when this server advertises session_activity_inventory.
   string activity_state = 18;
+  // provider_id is the persisted provider id this session ran on (empty for
+  // legacy rows or sessions without a provider label).
+  string provider_id = 19;
+  // reasoning_effort is the effective reasoning-effort token for this session
+  // (e.g. "auto", "low", ..., "max"), or empty for legacy rows.
+  string reasoning_effort = 20;
+  // requested_reasoning_effort is the requested reasoning-effort token when
+  // the session's model steps down from it; empty otherwise.
+  string requested_reasoning_effort = 21;
 }
 
 // SessionRelationship carries the validated links appropriate to a session kind.
@@ -2606,6 +2615,12 @@ message Subagent {
   // explicit_router_category is the requested router category only for an explicit
   // provider:"model-router" selection. Classifier-originated routing leaves it empty.
   string explicit_router_category = 22;
+  // reasoning_effort is the effective reasoning-effort token the child runs at
+  // (subagent.start only), or empty on historical/unspecified events.
+  string reasoning_effort = 23;
+  // requested_reasoning_effort is the requested reasoning-effort token when the
+  // child model steps down from it (subagent.start only); empty otherwise.
+  string requested_reasoning_effort = 24;
 }
 
 // TeamMemberSpec is one roster entry forwarded on team.start. Mirrors
@@ -2658,6 +2673,12 @@ message TeamMemberSpec {
   // explicit_router_category is the requested router category only for an explicit
   // provider:"model-router" selection. Classifier-originated routing leaves it empty.
   string explicit_router_category = 11;
+  // reasoning_effort is the effective reasoning-effort token the member runs at
+  // (team.start roster only), or empty on historical/unspecified events.
+  string reasoning_effort = 12;
+  // requested_reasoning_effort is the requested reasoning-effort token when the
+  // member model steps down from it (team.start roster only); empty otherwise.
+  string requested_reasoning_effort = 13;
 }
 
 // Team is the BOUNDED observability projection carried by the three team.* events.
@@ -2871,6 +2892,12 @@ message Parallel {
   // explicit_router_category is the requested router category only for an explicit
   // provider:"model-router" selection. Classifier-originated routing leaves it empty.
   string explicit_router_category = 29;
+  // reasoning_effort is the effective reasoning-effort token the branch runs at
+  // (branch_start only), or empty on historical/unspecified events.
+  string reasoning_effort = 30;
+  // requested_reasoning_effort is the requested reasoning-effort token when the
+  // branch model steps down from it (branch_start only); empty otherwise.
+  string requested_reasoning_effort = 31;
 }
 
 // ToolCall is a request from the model to invoke a named tool. Mirrors

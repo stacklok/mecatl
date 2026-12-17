@@ -205,7 +205,8 @@ func (st *Store) PageSessionMetadata(_ context.Context, request port.SessionMeta
 		}
 		rows = append(rows, port.SessionDiscoveryMeta{
 			ID: id, ModifiedAt: st.savedAt[id], State: snap.State,
-			Turns: snap.Counters.Turns, ModelID: snap.ModelID, CreatedAt: snap.CreatedAt,
+			Turns: snap.Counters.Turns, ProviderID: snap.ProviderID, ModelID: snap.ModelID,
+			ReasoningEffort: snap.ReasoningEffort, CreatedAt: snap.CreatedAt,
 			Title: snap.Title, TitleProvenance: snap.TitleProvenance, EnvironmentRef: snap.EnvironmentRef,
 			Kind: kind, Relationship: snap.Relationship, Owner: snap.Owner,
 			Activity:       st.activities[id],

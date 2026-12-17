@@ -1306,7 +1306,7 @@ func subagentRosterTitle(ln *subagentLane, bodyWidth, titlePrefixWidth int) stri
 
 func subagentRosterDetails(ln *subagentLane) string {
 	details := []string{}
-	if routed := delegationModelLabelWithSelection(ln.routedCategory, ln.routedModel, ln.routingReason, ln.model, ln.provider, ln.explicitRouterCategory, ln.routingDecision); routed != "" {
+	if routed := delegationModelLabelWithEffort(ln.routedCategory, ln.routedModel, ln.routingReason, ln.model, ln.provider, ln.explicitRouterCategory, ln.reasoningEffort, ln.requestedReasoningEffort, ln.routingDecision); routed != "" {
 		details = append(details, routed)
 	}
 	details = append(details,
@@ -1762,7 +1762,7 @@ func parallelBranchTitle(br *parallelBranch, bodyWidth, titlePrefixWidth int) st
 
 func parallelBranchDetails(br *parallelBranch) string {
 	parts := []string{}
-	if routed := delegationModelLabelWithSelection(br.routedCategory, br.routedModel, br.routingReason, br.model, br.provider, br.explicitRouterCategory, br.routingDecision); routed != "" {
+	if routed := delegationModelLabelWithEffort(br.routedCategory, br.routedModel, br.routingReason, br.model, br.provider, br.explicitRouterCategory, br.reasoningEffort, br.requestedReasoningEffort, br.routingDecision); routed != "" {
 		parts = append(parts, routed)
 	}
 	parts = append(parts, parallelBranchState(br), plural(br.toolCount, "tool"), "↑"+renderfmt.HumanizeTokens(br.usage.InputTokens)+" ↓"+renderfmt.HumanizeTokens(br.usage.OutputTokens))
@@ -1826,7 +1826,7 @@ func parallelBranchLine(br *parallelBranch) string {
 		state = truncate(terminaltext.Sanitize(br.current), maxTraceToolNameLen) + "…"
 	}
 	routed := ""
-	if r := delegationModelLabelWithSelection(br.routedCategory, br.routedModel, br.routingReason, br.model, br.provider, br.explicitRouterCategory, br.routingDecision); r != "" {
+	if r := delegationModelLabelWithEffort(br.routedCategory, br.routedModel, br.routingReason, br.model, br.provider, br.explicitRouterCategory, br.reasoningEffort, br.requestedReasoningEffort, br.routingDecision); r != "" {
 		routed = " · " + r
 	}
 	return fmt.Sprintf("%s %s · %s%s · %s · %s · ↑%s ↓%s",
