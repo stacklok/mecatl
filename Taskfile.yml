@@ -806,6 +806,11 @@ tasks:
     cmds:
       - sh .github/scripts/server-consumer.sh
 
+  test:session-consumer:
+    desc: Build and run session/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off, against the sibling versions session/go.mod pins (needs network; last line PASS).
+    cmds:
+      - sh .github/scripts/session-consumer.sh
+
   test:server-tests-standalone:
     desc: Build the session module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
     cmds:
