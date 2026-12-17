@@ -45,8 +45,8 @@ import (
 
 // effortDefault is the picker label for the unset (server/alias/slot default)
 // selection, which maps to "" on the wire and in persisted state.
-// effortAuto is the picker label for the provider-default tier, sent as the
-// explicit "auto" token.
+// effortAuto is the wire token and picker label for the provider-default tier,
+// kept as a local literal so display-label changes cannot alter the wire value.
 const (
 	effortDefault = "default"
 	effortAuto    = "auto"
@@ -87,6 +87,7 @@ type effortState struct {
 	deps          surfaceDeps
 	list          bounded.List
 	choices       effortChoices
+	currentModel  client.ResolvedModel
 	inheritedTier string // non-empty when the effective concrete tier comes from server/alias config rather than a session override
 	intent        surfaceIntent
 	compact       bool   // view cache: refreshed from every Render offer
@@ -109,9 +110,27 @@ func (s *effortState) takeSurfaceIntent() surfaceIntent {
 	return intent
 }
 
+func (s *effortState) titleModelSuffix(avail int) string {
+	const sep = " · "
+	if avail > 0 {
+		budget := avail - ansi.StringWidth(sep)
+		if budget < 2 {
+			return ""
+		}
+		if elided := elideResolvedTuple(s.currentModel, budget); elided != "" {
+			return sep + elided
+		}
+		return ""
+	}
+	if tuple := resolvedTuple(s.currentModel); tuple != "" {
+		return sep + tuple
+	}
+	return ""
+}
+
 func (s *effortState) modalMaxOuterWidth() int {
 	frame := s.deps.theme.Style("askCard").GetHorizontalFrameSize()
-	width := ansi.StringWidth("Reasoning effort")
+	width := ansi.StringWidth("Reasoning effort" + s.titleModelSuffix(0))
 	for _, tier := range s.choices.tiers {
 		width = max(width, effortRowGutterWidth+ansi.StringWidth(effortRowText(tier)))
 	}
@@ -190,10 +209,11 @@ func effortWireValue(tier string) string {
 	return tier
 }
 
-// effortLabel maps an effort value to its picker label: the empty (unset) value
-// displays as default, every other value is itself. Used to mark the current row
-// and to find the cursor's initial position.
-func effortLabel(value string) string {
+// pickerEffortLabel maps a picker/selection effort value to its row label: the
+// empty (unset) value displays as "default" (inherit server/alias config),
+// every other value is itself. Distinct from modeldisplay.EffortLabel, which
+// formats a live resolved session (where empty means "auto").
+func pickerEffortLabel(value string) string {
 	if value == "" {
 		return effortDefault
 	}
@@ -233,7 +253,7 @@ func (m Model) pickerInitialEffort() string {
 // otherwise.
 func (m Model) currentEffortTier() string {
 	if m.resolvedSessionModel.ReasoningEffort != "" {
-		return effortLabel(m.resolvedSessionModel.ReasoningEffort)
+		return pickerEffortLabel(m.resolvedSessionModel.ReasoningEffort)
 	}
 	if m.currentEffortOverride() == effortAuto {
 		return effortAuto
@@ -277,6 +297,7 @@ func (m Model) refreshOpenEffort() {
 // it on the current effort.
 func (m Model) fillEffortChoices(s *effortState) {
 	cursor := s.list.CursorID()
+	s.currentModel = m.resolvedSessionModel
 	s.choices = m.effortChoicesFor()
 	current := m.currentEffortTier()
 	s.inheritedTier = ""
@@ -309,7 +330,7 @@ func (m Model) fillEffortChoices(s *effortState) {
 // effort value, or 0 (default) when none matches (an unknown/unset effort lands
 // on default, the safe default).
 func effortCursorFor(tiers []string, current string) int {
-	want := effortLabel(current)
+	want := pickerEffortLabel(current)
 	for i, tier := range tiers {
 		if tier == want {
 			return i
@@ -491,6 +512,15 @@ func (s *effortState) footerLines(width int) []string {
 	return append(footer, skillsTextLines(th.Style("muted"), "● current  ·  default = server/alias  ·  auto = provider default", width)...)
 }
 
+func (s *effortState) titleLines(width int) []string {
+	const heading = "Reasoning effort"
+	th := s.deps.theme
+	if suffix := s.titleModelSuffix(width - ansi.StringWidth(heading)); suffix != "" {
+		return []string{th.Style("askTitle").Render(heading) + th.Style("muted").Render(suffix)}
+	}
+	return skillsTextLines(th.Style("askTitle"), heading, width)
+}
+
 func (s *effortState) Render(width, height int) (string, []ClickableRegion) {
 	offer := [2]int{width, height}
 	reveal := offer != s.offer || s.list.RevealPending()
@@ -502,7 +532,7 @@ func (s *effortState) Render(width, height int) (string, []ClickableRegion) {
 		return "", nil
 	}
 	th, hk := s.deps.theme, s.deps.marks
-	title := skillsTextLines(th.Style("askTitle"), "Reasoning effort", width)
+	title := s.titleLines(width)
 	footer := s.footerLines(width)
 	controlsText, controls := s.footerControls(width)
 	var warning []string

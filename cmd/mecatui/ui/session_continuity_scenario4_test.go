@@ -64,7 +64,7 @@ func TestSessionContinuityUX_Scenario4_SearchFields(t *testing.T) {
 	}
 	handle := sessionDisplayHandles([]client.SessionListItem{row})[row.ID]
 	for _, query := range []string{"scheduler", "FULL-ID", handle, "gpt-5", "repo", "PARENT-ALPHA", "CALL-BETA", "TEAM-GAMMA", "reviewer"} {
-		if got := filterSessions([]client.SessionListItem{row}, map[string]string{row.ID: handle}, query); len(got) != 1 {
+		if got := filterSessions([]client.SessionListItem{row}, map[string]string{row.ID: handle}, query, "", client.ResolvedModel{}); len(got) != 1 {
 			t.Errorf("query %q did not match all advertised fields", query)
 		}
 	}

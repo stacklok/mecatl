@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/schedparse"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
@@ -966,7 +967,7 @@ func renderScheduleConfirm(th theme.Theme, st scheduleState, hk helpKeys, _, _ i
 func renderScheduleSpecBlock(b *strings.Builder, muted lipgloss.Style, spec client.ScheduleSpec) {
 	b.WriteString(muted.Render("trigger: ") + terminaltext.Sanitize(triggerSummary(spec)) + "\n")
 	if spec.Selector.ProviderID != "" || spec.Selector.ModelID != "" {
-		b.WriteString(muted.Render("model: ") + terminaltext.Sanitize(spec.Selector.ProviderID+"/"+spec.Selector.ModelID) + "\n")
+		b.WriteString(muted.Render("model: ") + modeldisplay.QualifiedID(spec.Selector.ProviderID, spec.Selector.ModelID) + "\n")
 	}
 	if spec.Profile != "" {
 		b.WriteString(muted.Render("workspace access: ") + scheduleWorkspaceAccessText(spec.Profile) + "\n")

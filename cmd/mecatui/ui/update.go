@@ -610,8 +610,9 @@ func (m Model) applySessionReady(msg client.SessionReadyMsg) (tea.Model, tea.Cmd
 	// (chooseModel); surface it on the rebind instead of the bare "connected", then
 	// clear the one-shot so a later connect never echoes a stale note.
 	if note := m.pendingModelSwitchNote; note != "" {
-		m.pendingModelSwitchNote = ""
-		m.statusMsg = m.deps.Theme.Style("success").Render(note)
+		receipt := m.pendingModelSwitchReceipt
+		(&m).clearModelSwitchReceipt()
+		m.statusMsg = m.deps.Theme.Style("success").Render(m.resolvedSwitchNote(receipt, note))
 	} else {
 		m.statusMsg = "connected"
 	}
@@ -744,11 +745,11 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m = m.resetSessionDerived()
 		mm, cmd, handled := m.applySessionReady(ready)
 		m = mm.(Model)
-		// setResolvedSessionModel's merge is model-ID-keyed: a same-model update only
-		// raises the known context window and leaves ReasoningEffort untouched, but an
-		// effort switch's whole point is a new ReasoningEffort at the SAME model — so
-		// the fork's resolved snapshot must be applied verbatim here, not merged.
+		// setResolvedSessionModel merges a same-model update (it raises the context
+		// window and copies effort fields), so a field the successor snapshot lowers
+		// or clears would survive. Apply the fork's snapshot verbatim instead.
 		m.resolvedSessionModel = resolved
+		(&m).syncOpenSurfacesResolvedModel()
 		m.sessionState = msg.snapshot.State
 		m.sessionCreatedAt = msg.snapshot.CreatedAt
 		m.activePlacement = msg.snapshot.Placement
@@ -785,8 +786,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			// Applied verbatim, not merged: an effort switch keeps the model and
 			// changes only its effort, which the model-keyed merge would not take.
 			m.resolvedSessionModel = resolved
+			(&m).syncOpenSurfacesResolvedModel()
 		}
-		m.statusMsg = m.deps.Theme.Style("success").Render(msg.note)
+		m.statusMsg = m.deps.Theme.Style("success").Render(m.resolvedInPlaceSwitchNote(msg))
 		focusCmd := m.prompt.Focus()
 		m.refreshView()
 		return m, tea.Batch(focusCmd, m.saveSelectionCmd(sel)), true
@@ -810,7 +812,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.phase = phaseIdle
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
-			"could not switch to effort " + effortLabel(msg.sel.ReasoningEffort) + ": " + terminaltext.Sanitize(msg.err.Error()))
+			"could not switch to effort " + pickerEffortLabel(msg.sel.ReasoningEffort) + ": " + terminaltext.Sanitize(msg.err.Error()))
 		focusCmd := m.prompt.Focus()
 		m.refreshView()
 		return m, tea.Batch(focusCmd, (&m).armLiveFeed()), true
@@ -853,7 +855,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		m.pendingModelSwitchNote = ""
+		(&m).clearModelSwitchReceipt()
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to " + terminaltext.Sanitize(msg.model) + ": " + terminaltext.Sanitize(msg.err.Error()))
 		focusCmd := m.prompt.Focus()
@@ -999,14 +1001,14 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.createModelSelection = client.ModelSelection{}
 		m.modelCatalog.active = client.ModelSelection{}
 		m.liveSessionKeepsClearedPick = false
-		notice := "saved model " + terminaltext.Sanitize(modelSelLabel(msg.rejected)) +
+		notice := "saved model " + modelSelLabel(msg.rejected) +
 			" was rejected by the server (" + terminaltext.Sanitize(msg.err.Error()) +
 			") — using the server default"
-		// Name the model the session actually fell back to, when known — mirroring
-		// the key-removed reconcile notice. The fallback create's response already
-		// carries it (applySessionReady set m.resolvedSessionModel from msg.ready).
-		if id := m.resolvedSessionModel.ModelID; id != "" {
-			notice += " — now running " + terminaltext.Sanitize(id)
+		// Name the model+effort tuple the session actually fell back to, when known —
+		// mirroring the key-removed reconcile notice. The fallback create's response
+		// already carries it (applySessionReady set m.resolvedSessionModel from msg.ready).
+		if tuple := m.resolvedModelTuple(); tuple != "" {
+			notice += " — now running " + tuple
 		}
 		m.statusMsg = m.deps.Theme.Style("warning").Render(notice)
 		return m, cmd, handled
@@ -1035,7 +1037,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.phase = phaseIdle
 		m = m.bindSessionID("")
 		m.restartFailed = true
-		m.pendingModelSwitchNote = ""
+		(&m).clearModelSwitchReceipt()
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to " + terminaltext.Sanitize(msg.model) + ": " +
 				terminaltext.Sanitize(msg.err.Error()) + " — press " + firstKey(m.keys.Submit, "enter") + " to retry")
@@ -2661,7 +2663,7 @@ func (m Model) applyModelsSurfaceIntent(intent surfaceIntent) (model tea.Model, 
 		m = mm.(Model)
 		if surface, ok := m.modal.(*modelsState); ok {
 			surface.catalog.globalDefault = m.modelCatalog.globalDefault
-			surface.provenance = m.modelProvenanceLine()
+			m.syncModelsProvenance(surface)
 		}
 		return m, cmd, true, false
 	default:

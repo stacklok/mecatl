@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
 )
 
@@ -18,12 +20,15 @@ const obsidianBG = "#0E1311"
 // caller (ui.help.go) from the model + relayed capabilities. The welcome package
 // stays decoupled from ui/client: it receives plain strings + bools, not a Model.
 type Info struct {
-	Cwd      string // workspace path (already display-trimmed by the caller if needed)
-	Model    string // active model id ("" → omit the line)
-	Provider string // provider name ("" → just the model)
-	Version  string // mecatui build version ("" → omit)
-	Tagline  string // one-line tagline under the identity ("" → omit)
-	Submit   string // live submit chord used by the prompt hint ("" → "enter")
+	Cwd             string // workspace path (already display-trimmed by the caller if needed)
+	Model           string // active model id (omitted with Provider when both are empty)
+	Provider        string // provider name (omitted when empty; renders alone if Model is empty)
+	Effort          string // effective reasoning effort (or explicit selection effort when !EffortResolved)
+	RequestedEffort string // requested reasoning effort (differs from Effort when stepped down)
+	EffortResolved  bool   // true when Effort/RequestedEffort come from a server-resolved session (empty => "auto"); false omits empty effort
+	Version         string // mecatui build version ("" → omit)
+	Tagline         string // one-line tagline under the identity ("" → omit)
+	Submit          string // live submit chord used by the prompt hint ("" → "enter")
 
 	// Affordances are the pre-rendered (themed) affordance rows the caller builds
 	// from its caps-tailored zeroStateRows(), so the welcome card's chord list stays
@@ -113,7 +118,7 @@ func sectionCost(s splashSection, isFirst bool) int {
 // Splash assembles the UN-framed welcome body and GUARANTEES it fits the height
 // budget: mascot (top, sized by Tier and dropped entirely when it can't fit) ·
 // gradient wordmark · title · hint · then the OPTIONAL info sections (cwd /
-// model·provider / version / tagline / affordances / memory) included greedily by
+// provider/model (effort) / version / tagline / affordances / memory) included greedily by
 // keep-priority only while they still fit `height - cardChrome`. The caller frames
 // it (centerCard, which adds cardChrome rows). The literal "Welcome to mecatui"
 // always appears (a test greps it).
@@ -128,7 +133,7 @@ func Splash(th theme.Theme, in Info, width, height int) string {
 	}
 
 	head := splashHead(th, in, width, height)
-	optional := splashOptional(th, in)
+	optional := splashOptional(th, in, width)
 	include := fitOptional(head, optional, height-cardChrome)
 
 	// Emit in DISPLAY order: head (always), then the included optional sections in
@@ -203,13 +208,13 @@ func splashHead(th theme.Theme, in Info, width, height int) []splashSection {
 // splashOptional builds the optional info sections in DISPLAY order, each tagged
 // with its KEEP-priority (the order they're dropped as the budget tightens:
 // affordances most valuable, the memory note least). Absent fields are skipped.
-func splashOptional(th theme.Theme, in Info) []splashSection {
+func splashOptional(th theme.Theme, in Info, width int) []splashSection {
 	muted := th.Style("muted")
 	var optional []splashSection
 	if in.Cwd != "" {
 		optional = append(optional, splashSection{text: muted.Render("  " + in.Cwd), keep: 2})
 	}
-	if line := modelLine(in); line != "" {
+	if line := modelLineFitted(in, width); line != "" {
 		optional = append(optional, splashSection{text: muted.Render("  " + line), keep: 3})
 	}
 	if in.Version != "" {
@@ -268,19 +273,44 @@ func fitOptional(head, optional []splashSection, budget int) map[int]bool {
 	return include
 }
 
-// modelLine composes the "model · provider" identity line from Info, omitting
-// absent halves so a bare model or a bare provider renders cleanly.
+// cardHorizontalReserve is the askCard horizontal frame (2 border + 4 padding)
+// plus the 2-cell indent applied to splash info rows.
+const cardHorizontalReserve = 8
+
+func effortUnresolved(in Info) bool {
+	return !in.EffortResolved && strings.TrimSpace(in.Effort) == "" && strings.TrimSpace(in.RequestedEffort) == ""
+}
+
+// modelLine composes the canonical "provider/model (effort)" identity line
+// from Info when effort is resolved or explicitly selected, or bare
+// "provider/model" before resolution when no explicit effort is set (so an
+// inherited/unknown effort is never mislabelled as "(auto)"). Returns "" when
+// both Provider and Model are empty.
 func modelLine(in Info) string {
-	switch {
-	case in.Model != "" && in.Provider != "":
-		return in.Model + " · " + in.Provider
-	case in.Model != "":
-		return in.Model
-	case in.Provider != "":
-		return in.Provider
-	default:
+	if effortUnresolved(in) {
+		return modeldisplay.QualifiedID(in.Provider, in.Model)
+	}
+	return modeldisplay.Tuple(in.Provider, in.Model, in.Effort, in.RequestedEffort)
+}
+
+// modelLineFitted fits modelLine within the card's horizontal text budget when
+// width > 0, preserving the effort suffix whenever room permits.
+func modelLineFitted(in Info, width int) string {
+	if width <= 0 {
+		return modelLine(in)
+	}
+	budget := width - cardHorizontalReserve
+	if budget <= 0 {
 		return ""
 	}
+	if effortUnresolved(in) {
+		base := modeldisplay.QualifiedID(in.Provider, in.Model)
+		if base == "" {
+			return ""
+		}
+		return ansi.Truncate(base, budget, "…")
+	}
+	return modeldisplay.ElideTuple(in.Provider, in.Model, in.Effort, in.RequestedEffort, budget)
 }
 
 // ObsidianBG is the exported mascot keyed-background colour, for any caller that

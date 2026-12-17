@@ -42,25 +42,35 @@ func newTemplateSource(templates TemplateSet, interval time.Duration) *statusLin
 
 func newTemplateSourceWithTicks(templates TemplateSet, ticks <-chan time.Time) *statusLineSource {
 	defaults := defaultTemplateSet()
-	header := compileVariants(templates.Header, defaults.Header)
-	footer := compileVariants(templates.Footer, defaults.Footer)
+	header := compileVariants(templates.Header, defaults.Header, defaultNarrowHeaderTemplates)
+	footer := compileVariants(templates.Footer, defaults.Footer, nil)
 	return newSource(ticks, func(ctx context.Context, input Input) Result {
 		return renderTemplates(ctx, header, footer, input)
 	})
 }
 
-type templateVariants struct{ full, compact, minimal statusTemplate }
+type templateVariants struct {
+	full, compact, minimal statusTemplate
+	narrow                 []statusTemplate
+}
 type statusTemplate struct {
 	template *template.Template
 	fallback *template.Template
 }
 
-func compileVariants(given, defaults SurfaceTemplates) templateVariants {
-	return templateVariants{
+func compileVariants(given, defaults SurfaceTemplates, narrowFallbacks []string) templateVariants {
+	v := templateVariants{
 		full:    parseStatusTemplate("full", firstTemplate(given.Full, defaults.Full), defaults.Full),
 		compact: parseStatusTemplate("compact", firstTemplate(given.Compact, defaults.Compact), defaults.Compact),
 		minimal: parseStatusTemplate("minimal", firstTemplate(given.Minimal, defaults.Minimal), defaults.Minimal),
 	}
+	if len(narrowFallbacks) > 0 && given.Compact == "" && given.Minimal == "" {
+		v.narrow = make([]statusTemplate, 0, len(narrowFallbacks))
+		for i, src := range narrowFallbacks {
+			v.narrow = append(v.narrow, parseStatusTemplate("narrow-"+strconv.Itoa(i), src, src))
+		}
+	}
+	return v
 }
 func firstTemplate(given, fallback string) string {
 	if given != "" {
@@ -109,9 +119,20 @@ func (t statusTemplate) render(ctx context.Context, input templateInput) Documen
 func renderTemplates(ctx context.Context, header, footer templateVariants, input Input) Result {
 	projection := newTemplateInput(input)
 	headerFull, headerCompact, headerMinimal := header.full.render(ctx, projection), header.compact.render(ctx, projection), header.minimal.render(ctx, projection)
+	headerCandidates := make([]Surface, 0, 3+len(header.narrow))
+	headerCandidates = append(headerCandidates, headerFull.Header, headerCompact.Header)
+	for _, narrow := range header.narrow {
+		// Skip the title-less model-only tier when no model is present so an
+		// untitled/connecting session falls through to Minimal cleanly.
+		if input.Model.ProviderLabel == "" {
+			continue
+		}
+		headerCandidates = append(headerCandidates, narrow.render(ctx, projection).Header)
+	}
+	headerCandidates = append(headerCandidates, headerMinimal.Header)
 	footerFull, footerCompact, footerMinimal := footer.full.render(ctx, projection), footer.compact.render(ctx, projection), footer.minimal.render(ctx, projection)
 	return Result{
-		Header: selectTemplateSurface(input.Terminal.HeaderAvailCols, headerFull.Header, headerCompact.Header, headerMinimal.Header),
+		Header: selectTemplateSurface(input.Terminal.HeaderAvailCols, headerCandidates...),
 		Footer: selectTemplateSurface(input.Terminal.FooterAvailCols, footerFull.Footer, footerCompact.Footer, footerMinimal.Footer),
 	}
 }
@@ -156,7 +177,9 @@ type templateLiveTeam struct {
 	Working, Total int
 }
 type templateServer struct{ DisplayTarget, ConnectionMode templateText }
-type templateSession struct{ Title, Handle, Mode, ReasoningEffort templateText }
+type templateSession struct {
+	Title, Handle, Mode, ReasoningEffort, RequestedReasoningEffort templateText
+}
 type templateModel struct {
 	ProviderID, ID, ProviderLabel, FriendlyName, Route templateText
 	ContextWindow                                      templateContextAtom
@@ -290,7 +313,7 @@ func newTemplateInput(input Input) templateInput {
 	return templateInput{
 		Version:    input.Version,
 		Server:     templateServer{escapeTemplateText(input.Server.DisplayTarget), escapeTemplateText(input.Server.ConnectionMode)},
-		Session:    templateSession{escapeTemplateText(input.Session.Title), escapeTemplateText(input.Session.Handle), escapeTemplateText(input.Session.Mode), escapeTemplateText(input.Session.ReasoningEffort)},
+		Session:    templateSession{escapeTemplateText(input.Session.Title), escapeTemplateText(input.Session.Handle), escapeTemplateText(input.Session.Mode), escapeTemplateText(input.Session.ReasoningEffort), escapeTemplateText(input.Session.RequestedReasoningEffort)},
 		Model:      templateModel{escapeTemplateText(input.Model.ProviderID), escapeTemplateText(input.Model.ID), escapeTemplateText(input.Model.ProviderLabel), escapeTemplateText(input.Model.FriendlyName), escapeTemplateText(input.Model.Route), templateContextAtom{input.Model.ContextWindow.Raw, escapeTemplateText(input.Model.ContextWindow.Human)}},
 		Usage:      templateUsage{templateUsageAtom{input.Usage.Input.Raw, escapeTemplateText(input.Usage.Input.Human)}, templateUsageAtom{input.Usage.Output.Raw, escapeTemplateText(input.Usage.Output.Human)}, templateUsageAtom{input.Usage.CacheRead.Raw, escapeTemplateText(input.Usage.CacheRead.Human)}, templateUsageAtom{input.Usage.CacheWrite.Raw, escapeTemplateText(input.Usage.CacheWrite.Human)}, input.Usage.CacheReadPercent},
 		Context:    templateContext{templateContextAtom{input.Context.Used.Raw, escapeTemplateText(input.Context.Used.Human)}, templateContextAtom{input.Context.Window.Raw, escapeTemplateText(input.Context.Window.Human)}, input.Context.Percent, input.Context.Known, input.Context.Estimated},

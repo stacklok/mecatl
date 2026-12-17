@@ -251,9 +251,13 @@ func TestStatusLineCommandDoesNotTrimNonASCIIOutputBoundary(t *testing.T) {
 	}
 }
 
-func TestStatusInputProtocolV6WorkspacePathNameAndContext(t *testing.T) {
+func TestStatusInputProtocolV7WorkspacePathNameAndContext(t *testing.T) {
 	input := Input{
 		Version: ProtocolVersion,
+		Session: Session{
+			ReasoningEffort:          "high",
+			RequestedReasoningEffort: "xhigh",
+		},
 		Context: Context{
 			Used:      ContextAtom{Raw: 75, Human: "75"},
 			Window:    ContextAtom{Raw: 100, Human: "100"},
@@ -269,8 +273,8 @@ func TestStatusInputProtocolV6WorkspacePathNameAndContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal status input: %v", err)
 	}
-	if ProtocolVersion != 6 || !strings.Contains(string(wire), `"FooterAvailCols":80,"Emoji":true`) || !strings.Contains(string(wire), `"Model":{"ProviderID":"openai","ID":"gpt-5","ProviderLabel":"openai/gpt-5","FriendlyName":"GPT-5","Route":""`) || strings.Contains(string(wire), "DisplayName") || !strings.Contains(string(wire), `"Name":"provider label"`) || !strings.Contains(string(wire), `"Path":"/eligible/root"`) || !strings.Contains(string(wire), `"Context":{"Used":{"Raw":75,"Human":"75"},"Window":{"Raw":100,"Human":"100"},"Percent":75,"Known":true,"Estimated":true}`) || strings.Contains(string(wire), "Basename") {
-		t.Fatalf("status input v6 workspace/context/terminal projection = %s", wire)
+	if ProtocolVersion != 7 || !strings.Contains(string(wire), `"ReasoningEffort":"high","RequestedReasoningEffort":"xhigh"`) || !strings.Contains(string(wire), `"FooterAvailCols":80,"Emoji":true`) || !strings.Contains(string(wire), `"Model":{"ProviderID":"openai","ID":"gpt-5","ProviderLabel":"openai/gpt-5","FriendlyName":"GPT-5","Route":""`) || strings.Contains(string(wire), "DisplayName") || !strings.Contains(string(wire), `"Name":"provider label"`) || !strings.Contains(string(wire), `"Path":"/eligible/root"`) || !strings.Contains(string(wire), `"Context":{"Used":{"Raw":75,"Human":"75"},"Window":{"Raw":100,"Human":"100"},"Percent":75,"Known":true,"Estimated":true}`) || strings.Contains(string(wire), "Basename") {
+		t.Fatalf("status input v7 workspace/context/terminal projection = %s", wire)
 	}
 	templates := NewTemplateSource(TemplateSet{Footer: SurfaceTemplates{Full: `<footer><text>[{{.Workspace.Path}}]</text></footer>`}}, 0)
 	t.Cleanup(func() { _ = templates.Close(context.Background()) })

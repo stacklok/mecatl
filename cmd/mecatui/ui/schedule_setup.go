@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
@@ -309,7 +310,7 @@ func scheduleSetupAuthorizationText(sched client.Schedule, ceilingListed bool) s
 	b.WriteString("permission mode: " + terminaltext.SanitizeSingleLine(mode) + "\n")
 	b.WriteString("runs may change things: " + yesNo(spec.Mutating) + "\n")
 	if spec.Selector.ProviderID != "" || spec.Selector.ModelID != "" {
-		b.WriteString("model: " + terminaltext.SanitizeSingleLine(spec.Selector.ProviderID+"/"+spec.Selector.ModelID) + "\n")
+		b.WriteString("model: " + modeldisplay.QualifiedID(spec.Selector.ProviderID, spec.Selector.ModelID) + "\n")
 	}
 	if spec.Profile != "" {
 		b.WriteString("workspace access: " + scheduleWorkspaceAccessText(spec.Profile) + "\n")

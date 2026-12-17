@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/renderfmt"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
@@ -1175,16 +1176,13 @@ func subagentModelLabel(category, routedModel, routingReason, model string) stri
 
 // qualifiedModelLabel displays the exact provider/model identity when both are
 // available; older servers without a provider retain their model-only label.
+// An empty (or control-only) model returns "" even when provider is set so
+// callers that pass an optional routed model never fabricate a bare provider.
 func qualifiedModelLabel(provider, model string) string {
-	model = terminaltext.Sanitize(model)
-	if model == "" {
+	if modeldisplay.QualifiedID("", model) == "" {
 		return ""
 	}
-	provider = terminaltext.Sanitize(provider)
-	if provider == "" {
-		return model
-	}
-	return provider + "/" + model
+	return modeldisplay.QualifiedID(provider, model)
 }
 
 // delegationModelLabelWithSelection renders the actual provider/model identity

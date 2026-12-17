@@ -615,18 +615,22 @@ func (m Model) renderZeroState() string {
 	}
 
 	hk := m.helpKeyMarkings()
+	provider, model, effort, requested, effortResolved := m.zeroStateModelInfo()
 	in := welcome.Info{
-		Cwd:         m.deps.Workspace,
-		Model:       m.zeroStateModelName(),
-		Provider:    m.createModelSelection.ProviderID, // "" when no selection yet → modelLine omits it
-		Version:     m.deps.Version,
-		Tagline:     "your local agentic coding harness",
-		Submit:      hk.submit,
-		Affordances: m.zeroStateAffordanceRows(),
-		MemoryNote:  m.zeroStateMemoryNote(),
-		GatewayNote: m.zeroStateGatewayNote(),
-		FullColor:   m.fullColor,
-		Kitty:       m.kittyActive,
+		Cwd:             m.deps.Workspace,
+		Model:           model,
+		Provider:        provider,
+		Effort:          effort,
+		RequestedEffort: requested,
+		EffortResolved:  effortResolved,
+		Version:         m.deps.Version,
+		Tagline:         "your local agentic coding harness",
+		Submit:          hk.submit,
+		Affordances:     m.zeroStateAffordanceRows(),
+		MemoryNote:      m.zeroStateMemoryNote(),
+		GatewayNote:     m.zeroStateGatewayNote(),
+		FullColor:       m.fullColor,
+		Kitty:           m.kittyActive,
 	}
 	return centerCard(th, welcome.Splash(th, in, width, height), width, height)
 }
@@ -688,13 +692,24 @@ func (m Model) zeroStateGatewayNote() string {
 		"  " + terminaltext.Sanitize(row.ProviderID) + " gateway detected (no API key needed) — /models")
 }
 
-// zeroStateModelName picks the model id shown on the splash: the picker's active
-// selection once set, else the launch-time --model display (mirrors the header).
-func (m Model) zeroStateModelName() string {
-	if name := m.createModelSelection.ModelID; name != "" {
-		return terminaltext.Sanitize(name)
+// zeroStateModelInfo returns the (provider, model, effort, requestedEffort,
+// effortResolved) tuple shown on the welcome splash, preferring the
+// server-resolved session model (matching the header), then the picker's active
+// selection, then the launch-time --model fallback for older servers.
+// effortResolved is true only when the server reported ResolvedModel; fallback
+// selections with empty effort are unresolved (inherit) and must not be
+// labelled "(auto)".
+func (m Model) zeroStateModelInfo() (provider, model, effort, requested string, effortResolved bool) {
+	if rm := m.resolvedSessionModel; rm.ModelID != "" || rm.ProviderID != "" {
+		return rm.ProviderID, rm.ModelID, rm.ReasoningEffort, rm.RequestedReasoningEffort, true
 	}
-	return m.deps.Model
+	if sel := m.createModelSelection; sel.ModelID != "" || sel.ProviderID != "" {
+		return sel.ProviderID, sel.ModelID, sel.ReasoningEffort, "", false
+	}
+	if m.deps.Model != "" {
+		return "", m.deps.Model, m.createModelSelection.ReasoningEffort, "", false
+	}
+	return "", "", "", "", false
 }
 
 // zeroStateRows is the affordance list on the welcome card. Every row is

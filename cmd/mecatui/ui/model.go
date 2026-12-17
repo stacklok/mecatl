@@ -919,14 +919,14 @@ type Model struct {
 	// restart sets this); it is never cleared (a restart is one-way for the run).
 	restartedThisRun bool
 
-	// pendingModelSwitchNote is the transient status note armed by chooseModel when the
-	// user picks a model — surfaced on the SessionReadyMsg rebind as "switched to
-	// <model> — conversation kept". It is a one-shot: a single
-	// non-empty value is consumed by applySessionReady and cleared, so a later
-	// connect/reconnect that happens to pass through applySessionReady (e.g. the
-	// startup create) never echoes a stale model-switch note. Empty ⇒ the rebind falls
-	// back to the plain "connected" status.
-	pendingModelSwitchNote string
+	// pendingModelSwitchNote is the transient fallback status note armed by
+	// chooseModel when the user picks or resets a model — surfaced on the
+	// SessionReadyMsg rebind when the server does not echo ResolvedModel, or when
+	// pendingModelSwitchReceipt.kind is switchReceiptNone (verbatim caveat note).
+	// Both fields are one-shot: consumed by applySessionReady and cleared on any
+	// switch failure so a later connect never echoes a stale receipt.
+	pendingModelSwitchNote    string
+	pendingModelSwitchReceipt pendingSwitchReceipt
 
 	// pendingInitialPrompt is the CLI-supplied seed prompt (-p/--prompt +
 	// --prompt-file) awaiting its first session ready. Seeded from

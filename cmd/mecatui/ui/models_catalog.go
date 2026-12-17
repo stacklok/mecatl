@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 )
 
@@ -93,6 +94,29 @@ func (m Model) updateModelsMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	}
 }
 
+// syncModelsProvenance refreshes an open /models picker's resolved model and
+// structured provenance fields together so narrow-width rendering can elide the
+// tuple without re-parsing the formatted line.
+func (m Model) syncModelsProvenance(surface *modelsState) {
+	surface.resolved = m.resolvedSessionModel
+	tuple, tail := m.modelProvenanceParts()
+	surface.provenanceTuple = tuple
+	surface.provenanceTail = tail
+	if tuple == "" {
+		surface.provenance = ""
+	} else {
+		surface.provenance = "current: " + tuple + tail
+	}
+}
+
+// refreshOpenModels updates an open /models picker's resolved model and
+// provenance line after the live session's resolved model changes.
+func (m Model) refreshOpenModels() {
+	if surface, ok := m.modal.(*modelsState); ok {
+		m.syncModelsProvenance(surface)
+	}
+}
+
 // applyModelsCatalog applies a root-accepted catalog response to durable Model
 // state, mirrors it into an open picker, and continues startup connection after
 // either a result or a listing failure. An open models surface consumes every
@@ -119,8 +143,7 @@ func (m Model) applyModelsCatalog(msg client.ModelsMsg) (tea.Model, tea.Cmd, boo
 	m = m.reduceModelCatalog(msg)
 	if surface, ok := m.modal.(*modelsState); ok {
 		surface.catalog = m.pickerModelCatalog()
-		surface.resolved = m.resolvedSessionModel
-		surface.provenance = m.modelProvenanceLine()
+		m.syncModelsProvenance(surface)
 	}
 	m.refreshOpenEffort()
 	if !m.gatewayNoticeShown && !isToolhiveProviderID(m.resolvedSessionModel.ProviderID) {
@@ -170,20 +193,39 @@ func (m Model) reconcileSelection() Model {
 	if providerAvailable {
 		return m
 	}
-	gone := m.modelCatalog.active.ModelID
-	if gone == "" {
-		gone = m.modelCatalog.active.ProviderID
-	}
+	gone := modeldisplay.QualifiedID(m.modelCatalog.active.ProviderID, m.modelCatalog.active.ModelID)
 	m.modelCatalog.active = client.ModelSelection{}
 	m.createModelSelection = client.ModelSelection{}
 	m.liveSessionKeepsClearedPick = m.sessionID != ""
-	notice := "saved model " + terminaltext.Sanitize(gone) +
+	notice := "saved model " + gone +
 		" is no longer available (provider key removed?) — using the server default"
-	if id := m.resolvedSessionModel.ModelID; id != "" {
-		notice += " — now running " + terminaltext.Sanitize(id)
+	if tuple := m.resolvedModelTuple(); tuple != "" {
+		notice += " — now running " + tuple
 	}
 	m.statusMsg = m.deps.Theme.Style("warning").Render(notice)
 	return m
+}
+
+func resolvedTuple(rm client.ResolvedModel) string {
+	return modeldisplay.Tuple(rm.ProviderID, rm.ModelID, rm.ReasoningEffort, rm.RequestedReasoningEffort)
+}
+
+func elideResolvedTuple(rm client.ResolvedModel, maxWidth int) string {
+	return modeldisplay.ElideTuple(rm.ProviderID, rm.ModelID, rm.ReasoningEffort, rm.RequestedReasoningEffort, maxWidth)
+}
+
+func resolvedMinTupleWidth(rm client.ResolvedModel) int {
+	return modeldisplay.MinTupleWidth(rm.ReasoningEffort, rm.RequestedReasoningEffort)
+}
+
+func resolvedEffortLabel(rm client.ResolvedModel) string {
+	return modeldisplay.EffortLabel(rm.ReasoningEffort, rm.RequestedReasoningEffort)
+}
+
+// resolvedModelTuple formats the live session's full provider/model (effort)
+// tuple, or "" when no resolved model is known yet.
+func (m Model) resolvedModelTuple() string {
+	return resolvedTuple(m.resolvedSessionModel)
 }
 
 // liveModelLabel returns the live session model's catalog display name, falling
@@ -201,22 +243,32 @@ func (m Model) liveModelLabel() string {
 	return rm.ModelID
 }
 
-// modelProvenanceLine builds the picker header's best-effort current-model
-// provenance from client-held state. The server remains authoritative.
-func (m Model) modelProvenanceLine() string {
+// modelProvenanceParts returns the live model's formatted tuple and provenance
+// tail (" · <provenance>[ · <gateway>]"), or ("", "") while the model is unknown.
+func (m Model) modelProvenanceParts() (tuple, tail string) {
 	eff := client.ModelSelection{ProviderID: m.resolvedSessionModel.ProviderID, ModelID: m.resolvedSessionModel.ModelID}
 	if eff.ModelID == "" {
-		return ""
+		return "", ""
 	}
-	label := m.liveModelLabel()
-	line := "current: " + terminaltext.Sanitize(label) + " (" + m.modelProvenance(eff) + ")"
+	tuple = m.resolvedModelTuple()
+	tail = " · " + m.modelProvenance(eff)
 	if row, ok := availableNotDefaultStatus(m.modelCatalog.statuses); ok {
 		if row.ProviderID != eff.ProviderID && !m.modelCatalog.configProvenanceProviderIDs[eff.ProviderID] {
-			line += " · " + terminaltext.Sanitize(row.ProviderID) +
+			tail += " · " + terminaltext.Sanitize(row.ProviderID) +
 				" gateway also available — outranked by your " + terminaltext.Sanitize(eff.ProviderID) + " key"
 		}
 	}
-	return line
+	return tuple, tail
+}
+
+// modelProvenanceLine builds the picker header's best-effort current-model
+// provenance from client-held state. The server remains authoritative.
+func (m Model) modelProvenanceLine() string {
+	tuple, tail := m.modelProvenanceParts()
+	if tuple == "" {
+		return ""
+	}
+	return "current: " + tuple + tail
 }
 
 const serverDefaultLabel = "server default"

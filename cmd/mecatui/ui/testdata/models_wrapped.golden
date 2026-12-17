@@ -3,7 +3,7 @@
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                            ┃
 ┃  Models  (6)               ┃
-┃  current: gpt-5 (server d  ┃
+┃  current: openai/… (auto)  ┃
 ┃  > model                   ┃
 ┃  Switching models is expe  ┃
 ┃                            ┃
