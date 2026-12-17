@@ -60,6 +60,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Same gate as `implement` (kept in lockstep — both must match for a run to start).
+    # Bot-authored comments never trigger: `publish` comments with the release App token, and
+    # App-token comments (unlike GITHUB_TOKEN ones) fire `issue_comment`, so a comment that
+    # echoed the mention would re-run this workflow in a loop.
     # CONFIGURABLE TRIGGER: the label + mention default to 'mecatequi' / '@mecatequi' but
     # are overridable via repo Actions variables (Settings → Secrets and variables →
     # Actions → Variables): set MECATEQUI_LABEL / MECATEQUI_MENTION. Both job gates read the
@@ -70,6 +73,7 @@ jobs:
       (
         github.event_name == 'issue_comment' &&
         github.event.issue.pull_request == null &&
+        github.event.comment.user.type != 'Bot' &&
         contains(github.event.comment.body, (vars.MECATEQUI_MENTION || '@mecatequi'))
       )
     # Only issues:write. No contents write, no id-token, no LLM key — this job runs no agent
@@ -122,6 +126,7 @@ jobs:
         (
           github.event_name == 'issue_comment' &&
           github.event.issue.pull_request == null &&
+          github.event.comment.user.type != 'Bot' &&
           contains(github.event.comment.body, (vars.MECATEQUI_MENTION || '@mecatequi'))
         )
       )
