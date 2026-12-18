@@ -17,7 +17,10 @@ small Go application. Then follow the track:
 1. [Engine, session, run, and environment](engine-and-session.md) explains the
    reusable engine, persisted conversation, live run handle, and execution context.
 2. [Embed the engine directly](embed-engine.md) covers production lifecycle,
-   persistence, model dependencies, and host responsibilities.
+   persistence, model dependencies, and host responsibilities. To serve the
+   Harness API over gRPC and HTTP from your own service, continue with
+   [Host the session service](host-session-service.md); that module imports
+   gRPC, while the engine does not.
 3. [Extension points](extension-points/index.md) shows how to supply custom
    adapters through Go interfaces.
 4. [API stability](api-stability.md) explains the compatibility promise and

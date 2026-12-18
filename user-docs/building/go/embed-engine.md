@@ -139,6 +139,10 @@ module. Only the in-memory `memstore` adapter is included in the engine module.
 See
 [supplied storage backends](extension-points/session-store.md#use-a-supplied-backend).
 
+To serve the Harness API over gRPC and HTTP from your own program, mount the
+same session service that `mecated` runs. See
+[Host the session service](host-session-service.md).
+
 If you need several of these capabilities, use `mecated`, which assembles them
 for you. See [Run mecated standalone](/operating/mecated.md).
 

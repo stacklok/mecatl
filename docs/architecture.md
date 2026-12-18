@@ -272,4 +272,5 @@ Elsewhere: [`tui.md`](tui.md) (mecatui contributor standards),
 - [Contributor instructions in `AGENTS.md`](../AGENTS.md)
 - [Building on Mecatl](../user-docs/building/index.md)
 - [Embed the engine](../user-docs/building/go/embed-engine.md)
+- [Host the session service](../user-docs/building/go/host-session-service.md)
 - [Public documentation](../user-docs/intro.md)

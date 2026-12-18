@@ -27,14 +27,14 @@ Use the engine ports to expose only the operations your application needs.
 |Redis|`github.com/stacklok/mecatl/adapters/redisstore`|Shared persistence across replicas|
 |gRPC driver|`github.com/stacklok/mecatl/adapters/grpcdriver`|Clients and server wrappers over an independently operated backend|
 
-Use Go 1.27 or later for the published adapters module. The example below pins
-`adapters/v0.1.1`. The
+Use Go 1.27.3 or later for the published adapters module. The example below pins
+`adapters/v0.2.3`. The
 [adapter compatibility and release policy](https://github.com/stacklok/mecatl/blob/main/adapters/COMPATIBILITY.md)
 records the module boundaries and release verification. Local workspace
 replacements are for repository development only.
 
 ```sh
-go get github.com/stacklok/mecatl/adapters@v0.1.1
+go get github.com/stacklok/mecatl/adapters@v0.2.3
 ```
 
 ### Open JSONL storage
