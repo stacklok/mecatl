@@ -41,6 +41,8 @@ search:
     api_key: <EXA_API_KEY>
   brave:
     api_key: <BRAVE_API_KEY>
+  you:
+    api_key: <YDC_API_KEY>
   websearch:
     api_key: <WEBSEARCH_API_KEY>
 ```
@@ -58,6 +60,7 @@ the table below, then `search.<id>.api_key` in `auth.yaml`.
 | --- | --- |
 | `exa` | `EXA_API_KEY` |
 | `brave` | `BRAVE_API_KEY` |
+| `you` | `YDC_API_KEY` |
 | `websearch` | `WEBSEARCH_API_KEY` |
 
 A present but empty canonical variable blocks alias and file fallback. For
@@ -68,7 +71,7 @@ credentials require a non-empty, valid header value; see
 You can store and resolve other valid IDs under `search:` and `mcp:`, even when
 no configured component uses them. Adding a search credential does not register
 a search backend. The built-in `exa` entry enables Exa's paid search tier; the
-`brave` entry selects Brave Search; and `websearch` supplies the credential for
+`brave` entry selects Brave Search; the `you` entry selects You.com's keyed endpoint; and `websearch` supplies the credential for
 a configured generic HTTP endpoint. These keys do not satisfy the requirement
 for an LLM provider. See
 [Configure web search](/features/sessions/tools.md#configure-web-search) for

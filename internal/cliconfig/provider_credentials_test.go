@@ -401,7 +401,7 @@ func TestSearchEnvironmentAndIndependentProviderValidation(t *testing.T) {
 				env := envWithAuth("/config/mecatl/auth.yaml", body)
 				getenv := env.Getenv
 				env.Getenv = func(name string) string {
-					if name == envOpenAIKey || name == envExaKey || name == envBraveKey || name == envWebSearchKey {
+					if name == envOpenAIKey || name == envExaKey || name == envBraveKey || name == envYouKey || name == envWebSearchKey {
 						return "env-key"
 					}
 					return getenv(name)
@@ -427,10 +427,10 @@ func TestSearchEnvironmentAndIndependentProviderValidation(t *testing.T) {
 				if (err != nil) != wantError {
 					t.Fatal("independent provider validation changed")
 				}
-				if !wantError && (profile.ExaAPIKey != "env-key" || profile.BraveAPIKey != "env-key" || profile.WebSearchAPIKey != "env-key") {
+				if !wantError && (profile.ExaAPIKey != "env-key" || profile.BraveAPIKey != "env-key" || profile.YouAPIKey != "env-key" || profile.WebSearchAPIKey != "env-key") {
 					t.Fatal("environment-only search credentials lost")
 				}
-				for _, ref := range []string{"exa", "brave", "websearch"} {
+				for _, ref := range []string{"exa", "brave", "you", "websearch"} {
 					key, err := source.Lookup(SearchAPIKeySecret, ref)
 					if err != nil || key != "env-key" {
 						t.Fatal("provider validation changed environment lookup precedence")
