@@ -480438,6 +480438,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797615305210,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f86634412b273c8d4e3bed57a243e5f8d65c470",
+          "message": "feat(kernel): add provisional OpenAI Responses invoker and bounded live smoke test (#2896) (#3372)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-18T15:29:31-08:00",
+          "tree_id": "4a114b8343980c51e6e8edecb7b1c3bf9d50fdda",
+          "url": "https://github.com/stacklok/mecatl/commit/2f86634412b273c8d4e3bed57a243e5f8d65c470"
+        },
+        "date": 1797637333278,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -691999,6 +692033,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797637327355,
+  "lastUpdate": 1797637334043,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
