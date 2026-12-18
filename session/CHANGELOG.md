@@ -8,6 +8,8 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - **Reference host.** `session/testdata/consumer` is a complete outside host
