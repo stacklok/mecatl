@@ -479722,6 +479722,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797607258726,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fb114ee4b8d28dc1925dac6b2dd7452cf3bcb8d5",
+          "message": "docs(changelog): record session v0.2.0 (#3369)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T16:55:15+01:00",
+          "tree_id": "da91b4fb9a7034fa2ec4486d75eb08ceff72dfd1",
+          "url": "https://github.com/stacklok/mecatl/commit/fb114ee4b8d28dc1925dac6b2dd7452cf3bcb8d5"
+        },
+        "date": 1797610054398,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -690977,6 +691011,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797610048328,
+  "lastUpdate": 1797610055272,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
