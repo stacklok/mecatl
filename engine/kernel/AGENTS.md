@@ -12,9 +12,12 @@ production entry points unchanged unless Joe explicitly approves integration.
   owners may import `codec`, never the reverse.
 - Do not wrap, embed, alias, or import the legacy `session.Session` aggregate.
 - Review new public contracts in coherent, useful slices before adding consumers.
-- Keep provider SDKs, host, learning, and delegation machinery out of this slice.
-  The only model seam is the provisional provider-neutral `modelexec.Invoker`
-  for offline execution boundaries.
+- Keep provider SDKs, host, learning, and delegation machinery out of `engine/kernel/`.
+  The model seam is the provisional provider-neutral `modelexec.Invoker`; the
+  provisional OpenAI Responses adapter lives downstream in `provider/openai/kernel`
+  (part of `go.work`, so breaking `engine/kernel/*` changes must update it in the
+  same PR, and a breaking kernel change blocks `provider/openai` standalone
+  qualification and publication until `engine` is released).
 - Keep generated public API snapshots current. During this early kernel experiment,
   skip compatibility notes and changelog bookkeeping.
 

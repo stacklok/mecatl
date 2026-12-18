@@ -1552,6 +1552,7 @@ linters:
           list-mode: strict
           files:
             - '**/provider/openai/**.go'
+            - '!**/provider/openai/kernel/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1564,6 +1565,22 @@ linters:
           deny:
             - pkg: os
               desc: 'openai implements port.LLMProvider over the OpenAI Responses API; it must not touch os or the root module'
+        provider-openai-kernel:
+          list-mode: strict
+          files:
+            - '**/provider/openai/kernel/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/openai/openai-go/v4
+            - github.com/stacklok/mecatl/provider/ssefilter$
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+          deny:
+            - pkg: os
+              desc: 'provider/openai/kernel is a provisional modelexec.Invoker over the OpenAI Responses API; it must not touch os, parent provider/openai, legacy engine packages, or the root module'
         provider-openaichat:
           list-mode: strict
           files:
