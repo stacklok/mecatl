@@ -532112,6 +532112,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797610061213,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "176411173b857760451fa7bc908fba3301270bfe",
+          "message": "chore(session): check the published session module like the adapters (#3370)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T18:21:24+01:00",
+          "tree_id": "885b7289e7c388b52d3dcbf39fbcb567078ae2fe",
+          "url": "https://github.com/stacklok/mecatl/commit/176411173b857760451fa7bc908fba3301270bfe"
+        },
+        "date": 1797615312468,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13201,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12910,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -691522,6 +691561,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797615306063,
+  "lastUpdate": 1797615313399,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
