@@ -215,7 +215,8 @@ type SessionEngineResult struct {
 	// final-catalog partition excluding that bundle. Both are Catalog.Names metadata.
 	BrokerRegistrationKeys    []string
 	NonBrokerRegistrationKeys []string
-	// Close tears down the session's MCP manager. Never nil (a no-op when no specs).
+	// Close releases what the engine holds, such as the session's MCP manager.
+	// nil means nothing to release.
 	Close func() error
 }
 
