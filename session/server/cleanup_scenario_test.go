@@ -336,6 +336,12 @@ func TestSessionStorageContinuity_Scenario5_PartialFailureAndUnsupported(t *test
 
 type memstoreWithoutPrune struct{ port.SessionStore }
 
+// Create forwards the embedded store's atomic create: the wrapper hides only
+// pruning, and the cleanup service enforces ownership, which needs Create.
+func (s memstoreWithoutPrune) Create(ctx context.Context, sess *session.Session) error {
+	return s.SessionStore.(port.SessionCreator).Create(ctx, sess)
+}
+
 func TestSessionStorageContinuity_Scenario5_CleanupErrorsAreSanitized(t *testing.T) {
 	now := time.Now().UTC()
 	raw := "raw /private/path SECRET=oops"

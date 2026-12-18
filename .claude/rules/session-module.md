@@ -19,3 +19,6 @@ and `session/go.mod` never requires the root or carries a `replace` line.
   files outside `session/` lives in `internal/serverintegration`.
 - `task test:server-tests-standalone` builds the module with `GOWORK=off`;
   `task test:session-standalone` does it against the published sibling pins.
+- `task test:session-consumer` runs `session/testdata/consumer`, the reference
+  host, from a module outside `github.com/stacklok/`; keep it importing only the
+  session, engine and contracts modules, gRPC, protobuf and the standard library.

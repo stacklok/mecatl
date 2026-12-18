@@ -1114,6 +1114,17 @@ jobs:
       - name: Build the session module and its tests without the root module
         run: task test:server-tests-standalone
 
+      # An outside host builds and runs a session service from the session
+      # module alone (#3196): the reference host in session/testdata/consumer,
+      # in a throwaway module outside github.com/stacklok/ with GOWORK=off. The
+      # repository modules come from the checkout, so a PR that adds an engine or
+      # contracts API and uses it in the server stays green; the published-pins
+      # run (SIBLINGS=published) belongs to the session module's publication. It
+      # fails on a root-module or forbidden module in the closure, and when the
+      # program does not print PASS.
+      - name: Run the session module's reference host
+        run: task test:session-consumer
+
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
       # that macos-relevant-changes.sh skips must remain OUTSIDE the darwin+freebsd
       # build/test closure of those jobs. Fails if a new import drags one in. Runs
@@ -1575,6 +1586,11 @@ jobs:
       # The race shards' cache families rely on the trim to stay within the quota.
       - name: Test Go cache trimming
         run: sh .github/scripts/go-cache-trim_test.sh
+
+      # The Build job runs the reference host only in checkout mode; this offline
+      # test also covers published mode, which publication uses, and the refusals.
+      - name: Test the session consumer script
+        run: sh .github/scripts/session-consumer_test.sh
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save

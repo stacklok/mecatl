@@ -23,7 +23,10 @@ func forkSession(svc *server.Service, ctx context.Context, source session.Sessio
 	return svc.ForkSessionSuccessor(ctx, server.ForkSuccessorRequest{Source: source, Title: title, ReasoningEffort: effort})
 }
 
+// createPlacementTestSource saves the "source" session the team fixtures place
+// from. It is explicitly ownerless (WithOwner(nil)), so it is created the same
+// way with or without ownership enforcement.
 func createPlacementTestSource(svc *server.Service) error {
-	_, err := svc.CreateSessionWithProfile(context.Background(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault, server.WithSessionID("source"))
+	_, err := svc.CreateSessionWithProfile(context.Background(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileDefault, server.WithSessionID("source"), server.WithOwner(nil))
 	return err
 }

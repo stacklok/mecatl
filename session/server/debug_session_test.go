@@ -237,6 +237,41 @@ func TestPersistedDebugSessionRehydrationUsesStableOwnerIdentity(t *testing.T) {
 	}
 }
 
+// A debug factory result without an Engine is refused with ErrInternal and its
+// Close is called, at creation and at rehydration, instead of registering a nil
+// engine that the first prompt would dereference.
+func TestDebugSessionFactoryWithoutEngineIsRefused(t *testing.T) {
+	closes := 0
+	noEngine := func(context.Context, server.ProviderSelector, server.SessionProfile, session.PermissionMode, session.SessionID, string, *session.Principal, []string, []string) (server.SessionEngineResult, error) {
+		return server.SessionEngineResult{Close: func() error { closes++; return nil }}, nil
+	}
+	store := memstore.New()
+	calls := 0
+	svc1 := debugTestService(t, store, false, debugFactory(&calls))
+	target, err := svc1.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	debug, err := svc1.CreateSessionWithProfile(context.Background(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileNoFS, server.WithDebugTarget(target.ID))
+	if err != nil {
+		t.Fatalf("create debug: %v", err)
+	}
+
+	svc2 := debugTestService(t, store, false, noEngine)
+	if _, err := svc2.CreateSessionWithProfile(context.Background(), session.ModeDefault, session.Limits{}, server.ProviderSelector{}, server.ProfileNoFS, server.WithDebugTarget(target.ID)); !errors.Is(err, server.ErrInternal) {
+		t.Fatalf("create with a debug factory without Engine = %v, want ErrInternal", err)
+	}
+	if closes != 1 {
+		t.Fatalf("create: Close calls = %d, want 1", closes)
+	}
+	if _, err := svc2.StartRun(context.Background(), debug.ID, "diagnose"); !errors.Is(err, server.ErrInternal) {
+		t.Fatalf("rehydrate with a debug factory without Engine = %v, want ErrInternal", err)
+	}
+	if closes != 2 {
+		t.Fatalf("rehydrate: Close calls = %d, want 2", closes)
+	}
+}
+
 func TestPersistedDebugSessionRehydrationFailsClosedWithoutFactory(t *testing.T) {
 	store := memstore.New()
 	calls := 0

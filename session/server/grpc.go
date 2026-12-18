@@ -74,6 +74,11 @@ var _ mecatlv1.HarnessServiceServer = (*HarnessServer)(nil)
 
 // CreateSession allocates a new session and returns its id.
 func (h *HarnessServer) CreateSession(ctx context.Context, req *mecatlv1.CreateSessionRequest) (*mecatlv1.CreateSessionResponse, error) {
+	// Fail fast when the shared create path would refuse the caller anyway (the
+	// wire never passes WithOwner).
+	if err := h.svc.refuseOwnerlessCreate(ctx, createSessionOpts{}); err != nil {
+		return nil, toStatus(err)
+	}
 	if len(req.ProtoReflect().GetUnknown()) != 0 {
 		return nil, status.Error(codes.InvalidArgument, "unknown create session fields are unsupported")
 	}

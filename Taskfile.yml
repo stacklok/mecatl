@@ -806,6 +806,15 @@ tasks:
     cmds:
       - sh .github/scripts/server-consumer.sh
 
+  test:session-consumer:
+    desc: Build and run session/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network; last line PASS). SIBLINGS=checkout (default, CI) takes every repository module in the host's graph (engine, contracts, identitybroker, agentdef) from the checkout; SIBLINGS=published takes the versions session/go.mod pins from the proxy (run it when publishing the session module). SESSION_CONSUMER_SIBLINGS in the environment works too.
+    vars:
+      SIBLINGS: '{{.SIBLINGS | default .SESSION_CONSUMER_SIBLINGS | default "checkout"}}'
+    cmds:
+      # Inline and quoted, not an env: block: Task lets an exported
+      # SESSION_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
+      - SESSION_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/session-consumer.sh
+
   test:server-tests-standalone:
     desc: Build the session module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
     cmds:
@@ -1543,6 +1552,7 @@ tasks:
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/server-consumer_test.sh
+      - sh .github/scripts/session-consumer_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py

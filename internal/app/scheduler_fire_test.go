@@ -661,3 +661,71 @@ func TestRenderCarriedContextRespectsRuneBudget(t *testing.T) {
 			got, carriedContextMaxRunes)
 	}
 }
+
+// TestMakeFireFuncKeepsOwnerlessFireCreate pins that an ownerless schedule's
+// fire (the OIDC-cutover case) still creates its ownerless session under
+// ownership enforcement: the fire passes server.WithOwner(nil), and the refusal
+// of a create without a principal applies only to CreateSession API requests.
+func TestMakeFireFuncKeepsOwnerlessFireCreate(t *testing.T) {
+	store, err := jsonlstore.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("jsonlstore.New: %v", err)
+	}
+	llm := mockllm.New(mockllm.TextTurn("ownerless fire ran"))
+	engine := agent.NewEngine(agent.Deps{
+		LLM: llm, Catalog: tool.NewCatalog(),
+		Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
+		Model:  "test-model", Store: store,
+	})
+	svc, err := newTestServerService(server.Config{
+		Engine: engine, Store: store,
+
+		Now:                 time.Now,
+		DefaultCapabilities: llm.Capabilities(),
+		EventLog:            store,
+		Diagnostics:         port.NopDiagnostics{},
+		OwnershipEnforced:   true,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	t.Cleanup(svc.Close)
+	fire := makeFireFunc(svc, store.ScheduleStore(), defaultFireTimeout, nil)
+	result, fireErr := fire(syscaller.Context(context.Background(), syscaller.RootScheduler), port.Schedule{
+		Spec: port.ScheduleSpec{
+			Name:           "ownerless-nightly",
+			Prompt:         "say done",
+			EnvironmentRef: session.EnvironmentRef{Kind: session.EnvKindLocal, ID: t.TempDir(), Revision: "in-tree-v1"},
+			PlacementScope: "legacy-local",
+		},
+	}, time.Now())
+	listed, err := store.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var created *session.Session
+	for _, row := range listed {
+		if strings.HasPrefix(string(row.ID), "sched--ownerless-nightly-") {
+			created, err = store.Load(context.Background(), row.ID)
+			if err != nil {
+				t.Fatalf("Load %s: %v", row.ID, err)
+			}
+		}
+	}
+	if created == nil {
+		t.Fatalf("ownerless fire created no session under ownership (fire err %v)", fireErr)
+	}
+	if created.Owner != nil {
+		t.Fatalf("ownerless fire session owner = %+v, want nil", created.Owner)
+	}
+	if result.SessionID != created.ID {
+		t.Fatalf("fire session = %q, want the created %q", result.SessionID, created.ID)
+	}
+	// The create is not refused; the run that follows is, as before the
+	// create-time refusal existed: ownership admits no caller to an ownerless
+	// session, so the fire ends in ErrNotFound, not the ownerless-create
+	// ErrFailedPrecondition.
+	if !errors.Is(fireErr, server.ErrNotFound) {
+		t.Fatalf("ownerless fire error = %v, want ErrNotFound from the run", fireErr)
+	}
+}

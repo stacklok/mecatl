@@ -46,7 +46,7 @@ func TestCallSessionEnginePreservesFrozenKeyNilness(t *testing.T) {
 			gotNil = got == nil
 			return SessionEngineResult{}, nil
 		}}}
-		if _, err := svc.callSessionEngine(t.Context(), "s", nil, nil, ProviderSelector{}, nil, ProfileDefault, "", session.ModeDefault, nil, keys); err != nil {
+		if _, err := svc.invokeSessionEngine(t.Context(), "s", nil, nil, ProviderSelector{}, nil, ProfileDefault, "", session.ModeDefault, nil, keys); err != nil {
 			t.Fatal(err)
 		}
 		if gotNil != wantNil {

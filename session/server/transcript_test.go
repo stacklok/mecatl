@@ -66,6 +66,23 @@ func (s *transcriptStore) Save(ctx context.Context, sess *session.Session) error
 	return s.inner.Save(ctx, sess)
 }
 
+// atomicTranscriptStore is a transcriptStore that also forwards the inner store's
+// atomic create, for the services that enforce ownership (NewService refuses a
+// store that cannot create atomically). transcriptStore itself stays save-only,
+// so the save-based create path keeps its coverage.
+type atomicTranscriptStore struct{ *transcriptStore }
+
+func (s atomicTranscriptStore) Create(ctx context.Context, sess *session.Session) error {
+	creator, ok := s.inner.(port.SessionCreator)
+	if !ok {
+		return fmt.Errorf("transcript store: inner store %T cannot create atomically", s.inner)
+	}
+	s.mu.Lock()
+	s.saves++
+	s.mu.Unlock()
+	return creator.Create(ctx, sess)
+}
+
 func (s *transcriptStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
 	s.mu.Lock()
 	s.loads++
@@ -129,6 +146,9 @@ func (l *countingLease) Release(ctx context.Context, lease port.Lease) error {
 func newTranscriptService(t *testing.T, store port.SessionStore, eventLog port.EventLog, ownership bool, effects *atomic.Int32, lease port.SessionLease) *server.Service {
 	t.Helper()
 	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"})
+	if ts, ok := store.(*transcriptStore); ok && ownership {
+		store = atomicTranscriptStore{ts}
+	}
 	svc, err := newPlacementTestService(server.Config{
 		Engine:            eng,
 		Store:             store,
@@ -394,7 +414,7 @@ func TestStoreFailureIsVisibleToTheOperatorButNotCorrelated(t *testing.T) {
 	diag := &recordingDiagnostics{}
 	svc, err := newPlacementTestService(server.Config{
 		Engine:            agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
-		Store:             store,
+		Store:             atomicTranscriptStore{store},
 		OwnershipEnforced: true,
 
 		Diagnostics: diag,
@@ -443,7 +463,7 @@ func TestTranscriptOwnershipModeConcealsLoadFailure(t *testing.T) {
 	diag := &recordingDiagnostics{}
 	svc, err := newPlacementTestService(server.Config{
 		Engine:            agent.NewEngine(agent.Deps{LLM: mockllm.New(), Catalog: tool.NewCatalog(), Model: "test"}),
-		Store:             store,
+		Store:             atomicTranscriptStore{store},
 		OwnershipEnforced: true,
 
 		Diagnostics: diag,

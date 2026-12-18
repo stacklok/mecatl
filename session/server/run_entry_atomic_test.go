@@ -141,6 +141,15 @@ func (s *ownershipRunEntryStore) Save(ctx context.Context, sess *session.Session
 	return s.inner.Save(ctx, sess)
 }
 
+// Create forwards the inner store's atomic create, so a service with ownership
+// enforced accepts the store (NewService refuses a store that cannot create).
+func (s *ownershipRunEntryStore) Create(ctx context.Context, sess *session.Session) error {
+	s.mu.Lock()
+	s.saves++
+	s.mu.Unlock()
+	return s.inner.Create(ctx, sess)
+}
+
 func (s *ownershipRunEntryStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
 	principal := session.PrincipalFromContext(ctx)
 	if principal != nil && principal.Subject == "alice" {

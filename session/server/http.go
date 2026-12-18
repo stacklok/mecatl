@@ -524,6 +524,12 @@ func (h *HTTPHandler) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	creatediag.Note(r.Context(), "http_handler", "begin", 0)
 	defer func() { creatediag.Note(r.Context(), "http_handler", "returned", 1) }()
+	// Fail fast, before reading up to 16 MiB of body, when the shared create path
+	// would refuse the caller anyway (the wire never passes WithOwner).
+	if err := h.svc.refuseOwnerlessCreate(r.Context(), createSessionOpts{}); err != nil {
+		writeServiceError(w, err)
+		return
+	}
 	var body createSessionBody
 	// STRICT decode. An unknown field is a 400, not a silent drop.
 	//

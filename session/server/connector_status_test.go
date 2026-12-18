@@ -218,6 +218,23 @@ func TestBrokerMCPStatus_Scenario1_Capabilities(t *testing.T) {
 				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/sessions", strings.NewReader(`{}`))
 				rec = httptest.NewRecorder()
 				NewHTTPHandler(svc).ServeHTTP(rec, req)
+				if enabled && principal == nil {
+					// Ownership enforced and no verified caller: create refuses
+					// instead of saving a session nobody can reach.
+					if rec.Code != http.StatusPreconditionFailed {
+						t.Fatalf("ownerless create HTTP: %d %s, want 412", rec.Code, rec.Body.String())
+					}
+					if _, err := NewHarnessServer(svc).CreateSession(ctx, &mecatlv1.CreateSessionRequest{}); status.Code(err) != codes.FailedPrecondition {
+						t.Fatalf("ownerless create gRPC = %v, want FailedPrecondition", err)
+					}
+					// The gRPC compatibility projection still reports the
+					// capability off to a caller without a principal.
+					grpcCompatibility, err := NewHarnessServer(svc).GetCompatibilityInfo(ctx, &mecatlv1.GetCompatibilityInfoRequest{})
+					if err != nil || grpcCompatibility.GetCapabilities().GetMcpConnectorStatus() != want {
+						t.Fatalf("gRPC compatibility capability mismatch for an ownerless caller: %v", err)
+					}
+					continue
+				}
 				if rec.Code != http.StatusCreated {
 					t.Fatalf("create HTTP: %d %s", rec.Code, rec.Body.String())
 				}
@@ -240,9 +257,6 @@ func TestBrokerMCPStatus_Scenario1_Capabilities(t *testing.T) {
 				grpcCompatibilityResponse, err := h.GetCompatibilityInfo(ctx, &mecatlv1.GetCompatibilityInfoRequest{})
 				if err != nil || grpcCompatibilityResponse.GetCapabilities().GetMcpConnectorStatus() != want {
 					t.Fatalf("gRPC compatibility capability mismatch: %v", err)
-				}
-				if enabled && principal == nil {
-					continue
 				}
 				id := grpcCreated.GetSessionId()
 				_, err = h.GetSession(ctx, &mecatlv1.GetSessionRequest{SessionId: id})

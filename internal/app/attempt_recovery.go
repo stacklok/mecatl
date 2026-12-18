@@ -160,11 +160,7 @@ func recoverAttempt(ctx context.Context, cfg Config, reg *providerRegistry, sess
 				return learning.FailureEvidenceUnavailable, nil
 			}
 			source = loaded
-			reattacher, ok := placements.(server.PlacementReattacher)
-			if !ok {
-				return learning.FailureNone, errAttemptSetupTransient
-			}
-			binding, err := reattacher.Reattach(prepareCtx, server.PlacementReattachRequest{
+			binding, err := placements.Reattach(prepareCtx, server.PlacementReattachRequest{
 				Ref: source.EnvironmentRef, Principal: source.Owner, Scope: placementScope,
 			})
 			if err != nil || binding.Ref != source.EnvironmentRef || binding.Environment.Workspace() == nil {

@@ -32,6 +32,12 @@ func (f placementProviderFunc) Bind(ctx context.Context, req PlacementBindReques
 	return f(ctx, req)
 }
 
+// Reattach is not exercised by the tests that use placementProviderFunc; it
+// fails closed.
+func (placementProviderFunc) Reattach(context.Context, PlacementReattachRequest) (PlacementBinding, error) {
+	return PlacementBinding{}, ErrPlacementNotFound
+}
+
 func TestPlacementReadinessFailureIsBoundedAcrossPublicTransports(t *testing.T) {
 	public := NewPlacementReadinessError(
 		"verify",

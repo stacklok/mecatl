@@ -81,17 +81,23 @@ func templateProto(id, revision string) *mecatlv1.ExecutionSelection {
 func TestExecutionSelectionRealGRPCRejectsConflicts(t *testing.T) {
 	p := &publicTemplateProvider{}
 	svc := templateTestService(t, p, func(*session.Principal, string, string) bool { return true })
-	client, closeGRPC := dialGRPC(t, svc)
+	// Ownership is enforced, so the caller must be verified: without a principal
+	// the handler refuses before it validates the selection.
+	auth := server.NewAuthenticator(server.SecurityConfig{Validator: fakeValidator{ok: map[string]session.Principal{
+		"alice-tok": {Issuer: "test", Subject: "alice", GrantType: session.GrantTypeUser},
+	}}})
+	client, closeGRPC := dialGRPCSecure(t, svc, auth)
 	defer closeGRPC()
+	ctx := bearerCtx(t.Context(), "alice-tok")
 	for _, selection := range []*mecatlv1.ExecutionSelection{{}, {None: &mecatlv1.ExecutionNone{}, Template: &mecatlv1.ExecutionTemplate{Id: "safe", Revision: testRevision}}, templateProto("safe", "")} {
-		_, err := client.CreateSession(t.Context(), &mecatlv1.CreateSessionRequest{Execution: selection})
+		_, err := client.CreateSession(ctx, &mecatlv1.CreateSessionRequest{Execution: selection})
 		if status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("selection=%v status=%v", selection, err)
 		}
 	}
 	old := &mecatlv1.CreateSessionRequest{}
 	old.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, 6, protowire.BytesType), "no-fs"))
-	if _, err := client.CreateSession(t.Context(), old); status.Code(err) != codes.InvalidArgument {
+	if _, err := client.CreateSession(ctx, old); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("old wire profile=%v", err)
 	}
 	if p.binds.Load() != 0 {

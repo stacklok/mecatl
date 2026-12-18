@@ -18,6 +18,11 @@ type ACPEnvironmentOverlay func(session.SessionID, tool.Environment) (tool.Envir
 // consults the ACP cwd assertion. cwd can only confirm that trusted binding; it
 // is never used to construct or select an environment.
 func (s *Service) CreateACPSession(ctx context.Context, cwd string, mode session.PermissionMode, limits session.Limits, specs []MCPServerSpec, overlay ACPEnvironmentOverlay) (*session.Session, error) {
+	// Refuse an ownerless create before binding, so no placement is allocated for
+	// a create the shared path would refuse.
+	if err := s.refuseOwnerlessCreate(ctx, createSessionOpts{}); err != nil {
+		return nil, err
+	}
 	binding, err := s.BindPlacement(ctx, DefaultPlacement(), PlacementOperationCreate)
 	if err != nil {
 		return nil, err
@@ -42,6 +47,12 @@ func (s *Service) CreateACPSession(ctx context.Context, cwd string, mode session
 		id: id, idSet: true, placement: &binding, placementEnvironmentOverride: overlay != nil,
 	})
 	if err != nil {
+		// A failure before the create installs its placement rollback must also
+		// retire the unpublished binding, as the scheduled fire does. Close is
+		// idempotent with that rollback and never aborts an ambiguous Commit.
+		if binding.Close != nil {
+			_ = binding.Close()
+		}
 		return nil, err
 	}
 	return created, nil

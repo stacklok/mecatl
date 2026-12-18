@@ -25,6 +25,9 @@ type ownershipPlacementProvider struct {
 	rollbackErr error
 	commitErr   error
 	afterBind   func(context.Context, PlacementBindRequest)
+	// governanceRoot overrides the default "/owned", for a test that needs a
+	// host directory that exists (the ACP cwd assertion resolves it).
+	governanceRoot string
 }
 
 func (p *ownershipPlacementProvider) binding(reattach bool) PlacementBinding {
@@ -33,10 +36,14 @@ func (p *ownershipPlacementProvider) binding(reattach bool) PlacementBinding {
 	} else {
 		p.binds.Add(1)
 	}
+	governanceRoot := p.governanceRoot
+	if governanceRoot == "" {
+		governanceRoot = "/owned"
+	}
 	return PlacementBinding{
 		Ref:            p.ref,
 		Environment:    tool.MustEnvironment(p.ref, memfs.NewWorkspace("/owned"), memledger.New(), nil),
-		GovernanceRoot: "/owned",
+		GovernanceRoot: governanceRoot,
 		Close:          func() error { p.detaches.Add(1); return nil },
 		Rollback:       func() error { p.rollbacks.Add(1); return p.rollbackErr },
 		Commit:         func(context.Context) error { return p.commitErr },
@@ -69,6 +76,121 @@ func newOwnershipService(t *testing.T, store *memstore.Store, provider *ownershi
 		t.Fatal(err)
 	}
 	return svc
+}
+
+// With ownership enforced, an ownerless create is refused without leaking a
+// placement: CreateACPSession refuses before it binds, and a binding the caller
+// already made (WithPlacementBinding) is rolled back.
+func TestOwnerlessCreateLeavesNoPlacement(t *testing.T) {
+	ref := session.EnvironmentRef{Kind: "microvm", ID: "logical.environment", Revision: "1"}
+	alice := &session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
+	newService := func(t *testing.T) (*Service, *ownershipPlacementProvider, *memstore.Store) {
+		t.Helper()
+		root := t.TempDir()
+		provider := &ownershipPlacementProvider{ref: ref, governanceRoot: root}
+		store := memstore.New()
+		svc, err := NewService(Config{Engine: repairEngine(), Store: store, PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: root, OwnershipEnforced: true, NewID: func() session.SessionID { return "owned-session" }, Now: func() time.Time { return time.Unix(1, 0) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(svc.Close)
+		return svc, provider, store
+	}
+	assertNothingSaved := func(t *testing.T, store *memstore.Store, id session.SessionID) {
+		t.Helper()
+		if _, err := store.Load(t.Context(), id); !errors.Is(err, port.ErrSessionNotFound) {
+			t.Fatalf("refused create saved %q: %v", id, err)
+		}
+	}
+
+	t.Run("acp refuses before binding", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		// cwd matches the placement, so only the ownership check refuses.
+		if _, err := svc.CreateACPSession(t.Context(), provider.governanceRoot, session.ModeDefault, session.Limits{}, nil, nil); !errors.Is(err, errOwnerlessCreate) {
+			t.Fatalf("CreateACPSession(no principal) = %v, want errOwnerlessCreate", err)
+		}
+		if binds, rollbacks, detaches := provider.binds.Load(), provider.rollbacks.Load(), provider.detaches.Load(); binds != 0 || rollbacks != 0 || detaches != 0 {
+			t.Fatalf("binds/rollbacks/detaches = %d/%d/%d, want 0/0/0", binds, rollbacks, detaches)
+		}
+		assertNothingSaved(t, store, "owned-session")
+	})
+
+	t.Run("caller binding is rolled back", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		_, err := svc.CreateSessionWithProfile(t.Context(), session.ModeDefault, session.Limits{}, ProviderSelector{}, ProfileDefault,
+			WithSessionID("bound"), WithPlacementBinding(provider.binding(false)))
+		if !errors.Is(err, errOwnerlessCreate) {
+			t.Fatalf("create(no principal, WithPlacementBinding) = %v, want errOwnerlessCreate", err)
+		}
+		if got := provider.rollbacks.Load(); got != 1 {
+			t.Fatalf("rollbacks = %d, want 1", got)
+		}
+		assertNothingSaved(t, store, "bound")
+	})
+
+	t.Run("a verified caller keeps the binding", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		ctx := session.WithPrincipal(t.Context(), alice)
+		if _, err := svc.CreateSessionWithProfile(ctx, session.ModeDefault, session.Limits{}, ProviderSelector{}, ProfileDefault,
+			WithSessionID("bound"), WithPlacementBinding(provider.binding(false))); err != nil {
+			t.Fatalf("create(alice, WithPlacementBinding): %v", err)
+		}
+		if got := provider.rollbacks.Load(); got != 0 {
+			t.Fatalf("rollbacks = %d, want 0", got)
+		}
+		if _, err := store.Load(t.Context(), "bound"); err != nil {
+			t.Fatalf("create(alice) did not save: %v", err)
+		}
+	})
+}
+
+// A CreateACPSession whose create fails before the create path installs its
+// placement rollback still releases the binding it made; a successful one keeps it.
+func TestACPCreateFailureReleasesBinding(t *testing.T) {
+	ref := session.EnvironmentRef{Kind: "microvm", ID: "logical.environment", Revision: "1"}
+	alice := &session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
+	ctx := session.WithPrincipal(t.Context(), alice)
+	newService := func(t *testing.T) (*Service, *ownershipPlacementProvider, *memstore.Store) {
+		t.Helper()
+		root := t.TempDir()
+		provider := &ownershipPlacementProvider{ref: ref, governanceRoot: root}
+		store := memstore.New()
+		svc, err := NewService(Config{Engine: repairEngine(), Store: store, PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: root, OwnershipEnforced: true, NewID: func() session.SessionID { return "acp-session" }, Now: func() time.Time { return time.Unix(1, 0) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(svc.Close)
+		return svc, provider, store
+	}
+
+	t.Run("an early create failure releases the binding", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		// Client MCP needs a per-session engine, and none is configured: the create
+		// fails before it installs its placement rollback.
+		specs := []MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://docs.example/mcp"}}
+		if _, err := svc.CreateACPSession(ctx, provider.governanceRoot, session.ModeDefault, session.Limits{}, specs, nil); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("CreateACPSession(specs, no factory) = %v, want ErrInvalidArgument", err)
+		}
+		if binds, released := provider.binds.Load(), provider.detaches.Load()+provider.rollbacks.Load(); binds != 1 || released == 0 {
+			t.Fatalf("binds = %d, released = %d, want 1 bind released", binds, released)
+		}
+		if _, err := store.Load(t.Context(), "acp-session"); !errors.Is(err, port.ErrSessionNotFound) {
+			t.Fatalf("failed create saved the session: %v", err)
+		}
+	})
+
+	t.Run("a successful create keeps the binding", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		if _, err := svc.CreateACPSession(ctx, provider.governanceRoot, session.ModeDefault, session.Limits{}, nil, nil); err != nil {
+			t.Fatalf("CreateACPSession(alice): %v", err)
+		}
+		if detaches, rollbacks := provider.detaches.Load(), provider.rollbacks.Load(); detaches != 0 || rollbacks != 0 {
+			t.Fatalf("detaches/rollbacks = %d/%d, want 0/0", detaches, rollbacks)
+		}
+		if _, err := store.Load(t.Context(), "acp-session"); err != nil {
+			t.Fatalf("create did not save: %v", err)
+		}
+	})
 }
 
 func TestPlacementFirstRunReattachIsOwnedUntilCloseSession(t *testing.T) {

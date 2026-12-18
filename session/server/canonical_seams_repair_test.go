@@ -189,19 +189,10 @@ func TestInvariant_existing_create_validates_and_closes_supplied_placement_befor
 	})
 }
 
-type bindOnlyPlacementProvider struct{ binding PlacementBinding }
-
-func (p *bindOnlyPlacementProvider) Bind(context.Context, PlacementBindRequest) (PlacementBinding, error) {
-	return p.binding, nil
-}
-
-func TestInvariant_exact_reattach_fails_closed_when_missing_or_mismatched(t *testing.T) {
+// A provider without Reattach no longer compiles (PlacementProvider requires it),
+// so only the mismatched half of this invariant needs a test.
+func TestInvariant_exact_reattach_fails_closed_when_mismatched(t *testing.T) {
 	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/same-root", Revision: "exact"}
-	binding := PlacementBinding{Ref: ref, Environment: tool.MustEnvironment(ref, memfs.NewWorkspace("/same-root"), memledger.New(), nil)}
-	missing := &PlacementBinder{provider: &bindOnlyPlacementProvider{binding: binding}}
-	if _, err := missing.Reattach(t.Context(), PlacementReattachRequest{Ref: ref, Scope: "test", BindingID: "fixed"}); !errors.Is(err, ErrPlacementUnavailable) {
-		t.Fatalf("missing reattach error=%v, want placement unavailable", err)
-	}
 	wrongRef := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/same-root", Revision: "wrong"}
 	provider := &revisionPlacementProvider{reattachResult: &PlacementBinding{Ref: wrongRef, Environment: tool.MustEnvironment(wrongRef, memfs.NewWorkspace("/same-root"), memledger.New(), nil)}}
 	mismatched := &PlacementBinder{provider: provider}

@@ -55,7 +55,11 @@ with `session.WithPrincipal` before `Engine.Run`.
 body; children, forks, and resumed sessions inherit it, and a schedule captures it at
 creation. With an OIDC validator wired, composition sets `OwnershipEnforced`, and a
 caller reaches only its own sessions, schedules, teams, memory, event streams, and live
-runs; without one, ownership is inert. Ownerless records become unreachable, not adopted.
+runs; without one, ownership is inert. Ownerless records become unreachable, not adopted,
+so with enforcement on a create without a context principal is refused (only an
+explicit system-owned create, such as the fire of an ownerless schedule, stays
+ownerless), and `server.NewService` refuses a session store that cannot create
+atomically.
 
 **One decision function.** `Service.ownsResource` (`ownership.go`) is the only
 comparison: the record's owner must be non-nil and match the context principal. Its
