@@ -168,7 +168,7 @@ Complete registration in the PR that introduces the module:
    `replace` directives, so a module the root requires is published before a root
    release. For a publishable module, follow the
    [workflow registration checklist](../.github/workflows/publish-modules.yml).
-4. If the published adapters dependency closure changes, update
+4. If the published adapters or session dependency closure changes, update
    [`check-module-publication.sh`](../.github/scripts/check-module-publication.sh)
    and metadata paths in [`relevant-changes.sh`](../.github/scripts/relevant-changes.sh).
 5. Run `task test:module-publication-tools` to validate inventory and dependency

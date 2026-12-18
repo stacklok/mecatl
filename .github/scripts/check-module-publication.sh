@@ -81,51 +81,76 @@ check_requirements internal/adaptersupport/go.mod
 check_requirements contracts/go.mod
 check_requirements contracts/gen/go/mecatl/driver/go.mod
 check_requirements adapters/go.mod
+check_requirements identitybroker/go.mod
+check_requirements session/go.mod
 
-pinned=$(go mod edit -json go.mod | jq -r '.Require[] | select(.Path == "github.com/stacklok/mecatl/adapters") | .Version')
-integration=$(go mod edit -json integration/microvm/go.mod | jq -r '.Require[] | select(.Path == "github.com/stacklok/mecatl/adapters") | .Version')
-[ -n "$pinned" ] && [ "$pinned" = "$integration" ] || {
-  echo 'root and microVM integration must pin the same published adapters version' >&2
-  exit 1
-}
-version=${MODULE_PUBLICATION_VERSION:-$pinned}
-for candidate in "$pinned" "$version"; do
-  commit=$(git -C "$root" rev-parse -q --verify "refs/tags/adapters/$candidate^{commit}" 2>/dev/null) || {
-    echo "adapters/$candidate has no published nested tag" >&2
-    exit 1
-  }
-  git -C "$root" merge-base --is-ancestor "$commit" "$tag_main" || {
-    echo "adapters/$candidate is not on $tag_main_name (squash-merge risk)" >&2
-    exit 1
-  }
-done
+# MODULE_PUBLICATION_VERSION checks that tag of one module instead of its pin.
+selected=${MODULE_PUBLICATION_MODULE:-adapters}
+case "$selected" in
+  adapters|session) ;;
+  *) echo "MODULE_PUBLICATION_MODULE must be adapters or session, not $selected" >&2; exit 1 ;;
+esac
 
 # A checkout's go.work, replace directives, and warmed cache must not provide
 # evidence for a published module. Go may fetch only from the public proxy.
 work=$(mktemp -d "${TMPDIR:-/tmp}/module-publication.XXXXXXXX")
 # Extracted module files are read-only; restore owner write before cleanup.
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
-mkdir "$work/consumer" "$work/cache"
-cat > "$work/consumer/go.mod" <<EOF
+
+pinned_version() {
+  go mod edit -json "$1" | jq -r --arg path "github.com/stacklok/mecatl/$2" '.Require[]? | select(.Path == $path) | .Version'
+}
+
+# Root and integration/microvm consume the module at the same tag on main, and an
+# outside module compiles the listed packages of that tag from the public proxy.
+check_published() {
+  published=$1
+  shift
+  pin=$(pinned_version go.mod "$published")
+  integration=$(pinned_version integration/microvm/go.mod "$published")
+  [ -n "$pin" ] && [ "$pin" = "$integration" ] || {
+    echo "root and microVM integration must pin the same published $published version" >&2
+    exit 1
+  }
+  want=$pin
+  if [ "$published" = "$selected" ]; then
+    want=${MODULE_PUBLICATION_VERSION:-$pin}
+  fi
+  for candidate in "$pin" "$want"; do
+    commit=$(git -C "$root" rev-parse -q --verify "refs/tags/$published/$candidate^{commit}" 2>/dev/null) || {
+      echo "$published/$candidate has no published nested tag" >&2
+      exit 1
+    }
+    git -C "$root" merge-base --is-ancestor "$commit" "$tag_main" || {
+      echo "$published/$candidate is not on $tag_main_name (squash-merge risk)" >&2
+      exit 1
+    }
+  done
+  consumer=$work/$published/consumer
+  mkdir -p "$consumer" "$work/$published/cache"
+  cat > "$consumer/go.mod" <<EOF
 module example.com/mecatl-module-publication-check
 
 go 1.27
 
-require github.com/stacklok/mecatl/adapters $version
+require github.com/stacklok/mecatl/$published $want
 EOF
-cat > "$work/consumer/smoke_test.go" <<'EOF'
-package publicationcheck
-
-import (
-    _ "github.com/stacklok/mecatl/adapters/grpcdriver"
-    _ "github.com/stacklok/mecatl/adapters/jsonlstore"
-    _ "github.com/stacklok/mecatl/adapters/redisstore"
-)
-EOF
-cd "$work/consumer"
-export GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
-export GOPRIVATE=none GONOPROXY=none GONOSUMDB=none GOMODCACHE="$work/cache"
-GOFLAGS=-mod=mod go mod tidy
-published_mod=$(GOFLAGS=-mod=readonly go list -m -f '{{.GoMod}}' github.com/stacklok/mecatl/adapters)
-check_requirements "$published_mod"
-GOFLAGS=-mod=readonly go test ./...
+  {
+    printf 'package publicationcheck\n\nimport (\n'
+    for suffix in "$@"; do
+      printf '    _ "github.com/stacklok/mecatl/%s%s"\n' "$published" "$suffix"
+    done
+    printf ')\n'
+  } > "$consumer/smoke_test.go"
+  (
+    cd "$consumer"
+    export GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+    export GOPRIVATE=none GONOPROXY=none GONOSUMDB=none GOMODCACHE="$work/$published/cache"
+    GOFLAGS=-mod=mod go mod tidy
+    published_mod=$(GOFLAGS=-mod=readonly go list -m -f '{{.GoMod}}' "github.com/stacklok/mecatl/$published")
+    check_requirements "$published_mod"
+    GOFLAGS=-mod=readonly go test ./...
+  )
+}
+check_published adapters /grpcdriver /jsonlstore /redisstore
+check_published session /server

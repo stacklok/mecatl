@@ -773,14 +773,15 @@ tasks:
       - go test .github/scripts/module-publication-workflow_test.go
 
   test:module-publication:
-    desc: Check releaseable module pins against main and compile the published adapters tag through the public Go proxy without workspace replacements.
+    desc: Check releaseable module pins against main and compile the published adapters and session tags through the public Go proxy without workspace replacements; VERSION checks that tag of MODULE (adapters by default, or session) instead of its pin.
     vars:
-      VERSION: '{{.VERSION | default ""}}'
-    env:
-      MODULE_PUBLICATION_VERSION: '{{.VERSION}}'
+      VERSION: '{{.VERSION | default .MODULE_PUBLICATION_VERSION | default ""}}'
+      MODULE: '{{.MODULE | default .MODULE_PUBLICATION_MODULE | default "adapters"}}'
     cmds:
       - sh .github/scripts/check-module-publication_test.sh
-      - sh .github/scripts/check-module-publication.sh
+      # Inline and quoted, not an env: block: Task lets an exported
+      # MODULE_PUBLICATION_* override env:, which would beat an explicit MODULE= or VERSION=.
+      - MODULE_PUBLICATION_MODULE={{shellQuote .MODULE}} MODULE_PUBLICATION_VERSION={{shellQuote .VERSION}} sh .github/scripts/check-module-publication.sh
 
   test:authn-standalone:
     desc: Prove the opt-in OIDC module builds and tests with GOWORK=off.
