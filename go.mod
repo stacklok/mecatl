@@ -69,6 +69,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.opentelemetry.io/proto/otlp v1.12.0
 	go.uber.org/goleak v1.3.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
@@ -304,7 +305,6 @@ require (
 	golang.org/x/exp/event v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/exp/jsonrpc2 v0.0.0-20261206190424-7640f1e0f9bf // indirect
 	golang.org/x/image v0.45.0 // indirect
-	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect

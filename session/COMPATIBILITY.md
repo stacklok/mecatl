@@ -84,9 +84,13 @@ Publish through the bounded module workflow described in
    (`task test:session-consumer`, in its published-pins mode) and prints
    `PASS`.
 
-After the tag, `task test:module-publication MODULE=session VERSION=vX.Y.Z`
+After the adoption PR merges onto `main` (with `origin/main` and tags
+fetched), `task test:module-publication MODULE=session VERSION=vX.Y.Z`
 checks that the tag is on `main` and compiles `session/server` from it through
-the public Go proxy, in a module with no workspace or `replace`. The task and
+the public Go proxy, in a module with no workspace or `replace`. Run before
+the merge, it fails with `is not on origin/main`, because a release that
+creates a metadata commit leaves the tag on the temporary release branch until
+then. The task and
 the CI publication check also require the root module and `integration/microvm`
 to pin the same session tag, on `main`, and compile that pinned tag the same
 way.

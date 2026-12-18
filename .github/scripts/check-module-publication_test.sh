@@ -35,9 +35,25 @@ case "$1 $2" in
     [ "$GOFLAGS" = -mod=readonly ]
     case "$*" in
       *' github.com/stacklok/mecatl/session') printf '%s\n' "$FIXTURE_PUBLISHED_SESSION_MOD" ;;
-      *) printf '%s\n' "$FIXTURE_PUBLISHED_MOD" ;;
+      *' github.com/stacklok/mecatl/adapters') printf '%s\n' "$FIXTURE_PUBLISHED_MOD" ;;
+      *) echo "unexpected module in: $*" >&2; exit 1 ;;
     esac ;;
-  'test ./...') [ "$GOFLAGS" = -mod=readonly ] ;;
+  'test ./...')
+    [ "$GOFLAGS" = -mod=readonly ]
+    # The generated smoke test imports exactly the listed packages, each under its module.
+    case "$consumer" in
+      adapters) suffixes='/grpcdriver /jsonlstore /redisstore' ;;
+      session) suffixes='/server' ;;
+      *) echo "unexpected consumer: $consumer" >&2; exit 1 ;;
+    esac
+    want=0
+    for suffix in $suffixes; do
+      want=$((want + 1))
+      grep -Fxq "    _ \"github.com/stacklok/mecatl/$consumer$suffix\"" smoke_test.go || {
+        echo "smoke_test.go does not import $consumer$suffix" >&2; exit 1
+      }
+    done
+    [ "$(grep -c '^    _ "' smoke_test.go)" = "$want" ] || { echo "smoke_test.go imports the wrong packages" >&2; exit 1; } ;;
   *) echo "unexpected public Go command: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -246,6 +262,29 @@ with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v0.1.1 prospec
 grep -q '^session require github.com/stacklok/mecatl/session v0.1.1$' "$PUBLIC_LOG" &&
   grep -q '^adapters require github.com/stacklok/mecatl/adapters v0.2.0$' "$PUBLIC_LOG" ||
   { echo 'session override did not select the session tag alone' >&2; exit 1; }
+# The default module is adapters: its override must not reach the session pin.
+git -C "$repo" tag adapters/v0.1.5 "$base"
+with MODULE_PUBLICATION_VERSION=v0.1.5 prospective accept 'adapters override without a module'
+grep -q '^adapters require github.com/stacklok/mecatl/adapters v0.1.5$' "$PUBLIC_LOG" &&
+  grep -q '^session require github.com/stacklok/mecatl/session v0.1.0$' "$PUBLIC_LOG" ||
+  { echo 'adapters override did not select the adapters tag alone' >&2; exit 1; }
+# An empty override keeps the pin.
+with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION= prospective accept 'session with an empty override'
+grep -q '^session require github.com/stacklok/mecatl/session v0.1.0$' "$PUBLIC_LOG" ||
+  { echo 'empty override did not keep the session pin' >&2; exit 1; }
+# The override tag is checked against main on its own, apart from the pin.
+git -C "$repo" tag session/v0.1.2 "$outside_session"
+with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v0.1.2 \
+  prospective reject 'session override tag outside main' 'session/v0.1.2 is not on'
+git -C "$repo" tag adapters/v0.1.6 "$outside"
+with MODULE_PUBLICATION_VERSION=v0.1.6 prospective reject 'adapters override tag outside main' 'adapters/v0.1.6 is not on'
+git -C "$repo" tag -d session/v0.1.2 adapters/v0.1.6 >/dev/null
+# No session pin in either manifest: both are empty and equal, so only the
+# empty-pin test rejects it.
+manifest go.mod example.com/root github.com/stacklok/mecatl/adapters v0.2.0
+manifest integration/microvm/go.mod example.com/microvm github.com/stacklok/mecatl/adapters v0.2.0
+prospective reject 'session pin absent from root and integration' 'must pin the same published session version'
+pins v0.2.0
 with MODULE_PUBLICATION_MODULE=engine MODULE_PUBLICATION_VERSION=v0.2.0 \
   prospective reject 'unsupported override module' 'MODULE_PUBLICATION_MODULE must be adapters or session'
 manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.9.9

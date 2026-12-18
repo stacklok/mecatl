@@ -2,7 +2,9 @@ package apicheck
 
 import (
 	"fmt"
+	"go/build"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-yaml"
+	"golang.org/x/mod/modfile"
 )
 
 // The session module is published by the bounded module workflow (#3197). The
@@ -34,15 +37,19 @@ var (
 	pythonImports     = regexp.MustCompile(`(?s)\nIMPORTS = \{(.*?)\n\}`)
 	pythonSessionLine = regexp.MustCompile(`(?m)^\s*"session": \((.*)\),\s*$`)
 	pythonString      = regexp.MustCompile(`"([^"]*)"`)
+	pythonComment     = regexp.MustCompile(`(?m)#.*$`)
 )
 
 func sessionRegistrations() []sessionRegistration {
 	return []sessionRegistration{
 		{
-			name:    "go.work use",
-			file:    "go.work",
-			present: func(content string) (bool, error) { return slices.Contains(goWorkUses(content), "./session"), nil },
-			drop:    func(content string) string { return strings.Replace(content, "use ./session\n", "", 1) },
+			name: "go.work use",
+			file: "go.work",
+			present: func(content string) (bool, error) {
+				uses, err := goWorkUses(content)
+				return slices.Contains(uses, "./session"), err
+			},
+			drop: func(content string) string { return strings.Replace(content, "use ./session\n", "", 1) },
 		},
 		{
 			name: "Taskfile GO_MODULES",
@@ -116,24 +123,16 @@ func sessionRegistrations() []sessionRegistration {
 }
 
 // goWorkUses returns the directories of the use directives in a go.work file.
-func goWorkUses(content string) []string {
-	var uses []string
-	block := false
-	for line := range strings.SplitSeq(content, "\n") {
-		fields := strings.Fields(line)
-		switch {
-		case len(fields) == 0:
-		case block && fields[0] == ")":
-			block = false
-		case block:
-			uses = append(uses, fields[0])
-		case fields[0] == "use" && len(fields) == 2 && fields[1] == "(":
-			block = true
-		case fields[0] == "use" && len(fields) == 2:
-			uses = append(uses, fields[1])
-		}
+func goWorkUses(content string) ([]string, error) {
+	work, err := modfile.ParseWork("go.work", []byte(content), nil)
+	if err != nil {
+		return nil, err
 	}
-	return uses
+	uses := make([]string, 0, len(work.Use))
+	for _, use := range work.Use {
+		uses = append(uses, use.Path)
+	}
+	return uses, nil
 }
 
 // replaceAfter replaces the first old after anchor; content is returned unchanged
@@ -147,9 +146,10 @@ func replaceAfter(content, anchor, old, replacement string) string {
 	return content[:at] + strings.Replace(rest, old, replacement, 1)
 }
 
+// pythonStrings returns the double-quoted strings of source, ignoring comments.
 func pythonStrings(source string) []string {
 	var values []string
-	for _, match := range pythonString.FindAllStringSubmatch(source, -1) {
+	for _, match := range pythonString.FindAllStringSubmatch(pythonComment.ReplaceAllString(source, ""), -1) {
 		values = append(values, match[1])
 	}
 	return values
@@ -180,9 +180,16 @@ func modulePublicationPatterns(content string) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("no case statement in module_publication")
 	}
-	line, _, _ := strings.Cut(body, "\n")
-	line = strings.TrimSuffix(strings.TrimSpace(line), ")")
-	return strings.Split(line, "|"), nil
+	// The patterns end at the first ")": a long list may wrap with a backslash.
+	patterns, _, ok := strings.Cut(strings.ReplaceAll(body, "\\\n", ""), ")")
+	if !ok {
+		return nil, fmt.Errorf("unterminated case pattern in module_publication")
+	}
+	var paths []string
+	for pattern := range strings.SplitSeq(patterns, "|") {
+		paths = append(paths, strings.TrimSpace(pattern))
+	}
+	return paths, nil
 }
 
 func readRepoFile(t *testing.T, repo, file string) string {
@@ -230,9 +237,36 @@ func TestSessionModuleRegistrationRejectsAMissingRow(t *testing.T) {
 	}
 }
 
+// importableSuffix reports why the package suffix, which IMPORTS lists for a
+// module checked out at dir, cannot be imported by a module outside it: the
+// public proof would fail only after the tag is created. The suffix is empty
+// (the module's root package) or a clean path starting with "/", outside
+// internal/ and testdata/, naming a non-main package built by default.
+func importableSuffix(dir, suffix string) error {
+	if suffix != "" && (!strings.HasPrefix(suffix, "/") || path.Clean(suffix) != suffix) {
+		return fmt.Errorf("%q is not empty or a clean path starting with /", suffix)
+	}
+	for _, segment := range strings.Split(suffix, "/") {
+		switch segment {
+		case "..", "internal", "testdata":
+			return fmt.Errorf("%q has a %s segment an outside module cannot import", suffix, segment)
+		}
+	}
+	pkg, err := build.Default.ImportDir(filepath.Join(dir, filepath.FromSlash(suffix)), 0)
+	if err != nil {
+		return fmt.Errorf("%q is not a Go package that builds by default: %w", suffix, err)
+	}
+	if len(pkg.GoFiles)+len(pkg.CgoFiles) == 0 {
+		return fmt.Errorf("%q has no non-test Go files built by default", suffix)
+	}
+	if pkg.Name == "main" {
+		return fmt.Errorf("%q is package main, which cannot be imported", suffix)
+	}
+	return nil
+}
+
 // TestSessionPublicationImportsExist checks that the public proof imports real,
-// importable packages of the module: a listed package that is missing, or under
-// an internal/ directory, fails the proof only after the tag is created.
+// importable packages of the module.
 func TestSessionPublicationImportsExist(t *testing.T) {
 	repo := repoRoot(t)
 	suffixes, err := sessionImports(readRepoFile(t, repo, ".github/scripts/module-publication.py"))
@@ -243,17 +277,55 @@ func TestSessionPublicationImportsExist(t *testing.T) {
 		t.Fatal("IMPORTS lists no package for the session module")
 	}
 	for _, suffix := range suffixes {
-		dir := filepath.Join(repo, "session", filepath.FromSlash(strings.TrimPrefix(suffix, "/")))
-		if slices.Contains(strings.Split(filepath.ToSlash(suffix), "/"), "internal") {
-			t.Errorf("IMPORTS lists session%s, under an internal/ directory an outside module cannot import", suffix)
-			continue
+		if err := importableSuffix(filepath.Join(repo, "session"), suffix); err != nil {
+			t.Errorf("IMPORTS lists session%s: %v", suffix, err)
 		}
-		matches, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil {
+	}
+}
+
+// TestImportableSuffixRejectsUnimportablePackages plants each way a listed
+// package fails the public proof.
+func TestImportableSuffixRejectsUnimportablePackages(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"server/server.go":         "package server\n",
+		"cmd/main.go":              "package main\n",
+		"tests/only_test.go":       "package tests\n",
+		"excluded/excluded.go":     "//go:build ignore\n\npackage excluded\n",
+		"hidden/_hidden.go":        "package hidden\n",
+		"internal/inner/inner.go":  "package inner\n",
+		"testdata/sample/other.go": "package sample\n",
+	}
+	for name, content := range files {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.ContainsFunc(matches, func(path string) bool { return !strings.HasSuffix(path, "_test.go") }) {
-			t.Errorf("IMPORTS lists session%s, which has no Go package in %s", suffix, dir)
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
 		}
+	}
+	if err := importableSuffix(dir, "/server"); err != nil {
+		t.Fatalf("a plain package is rejected: %v", err)
+	}
+	for _, suffix := range []string{
+		"server",
+		"/server/",
+		"/../server",
+		"/../engine/agent",
+		"/internal/inner",
+		"/testdata/sample",
+		"/cmd",
+		"/tests",
+		"/excluded",
+		"/hidden",
+		"/missing",
+		"",
+	} {
+		t.Run(suffix, func(t *testing.T) {
+			if err := importableSuffix(dir, suffix); err == nil {
+				t.Fatalf("%q is accepted", suffix)
+			}
+		})
 	}
 }
