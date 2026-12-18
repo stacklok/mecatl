@@ -773,11 +773,13 @@ tasks:
       - go test .github/scripts/module-publication-workflow_test.go
 
   test:module-publication:
-    desc: Check releaseable module pins against main and compile the published adapters tag through the public Go proxy without workspace replacements.
+    desc: Check releaseable module pins against main and compile the published adapters and session tags through the public Go proxy without workspace replacements; VERSION checks that tag of MODULE (adapters by default, or session) instead of its pin.
     vars:
       VERSION: '{{.VERSION | default ""}}'
+      MODULE: '{{.MODULE | default "adapters"}}'
     env:
       MODULE_PUBLICATION_VERSION: '{{.VERSION}}'
+      MODULE_PUBLICATION_MODULE: '{{.MODULE}}'
     cmds:
       - sh .github/scripts/check-module-publication_test.sh
       - sh .github/scripts/check-module-publication.sh

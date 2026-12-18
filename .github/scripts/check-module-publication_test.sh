@@ -5,15 +5,17 @@ root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d "${TMPDIR:-/tmp}/module-publication-fixture.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 repo=$work/repo
-mkdir -p "$repo/agentdef" "$repo/engine" "$repo/internal/adaptersupport" "$repo/contracts/gen/go/mecatl/driver" "$repo/adapters" "$repo/integration/microvm" "$work/bin" "$work/home"
+mkdir -p "$repo/agentdef" "$repo/engine" "$repo/internal/adaptersupport" "$repo/contracts/gen/go/mecatl/driver" "$repo/adapters" "$repo/identitybroker" "$repo/session" "$repo/integration/microvm" "$work/bin" "$work/home"
 export HOME=$work/home GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.com
 export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.com
 export GOWORK=off GOTOOLCHAIN=local
-unset MODULE_PUBLICATION_VERSION
+unset MODULE_PUBLICATION_VERSION MODULE_PUBLICATION_MODULE
 real_go=$(command -v go)
 export REAL_GO=$real_go PUBLIC_LOG=$work/public-log FIXTURE_PUBLISHED_MOD=$work/published.mod
+export FIXTURE_PUBLISHED_SESSION_MOD=$work/published-session.mod
 # Mock only the public Go download/build boundary, not parsing or Git ancestry.
+# Each line of the log names the consumer's module (its directory's parent).
 cat > "$work/bin/go" <<'EOF'
 #!/bin/sh
 set -eu
@@ -22,12 +24,19 @@ if [ "$1 $2" = 'mod edit' ]; then exec "$REAL_GO" "$@"; fi
 [ "$GOSUMDB" = sum.golang.org ] && [ "$GOPRIVATE" = none ]
 [ "$GONOPROXY" = none ] && [ "$GONOSUMDB" = none ]
 [ -d "$GOMODCACHE" ] && [ -z "$(ls -A "$GOMODCACHE")" ]
-printf '%s\n' "$*" >> "$PUBLIC_LOG"
+consumer=$(basename "$(dirname "$PWD")")
+printf '%s %s\n' "$consumer" "$*" >> "$PUBLIC_LOG"
 case "$1 $2" in
   'mod tidy')
     [ "$GOFLAGS" = -mod=mod ]
+    grep '^require ' go.mod | sed "s/^/$consumer /" >> "$PUBLIC_LOG"
     if [ "${FAIL_PUBLIC:-0}" != 0 ]; then echo 'mock public download failure' >&2; exit 1; fi ;;
-  'list -m') [ "$GOFLAGS" = -mod=readonly ]; printf '%s\n' "$FIXTURE_PUBLISHED_MOD" ;;
+  'list -m')
+    [ "$GOFLAGS" = -mod=readonly ]
+    case "$*" in
+      *' github.com/stacklok/mecatl/session') printf '%s\n' "$FIXTURE_PUBLISHED_SESSION_MOD" ;;
+      *) printf '%s\n' "$FIXTURE_PUBLISHED_MOD" ;;
+    esac ;;
   'test ./...') [ "$GOFLAGS" = -mod=readonly ] ;;
   *) echo "unexpected public Go command: $*" >&2; exit 1 ;;
 esac
@@ -40,9 +49,14 @@ manifest() {
   printf 'module %s\n\ngo 1.27.2\n' "$2" > "$repo/$1"
   if [ "$#" -eq 4 ]; then printf '\nrequire %s %s\n' "$3" "$4" >> "$repo/$1"; fi
 }
+# consumer_manifest FILE MODULE ADAPTERS SESSION: a root or integration manifest.
+consumer_manifest() {
+  printf 'module %s\n\ngo 1.27.2\n\nrequire (\n\tgithub.com/stacklok/mecatl/adapters %s\n\tgithub.com/stacklok/mecatl/session %s\n)\n' "$2" "$3" "$4" > "$repo/$1"
+}
+# pins ADAPTERS [SESSION [INTEGRATION_SESSION]]; session defaults to its published v0.1.0.
 pins() {
-  manifest go.mod example.com/root github.com/stacklok/mecatl/adapters "$1"
-  manifest integration/microvm/go.mod example.com/microvm github.com/stacklok/mecatl/adapters "$1"
+  consumer_manifest go.mod example.com/root "$1" "${2:-v0.1.0}"
+  consumer_manifest integration/microvm/go.mod example.com/microvm "$1" "${3:-${2:-v0.1.0}}"
 }
 manifest agentdef/go.mod github.com/stacklok/mecatl/agentdef
 manifest engine/go.mod github.com/stacklok/mecatl/engine github.com/stacklok/mecatl/agentdef v0.1.0
@@ -50,6 +64,9 @@ manifest internal/adaptersupport/go.mod github.com/stacklok/mecatl/internal/adap
 manifest contracts/go.mod github.com/stacklok/mecatl/contracts
 manifest contracts/gen/go/mecatl/driver/go.mod github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver
 manifest adapters/go.mod github.com/stacklok/mecatl/adapters
+manifest identitybroker/go.mod github.com/stacklok/mecatl/identitybroker github.com/stacklok/mecatl/agentdef v0.1.0
+manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.1.0
+cp "$repo/session/go.mod" "$FIXTURE_PUBLISHED_SESSION_MOD"
 pins v0.1.0
 git -C "$repo" add .
 tree=$(git -C "$repo" write-tree)
@@ -59,6 +76,10 @@ main=$(commit main -p "$base")
 git -C "$repo" update-ref refs/remotes/origin/main "$main"
 git -C "$repo" tag v0.2.0 "$base"
 git -C "$repo" tag agentdef/v0.1.0 "$base"
+# The session module was published earlier, on main, against an older engine.
+git -C "$repo" tag engine/v0.1.0 "$base"
+git -C "$repo" tag session/v0.1.0 "$base"
+git -C "$repo" tag session/v0.1.1 "$base"
 pins v0.2.0
 manifest adapters/go.mod github.com/stacklok/mecatl/adapters github.com/stacklok/mecatl/engine v0.2.0
 git -C "$repo" add .
@@ -79,7 +100,22 @@ accept() {
   if ! check "$@" > "$work/result" 2>&1; then
     printf 'FAIL: %s\n' "$label" >&2; cat "$work/result" >&2; exit 1
   fi
-  grep -q '^test ./\.\.\.$' "$PUBLIC_LOG" || { echo "$label: public smoke skipped" >&2; exit 1; }
+  for consumer in adapters session; do
+    grep -q "^$consumer test ./\.\.\.$" "$PUBLIC_LOG" || { echo "$label: $consumer public smoke skipped" >&2; exit 1; }
+  done
+}
+# with NAME=VALUE... COMMAND...: some sh implementations keep an assignment
+# written before a function call after the call returns, so scope it here.
+with() {
+  (
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        *=*) export "${1%%=*}=${1#*=}"; shift ;;
+        *) break ;;
+      esac
+    done
+    "$@"
+  )
 }
 reject() {
   label=$1; expected=$2; shift 2
@@ -111,7 +147,7 @@ prospective accept 'main advanced since prospective merge creation'
 # GitHub can also regenerate the merge while the event's base.sha stays older.
 regenerated=$(commit regenerated-merge -p "$advanced_main" -p "$head")
 git -C "$repo" update-ref HEAD "$regenerated"
-PR_BASE=$main accept 'regenerated merge with older event base' --prospective-main "$regenerated" --pr-head "$head"
+with PR_BASE="$main" accept 'regenerated merge with older event base' --prospective-main "$regenerated" --pr-head "$head"
 git -C "$repo" update-ref HEAD "$merge"
 git -C "$repo" update-ref refs/remotes/origin/main "$main"
 reject 'release-branch tags before adoption' 'not on origin/main'
@@ -178,15 +214,50 @@ git -C "$repo" tag adapters/v0.2.0 "$outside"
 prospective reject 'tag outside prospective history' 'adapters/v0.2.0 is not on origin/main'
 git -C "$repo" tag -d adapters/v0.2.0 >/dev/null
 git -C "$repo" tag adapters/v0.2.0 "$adapters"
-manifest integration/microvm/go.mod example.com/microvm github.com/stacklok/mecatl/adapters v0.1.0
-prospective reject 'root/integration pin mismatch' 'must pin the same'
+consumer_manifest integration/microvm/go.mod example.com/microvm v0.1.0 v0.1.0
+prospective reject 'root/integration pin mismatch' 'must pin the same published adapters version'
 pins v0.2.0
-MODULE_PUBLICATION_VERSION=v9.9.9 prospective reject 'override missing tag' 'no published nested tag'
-FAIL_PUBLIC=1 prospective reject 'public download failure' 'mock public download failure'
+with MODULE_PUBLICATION_VERSION=v9.9.9 prospective reject 'override missing tag' 'adapters/v9.9.9 has no published nested tag'
+with FAIL_PUBLIC=1 prospective reject 'public download failure' 'mock public download failure'
 # Published metadata must pass the same ancestry policy, not only local metadata.
 printf '\nrequire github.com/stacklok/mecatl/provider/openai v0.9.9\n' >> "$FIXTURE_PUBLISHED_MOD"
 prospective reject 'unpublished dependency in public manifest' 'no published nested tag'
 cp "$repo/adapters/go.mod" "$FIXTURE_PUBLISHED_MOD"
+
+# The session module: same pin, tag and public-proxy rules as the adapters.
+prospective accept 'session at its pinned tag'
+grep -q '^session require github.com/stacklok/mecatl/session v0.1.0$' "$PUBLIC_LOG" ||
+  { echo 'session consumer did not require the pinned session tag' >&2; exit 1; }
+pins v0.2.0 v0.1.0 v0.1.1
+prospective reject 'root/integration session pin mismatch' 'must pin the same published session version'
+manifest go.mod example.com/root github.com/stacklok/mecatl/adapters v0.2.0
+prospective reject 'root without a session pin' 'must pin the same published session version'
+pins v0.2.0
+git -C "$repo" tag -d session/v0.1.0 >/dev/null
+prospective reject 'missing session tag' 'session/v0.1.0 has no published nested tag'
+outside_session=$(commit outside-session -p "$base")
+git -C "$repo" tag session/v0.1.0 "$outside_session"
+prospective reject 'session tag outside main' 'session/v0.1.0 is not on'
+git -C "$repo" tag -d session/v0.1.0 >/dev/null
+git -C "$repo" tag session/v0.1.0 "$base"
+with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v9.9.9 \
+  prospective reject 'session override missing tag' 'session/v9.9.9 has no published nested tag'
+with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v0.1.1 prospective accept 'session override'
+grep -q '^session require github.com/stacklok/mecatl/session v0.1.1$' "$PUBLIC_LOG" &&
+  grep -q '^adapters require github.com/stacklok/mecatl/adapters v0.2.0$' "$PUBLIC_LOG" ||
+  { echo 'session override did not select the session tag alone' >&2; exit 1; }
+with MODULE_PUBLICATION_MODULE=engine MODULE_PUBLICATION_VERSION=v0.2.0 \
+  prospective reject 'unsupported override module' 'MODULE_PUBLICATION_MODULE must be adapters or session'
+manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.9.9
+prospective reject 'unpublished session dependency' 'session/go.mod: github.com/stacklok/mecatl/engine@v0.9.9 has no published nested tag'
+manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.1.0
+manifest identitybroker/go.mod github.com/stacklok/mecatl/identitybroker github.com/stacklok/mecatl/agentdef v0.9.8
+prospective reject 'unpublished identitybroker dependency' 'identitybroker/go.mod: github.com/stacklok/mecatl/agentdef@v0.9.8 has no published nested tag'
+manifest identitybroker/go.mod github.com/stacklok/mecatl/identitybroker github.com/stacklok/mecatl/agentdef v0.1.0
+printf '\nrequire github.com/stacklok/mecatl/provider/openai v0.9.9\n' >> "$FIXTURE_PUBLISHED_SESSION_MOD"
+prospective reject 'unpublished dependency in public session manifest' 'provider/openai@v0.9.9 has no published nested tag'
+cp "$repo/session/go.mod" "$FIXTURE_PUBLISHED_SESSION_MOD"
+prospective accept 'session restored'
 short=$(git -C "$repo" rev-parse --short=12 "$engine")
 printf 'module github.com/stacklok/mecatl/adapters\n\ngo 1.27.2\n\nrequire github.com/stacklok/mecatl/engine v0.0.0-20260929205240-%s\n' "$short" > "$FIXTURE_PUBLISHED_MOD"
 prospective reject 'PR-only pseudo-version in public manifest' 'not on origin/main (squash-merge risk)'

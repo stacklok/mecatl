@@ -84,5 +84,12 @@ Publish through the bounded module workflow described in
    (`task test:session-consumer`, in its published-pins mode) and prints
    `PASS`.
 
+After the tag, `task test:module-publication MODULE=session VERSION=vX.Y.Z`
+checks that the tag is on `main` and compiles `session/server` from it through
+the public Go proxy, in a module with no workspace or `replace`. The task and
+the CI publication check also require the root module and `integration/microvm`
+to pin the same session tag, on `main`, and compile that pinned tag the same
+way.
+
 Move the `Unreleased` section of the changelog under the new version when the
 adoption PR of the release merges.

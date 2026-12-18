@@ -115,8 +115,12 @@ run "module publication: root and integration pins run" module_publication true 
 run "module publication: support and driver manifests run" module_publication true internal/adaptersupport/go.mod contracts/gen/go/mecatl/driver/go.mod
 run "module publication: contracts manifest runs" module_publication true contracts/go.mod
 run "module publication: contracts sums run" module_publication true contracts/go.sum
+run "module publication: identitybroker manifest runs" module_publication true identitybroker/go.mod
+run "module publication: identitybroker sums run" module_publication true identitybroker/go.sum
+run "module publication: session manifest runs" module_publication true session/go.mod
+run "module publication: session sums run" module_publication true session/go.sum
 run "module publication: check recipe and CI wiring run" module_publication true Taskfile.yml .github/workflows/ci.yml .github/scripts/check-module-publication.sh .github/scripts/relevant-changes.sh
-run "module publication: Go source alone skips" module_publication false engine/agent/loop.go adapters/jsonlstore/store.go
+run "module publication: Go source alone skips" module_publication false engine/agent/loop.go adapters/jsonlstore/store.go session/server/service.go
 run "module publication: docs and site skip" module_publication false docs/intro.md user-docs/building/extension-points/session-store.md website/src/index.tsx
 run "module publication: unrelated module metadata skips" module_publication false provider/openai/go.mod environment/microvm/go.sum
 run "module publication: mixed manifest and code runs" module_publication true cmd/mecated/main.go adapters/go.mod
