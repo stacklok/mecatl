@@ -10,7 +10,7 @@ This directory explains how Mecatl works inside, for contributors. Start with th
 | --- | --- |
 | **Contributor / agent** | [`READING.md`](READING.md) → foundations (overview → domain model → ports → agent loop) → the chapter for your area |
 | **Operator** | [`../README.md`](../README.md) → [public documentation](https://mecatl.dev/docs/) → [run `mecated`](https://mecatl.dev/docs/operating/mecated) |
-| **Library consumer** | [Building on mecatl](https://github.com/stacklok/mecatl/blob/main/user-docs/building/index.md) → [`engine/session`](../engine/session) → [extension points](https://github.com/stacklok/mecatl/blob/main/user-docs/building/go/extension-points/index.md) → [`engine/COMPATIBILITY.md`](../engine/COMPATIBILITY.md); to serve the Harness API yourself, [`session/COMPATIBILITY.md`](../session/COMPATIBILITY.md) |
+| **Library consumer** | [Building on mecatl](https://github.com/stacklok/mecatl/blob/main/user-docs/building/index.md) → [`engine/session`](../engine/session) → [extension points](https://github.com/stacklok/mecatl/blob/main/user-docs/building/go/extension-points/index.md) → [`engine/COMPATIBILITY.md`](../engine/COMPATIBILITY.md); to serve the Harness API yourself, [host the session service](https://github.com/stacklok/mecatl/blob/main/user-docs/building/go/host-session-service.md) → [`session/COMPATIBILITY.md`](../session/COMPATIBILITY.md) |
 | **API client developer** | [Drive via gRPC / HTTP](https://mecatl.dev/docs/building/grpc-http) → [`contracts/proto/mecatl/v1/`](../contracts/proto/mecatl/v1) → [gRPC reference](https://mecatl.dev/docs/reference/grpc-api) or [HTTP/SSE reference](https://mecatl.dev/docs/reference/http-sse-api) |
 
 ## What goes where
