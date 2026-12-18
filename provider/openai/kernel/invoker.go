@@ -22,10 +22,12 @@ const API = "openai-responses"
 
 const (
 	defaultBaseURL = "https://api.openai.com/v1"
-	// defaultMaxResponseBytes bounds raw SSE wire bytes per invocation (4 MiB,
-	// comfortably covering bounded smoke and typical multi-thousand-token turns
-	// while bounding untrusted upstream memory/bandwidth before commit limits).
-	defaultMaxResponseBytes      = int64(4 << 20)
+	// defaultMaxResponseBytes bounds cumulative raw SSE wire bytes per invocation
+	// (64 MiB). Per-token Responses SSE delta frames carry ~200-300 bytes of JSON
+	// envelope each and terminal done/completed events repeat the full output, so
+	// 64 MiB comfortably covers max-length (128k+ output token) turns while still
+	// bounding untrusted upstream traffic before commit-time payload limits run.
+	defaultMaxResponseBytes      = int64(64 << 20)
 	defaultResponseHeaderTimeout = 60 * time.Second
 )
 
@@ -91,7 +93,7 @@ func WithSelectedRoute(route string) Option {
 }
 
 // WithMaxResponseBytes caps cumulative raw HTTP response body bytes read per
-// invocation. Non-positive values retain the default (4 MiB).
+// invocation. Non-positive values retain the default (64 MiB).
 func WithMaxResponseBytes(n int64) Option {
 	return func(c *config) {
 		if n > 0 {
