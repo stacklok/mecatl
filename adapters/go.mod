@@ -12,10 +12,10 @@ require (
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
 	github.com/stacklok/toolhive-core/redisconn v0.0.65
 	go.uber.org/goleak v1.3.0
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/grpc v1.85.1
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
-	modernc.org/libc v1.83.1
+	modernc.org/libc v1.83.3
 	modernc.org/sqlite v1.64.0
 )
 
@@ -41,5 +41,5 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/tools v0.54.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 )
