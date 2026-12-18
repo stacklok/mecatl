@@ -47,6 +47,12 @@ func (s *Service) CreateACPSession(ctx context.Context, cwd string, mode session
 		id: id, idSet: true, placement: &binding, placementEnvironmentOverride: overlay != nil,
 	})
 	if err != nil {
+		// A failure before the create installs its placement rollback must also
+		// retire the unpublished binding, as the scheduled fire does. Close is
+		// idempotent with that rollback and never aborts an ambiguous Commit.
+		if binding.Close != nil {
+			_ = binding.Close()
+		}
 		return nil, err
 	}
 	return created, nil

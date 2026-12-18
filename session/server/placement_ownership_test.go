@@ -144,6 +144,55 @@ func TestOwnerlessCreateLeavesNoPlacement(t *testing.T) {
 	})
 }
 
+// A CreateACPSession whose create fails before the create path installs its
+// placement rollback still releases the binding it made; a successful one keeps it.
+func TestACPCreateFailureReleasesBinding(t *testing.T) {
+	ref := session.EnvironmentRef{Kind: "microvm", ID: "logical.environment", Revision: "1"}
+	alice := &session.Principal{Issuer: "https://issuer.example", Subject: "alice", GrantType: session.GrantTypeUser}
+	ctx := session.WithPrincipal(t.Context(), alice)
+	newService := func(t *testing.T) (*Service, *ownershipPlacementProvider, *memstore.Store) {
+		t.Helper()
+		root := t.TempDir()
+		provider := &ownershipPlacementProvider{ref: ref, governanceRoot: root}
+		store := memstore.New()
+		svc, err := NewService(Config{Engine: repairEngine(), Store: store, PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: root, OwnershipEnforced: true, NewID: func() session.SessionID { return "acp-session" }, Now: func() time.Time { return time.Unix(1, 0) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(svc.Close)
+		return svc, provider, store
+	}
+
+	t.Run("an early create failure releases the binding", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		// Client MCP needs a per-session engine, and none is configured: the create
+		// fails before it installs its placement rollback.
+		specs := []MCPServerSpec{testMCPSpec{Name: "docs", URL: "https://docs.example/mcp"}}
+		if _, err := svc.CreateACPSession(ctx, provider.governanceRoot, session.ModeDefault, session.Limits{}, specs, nil); !errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("CreateACPSession(specs, no factory) = %v, want ErrInvalidArgument", err)
+		}
+		if binds, released := provider.binds.Load(), provider.detaches.Load()+provider.rollbacks.Load(); binds != 1 || released == 0 {
+			t.Fatalf("binds = %d, released = %d, want 1 bind released", binds, released)
+		}
+		if _, err := store.Load(t.Context(), "acp-session"); !errors.Is(err, port.ErrSessionNotFound) {
+			t.Fatalf("failed create saved the session: %v", err)
+		}
+	})
+
+	t.Run("a successful create keeps the binding", func(t *testing.T) {
+		svc, provider, store := newService(t)
+		if _, err := svc.CreateACPSession(ctx, provider.governanceRoot, session.ModeDefault, session.Limits{}, nil, nil); err != nil {
+			t.Fatalf("CreateACPSession(alice): %v", err)
+		}
+		if detaches, rollbacks := provider.detaches.Load(), provider.rollbacks.Load(); detaches != 0 || rollbacks != 0 {
+			t.Fatalf("detaches/rollbacks = %d/%d, want 0/0", detaches, rollbacks)
+		}
+		if _, err := store.Load(t.Context(), "acp-session"); err != nil {
+			t.Fatalf("create did not save: %v", err)
+		}
+	})
+}
+
 func TestPlacementFirstRunReattachIsOwnedUntilCloseSession(t *testing.T) {
 	ref := session.EnvironmentRef{Kind: "microvm", ID: "logical.environment", Revision: "1"}
 	provider := &ownershipPlacementProvider{ref: ref}

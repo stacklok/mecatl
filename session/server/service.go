@@ -529,7 +529,8 @@ type Config struct {
 	Engine *agent.Engine
 	// DebugSessionEngine builds dedicated no-filesystem debug-session engines.
 	// Nil disables creation and makes persisted debug sessions fail closed at
-	// rehydration rather than falling back to Engine or SessionEngine.
+	// rehydration rather than falling back to Engine or SessionEngine. A result
+	// without an Engine is refused with ErrInternal, as for SessionEngine.
 	DebugSessionEngine DebugSessionEngineFactory
 	// AgentDefSessionEngine builds the dedicated engine for a session bound to
 	// a named AgentDef (ADR 0353). Nil rejects a create naming
@@ -3568,7 +3569,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		if debugTarget.Incarnation() != opts.debugTargetIncarnation {
 			return nil, fmt.Errorf("%w: debug target incarnation changed during creation", ErrFailedPrecondition)
 		}
-		res, err = s.cfg.DebugSessionEngine(ctx, sel, profile, mode, opts.debugTargetID, session.DebugTargetFingerprint(debugTarget), debugTarget.Owner, opts.debugMCPServers, nil)
+		res, err = requireSessionEngine(s.cfg.DebugSessionEngine(ctx, sel, profile, mode, opts.debugTargetID, session.DebugTargetFingerprint(debugTarget), debugTarget.Owner, opts.debugMCPServers, nil))
 	default:
 		factoryDone := creatediag.Begin(ctx, "engine_factory")
 		acquire := s.executionWorkspaceAcquirer(owner, placement.Ref)
@@ -8201,7 +8202,7 @@ func (s *Service) buildAndRegisterSessionEngineBrokerLocked(ctx context.Context,
 			s.authorizeSession(ctx, target) != nil {
 			return nil, fmt.Errorf("%w: debug target is stale or inaccessible", ErrNotFound)
 		}
-		res, err = s.cfg.DebugSessionEngine(ctx, sel, profile, mode, sess.Relationship.DebugTargetID, sess.DebugTargetFingerprint, target.Owner, sess.DebugMCPServers, sess.DebugMCPTools)
+		res, err = requireSessionEngine(s.cfg.DebugSessionEngine(ctx, sel, profile, mode, sess.Relationship.DebugTargetID, sess.DebugTargetFingerprint, target.Owner, sess.DebugMCPServers, sess.DebugMCPTools))
 	} else if useExactTools {
 		broker = adopt
 		workspace, workspaceErr := s.privateGovernanceRoot(ctx, sess)
