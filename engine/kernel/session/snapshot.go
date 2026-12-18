@@ -22,8 +22,14 @@ type Snapshot struct {
 	// finalRequests is the final request count for each superseded run, indexed by
 	// run ordinal minus one. The latest run's count remains in lifecycle.requests,
 	// including after end.
-	finalRequests    []uint64
-	runs             []runEntry
+	finalRequests []uint64
+	runs          []runEntry
+	// runEndings holds each ended run's accepted KindRunEnded record in run order.
+	// Because runs never overlap (startRun requires activeRun == 0 and endRun
+	// requires activeRun == v.RunID), len(runEndings) is len(runs) while idle and
+	// len(runs)-1 while active, and runEndings[i] always ends runs[i]. Nil before
+	// any ending is admitted; appended only after evaluate's publication boundary.
+	runEndings       []*materializedRecord
 	inputs           []int
 	commits          []commitEntry
 	userInstructions *materializedRecord
@@ -43,6 +49,23 @@ func (v Snapshot) Created() bool { return v.lifecycle.created }
 
 // ActiveRun returns the active identity, or zero while idle.
 func (v Snapshot) ActiveRun() RunID { return v.lifecycle.activeRun }
+
+// PendingModelRequest returns the active run's accepted model request that still
+// lacks an accepted outcome (ModelResponse or InvocationFailure), in O(1).
+// It returns zero, false for a zero, uncreated, or idle snapshot—including after
+// a non-completed RunEnded—and when the active run's latest request already has
+// an accepted outcome.
+//
+// A pending identity is a passive inspection fact over accepted history; it does
+// not assert that a model invocation is still in flight, resumable, or authorized.
+func (v Snapshot) PendingModelRequest() (ModelRequestID, bool) {
+	// Guard on activeRun: non-completed endings retain lifecycle.pending until a
+	// successor run starts, so idle snapshots must never surface it.
+	if v.lifecycle.activeRun == (RunID{}) || v.lifecycle.pending == (ModelRequestID{}) {
+		return ModelRequestID{}, false
+	}
+	return v.lifecycle.pending, true
+}
 
 // RunCount returns the number of accepted runs.
 func (v Snapshot) RunCount() int { return len(v.runs) }
@@ -165,7 +188,25 @@ func (v Snapshot) RunAt(i int) RunView {
 	if i+1 < len(v.runs) {
 		recordEnd = v.runs[i+1].recordStart
 	}
-	return RunView{id: r.id, scope: v.sessionID, records: v.records[r.recordStart:recordEnd:recordEnd]}
+	var ended *materializedRecord
+	if i < len(v.runEndings) {
+		ended = v.runEndings[i]
+	}
+	return RunView{id: r.id, scope: v.sessionID, records: v.records[r.recordStart:recordEnd:recordEnd], ended: ended}
+}
+
+// RunByID returns an accepted run in O(1), with bounds pinned to this snapshot.
+// The returned handle borrows retained backing and stays unchanged after later
+// appends. Invalid, zero, foreign-session, or absent identities return zero, false.
+func (v Snapshot) RunByID(id RunID) (RunView, bool) {
+	if id.sessionID != v.sessionID || id.ordinal == 0 || id.ordinal > uint64(len(v.runs)) {
+		return RunView{}, false
+	}
+	i := int(id.ordinal - 1) //nolint:gosec // Positive ordinal is bounded by len(v.runs) above.
+	if v.runs[i].id != id {
+		return RunView{}, false
+	}
+	return v.RunAt(i), true
 }
 
 // UserInputByID returns an accepted submission in O(1), with bounds pinned to this

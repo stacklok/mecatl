@@ -67,6 +67,29 @@ func TestVMCPFixturePinsBackendAndBoundary(t *testing.T) {
 	}
 }
 
+// TestVMCPFixtureOptsOutOfToolHiveTelemetry keeps the disposable fixture out of
+// ToolHive usage telemetry. Pods do not inherit the developer's shell, and the
+// pinned operator does not propagate its own opt-out to the workloads it
+// creates, so the operator, the proxy runner, and vMCP each need it set.
+func TestVMCPFixtureOptsOutOfToolHiveTelemetry(t *testing.T) {
+	taskfile := readRepoFile(t, "deploy/mecak8s-vmcp/Taskfile.yml")
+	values := readRepoFile(t, "deploy/mecak8s-vmcp/toolhive-operator-values.yaml")
+	manifest := readRepoFile(t, "deploy/mecak8s-vmcp/vmcp.yaml")
+	if !strings.Contains(taskfile, "--values=deploy/mecak8s-vmcp/toolhive-operator-values.yaml") {
+		t.Error("ToolHive operator install must apply the fixture operator values")
+	}
+	if !strings.Contains(values, "- name: TOOLHIVE_SKIP_UPDATE_CHECK\n      value: \"true\"") {
+		t.Error("fixture operator values must set TOOLHIVE_SKIP_UPDATE_CHECK=true in operator.env")
+	}
+	optOut := `{name: TOOLHIVE_SKIP_UPDATE_CHECK, value: "true"}`
+	if !strings.Contains(manifest, "resourceOverrides:\n    proxyDeployment:") {
+		t.Error("yardstick MCPServer must override the proxy runner Deployment env")
+	}
+	if got := strings.Count(manifest, optOut); got != 2 {
+		t.Errorf("vMCP manifest sets %s %d times; want the proxy runner and the vMCP container", optOut, got)
+	}
+}
+
 func TestMecak8sVMCPFixtureDisablesKeycloakServiceAccountToken(t *testing.T) {
 	for _, path := range []string{"deploy/mecak8s-kind/keycloak.yaml", "deploy/mecak8s-vmcp/keycloak.yaml"} {
 		body := readRepoFile(t, path)

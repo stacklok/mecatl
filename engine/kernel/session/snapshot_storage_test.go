@@ -38,8 +38,8 @@ func TestSnapshotConstantCaptureAndAmortizedAppendStorage(t *testing.T) {
 	if _, err := s.SubmitCommit(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
-	var copies [4]int
-	var growth, spare [4]bool
+	var copies [5]int
+	var growth, spare [5]bool
 	for n := 0; n < 1024; n++ {
 		// Three small accepted commits per run exercise every array independently.
 		for phase := 0; phase < 3; phase++ {
@@ -66,8 +66,20 @@ func TestSnapshotConstantCaptureAndAmortizedAppendStorage(t *testing.T) {
 				t.Fatal(err)
 			}
 			after := s.Snapshot()
-			costs := [4]int{appendCopyCost(t, before.records, after.records), appendCopyCost(t, before.runs, after.runs), appendCopyCost(t, before.inputs, after.inputs), appendCopyCost(t, before.commits, after.commits)}
-			grew := [4]bool{len(after.records) > len(before.records), len(after.runs) > len(before.runs), len(after.inputs) > len(before.inputs), len(after.commits) > len(before.commits)}
+			costs := [5]int{
+				appendCopyCost(t, before.records, after.records),
+				appendCopyCost(t, before.runs, after.runs),
+				appendCopyCost(t, before.runEndings, after.runEndings),
+				appendCopyCost(t, before.inputs, after.inputs),
+				appendCopyCost(t, before.commits, after.commits),
+			}
+			grew := [5]bool{
+				len(after.records) > len(before.records),
+				len(after.runs) > len(before.runs),
+				len(after.runEndings) > len(before.runEndings),
+				len(after.inputs) > len(before.inputs),
+				len(after.commits) > len(before.commits),
+			}
 			for i, c := range costs {
 				copies[i] += c
 				if c > 0 {
@@ -91,6 +103,9 @@ func TestSnapshotConstantCaptureAndAmortizedAppendStorage(t *testing.T) {
 				if len(after.runs) > 0 && (&capture.runs[0] != &after.runs[0] || len(capture.runs) != len(after.runs)) {
 					t.Fatal("capture copied runs")
 				}
+				if len(after.runEndings) > 0 && (&capture.runEndings[0] != &after.runEndings[0] || len(capture.runEndings) != len(after.runEndings)) {
+					t.Fatal("capture copied runEndings")
+				}
 				if len(after.inputs) > 0 && (&capture.inputs[0] != &after.inputs[0] || len(capture.inputs) != len(after.inputs)) {
 					t.Fatal("capture copied inputs")
 				}
@@ -98,7 +113,7 @@ func TestSnapshotConstantCaptureAndAmortizedAppendStorage(t *testing.T) {
 		}
 	}
 	final := s.Snapshot()
-	lengths := [4]int{len(final.records), len(final.runs), len(final.inputs), len(final.commits)}
+	lengths := [5]int{len(final.records), len(final.runs), len(final.runEndings), len(final.inputs), len(final.commits)}
 	for i, total := range copies {
 		// A loose linear upper bound, not an assertion about Go's growth factors.
 		if total > 16*lengths[i] || !growth[i] || !spare[i] {

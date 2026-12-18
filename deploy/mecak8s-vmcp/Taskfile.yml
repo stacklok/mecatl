@@ -168,7 +168,7 @@ tasks:
     cmds:
       - task: cluster-ready
       - helm upgrade --install toolhive-operator-crds {{.THV_CRDS_CHART}} {{.THV_VERSION_FLAG}} --namespace=toolhive-system --create-namespace --kubeconfig={{.KUBECONFIG}} --kube-context={{.CONTEXT}} --wait --timeout=4m
-      - helm upgrade --install toolhive-operator {{.THV_OPERATOR_CHART}} {{.THV_VERSION_FLAG}} {{.THV_IMAGE_SETS}} --namespace=toolhive-system --kubeconfig={{.KUBECONFIG}} --kube-context={{.CONTEXT}} --reset-values --wait --timeout=4m
+      - helm upgrade --install toolhive-operator {{.THV_OPERATOR_CHART}} {{.THV_VERSION_FLAG}} --values=deploy/mecak8s-vmcp/toolhive-operator-values.yaml {{.THV_IMAGE_SETS}} --namespace=toolhive-system --kubeconfig={{.KUBECONFIG}} --kube-context={{.CONTEXT}} --reset-values --wait --timeout=4m
 
   vmcp-apply:
     internal: true

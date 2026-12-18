@@ -371,9 +371,9 @@ tasks:
       #   3. the generated cask passes Homebrew's own rubocop rules.
       # Note `brew style` is called WITHOUT --cask: that flag requires the
       # file to live in a real tap and rejects a path under dist/.
-      # Cask/StanzaOrder is skipped because .goreleaser.yaml's custom_block puts
-      # postflight_steps at the top of the cask; drop the exception once that
-      # moves to GoReleaser's hooks.post.install_steps.
+      # Cask/StanzaOrder is skipped because GoReleaser emits on_intel/on_arm
+      # inside on_macos/on_linux in an order the cop rejects; drop the exception
+      # once GoReleaser generates them in canonical order.
       - cmd: |
           set -eu
           arch="$(ls dist/mecatl_*_"$(go env GOOS)"_"$(go env GOARCH)".tar.gz)"

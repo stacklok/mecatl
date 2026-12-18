@@ -17,6 +17,7 @@ import (
 func detachedSessionState(state sessionState) sessionState {
 	v := &state.view
 	v.records = slices.Clone(v.records)
+	v.runEndings = slices.Clone(v.runEndings)
 	for i, r := range v.records {
 		owned := *r
 		owned.value = r.value.Clone()
@@ -41,6 +42,11 @@ func detachedSessionState(state sessionState) sessionState {
 		}
 		if v.binding == r {
 			v.binding = &owned
+		}
+		for j, ending := range v.runEndings {
+			if ending == r {
+				v.runEndings[j] = &owned
+			}
 		}
 		v.records[i] = &owned
 	}
@@ -138,8 +144,20 @@ func TestSessionPopulatedApplyRejectionPreservesPrivateState(t *testing.T) {
 	if !internalUserInputsMatch(old, oldRun.ID(), 2) || oldRun.RecordCount() != 3 || string(internalInputBytes(oldInput)) != "first" || !oldRecord.MutableClone().Equal(before.view.records[2].value) {
 		t.Fatal("rejection changed independent child handles")
 	}
+	if _, ended := old.RunAt(1).Ended(); ended {
+		t.Fatal("rejected commit leaked run ending into prior snapshot")
+	}
+	if _, ended := s.Snapshot().RunAt(1).Ended(); ended {
+		t.Fatal("rejected commit leaked run ending into live snapshot")
+	}
 	if err := s.apply(history.Commit{Ref: good.ref, Commit: good.commit}); err != nil {
 		t.Fatal(err)
+	}
+	if _, ended := old.RunAt(1).Ended(); ended {
+		t.Fatal("accepted commit mutated prior snapshot run ending")
+	}
+	if ev, ended := s.Snapshot().RunAt(1).Ended(); !ended || ev.RunID() != oldRun.ID() || ev.Reason() != RunEndedInterrupted {
+		t.Fatalf("accepted commit missing run ending: %v, %t", ev, ended)
 	}
 }
 
@@ -153,6 +171,7 @@ func TestDetachedSessionStateOracleDetectsInPlaceMutation(t *testing.T) {
 		{"record locator", func(s *sessionState) { s.view.records[2] = s.view.records[3] }},
 		{"input locator", func(s *sessionState) { s.view.inputs[0] = s.view.inputs[1] }},
 		{"run locator", func(s *sessionState) { s.view.runs[0].inputStart++ }},
+		{"run ending locator", func(s *sessionState) { s.view.runEndings[0] = s.view.records[0] }},
 		{"commit locator", func(s *sessionState) { s.view.commits[0].recordStart++ }},
 		{"record admission", func(s *sessionState) { s.records++ }},
 		{"payload admission", func(s *sessionState) { s.payloadBytes++ }},
