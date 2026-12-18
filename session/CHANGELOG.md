@@ -8,6 +8,35 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Reference host.** `session/testdata/consumer` is a complete outside host
+  that CI builds and runs from a module outside `github.com/stacklok/`.
+
+### Changed
+
+- **`PlacementProvider` requires `Reattach`.** The interface embeds
+  `PlacementReattacher`, so a provider without `Reattach` no longer compiles;
+  every prompt and every reload of a saved session resolves its placement
+  through it. Changed (breaking, pre-v1 minor).
+- **Construction checks.** `NewService` refuses, with an error wrapping
+  `ErrConfig`, `OwnershipEnforced` with a store that cannot create atomically.
+  Changed (breaking, pre-v1 minor).
+- **Ownerless creates under ownership.** With `OwnershipEnforced`, a create
+  without a verified caller is refused with `ErrFailedPrecondition` (gRPC
+  `FailedPrecondition`, HTTP 412) instead of saving a session nobody can reach;
+  an explicit `WithOwner(nil)` still creates a system-owned session. Changed
+  (breaking, pre-v1 minor).
+
+### Fixed
+
+- **Session-engine factory results.** A `SessionEngine` or `DebugSessionEngine`
+  result without an `Engine` is refused with `ErrInternal`, and its `Close` is
+  called, instead of registering a nil engine that the first prompt
+  dereferences.
+- **ACP placement release.** `CreateACPSession` releases the placement it bound
+  when the create fails, instead of leaving it allocated.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
@@ -19,15 +48,3 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
   `resourceurl`, `sessionretention`, `sysprincipal`), moved out of the root
   module's `internal/` tree. The module never requires the root module, so an
   outside Go service can serve the Harness API from it.
-- **`PlacementProvider` requires `Reattach`.** The interface embeds
-  `PlacementReattacher`, so a provider without `Reattach` no longer compiles;
-  every prompt and every reload of a saved session resolves its placement
-  through it.
-- **Construction checks.** `NewService` refuses, with an error wrapping
-  `ErrConfig`, `OwnershipEnforced` with a store that cannot create atomically.
-  With `OwnershipEnforced`, a create without a verified caller is refused with
-  `ErrFailedPrecondition` (gRPC `FailedPrecondition`, HTTP 412) instead of saving
-  a session nobody can reach; an explicit `WithOwner(nil)` still creates a
-  system-owned session.
-- **Reference host.** `session/testdata/consumer` is a complete outside host
-  that CI builds and runs from a module outside `github.com/stacklok/`.
