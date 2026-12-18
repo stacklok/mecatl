@@ -82,11 +82,7 @@ func (p *profilePlacementProvider) Reattach(ctx context.Context, req server.Plac
 	if (p.allowed != nil || p.ownerAllowed != nil) && (p.ownerAllowed == nil || !p.ownerAllowed(req.Principal)) {
 		return server.PlacementBinding{}, server.ErrPlacementNotFound
 	}
-	remote, ok := p.remote.(server.PlacementReattacher)
-	if !ok {
-		return server.PlacementBinding{}, server.ErrPlacementUnavailable
-	}
-	return remote.Reattach(ctx, req)
+	return p.remote.Reattach(ctx, req)
 }
 
 func (p *profilePlacementProvider) PrepareReferenceDelete(ctx context.Context, req server.PlacementSuccessorRequest) (server.ReferenceDeleteHandle, error) {
