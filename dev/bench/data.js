@@ -530921,6 +530921,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797566532401,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "91d3c7c8fc11095b4af2dbda8eea4288fc7a22e4",
+          "message": "test(session): an external consumer builds and runs a session service from the module alone (#3357)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T14:12:54+01:00",
+          "tree_id": "5c21ee0e1ef5d7ea3a4a1c3f0b7621a082e2b97a",
+          "url": "https://github.com/stacklok/mecatl/commit/91d3c7c8fc11095b4af2dbda8eea4288fc7a22e4"
+        },
+        "date": 1797600356577,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -689989,6 +690028,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797600351133,
+  "lastUpdate": 1797600357635,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
