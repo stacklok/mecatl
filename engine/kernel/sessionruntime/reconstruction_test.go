@@ -177,12 +177,12 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 	inv1Entered := make(chan struct{})
 	inv1Release := make(chan struct{})
 	var inv1Once sync.Once
-	t.Cleanup(func() { inv1Once.Do(func() { close(inv1Release) }) })
+	defer inv1Once.Do(func() { close(inv1Release) })
 
 	r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
 	releaseR1 := make(chan struct{})
 	var r1Once sync.Once
-	t.Cleanup(func() { r1Once.Do(func() { close(releaseR1) }) })
+	defer r1Once.Do(func() { close(releaseR1) })
 
 	const (
 		read1ReqArgs            = `{"path":"./raw-1","extra":1}`
@@ -202,7 +202,7 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 	// while recording the exact live modelrequest.Request baseline.
 	var turnCount atomic.Int32
 	streamingInv := &streamRecordingInvoker{
-		onInvoke: func(_ context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+		onInvoke: func(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 			n := turnCount.Add(1)
 			liveReqs.add(req)
 			switch n {
@@ -211,7 +211,11 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 				emit(modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-read-1", Name: "read_file", Arguments: []byte(provisionalCallDelta)}})
 				emit(modelexec.Progress{UsageSnapshot: usageWithCounters(90, 10)})
 				close(inv1Entered)
-				<-inv1Release
+				select {
+				case <-inv1Release:
+				case <-ctx.Done():
+					return modelexec.Outcome{}, ctx.Err()
+				}
 				return modelexec.Outcome{
 					Response: callsResponse(
 						requested("call-read-1", "read_file", read1ReqArgs),
@@ -273,7 +277,7 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 			return toolexec.Preparation{}, errors.New("unexpected tool in Prepare")
 		}
 	}
-	exec.execute = func(_ context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+	exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
 		switch in.Invocation.Name() {
 		case read1EffName:
 			// Raw output stays private in executor state; only released output
@@ -281,7 +285,11 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 			execUnreleased.Store(unreleasedValue + ": raw output")
 			close(r1Entered)
 			<-r2Entered // proves real parallel overlap
-			<-releaseR1
+			select {
+			case <-releaseR1:
+			case <-ctx.Done():
+				return toolexec.Outcome{}, ctx.Err()
+			}
 			out := textOutcome(session.ToolReturnSuccess, releasedOutput)
 			out.Diagnostic = new(scrubbedDiag)
 			return out, nil
@@ -332,23 +340,38 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 	if want := liveReqs.all()[0].CID(); midRecReq.CID() != want {
 		t.Fatalf("mid-run Reconstruct CID = %v, want %v", midRecReq.CID(), want)
 	}
+	// Drain liveSub while Turn 1 Invoke is still parked on inv1Release so the
+	// ModelResponse commit cannot prune unread EventModelProgress deltas before
+	// we observe them.
+	subCtx, cancelSub := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelSub()
+	var sawContent, sawCall, sawUsage bool
+	for !sawContent || !sawCall || !sawUsage {
+		ev, err := liveSub.Next(subCtx)
+		if err != nil {
+			t.Fatalf("liveSub.Next() = %v waiting for provisional progress (content=%t call=%t usage=%t)", err, sawContent, sawCall, sawUsage)
+		}
+		if ev.Kind != sessionruntime.EventModelProgress {
+			continue
+		}
+		switch p := ev.ModelProgress.Progress; {
+		case p.ContentDelta != nil && p.ContentDelta.Text == provisionalContentDelta:
+			sawContent = true
+		case p.CallDelta != nil && string(p.CallDelta.Arguments) == provisionalCallDelta:
+			sawCall = true
+		case p.UsageSnapshot != nil:
+			sawUsage = true
+		}
+	}
 	inv1Once.Do(func() { close(inv1Release) })
 
 	// Wait via live subscription for read_meta's ToolDisposition commit while
-	// read_file remains parked in Execute, also proving provisional deltas
-	// streamed live before Turn 1's response committed.
+	// read_file remains parked in Execute.
 	var r1CallID, r2CallID, w3CallID, d4CallID session.RequestedCallID
-	var sawProvisional bool
-	subCtx, cancelSub := context.WithTimeout(context.Background(), testTimeout)
-	defer cancelSub()
 	for {
 		ev, err := liveSub.Next(subCtx)
 		if err != nil {
 			t.Fatalf("liveSub.Next() = %v waiting for read_meta disposition", err)
-		}
-		if ev.Kind == sessionruntime.EventModelProgress {
-			sawProvisional = true
-			continue
 		}
 		if ev.Kind != sessionruntime.EventCommitted {
 			continue
@@ -364,9 +387,6 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 				break
 			}
 		}
-	}
-	if !sawProvisional {
-		t.Fatal("live subscription did not observe streamed provisional progress")
 	}
 
 	// Mid-run offline read #2: partial tool progress while lease is actively held.
