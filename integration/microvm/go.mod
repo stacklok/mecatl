@@ -7,7 +7,7 @@ require (
 	github.com/stacklok/mecatl v0.0.52
 	github.com/stacklok/mecatl/engine v0.21.0
 	github.com/stacklok/mecatl/environment/microvm v0.0.0
-	github.com/stacklok/mecatl/session v0.1.0
+	github.com/stacklok/mecatl/session v0.2.0
 	go.uber.org/goleak v1.3.0
 )
 
