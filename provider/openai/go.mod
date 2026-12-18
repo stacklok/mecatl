@@ -3,7 +3,7 @@ module github.com/stacklok/mecatl/provider/openai
 go 1.27.3
 
 require (
-	github.com/openai/openai-go/v4 v4.8.0
+	github.com/openai/openai-go/v4 v4.14.0
 	github.com/stacklok/mecatl/engine v0.21.0
 	github.com/stacklok/mecatl/provider/ssefilter v0.1.0
 	go.uber.org/goleak v1.3.0
