@@ -530524,6 +530524,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797551085582,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f380cdf66266a79e8c9a955e5520746a9e5e468c",
+          "message": "feat(kernel): reconstruct executed session history without repeating effects (#2895) (#3365)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-17T19:49:01-08:00",
+          "tree_id": "ef0063547f25eae6deade2075e94e66740651967",
+          "url": "https://github.com/stacklok/mecatl/commit/f380cdf66266a79e8c9a955e5520746a9e5e468c"
+        },
+        "date": 1797566532401,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13163,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12874,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -689478,6 +689517,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797566527763,
+  "lastUpdate": 1797566533349,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
