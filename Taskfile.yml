@@ -933,6 +933,21 @@ tasks:
       - cd provider/openaichat && GOWORK=off GOPROXY='{{.GOPROXY}}' go build ./...
       - cd provider/openaichat && GOWORK=off GOPROXY='{{.GOPROXY}}' go test ./...
 
+  test:kernel:smoke:
+    desc: |
+      Run the opt-in LIVE bounded kernel smoke test (provider/openai/kernel,
+      build tag kernel_live) against OpenRouter or OpenAI with a harmless mock
+      tool. Costs a small amount of real API spend and requires network access;
+      NOT part of `task test`, `task test:provider-standalone`, or CI. Export
+      OPENROUTER_API_KEY or OPENAI_API_KEY in your shell first.
+    preconditions:
+      - sh: test -n "$OPENROUTER_API_KEY" -o -n "$OPENAI_API_KEY"
+        msg: |-
+          Neither OPENROUTER_API_KEY nor OPENAI_API_KEY is set.
+          Export one in your shell first, then re-run `task test:kernel:smoke`.
+    cmds:
+      - cd provider/openai && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./kernel -run TestLiveSmoke
+
   test:actions:
     desc: |
       Run the OFFLINE shell tests for the mecatequi composite-action glue scripts

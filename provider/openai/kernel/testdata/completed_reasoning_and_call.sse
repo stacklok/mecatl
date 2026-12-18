@@ -1,0 +1,27 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_mixed_002","status":"in_progress"}}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","sequence_number":1,"output_index":0,"summary_index":0,"delta":"Plan: "}
+
+event: response.reasoning_text.delta
+data: {"type":"response.reasoning_text.delta","sequence_number":2,"output_index":0,"content_index":0,"delta":"Need codeword."}
+
+event: response.reasoning_summary_text.delta
+data: {"type":"response.reasoning_summary_text.delta","sequence_number":3,"output_index":0,"summary_index":0,"delta":"call tool."}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":4,"output_index":1,"content_index":0,"delta":"Looking up "}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":5,"output_index":2,"item":{"id":"fc_1","type":"function_call","status":"in_progress","call_id":"call_abc","name":"lookup_codeword","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":6,"output_index":2,"delta":"{\"topic\":"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","sequence_number":7,"output_index":2,"delta":"\"kernel-smoke\"}"}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":8,"response":{"id":"resp_mixed_002","status":"completed","output":[{"id":"rs_1","type":"reasoning","status":"completed","summary":[{"type":"summary_text","text":"Plan: call tool."}],"content":[{"type":"reasoning_text","text":"Need codeword."}],"encrypted_content":"enc_blob_ignored"},{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Looking up "}]},{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_abc","name":"lookup_codeword","arguments":"{\"topic\":\"kernel-smoke\"}"}],"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20},"output_tokens":35,"output_tokens_details":{"reasoning_tokens":12},"total_tokens":135}}}
+

@@ -1,0 +1,6 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_fail_005","status":"in_progress"}}
+
+event: response.failed
+data: {"type":"response.failed","sequence_number":1,"response":{"id":"resp_fail_005","status":"failed","error":{"code":"invalid_request_error","message":"secret sk-never-echo-me rejected"}}}
+

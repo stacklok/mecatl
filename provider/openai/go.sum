@@ -34,6 +34,8 @@ github.com/bmatcuk/doublestar/v4 v4.10.7 h1:zcFCzVP2tosKRCXLXISX2dQ9YWXAvB3u7bhc
 github.com/bmatcuk/doublestar/v4 v4.10.7/go.mod h1:xBQ8jztBU6kakFMg+8WGxn0c6z1fTSPVIjEY1Wr7jzc=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
+github.com/jcalabro/atmos v0.9.1 h1:Wo5pOH6aGjv3O5/Ptg5Slclj68FBrQjIAWG89ELwS8k=
+github.com/jcalabro/atmos v0.9.1/go.mod h1:CpNJyEBPTxWYhYH2ytb6G+50QdXtc/FLTAX1eRrUB5s=
 github.com/openai/openai-go/v3 v3.52.0 h1:VDSjIvI5Sr2/AzGJI6219sM2Il+zBWuopvluMy6KdjE=
 github.com/openai/openai-go/v3 v3.52.0/go.mod h1:Vy3y2/I2H/MbqvJGXEK8VbN5+avZV6zxux4I3eBdvaA=
 github.com/openai/openai-go/v4 v4.8.0 h1:2oWxi0VNL4UaYHwqVnD39T77kYrACKJq3MJAjX9+oQg=

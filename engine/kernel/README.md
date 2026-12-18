@@ -109,4 +109,22 @@ go -C engine test ./kernel/session ./kernel/modelrequest -run 'Usage|Example'
 cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/...
 ```
 
+## Provisional provider adapter and live smoke test
+
+[`provider/openai/kernel`](../../provider/openai/kernel/doc.go) is a provisional
+downstream `modelexec.Invoker` over the OpenAI Responses streaming SSE wire
+protocol. Its offline fixture, loopback HTTP, and `sessionruntime` composition +
+cold-reconstruction tests run under `task test` and `task test:provider-standalone`
+with zero network access or credentials.
+
+An explicitly opt-in bounded live smoke test (`smoke_live_test.go`, double-gated
+by `-tags kernel_live` and `MECATL_KERNEL_LIVE=1`) exercises the same
+`sessionruntime` + harmless mock-tool composition against OpenRouter or OpenAI.
+Implementing or running offline tests never authorizes or triggers paid live API
+calls; run the live smoke test only when explicitly authorized and funded:
+
+```sh
+task test:kernel:smoke
+```
+
 Follow the scoped [implementation guidance](AGENTS.md) when changing this directory.
