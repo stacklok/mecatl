@@ -481154,6 +481154,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797644930533,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "795f8149015b5629ea502270f3bcacc714a22974",
+          "message": "feat(kernel): add structured provider failure and retry classification (#3374) (#3379)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-19T12:18:57-08:00",
+          "tree_id": "f1f6405d767a1d9ef7d593a332e1d500464533cc",
+          "url": "https://github.com/stacklok/mecatl/commit/795f8149015b5629ea502270f3bcacc714a22974"
+        },
+        "date": 1797712283775,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -693021,6 +693055,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797712278103,
+  "lastUpdate": 1797712284622,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
