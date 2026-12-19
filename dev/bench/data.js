@@ -480796,6 +480796,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797637333278,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ca81c8ae59ee5720ba7de168c303df5dd94968fd",
+          "message": "feat(kernel): honor ModelResponse.Terminal in modelexec and sessionruntime (#3373) (#3377)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-19T01:35:51Z",
+          "tree_id": "a086c2c5f858ca5ef2b76e6f696d79774da376a2",
+          "url": "https://github.com/stacklok/mecatl/commit/ca81c8ae59ee5720ba7de168c303df5dd94968fd"
+        },
+        "date": 1797644930533,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -692510,6 +692544,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797644925638,
+  "lastUpdate": 1797644931472,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
