@@ -18,8 +18,13 @@ production entry points unchanged unless Joe explicitly approves integration.
   (part of `go.work`, so breaking `engine/kernel/*` changes must update it in the
   same PR, and a breaking kernel change blocks `provider/openai` standalone
   qualification and publication until `engine` is released).
-- Keep generated public API snapshots current. During this early kernel experiment,
-  skip compatibility notes and changelog bookkeeping.
+- **Pre-production greenfield:** the kernel is nascent and has no production users
+  or persisted session data to preserve until Joe says otherwise. Evolve APIs,
+  schemas, and persisted formats directly when fixing bugs or removing friction —
+  make breaking changes cleanly in place (updating in-repo callers such as
+  `provider/openai/kernel` and regenerating `engine/api/*.txt` snapshots), and
+  omit migrations, backward-compatibility shims, historical-format notes, and
+  changelog bookkeeping.
 
 ## Code organization and documentation
 
@@ -58,7 +63,7 @@ patterns here as they emerge; keep unrelated legacy cleanup out of scope.
   types and functions: responsibility, invariants, ownership, and ordering or
   failure semantics where relevant. Keep comments concise; explain contracts
   and non-obvious rationale rather than narrating the code.
-- Persistence DTOs document the long-term format. Document each type and field's
+- Persistence DTOs document the current format: each type and field's
   meaning, identity scope, required/optional status, zero/empty behavior, ordering,
   and ownership where relevant. Distinguish payload-local validation from checks
   supplied by the enclosing context or aggregate.

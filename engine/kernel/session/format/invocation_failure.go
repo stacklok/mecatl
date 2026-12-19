@@ -21,12 +21,6 @@ import (
 //     or response-size failure.
 //  5. InvocationFailureOther: fallback for unrecognized or unclassified observed failures.
 //
-// Historical records written before this vocabulary expanded may store
-// InvocationFailureTransport or InvocationFailureOther for conditions newer
-// producers classify more specifically; readers of historical records must not
-// assume older transport or other records exclude those causes. Conversely,
-// readers built before this expansion reject the added labels as unknown.
-//
 // Provisional: this 12-value vocabulary is shaped for multi-provider kernel
 // adapters (#3374, #2667); revisit only if multi-provider usage proves a
 // durable distinction that cannot be expressed cleanly here.

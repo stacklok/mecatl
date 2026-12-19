@@ -11,7 +11,7 @@ import (
 // or delivery failure. Empty and unknown values are rejected.
 //
 // See format.InvocationFailureClass for classification precedence across
-// overlapping conditions and the historical-record compatibility note.
+// overlapping conditions.
 type InvocationFailureClass = sessionformat.InvocationFailureClass
 
 const (
