@@ -18,6 +18,8 @@ const (
 	RunEndedError RunEndedReason = "error"
 	// RunEndedLimit encodes owner-selected limit termination.
 	RunEndedLimit RunEndedReason = "limit"
+	// RunEndedRefusal encodes termination because the model declined to answer.
+	RunEndedRefusal RunEndedReason = "refusal"
 	// RunEndedInterrupted encodes explicit cancellation or execution interruption.
 	// It does not prove remote cancellation or absence of processing or spend.
 	RunEndedInterrupted RunEndedReason = "interrupted"
@@ -90,7 +92,7 @@ type RunEnded struct {
 	// BulkToolCloseout is optional and defaults to false when omitted. False is
 	// omitted on encoding and means ordinary termination; aggregate admission
 	// checks that every tool call is settled. True explicitly closes outstanding
-	// tool calls and is valid only for limit or capture-failed endings. It does not
+	// tool calls and is valid for every reason except completed. It does not
 	// fabricate model outcomes or prove stopped external effects.
 	BulkToolCloseout bool `cbor:"b,omitempty"`
 	// Explanation is optional UTF-8 owner-provided human-readable ending detail.
@@ -122,12 +124,12 @@ func (v RunEnded) validateLocal() error {
 		return errors.New("run ending reason must be UTF-8 and at most 32 bytes")
 	}
 	switch v.Reason {
-	case RunEndedCompleted, RunEndedError, RunEndedLimit, RunEndedInterrupted, RunEndedCaptureFailed:
+	case RunEndedCompleted, RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedInterrupted, RunEndedCaptureFailed:
 	default:
 		return errors.New("unknown run ending reason")
 	}
-	if v.BulkToolCloseout && v.Reason != RunEndedLimit && v.Reason != RunEndedCaptureFailed {
-		return errors.New("bulk tool closeout requires a limit or capture-failed ending")
+	if v.BulkToolCloseout && v.Reason == RunEndedCompleted {
+		return errors.New("bulk tool closeout requires a non-completed ending")
 	}
 	if v.Explanation != nil && !utf8.ValidString(*v.Explanation) {
 		return errors.New("ending explanation must be UTF-8")

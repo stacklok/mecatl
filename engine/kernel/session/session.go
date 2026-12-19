@@ -160,8 +160,8 @@ func (s *Session) Snapshot() Snapshot { return s.state.view }
 
 // prepareEnding deterministically sizes a minimal exceptional terminal envelope
 // with maximum-width diagnostic metadata, without I/O or clock sampling. Idle
-// returns zero. Reservation uses both supported bulk-closeout reasons; capacity
-// does not guarantee backend availability.
+// returns zero. Reservation uses the minimal soft-limit-bypass reasons (Limit
+// and CaptureFailed); capacity does not guarantee backend availability.
 func (s *Session) prepareEnding(reason RunEndedReason) (prepared, error) {
 	if err := s.writeBarrier(); err != nil {
 		return prepared{}, err

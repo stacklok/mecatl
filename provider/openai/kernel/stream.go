@@ -322,9 +322,14 @@ func buildModelResponse(resp responses.Response, respID string, incomplete bool)
 }
 
 func extractFunctionCallItem(outItem responses.ResponseOutputItemUnion, respID string, incomplete bool, seenCallIDs *map[string]struct{}) (session.ResponseItem, bool, *session.InvocationFailure) {
-	// Provisional guard (#2896): on response.incomplete, omit function_call
-	// items that did not reach status=="completed" so truncated calls are
-	// never executed while sessionruntime ignores ModelResponse.Terminal.
+	// Wire-completeness and replay hygiene: on response.incomplete, a
+	// function_call that did not reach status=="completed" was cut off by the
+	// provider and may lack call_id/name (which would wrongly turn the incomplete
+	// response into an InvocationFailure) or carry truncated, invalid JSON
+	// arguments that would poison replay on later turns. Omit those items.
+	// Wire-complete calls are retained in ModelResponse.Items; sessionruntime
+	// never executes them because ModelResponse.Terminal is not normal, and it
+	// bulk-closes the run instead.
 	if incomplete && outItem.Status != "completed" {
 		return session.ResponseItem{}, false, nil
 	}

@@ -113,8 +113,9 @@ type RunInput struct {
 	UsagePurpose string
 	// MaxModelSteps optionally bounds the run's accepted model requests. Zero
 	// is unbounded; a negative value is invalid. When the response to request
-	// MaxModelSteps asks for tools, the run ends with session.RunEndedLimit and
-	// a bulk tool closeout, without preparing or invoking those tools.
+	// MaxModelSteps asks for tools and is a normal response, the run ends with
+	// session.RunEndedLimit and a bulk tool closeout, without preparing or
+	// invoking those tools. A non-normal response's own ending takes precedence.
 	MaxModelSteps int
 }
 
@@ -161,8 +162,8 @@ func (in RunInput) detach(limits codec.Limits) (RunInput, error) {
 //
 // RunID and UserInputID come from the first turn's request commit and stay
 // fixed once its ModelRequest is accepted. RequestID, Request, RequestCommit,
-// Invoked, OutcomeKind, OutcomeCommit, RequestedCalls, UsageID, UsageErr, and
-// CaptureFailure describe the latest model turn. A turn's identities and
+// Invoked, OutcomeKind, OutcomeCommit, ResponseTerminal, RequestedCalls,
+// UsageID, UsageErr, and CaptureFailure describe the latest model turn. A turn's identities and
 // Request are provisional until its RequestCommit reports acceptance; they are
 // zero when its request commit failed before preparation, as are RunID and
 // UserInputID when that was the first turn. Commit results are factual storage
@@ -196,6 +197,11 @@ type RunResult struct {
 	OutcomeKind modelexec.OutcomeKind
 	// OutcomeCommit is the latest turn's latest outcome-commit attempt result.
 	OutcomeCommit session.CommitResult
+	// ResponseTerminal is the latest accepted response's terminal class, or
+	// empty before a response is accepted (including after a later turn starts,
+	// or when its outcome was a failure). Any class other than
+	// session.ResponseTerminalNormal ends the run without invoking tools.
+	ResponseTerminal session.ResponseTerminalClass
 	// RequestedCalls are the latest accepted response's call identities in
 	// response order.
 	RequestedCalls []session.RequestedCallID
@@ -500,6 +506,7 @@ func (run *Run) absorb(m modelexec.Result) {
 	}
 	res.RequestCommit, res.Invoked = m.RequestCommit, m.Invoked
 	res.OutcomeKind, res.OutcomeCommit = m.OutcomeKind, m.OutcomeCommit
+	res.ResponseTerminal = m.ResponseTerminal
 	res.RequestedCalls, res.UsageID, res.UsageErr = m.RequestedCalls, m.UsageID, m.UsageErr
 	res.CaptureFailure, run.pendingUsage = m.CaptureFailure, m.PendingUsage
 }
@@ -535,8 +542,14 @@ func (run *Run) absorb(m modelexec.Result) {
 //     or ToolIndeterminateCancelled when already invoked. An Invoker error
 //     ends it with RunEndedError and that error; nothing is persisted for its
 //     Outcome or streamed Progress.
-//   - A response without tool calls ends with RunEndedCompleted and a nil
-//     error; a normalized InvocationFailure with RunEndedError and a nil error.
+//   - A response without tool calls and a normal terminal class ends with
+//     RunEndedCompleted and a nil error; a normalized InvocationFailure with
+//     RunEndedError and a nil error.
+//   - A response with any non-normal terminal class never executes its tool
+//     calls: limit ends with RunEndedLimit, refusal with RunEndedRefusal,
+//     cancelled with RunEndedInterrupted, and error, other, or an unexpected
+//     class with RunEndedError, all with a nil error. Requested calls are
+//     settled by a bulk tool closeout. Local cancellation takes precedence.
 //     If an ordinary closeout is rejected for limits before append, it falls
 //     back to the minimal bulk RunEndedLimit ending (returning the limit error
 //     when no earlier run error applies).
@@ -550,7 +563,7 @@ func (run *Run) absorb(m modelexec.Result) {
 //     unsettled call as ToolIndeterminateOther (or ToolIndeterminateCancelled).
 //     A tool capture failure ends it with RunEndedCaptureFailed, a bulk tool
 //     closeout, and toolexec.ErrCaptureFailed.
-//   - When a response requesting tools is the run's MaxModelSteps-th
+//   - When a normal response requesting tools is the run's MaxModelSteps-th
 //     accepted request, the run ends with RunEndedLimit, a bulk tool
 //     closeout, and a nil error, without preparing those tools.
 //   - An uncapturable outcome ends with RunEndedCaptureFailed and
@@ -864,6 +877,12 @@ func (r *SessionRuntime) afterOutcome(run *Run, m modelexec.Result) (cont, pause
 		return halt(r.closeRun(run, session.RunEndedInterrupted, run.ctx.Err(), nil, m.RequestedCalls))
 	case m.OutcomeKind == modelexec.OutcomeFailure:
 		return halt(r.closeRun(run, session.RunEndedError, nil, nil, nil))
+	case m.ResponseTerminal != session.ResponseTerminalNormal:
+		reason := nonNormalEndReason(m.ResponseTerminal)
+		if len(m.RequestedCalls) > 0 {
+			return halt(r.closeRunBulk(run, reason, nil))
+		}
+		return halt(r.closeRun(run, reason, nil, nil, nil))
 	case len(m.RequestedCalls) == 0:
 		return halt(r.closeRun(run, session.RunEndedCompleted, nil, nil, nil))
 	case run.input.MaxModelSteps > 0 && run.res.ModelSteps >= run.input.MaxModelSteps:
@@ -871,6 +890,21 @@ func (r *SessionRuntime) afterOutcome(run *Run, m modelexec.Result) (cont, pause
 	}
 	run.pendingCalls = append([]session.RequestedCallID(nil), m.RequestedCalls...)
 	return true, false, nil
+}
+
+// nonNormalEndReason maps a non-normal response terminal class to the run's
+// ending. Error, other, and any unexpected class fail closed as RunEndedError.
+func nonNormalEndReason(t session.ResponseTerminalClass) session.RunEndedReason {
+	switch t {
+	case session.ResponseTerminalLimit:
+		return session.RunEndedLimit
+	case session.ResponseTerminalRefusal:
+		return session.RunEndedRefusal
+	case session.ResponseTerminalCancelled:
+		return session.RunEndedInterrupted
+	default:
+		return session.RunEndedError
+	}
 }
 
 // driveTools executes the current response's requested tool calls through
@@ -1033,15 +1067,25 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 	return r.afterCloseout(run, res, err)
 }
 
-// closeRunBulk commits the minimal bulk ending, which derives indeterminate
-// for invoked unsettled calls and not invoked for the rest. reason must be
-// RunEndedLimit or RunEndedCaptureFailed; primary is the run's error once the
-// closeout is accepted.
+// closeRunBulk commits a bulk ending, which derives indeterminate for invoked
+// unsettled calls and not invoked for the rest. reason may be any reason but
+// RunEndedCompleted; primary is the run's error once the closeout is accepted.
+// Only minimal RunEndedLimit and RunEndedCaptureFailed endings may use reserved
+// closeout room, so any other reason rejected for limits before append falls
+// back to the minimal bulk RunEndedLimit ending (returning the limit error when
+// primary is nil).
 func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
 	res, err := r.gate.Commit(func(b *session.SessionCommit) error {
 		return b.AddRunEnded(runID, session.RunEnded{Reason: reason, BulkToolCloseout: true})
 	})
+	if reason != session.RunEndedLimit && reason != session.RunEndedCaptureFailed && rejectedForLimits(res, err) {
+		run.endReason = session.RunEndedLimit
+		run.primaryErr = cmp.Or(primary, err)
+		res, err = r.gate.Commit(func(b *session.SessionCommit) error {
+			return b.AddRunEnded(runID, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true})
+		})
+	}
 	return r.afterCloseout(run, res, err)
 }
 

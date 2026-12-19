@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 4d44007b471dae9dbd9197a1283254737e2417e0a7d1ae1cd6278713b08f0f98.
+// Selected view layouts, source policy and documentation fingerprint: 9c3f2ff6477105214888b16541d98e112620d6e1ee6771139134bc00d362ec94.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -1975,7 +1975,7 @@ func (v RunEndedView) Reason() dtogenType0.RunEndedReason {
 // BulkToolCloseout is optional and defaults to false when omitted. False is
 // omitted on encoding and means ordinary termination; aggregate admission
 // checks that every tool call is settled. True explicitly closes outstanding
-// tool calls and is valid only for limit or capture-failed endings. It does not
+// tool calls and is valid for every reason except completed. It does not
 // fabricate model outcomes or prove stopped external effects.
 func (v RunEndedView) BulkToolCloseout() bool {
 	if v.value == nil {

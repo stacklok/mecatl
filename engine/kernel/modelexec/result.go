@@ -150,6 +150,11 @@ type Result struct {
 	// response order, set only at StageCompleted with OutcomeResponse. The
 	// calls are neither settled nor is the run ended.
 	RequestedCalls []session.RequestedCallID
+	// ResponseTerminal is the normalized terminal class read from the accepted
+	// ModelResponse record, set only at StageCompleted with OutcomeResponse. It
+	// is empty before the outcome commit is accepted, including while paused
+	// for RetryCommit, and for OutcomeFailure or any failed Interaction.
+	ResponseTerminal session.ResponseTerminalClass
 	// UsageID identifies the accepted usage record, set only at
 	// StageCompleted when the UsageReport was captured with the outcome.
 	UsageID session.UsageID

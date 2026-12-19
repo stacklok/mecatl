@@ -333,7 +333,7 @@ func TestInteractionAdmissionAllPaths(t *testing.T) {
 		}, ErrTransition},
 		{"new input may remain uncertain", "responded", func(s *Session) []*materializedRecord { return []*materializedRecord{input(s), end(s, RunEndedError)} }, nil},
 	}
-	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedLimit, RunEndedInterrupted, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedInterrupted, RunEndedCaptureFailed} {
 		cases = append(cases, testCase{"ordinary unresolved " + string(reason), "calls", func(s *Session) []*materializedRecord {
 			return []*materializedRecord{end(s, reason)}
 		}, ErrTransition})

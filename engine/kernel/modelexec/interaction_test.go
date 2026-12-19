@@ -3,6 +3,7 @@ package modelexec_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -868,4 +869,118 @@ func TestCommitTimeoutDuringHeldCommitKeepsProposal(t *testing.T) {
 			})
 		}
 	}
+}
+
+// terminalResponse returns a response with the given terminal class and n
+// requested calls.
+func terminalResponse(terminal session.ResponseTerminalClass, n int) *session.ModelResponse {
+	r := textResponse("terminal")
+	r.Terminal = terminal
+	for i := range n {
+		r.Items = append(r.Items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call-" + string(rune('a'+i)), Name: "read", Arguments: []byte(`{}`)}})
+	}
+	return r
+}
+
+func TestResponseTerminalReadFromAcceptedRecord(t *testing.T) {
+	for _, terminal := range []session.ResponseTerminalClass{
+		session.ResponseTerminalNormal, session.ResponseTerminalLimit, session.ResponseTerminalRefusal,
+		session.ResponseTerminalError, session.ResponseTerminalCancelled, session.ResponseTerminalOther,
+	} {
+		for _, calls := range []int{0, 2} {
+			t.Run(fmt.Sprintf("%s/%d calls", terminal, calls), func(t *testing.T) {
+				f := newFixture(t)
+				resp := terminalResponse(terminal, calls)
+				res, err := newInteraction(t, f, returning(modelexec.Outcome{Response: resp}), stepInput()).Execute(context.Background())
+				if err != nil || res.Stage != modelexec.StageCompleted || res.OutcomeKind != modelexec.OutcomeResponse {
+					t.Fatalf("Execute() = %+v, %v", res, err)
+				}
+				view := lastResponse(t, f.loaded(t))
+				if res.ResponseTerminal != terminal || res.ResponseTerminal != view.Terminal() {
+					t.Fatalf("ResponseTerminal = %q, want %q (record %q)", res.ResponseTerminal, terminal, view.Terminal())
+				}
+				if len(res.RequestedCalls) != calls || view.CallCount() != calls {
+					t.Fatalf("RequestedCalls = %v, want %d", res.RequestedCalls, calls)
+				}
+			})
+		}
+	}
+}
+
+func TestResponseTerminalSurvivesUsageDrop(t *testing.T) {
+	f := newFixture(t)
+	usage := usageReport()
+	usage.Raw.Data = bigBytes(2000) // admissible payload, over the commit limit
+	inv := returning(modelexec.Outcome{Response: terminalResponse(session.ResponseTerminalLimit, 1), Usage: usage})
+	res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
+	if err != nil || res.Stage != modelexec.StageCompleted || !errors.Is(res.UsageErr, codec.ErrLimitExceeded) {
+		t.Fatalf("Execute() = %+v, %v", res, err)
+	}
+	if res.ResponseTerminal != session.ResponseTerminalLimit || len(res.RequestedCalls) != 1 {
+		t.Fatalf("ResponseTerminal = %q, calls %v", res.ResponseTerminal, res.RequestedCalls)
+	}
+}
+
+func TestResponseTerminalPublishedOnlyAfterAcceptance(t *testing.T) {
+	f := newFixture(t)
+	inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+		f.backend.setHook(func(context.Context, func() (history.Observation, error)) (history.Observation, error) {
+			return history.Observation{}, errStorage
+		})
+		return modelexec.Outcome{Response: terminalResponse(session.ResponseTerminalRefusal, 2)}, nil
+	}}
+	it := newInteraction(t, f, inv, stepInput())
+	paused, err := it.Execute(context.Background())
+	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != modelexec.StageOutcomeCommit || paused.ResponseTerminal != "" || paused.RequestedCalls != nil {
+		t.Fatalf("Execute() = %+v, %v", paused, err)
+	}
+	f.backend.setHook(nil)
+	res, err := it.RetryCommit(context.Background())
+	if err != nil || res.Stage != modelexec.StageCompleted || res.ResponseTerminal != session.ResponseTerminalRefusal || len(res.RequestedCalls) != 2 {
+		t.Fatalf("RetryCommit() = %+v, %v", res, err)
+	}
+	if lastResponse(t, f.loaded(t)).Terminal() != res.ResponseTerminal {
+		t.Fatal("ResponseTerminal differs from accepted record")
+	}
+}
+
+func TestResponseTerminalEmptyWithoutAcceptedResponse(t *testing.T) {
+	t.Run("invocation failure", func(t *testing.T) {
+		f := newFixture(t)
+		res, err := newInteraction(t, f, returning(modelexec.Outcome{Failure: failure()}), stepInput()).Execute(context.Background())
+		if err != nil || res.Stage != modelexec.StageCompleted || res.OutcomeKind != modelexec.OutcomeFailure || res.ResponseTerminal != "" {
+			t.Fatalf("Execute() = %+v, %v", res, err)
+		}
+	})
+	t.Run("capture failed", func(t *testing.T) {
+		f := newFixture(t)
+		res, err := newInteraction(t, f, returning(modelexec.Outcome{Response: oversizedPrivate(terminalResponse(session.ResponseTerminalLimit, 1), 5000)}), stepInput()).Execute(context.Background())
+		if !errors.Is(err, modelexec.ErrCaptureFailed) || res.Stage != modelexec.StageCaptureFailed || res.ResponseTerminal != "" {
+			t.Fatalf("Execute() = %+v, %v", res, err)
+		}
+	})
+	t.Run("invoker error", func(t *testing.T) {
+		f := newFixture(t)
+		boom := errors.New("invoker failed")
+		inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			return modelexec.Outcome{Response: terminalResponse(session.ResponseTerminalLimit, 1)}, boom
+		}}
+		res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
+		if !errors.Is(err, boom) || res.Stage != modelexec.StageInvoke || res.ResponseTerminal != "" {
+			t.Fatalf("Execute() = %+v, %v", res, err)
+		}
+	})
+	t.Run("commit failure", func(t *testing.T) {
+		f := newFixture(t)
+		inv := &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) {
+			if err := f.loseLease(); err != nil {
+				t.Fatal(err)
+			}
+			return modelexec.Outcome{Response: terminalResponse(session.ResponseTerminalLimit, 1)}, nil
+		}}
+		res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
+		if err == nil || res.Stage == modelexec.StageCompleted || res.ResponseTerminal != "" {
+			t.Fatalf("Execute() = %+v, %v", res, err)
+		}
+	})
 }

@@ -37,13 +37,16 @@
 // ConcurrencySerial calls enforce serial barriers with durable
 // immediate-barrier Prerequisites, and every requested call settles before the
 // next turn's ModelRequest is committed; without a ToolExecutor each call is
-// settled as unavailable and the run continues. The
-// run is closed out once a response requests no tools, RunInput.MaxModelSteps
-// is reached, or it stops. ActiveRun returns the owned run. A Run is scoped to
-// its own launch: Wait and Status observe it, RetryCommit resubmits a batch
-// whose acceptance is unknown without re-authoring, re-preparing, or
-// re-invoking, and Cancel stops it without releasing the lease. Canceling a
-// caller's wait never cancels work. Reload explicitly reconstructs accepted state after a commit
+// settled as unavailable and the run continues. A response whose terminal
+// class is not session.ResponseTerminalNormal never executes its calls: the
+// run is closed out with a reason derived from the class (limit, refusal,
+// interrupted, or error) and a bulk tool closeout when calls were requested.
+// The run is also closed out once a normal response requests no tools,
+// RunInput.MaxModelSteps is reached, or it stops. ActiveRun returns the owned
+// run. A Run is scoped to its own launch: Wait and Status observe it,
+// RetryCommit resubmits a batch whose acceptance is unknown without
+// re-authoring, re-preparing, or re-invoking, and Cancel stops it without
+// releasing the lease. Canceling a caller's wait never cancels work. Reload explicitly reconstructs accepted state after a commit
 // reported ReloadRequired; it never runs automatically and grants no
 // invocation authority. Shutdown cancels the active run, lets it record its
 // interruption while the lease is still held, and bounds unresolved work by

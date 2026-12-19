@@ -13,7 +13,7 @@ import (
 )
 
 func TestRunEndedReasonVocabulary(t *testing.T) {
-	reasons := []format.RunEndedReason{format.RunEndedCompleted, format.RunEndedError, format.RunEndedLimit, format.RunEndedInterrupted, format.RunEndedCaptureFailed}
+	reasons := []format.RunEndedReason{format.RunEndedCompleted, format.RunEndedError, format.RunEndedLimit, format.RunEndedRefusal, format.RunEndedInterrupted, format.RunEndedCaptureFailed}
 	for _, reason := range reasons {
 		t.Run(string(reason), func(t *testing.T) {
 			if !utf8.ValidString(string(reason)) || len(reason) > format.MaxRunEndedReasonBytes || format.MaxRunEndedReasonBytes != 32 {
@@ -67,10 +67,10 @@ func TestRunEndedRejectsExperimentalNumericReasons(t *testing.T) {
 }
 
 func TestRunEndedBulkToolCloseout(t *testing.T) {
-	for _, reason := range []format.RunEndedReason{format.RunEndedCompleted, format.RunEndedError, format.RunEndedInterrupted, format.RunEndedLimit, format.RunEndedCaptureFailed} {
+	for _, reason := range []format.RunEndedReason{format.RunEndedCompleted, format.RunEndedError, format.RunEndedInterrupted, format.RunEndedLimit, format.RunEndedRefusal, format.RunEndedCaptureFailed} {
 		for _, bulk := range []bool{false, true} {
 			v := format.RunEnded{RunID: 1, Reason: reason, BulkToolCloseout: bulk}
-			valid := !bulk || reason == format.RunEndedLimit || reason == format.RunEndedCaptureFailed
+			valid := !bulk || reason != format.RunEndedCompleted
 			wire, err := codec.Encode(v, limits())
 			if valid {
 				if err != nil || v.Validate() != nil {

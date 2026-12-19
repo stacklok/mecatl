@@ -14,7 +14,7 @@ import (
 )
 
 func TestToolOrdinaryEndAfterFinalDispositions(t *testing.T) {
-	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedInterrupted, RunEndedLimit, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedInterrupted, RunEndedLimit, RunEndedRefusal, RunEndedCaptureFailed} {
 		t.Run(string(reason), func(t *testing.T) {
 			s, calls := toolAdmissionFixture(t)
 			interactionSubmit(t, s, func(b *SessionCommit) {
@@ -37,7 +37,7 @@ func TestToolOrdinaryEndAfterFinalDispositions(t *testing.T) {
 }
 
 func TestToolBulkCloseoutCandidateFactsAndSuccessor(t *testing.T) {
-	for _, reason := range []RunEndedReason{RunEndedLimit, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedInterrupted, RunEndedCaptureFailed} {
 		for _, successor := range []bool{false, true} {
 			for _, path := range []string{"builder", "preflight", "apply", "load"} {
 				t.Run(fmt.Sprintf("%s/successor=%t/%s", reason, successor, path), func(t *testing.T) {
@@ -172,7 +172,7 @@ func TestToolBulkPreservesEveryExplicitDisposition(t *testing.T) {
 }
 
 func TestRunEndingExactEscapePolicy(t *testing.T) {
-	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedInterrupted, RunEndedLimit, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedInterrupted, RunEndedLimit, RunEndedRefusal, RunEndedCaptureFailed} {
 		for _, bulk := range []bool{false, true} {
 			for _, mode := range []string{"minimal", "detail", "empty detail", "mixed"} {
 				for _, tight := range []bool{false, true} {
@@ -194,7 +194,9 @@ func TestRunEndingExactEscapePolicy(t *testing.T) {
 							interactionCheck(t, b.ReplaceRootInstructions(run.sessionID, RootInstructions{}))
 						}
 						err = b.AddRunEnded(run, ending)
-						allowedBulk := reason == RunEndedLimit || reason == RunEndedCaptureFailed
+						allowedBulk := reason != RunEndedCompleted
+						// Only the minimal Limit/CaptureFailed bulk shape escapes soft limits.
+						emergencyEscape := bulk && mode == "minimal" && (reason == RunEndedLimit || reason == RunEndedCaptureFailed)
 						if bulk && !allowedBulk {
 							if !errors.Is(err, codec.ErrInvalidData) {
 								t.Fatalf("invalid reason/flag: %v", err)
@@ -205,7 +207,7 @@ func TestRunEndingExactEscapePolicy(t *testing.T) {
 						interactionCheck(t, err)
 						before := detachedSessionState(s.state)
 						_, err = s.SubmitCommit(context.Background(), b)
-						if tight && (!bulk || mode != "minimal") {
+						if tight && !emergencyEscape {
 							if !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, detachedSessionState(s.state)) {
 								t.Fatalf("non-emergency bypassed soft limit: %v", err)
 							}

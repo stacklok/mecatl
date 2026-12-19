@@ -287,8 +287,9 @@ func (b *SessionCommit) StartRun() (RunID, error) {
 
 // AddRunEnded records explicit terminal ownership. Ordinary endings require every
 // tool call individually settled; Completed also requires accounted inputs and no
-// pending model outcome. BulkToolCloseout is allowed only for Limit/CaptureFailed
-// and derives settlement without individual records or resolving a pending model.
+// pending model outcome. BulkToolCloseout is allowed for every reason except
+// Completed and derives settlement without individual records or resolving a
+// pending model. Only the minimal Limit/CaptureFailed shape bypasses soft limits.
 // Incoming RunID must be zero; model capture references are relative to run.
 func (b *SessionCommit) AddRunEnded(run RunID, v RunEnded) error {
 	if err := b.check(true); err != nil {
@@ -307,7 +308,7 @@ func (b *SessionCommit) AddRunEnded(run RunID, v RunEnded) error {
 }
 
 // EndRun adds an ordinary ending for the provisional active run and requires all
-// tool calls individually settled. Exceptional closeout must explicitly set
+// tool calls individually settled. Bulk closeout must explicitly set
 // BulkToolCloseout through AddRunEnded; EndRun never bypasses soft limits.
 func (b *SessionCommit) EndRun(reason RunEndedReason) error {
 	if err := b.check(true); err != nil {

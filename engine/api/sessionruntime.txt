@@ -71,7 +71,7 @@ type Run struct{}
 type RunEndedEvent struct{Run *Run; RunID session.RunID; Result RunResult; Err error}
 type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string; MaxModelSteps int}
 type RunPausedEvent struct{Run *Run; RunID session.RunID; Stage RunStage; Result RunResult; Err error}
-type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; ModelSteps int; ToolCalls int; ToolCommit session.CommitResult; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
+type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; ModelSteps int; ToolCalls int; ToolCommit session.CommitResult; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; ResponseTerminal session.ResponseTerminalClass; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
 type RunStage int
 type RunStageEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage}
 type RunState int
