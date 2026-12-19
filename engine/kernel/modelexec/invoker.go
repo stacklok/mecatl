@@ -34,17 +34,31 @@ type Invoker interface {
 }
 
 // Outcome carries one canonical terminal model observation (exactly one of
-// Response or Failure non-nil) plus optional best-effort Usage.
+// Response or Failure non-nil) plus optional best-effort Usage and optional
+// transient FailureMetadata.
+//
+// FailureMetadata is valid only when Failure != nil (and Response == nil). When
+// non-nil, FailureMetadata.Validate() is enforced strictly at capture: an
+// invalid FailureMetadata or one paired with Response fails closed with
+// ErrCaptureFailed and appends no durable outcome. Leaving FailureMetadata nil
+// on a Failure outcome is valid: Result.FailureMetadata remains nil, and
+// consumers should treat nil as conservative defaults (RetryDispositionUnknown,
+// ProviderUnhealthy false).
 //
 // Payload RunID and RequestID fields must be zero; the Interaction supplies the
 // request identity. The Interaction reads the pointed-to values only while
-// authoring the outcome commit, during which the Session copies them into owned
-// canonical bytes, so later mutation by the Invoker cannot alter history.
+// authoring the outcome commit, during which the Session copies durable payloads
+// into owned canonical bytes and the Interaction clones FailureMetadata, so
+// later mutation by the Invoker cannot alter history or Result.
 type Outcome struct {
 	// Response is a complete model response, or nil.
 	Response *session.ModelResponse
 	// Failure is a normalized observed invocation failure, or nil.
 	Failure *session.InvocationFailure
+	// FailureMetadata carries optional transient retry, circuit-breaker, and
+	// transport diagnostic signals for Failure. It is never persisted to Session
+	// history and must be nil when Response != nil.
+	FailureMetadata *FailureMetadata
 	// Usage is an optional active usage report correlated to the request. Nil
 	// records no usage.
 	Usage *session.UsageReport

@@ -56,15 +56,44 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, class := range []format.InvocationFailureClass{format.InvocationFailureTransport, format.InvocationFailureTimeout, format.InvocationFailureLocal, format.InvocationFailureOther} {
-		if err := (format.InvocationFailure{RunID: 1, RequestID: 1, Class: class}).Validate(); err != nil {
-			t.Fatal(err)
+	allFailureClasses := []struct {
+		class format.InvocationFailureClass
+		wire  string
+	}{
+		{format.InvocationFailureRateLimit, "rate-limit"},
+		{format.InvocationFailureQuota, "quota"},
+		{format.InvocationFailureUpstream, "upstream"},
+		{format.InvocationFailureContextOverflow, "context-overflow"},
+		{format.InvocationFailureAuth, "auth"},
+		{format.InvocationFailureInvalidRequest, "invalid-request"},
+		{format.InvocationFailureNotFound, "not-found"},
+		{format.InvocationFailureContentPolicy, "content-policy"},
+		{format.InvocationFailureTransport, "transport"},
+		{format.InvocationFailureTimeout, "timeout"},
+		{format.InvocationFailureLocal, "local"},
+		{format.InvocationFailureOther, "other"},
+	}
+	for _, tc := range allFailureClasses {
+		if string(tc.class) != tc.wire {
+			t.Fatalf("InvocationFailureClass wire value = %q, want %q", tc.class, tc.wire)
+		}
+		v := format.InvocationFailure{RunID: 1, RequestID: 1, Class: tc.class}
+		if err := v.Validate(); err != nil {
+			t.Fatalf("class %q validate: %v", tc.class, err)
+		}
+		wire, err := codec.Encode(v, limits())
+		if err != nil {
+			t.Fatalf("class %q encode: %v", tc.class, err)
+		}
+		got, err := codec.Decode[format.InvocationFailure](wire, limits())
+		if err != nil || !got.Equal(v) {
+			t.Fatalf("class %q roundtrip: got=%+v err=%v", tc.class, got, err)
 		}
 	}
-	for _, unknown := range []string{"", "unknown"} {
+	for _, unknown := range []string{"", "unknown", "rate_limit", "context_overflow", "invalid_request", "not_found", "content_policy", "RATE-LIMIT"} {
 		for _, v := range []codec.Marshaler{format.ResponseContent{Kind: format.ResponseContentKind(unknown)}, format.ModelResponse{RunID: 1, RequestID: 1, Terminal: format.ResponseTerminalClass(unknown)}, format.InvocationFailure{RunID: 1, RequestID: 1, Class: format.InvocationFailureClass(unknown)}} {
 			if wire, err := codec.Encode(v, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
-				t.Fatalf("unknown category encoded: %v", err)
+				t.Fatalf("unknown category %q encoded: %v", unknown, err)
 			}
 		}
 	}

@@ -833,6 +833,189 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		assertNoSecretInBytes(t, rec.allCommittedBytes(), apiKey, keySubstr, "openai-responses HTTP 500")
 	})
 
+	t.Run("structured_http_failures_propagate_and_cold_reload", func(t *testing.T) {
+		const (
+			apiKey     = "sk-sentinel-never-leak-9f8e7d"
+			keySubstr  = "never-leak-9f8e7d"
+			bodyCanary = "secret-upstream-canary-7731"
+		)
+		fixedNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+		cases := []struct {
+			name      string
+			status    int
+			headers   http.Header
+			body      string
+			wantClass session.InvocationFailureClass
+			wantMeta  modelexec.FailureMetadata
+		}{
+			{
+				name:      "http_429_with_retry_after",
+				status:    http.StatusTooManyRequests,
+				headers:   http.Header{"Retry-After": []string{"12"}},
+				body:      fmt.Sprintf(`{"error":{"code":"rate_limit_exceeded","message":"rate limited %s %s"}}`, apiKey, bodyCanary),
+				wantClass: session.InvocationFailureRateLimit,
+				wantMeta: modelexec.FailureMetadata{
+					RetryDisposition:  modelexec.RetryDispositionRetryable,
+					ProviderUnhealthy: true,
+					RetryAfter:        12 * time.Second,
+					HTTPStatus:        429,
+				},
+			},
+			{
+				name:      "http_503_with_http_date_retry_after",
+				status:    http.StatusServiceUnavailable,
+				headers:   http.Header{"Retry-After": []string{fixedNow.Add(30 * time.Second).Format(http.TimeFormat)}},
+				body:      fmt.Sprintf(`{"error":{"code":"service_unavailable","message":"busy %s"}}`, bodyCanary),
+				wantClass: session.InvocationFailureUpstream,
+				wantMeta: modelexec.FailureMetadata{
+					RetryDisposition:  modelexec.RetryDispositionRetryable,
+					ProviderUnhealthy: true,
+					RetryAfter:        30 * time.Second,
+					HTTPStatus:        503,
+				},
+			},
+			{
+				name:      "http_500_context_overflow",
+				status:    http.StatusInternalServerError,
+				headers:   http.Header{"Retry-After": []string{"10"}},
+				body:      fmt.Sprintf(`{"error":{"code":"server_error","message":"This model's maximum context length is 128000 tokens (%s %s)"}}`, apiKey, bodyCanary),
+				wantClass: session.InvocationFailureContextOverflow,
+				wantMeta: modelexec.FailureMetadata{
+					RetryDisposition:  modelexec.RetryDispositionPermanent,
+					ProviderUnhealthy: false,
+					HTTPStatus:        500,
+				},
+			},
+			{
+				name:      "http_400_context_overflow",
+				status:    http.StatusBadRequest,
+				body:      fmt.Sprintf(`{"error":{"code":"context_length_exceeded","message":"prompt too long %s"}}`, bodyCanary),
+				wantClass: session.InvocationFailureContextOverflow,
+				wantMeta: modelexec.FailureMetadata{
+					RetryDisposition:  modelexec.RetryDispositionPermanent,
+					ProviderUnhealthy: false,
+					HTTPStatus:        400,
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					for k, vals := range tc.headers {
+						for _, v := range vals {
+							w.Header().Add(k, v)
+						}
+					}
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+				})
+
+				ctx := context.Background()
+				rec := newRecordingStore()
+				mgr := newCompositionManager(t, rec)
+				defer func() { _ = mgr.Shutdown(ctx) }()
+				gid := groupid.NewGroupID()
+				group, err := mgr.Load(ctx, gid)
+				if err != nil {
+					t.Fatalf("mgr.Load: %v", err)
+				}
+				_, sessPolicy, histPolicy := compositionPolicies()
+				inv := New(
+					WithAPIKey(apiKey),
+					WithBaseURL(srv.URL+"/v1"),
+					WithHTTPClient(srv.Client()),
+					WithClock(func() time.Time { return fixedNow }),
+					WithRequestOption(option.WithUnsafeAllowHTTP()),
+				)
+				rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+					Session:       session.Config{Policy: sessPolicy, InstanceID: 1},
+					History:       histPolicy,
+					Clock:         wallClock{},
+					CommitTimeout: 2 * time.Second,
+					Invoker:       inv,
+				})
+				if err != nil {
+					t.Fatalf("Create: %v", err)
+				}
+				setupSession(ctx, t, rt, session.ModelBinding{
+					Route: "fail-route",
+					API:   API,
+					Model: "gpt-4.1-mini",
+				}, "", nil)
+
+				run, err := rt.StartRun(sessionruntime.RunInput{
+					UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+				})
+				if err != nil {
+					t.Fatalf("StartRun: %v", err)
+				}
+				res, err := run.Wait(ctx)
+				if err != nil {
+					t.Fatalf("Wait: %v", err)
+				}
+				if res.EndReason != session.RunEndedError || res.OutcomeKind != modelexec.OutcomeFailure {
+					t.Fatalf("RunResult = %+v, want RunEndedError / OutcomeFailure", res)
+				}
+				if res.FailureClass != tc.wantClass {
+					t.Fatalf("FailureClass = %q, want %q", res.FailureClass, tc.wantClass)
+				}
+				if res.FailureMetadata == nil || *res.FailureMetadata != tc.wantMeta {
+					t.Fatalf("FailureMetadata = %+v, want %+v", res.FailureMetadata, tc.wantMeta)
+				}
+
+				// Cold reload from durable storage with zero additional writes.
+				writesBeforeCold := rec.writes.Load()
+				rawGroupBackend, err := rec.resolve(ctx, gid)
+				if err != nil {
+					t.Fatalf("rec.resolve: %v", err)
+				}
+				coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), histPolicy)
+				if err != nil {
+					t.Fatalf("history.New: %v", err)
+				}
+				coldSession, err := session.Load(ctx, coldHist, sid, session.Config{Policy: sessPolicy, InstanceID: 2})
+				if err != nil {
+					t.Fatalf("session.Load: %v", err)
+				}
+				coldSnap := coldSession.Snapshot()
+				var sawFailure session.InvocationFailureView
+				var hasFailure bool
+				for i := range coldSnap.RecordCount() {
+					if fv, ok := coldSnap.RecordAt(i).InvocationFailure(); ok {
+						sawFailure, hasFailure = fv, true
+					}
+				}
+				if !hasFailure || sawFailure.Class() != tc.wantClass {
+					t.Fatalf("cold InvocationFailureView.Class() = %q (present=%t), want %q", sawFailure.Class(), hasFailure, tc.wantClass)
+				}
+				wantExpl := fmt.Sprintf("openai-responses HTTP %d", tc.status)
+				if expl, ok := sawFailure.Explanation(); !ok || expl != wantExpl {
+					t.Fatalf("cold Explanation = (%q, %t), want %q", expl, ok, wantExpl)
+				}
+				if ev, ok := sawFailure.Evidence(); ok {
+					if detail, hasDetail := ev.Detail(); hasDetail {
+						t.Fatalf("cold Evidence.Detail unexpectedly set: %q", detail)
+					}
+				}
+				if rec.writes.Load() != writesBeforeCold {
+					t.Fatalf("cold reload performed %d writes, want 0", rec.writes.Load()-writesBeforeCold)
+				}
+				assertNoSecretInBytes(t, rec.allCommittedBytes(), apiKey, keySubstr, wantExpl)
+				for _, blob := range rec.allCommittedBytes() {
+					s := string(blob)
+					for _, forbidden := range []string{bodyCanary, "maximum context", "RetryDisposition", "ProviderUnhealthy", "RetryAfter", "TransportKind"} {
+						if strings.Contains(s, forbidden) {
+							t.Fatalf("forbidden text %q leaked into durable CBOR: %q", forbidden, s)
+						}
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("empty_call_id_rejected_before_tool_execution", func(t *testing.T) {
 		srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")

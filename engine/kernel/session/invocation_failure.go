@@ -9,16 +9,35 @@ import (
 
 // InvocationFailureClass is a closed classification of locally observed invocation
 // or delivery failure. Empty and unknown values are rejected.
+//
+// See format.InvocationFailureClass for classification precedence across
+// overlapping conditions.
 type InvocationFailureClass = sessionformat.InvocationFailureClass
 
 const (
-	// InvocationFailureTransport identifies an observed transport failure.
+	// InvocationFailureRateLimit identifies provider or gateway throttling.
+	InvocationFailureRateLimit InvocationFailureClass = sessionformat.InvocationFailureRateLimit
+	// InvocationFailureQuota identifies billing, credit, or quota exhaustion.
+	InvocationFailureQuota InvocationFailureClass = sessionformat.InvocationFailureQuota
+	// InvocationFailureUpstream identifies a provider or gateway internal fault or overload.
+	InvocationFailureUpstream InvocationFailureClass = sessionformat.InvocationFailureUpstream
+	// InvocationFailureContextOverflow identifies prompt or input exceeding the context window.
+	InvocationFailureContextOverflow InvocationFailureClass = sessionformat.InvocationFailureContextOverflow
+	// InvocationFailureAuth identifies authentication, authorization, or credential rejection.
+	InvocationFailureAuth InvocationFailureClass = sessionformat.InvocationFailureAuth
+	// InvocationFailureInvalidRequest identifies rejected request parameters or payload.
+	InvocationFailureInvalidRequest InvocationFailureClass = sessionformat.InvocationFailureInvalidRequest
+	// InvocationFailureNotFound identifies a missing model, endpoint, or resource.
+	InvocationFailureNotFound InvocationFailureClass = sessionformat.InvocationFailureNotFound
+	// InvocationFailureContentPolicy identifies a provider moderation or policy error event.
+	InvocationFailureContentPolicy InvocationFailureClass = sessionformat.InvocationFailureContentPolicy
+	// InvocationFailureTransport identifies an observed wire, network, framing, or decode failure.
 	InvocationFailureTransport InvocationFailureClass = sessionformat.InvocationFailureTransport
-	// InvocationFailureTimeout identifies an observed timeout.
+	// InvocationFailureTimeout identifies an observed request, transport, or gateway timeout.
 	InvocationFailureTimeout InvocationFailureClass = sessionformat.InvocationFailureTimeout
-	// InvocationFailureLocal identifies a local invocation failure.
+	// InvocationFailureLocal identifies a local pre-wire invocation failure.
 	InvocationFailureLocal InvocationFailureClass = sessionformat.InvocationFailureLocal
-	// InvocationFailureOther identifies another observed failure.
+	// InvocationFailureOther identifies an unclassified or other observed failure.
 	InvocationFailureOther InvocationFailureClass = sessionformat.InvocationFailureOther
 )
 

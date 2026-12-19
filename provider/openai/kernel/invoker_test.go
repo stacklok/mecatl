@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -141,6 +142,9 @@ func TestInvokerLocalValidationMakesZeroHTTPRequests(t *testing.T) {
 		if out.Response != nil || out.Failure == nil || out.Failure.Class != session.InvocationFailureLocal {
 			t.Fatalf("case %d: expected InvocationFailureLocal, got %+v", i, out)
 		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}) {
+			t.Fatalf("case %d: FailureMetadata = %+v, want permanent/healthy", i, out.FailureMetadata)
+		}
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("HTTP hits = %d, want 0 for local validation rejections", hits.Load())
@@ -152,18 +156,217 @@ func TestInvokerSingleAttemptHTTPErrorsAndCredentialNonLeakage(t *testing.T) {
 		apiKey         = "sk-sentinel-never-leak-9f8e7d"
 		keySubstr      = "never-leak-9f8e7d"
 		querySubstr    = "must-not-leak"
+		bodyCanary     = "secret-canary-body-42"
+		paramCanary    = "secret-canary-param-99"
+		headerCanary   = "secret-canary-header-77"
 		requestIDValid = "req_http_err_01"
 	)
+	fixedNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 
 	cases := []struct {
 		name      string
 		status    int
+		headers   http.Header
+		body      string
 		wantClass session.InvocationFailureClass
 		wantExpl  string
+		wantMeta  modelexec.FailureMetadata
 	}{
-		{"http_401", http.StatusUnauthorized, session.InvocationFailureOther, "openai-responses HTTP 401"},
-		{"http_429", http.StatusTooManyRequests, session.InvocationFailureTransport, "openai-responses HTTP 429"},
-		{"http_500", http.StatusInternalServerError, session.InvocationFailureTransport, "openai-responses HTTP 500"},
+		{
+			name:      "http_400_invalid_request",
+			status:    http.StatusBadRequest,
+			body:      fmt.Sprintf(`{"error":{"message":"bad param %s %s","type":"invalid_request_error","param":"%s"}}`, apiKey, bodyCanary, paramCanary),
+			wantClass: session.InvocationFailureInvalidRequest,
+			wantExpl:  "openai-responses HTTP 400",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 400},
+		},
+		{
+			name:      "http_401_invalid_api_key_type_invalid_request",
+			status:    http.StatusUnauthorized,
+			body:      fmt.Sprintf(`{"error":{"message":"invalid key %s on query %s","type":"invalid_request_error","code":"invalid_api_key"}}`, apiKey, querySubstr),
+			wantClass: session.InvocationFailureAuth,
+			wantExpl:  "openai-responses HTTP 401",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 401},
+		},
+		{
+			name:      "http_403_forbidden",
+			status:    http.StatusForbidden,
+			body:      fmt.Sprintf(`{"error":{"message":"denied %s","code":"access_denied"}}`, bodyCanary),
+			wantClass: session.InvocationFailureAuth,
+			wantExpl:  "openai-responses HTTP 403",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 403},
+		},
+		{
+			name:      "http_404_not_found",
+			status:    http.StatusNotFound,
+			body:      fmt.Sprintf(`{"error":{"message":"no model %s","code":"model_not_found"}}`, bodyCanary),
+			wantClass: session.InvocationFailureNotFound,
+			wantExpl:  "openai-responses HTTP 404",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 404},
+		},
+		{
+			name:      "http_408_timeout",
+			status:    http.StatusRequestTimeout,
+			body:      fmt.Sprintf(`{"error":{"message":"slow %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureTimeout,
+			wantExpl:  "openai-responses HTTP 408",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, HTTPStatus: 408},
+		},
+		{
+			name:      "http_409_conflict_retryable_breaker_neutral",
+			status:    http.StatusConflict,
+			headers:   http.Header{"Retry-After": []string{"4"}},
+			body:      fmt.Sprintf(`{"error":{"message":"conflict %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureOther,
+			wantExpl:  "openai-responses HTTP 409",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: false, RetryAfter: 4 * time.Second, HTTPStatus: 409},
+		},
+		{
+			name:      "http_422_unprocessable",
+			status:    http.StatusUnprocessableEntity,
+			body:      fmt.Sprintf(`{"error":{"message":"invalid %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureInvalidRequest,
+			wantExpl:  "openai-responses HTTP 422",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 422},
+		},
+		{
+			name:      "http_429_rate_limit_delay_seconds",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"15"}},
+			body:      fmt.Sprintf(`{"error":{"message":"slow down %s","code":"rate_limit_exceeded"}}`, bodyCanary),
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 15 * time.Second, HTTPStatus: 429},
+		},
+		{
+			name:      "http_429_insufficient_quota_ignores_retry_after",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"30"}},
+			body:      fmt.Sprintf(`{"error":{"message":"billing exhausted %s","type":"insufficient_quota","code":"insufficient_quota"}}`, bodyCanary),
+			wantClass: session.InvocationFailureQuota,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, ProviderUnhealthy: false, HTTPStatus: 429},
+		},
+		{
+			name:      "http_500_upstream",
+			status:    http.StatusInternalServerError,
+			body:      fmt.Sprintf(`{"error":{"message":"internal %s","code":"server_error"}}`, bodyCanary),
+			wantClass: session.InvocationFailureUpstream,
+			wantExpl:  "openai-responses HTTP 500",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, HTTPStatus: 500},
+		},
+		{
+			name:      "http_502_upstream",
+			status:    http.StatusBadGateway,
+			body:      fmt.Sprintf(`{"error":{"message":"bad gateway %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureUpstream,
+			wantExpl:  "openai-responses HTTP 502",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, HTTPStatus: 502},
+		},
+		{
+			name:      "http_503_upstream_http_date_retry_after",
+			status:    http.StatusServiceUnavailable,
+			headers:   http.Header{"Retry-After": []string{fixedNow.Add(45 * time.Second).Format(http.TimeFormat)}},
+			body:      fmt.Sprintf(`{"error":{"message":"overloaded %s","code":"service_unavailable"}}`, bodyCanary),
+			wantClass: session.InvocationFailureUpstream,
+			wantExpl:  "openai-responses HTTP 503",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 45 * time.Second, HTTPStatus: 503},
+		},
+		{
+			name:      "http_504_gateway_timeout_status_fallback",
+			status:    http.StatusGatewayTimeout,
+			body:      fmt.Sprintf(`{"error":{"message":"timeout %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureTimeout,
+			wantExpl:  "openai-responses HTTP 504",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, HTTPStatus: 504},
+		},
+		{
+			name:      "http_413_payload_too_large_status_fallback",
+			status:    http.StatusRequestEntityTooLarge,
+			body:      fmt.Sprintf(`{"error":{"message":"payload rejected %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureInvalidRequest,
+			wantExpl:  "openai-responses HTTP 413",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 413},
+		},
+		{
+			name:      "http_429_insufficient_quota_type_only",
+			status:    http.StatusTooManyRequests,
+			body:      fmt.Sprintf(`{"error":{"message":"out of credits %s","type":"insufficient_quota"}}`, bodyCanary),
+			wantClass: session.InvocationFailureQuota,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 429},
+		},
+		{
+			name:      "http_429_near_miss_token_limit_stays_rate_limit",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"6"}},
+			body:      fmt.Sprintf(`{"error":{"message":"You hit your per-minute token limit %s","code":"rate_limit_exceeded"}}`, bodyCanary),
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 6 * time.Second, HTTPStatus: 429},
+		},
+		{
+			name:      "http_500_context_overflow_overrides_server_error",
+			status:    http.StatusInternalServerError,
+			headers:   http.Header{"Retry-After": []string{"10"}},
+			body:      fmt.Sprintf(`{"error":{"message":"This model's maximum context length is 128000 tokens (%s)","code":"server_error","param":"%s"}}`, bodyCanary, paramCanary),
+			wantClass: session.InvocationFailureContextOverflow,
+			wantExpl:  "openai-responses HTTP 500",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, ProviderUnhealthy: false, HTTPStatus: 500},
+		},
+		{
+			name:      "http_400_context_overflow_code",
+			status:    http.StatusBadRequest,
+			body:      fmt.Sprintf(`{"error":{"message":"too big %s","code":"context_length_exceeded"}}`, bodyCanary),
+			wantClass: session.InvocationFailureContextOverflow,
+			wantExpl:  "openai-responses HTTP 400",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, ProviderUnhealthy: false, HTTPStatus: 400},
+		},
+		{
+			name:      "http_429_retry_after_overflow_saturates",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"99999999999999999999999"}},
+			body:      `{"error":{"code":"rate_limit_exceeded"}}`,
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: time.Duration(math.MaxInt64), HTTPStatus: 429},
+		},
+		{
+			name:      "http_429_retry_after_zero_ignored",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"0"}},
+			body:      `{"error":{"code":"rate_limit_exceeded"}}`,
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 0, HTTPStatus: 429},
+		},
+		{
+			name:      "http_429_retry_after_past_date_ignored",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{fixedNow.Add(-30 * time.Second).Format(http.TimeFormat)}},
+			body:      `{"error":{"code":"rate_limit_exceeded"}}`,
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 0, HTTPStatus: 429},
+		},
+		{
+			name:      "http_429_retry_after_malformed_ignored",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"soon"}},
+			body:      `{"error":{"code":"rate_limit_exceeded"}}`,
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 0, HTTPStatus: 429},
+		},
+		{
+			name:      "http_429_retry_after_multiple_headers_ignored",
+			status:    http.StatusTooManyRequests,
+			headers:   http.Header{"Retry-After": []string{"5", "10"}},
+			body:      `{"error":{"code":"rate_limit_exceeded"}}`,
+			wantClass: session.InvocationFailureRateLimit,
+			wantExpl:  "openai-responses HTTP 429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, RetryAfter: 0, HTTPStatus: 429},
+		},
 	}
 
 	for _, tc := range cases {
@@ -173,14 +376,21 @@ func TestInvokerSingleAttemptHTTPErrorsAndCredentialNonLeakage(t *testing.T) {
 				hits.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Request-ID", requestIDValid)
+				w.Header().Set("X-Upstream-Debug", headerCanary)
+				for k, vals := range tc.headers {
+					for _, v := range vals {
+						w.Header().Add(k, v)
+					}
+				}
 				w.WriteHeader(tc.status)
-				_, _ = fmt.Fprintf(w, `{"error":{"message":"invalid key %s on query %s","type":"auth_error"}}`, apiKey, querySubstr)
+				_, _ = w.Write([]byte(tc.body))
 			})
 
 			inv := New(
 				WithAPIKey(apiKey),
 				WithBaseURL(srv.URL+"/v1"),
 				WithHTTPClient(srv.Client()),
+				WithClock(func() time.Time { return fixedNow }),
 				WithRequestOption(option.WithUnsafeAllowHTTP(), option.WithQuery("token", querySubstr)),
 			)
 			req := buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"})
@@ -204,17 +414,25 @@ func TestInvokerSingleAttemptHTTPErrorsAndCredentialNonLeakage(t *testing.T) {
 			if out.Failure.Explanation == nil || *out.Failure.Explanation != tc.wantExpl {
 				t.Errorf("Explanation = %v, want %q", out.Failure.Explanation, tc.wantExpl)
 			}
+			if out.FailureMetadata == nil || *out.FailureMetadata != tc.wantMeta {
+				t.Errorf("FailureMetadata = %+v, want %+v", out.FailureMetadata, tc.wantMeta)
+			}
+			if out.FailureMetadata != nil {
+				if err := out.FailureMetadata.Validate(); err != nil {
+					t.Errorf("FailureMetadata.Validate() = %v", err)
+				}
+			}
 			if out.Failure.Evidence == nil || out.Failure.Evidence.Correlation == nil || *out.Failure.Evidence.Correlation != requestIDValid {
 				t.Errorf("Evidence = %+v, want correlation %s", out.Failure.Evidence, requestIDValid)
 			}
+			blob, _ := json.Marshal(out)
+			for _, secret := range []string{apiKey, keySubstr, querySubstr, bodyCanary, paramCanary, headerCanary} {
+				if strings.Contains(string(blob), secret) {
+					t.Fatalf("secret %q leaked into Outcome: %s", secret, string(blob))
+				}
+			}
 			if len(progressEvents) != 0 {
 				t.Errorf("unexpected progress events on HTTP error: %+v", progressEvents)
-			}
-
-			blob, _ := json.Marshal(out)
-			text := string(blob)
-			if strings.Contains(text, apiKey) || strings.Contains(text, keySubstr) || strings.Contains(text, querySubstr) {
-				t.Fatalf("credential or query secret leaked into Outcome: %s", text)
 			}
 		})
 	}
@@ -306,6 +524,13 @@ func TestInvokerHTTPClientTimeoutVsCallerContext(t *testing.T) {
 		if out.Failure == nil || out.Failure.Class != session.InvocationFailureTimeout {
 			t.Fatalf("expected InvocationFailureTimeout, got %+v", out)
 		}
+		wantTimeoutMeta := modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != wantTimeoutMeta {
+			t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantTimeoutMeta)
+		}
 		blob, _ := json.Marshal(out)
 		if strings.Contains(string(blob), querySecret) || strings.Contains(string(blob), "never-leak-9f8e7d") {
 			t.Fatalf("secret leaked in timeout outcome: %s", string(blob))
@@ -389,6 +614,14 @@ func TestInvokerTruncatedEOFOverHTTP(t *testing.T) {
 	if out.Response != nil || out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
 		t.Fatalf("expected InvocationFailureTransport, got %+v", out)
 	}
+	wantEOFMeta := modelexec.FailureMetadata{
+		RetryDisposition:  modelexec.RetryDispositionRetryable,
+		ProviderUnhealthy: true,
+		TransportKind:     modelexec.TransportFailureUnexpectedEOF,
+	}
+	if out.FailureMetadata == nil || *out.FailureMetadata != wantEOFMeta {
+		t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantEOFMeta)
+	}
 	if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses stream ended without terminal event" {
 		t.Errorf("Explanation = %v", out.Failure.Explanation)
 	}
@@ -434,6 +667,9 @@ func TestInvokerResponseByteLimit(t *testing.T) {
 			}
 			if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
 				t.Fatalf("expected InvocationFailureTransport, got %+v", out)
+			}
+			if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}) {
+				t.Fatalf("FailureMetadata = %+v, want permanent/healthy", out.FailureMetadata)
 			}
 			if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses response exceeded byte limit" {
 				t.Errorf("Explanation = %v", out.Failure.Explanation)
@@ -490,9 +726,71 @@ func TestInvokerDefaultClientRefusesRedirect(t *testing.T) {
 	if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
 		t.Fatalf("expected InvocationFailureTransport, got %+v", out)
 	}
+	if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}) {
+		t.Fatalf("FailureMetadata = %+v, want permanent/healthy", out.FailureMetadata)
+	}
 	if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses redirect refused" {
 		t.Errorf("Explanation = %v", out.Failure.Explanation)
 	}
+}
+
+func TestInvokerLoopbackSSEFailureAndUntrustedTLS(t *testing.T) {
+	t.Run("loopback_sse_error_event", func(t *testing.T) {
+		const canary = "secret-sse-canary-881"
+		srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"boom %s\"}\n\n", canary)
+		})
+		inv := New(
+			WithAPIKey("sk-test"),
+			WithBaseURL(srv.URL+"/v1"),
+			WithHTTPClient(srv.Client()),
+			WithRequestOption(option.WithUnsafeAllowHTTP()),
+		)
+		out, err := inv.Invoke(context.Background(), buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"}), nil)
+		if err != nil {
+			t.Fatalf("Invoke error: %v", err)
+		}
+		if out.Failure == nil || out.Failure.Class != session.InvocationFailureUpstream {
+			t.Fatalf("Failure = %+v, want upstream", out.Failure)
+		}
+		wantMeta := modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}
+		if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
+			t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
+		}
+		blob, _ := json.Marshal(out)
+		if strings.Contains(string(blob), canary) {
+			t.Fatalf("canary leaked in SSE failure outcome: %s", string(blob))
+		}
+	})
+
+	t.Run("untrusted_tls_server_classifies_tls", func(t *testing.T) {
+		tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(tlsSrv.Close)
+
+		// Default HTTP client does not trust httptest's self-signed certificate.
+		inv := New(
+			WithAPIKey("sk-test"),
+			WithBaseURL(tlsSrv.URL+"/v1"),
+		)
+		out, err := inv.Invoke(context.Background(), buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"}), nil)
+		if err != nil {
+			t.Fatalf("Invoke error: %v", err)
+		}
+		if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
+			t.Fatalf("Failure = %+v, want transport", out.Failure)
+		}
+		wantMeta := modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+			TransportKind:     modelexec.TransportFailureTLS,
+		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
+			t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
+		}
+	})
 }
 
 // TestInvokerAmbientEnvIsolation is deliberately nonparallel (uses t.Setenv)

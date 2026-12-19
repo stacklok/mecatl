@@ -41,6 +41,7 @@ const (
 type Invoker struct {
 	service       responses.ResponseService
 	selectedRoute string
+	clock         func() time.Time
 }
 
 // Compile-time check that Invoker satisfies modelexec.Invoker.
@@ -55,6 +56,7 @@ type config struct {
 	httpClient       *http.Client
 	selectedRoute    string
 	maxResponseBytes int64
+	clock            func() time.Time
 	extra            []option.RequestOption
 }
 
@@ -98,6 +100,17 @@ func WithMaxResponseBytes(n int64) Option {
 	return func(c *config) {
 		if n > 0 {
 			c.maxResponseBytes = n
+		}
+	}
+}
+
+// WithClock sets the time source used to convert RFC 9110 HTTP-date Retry-After
+// headers into relative durations on modelexec.FailureMetadata. When nil or
+// omitted, New defaults to time.Now.
+func WithClock(clock func() time.Time) Option {
+	return func(c *config) {
+		if clock != nil {
+			c.clock = clock
 		}
 	}
 }
@@ -148,9 +161,15 @@ func New(opts ...Option) *Invoker {
 	reqOpts = append(reqOpts, option.WithMaxRetries(0))
 	reqOpts = append(reqOpts, option.WithHTTPClient(httpClient))
 
+	clock := c.clock
+	if clock == nil {
+		clock = time.Now
+	}
+
 	return &Invoker{
 		service:       responses.NewResponseService(reqOpts...),
 		selectedRoute: c.selectedRoute,
+		clock:         clock,
 	}
 }
 
@@ -164,7 +183,10 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 
 	params, localFail := buildParams(req)
 	if localFail != nil {
-		return modelexec.Outcome{Failure: localFail}, nil
+		return modelexec.Outcome{
+			Failure:         localFail,
+			FailureMetadata: localFailureMetadata(),
+		}, nil
 	}
 
 	stream := inv.service.NewStreaming(ctx, params)
@@ -192,8 +214,10 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		return tr.finish(), nil
 	}
 	if err := stream.Err(); err != nil {
+		fail, meta := classifyStreamError(err, tr.responseID, inv.clock)
 		return modelexec.Outcome{
-			Failure: classifyStreamError(err, tr.responseID),
+			Failure:         fail,
+			FailureMetadata: meta,
 		}, nil
 	}
 	return tr.finish(), nil

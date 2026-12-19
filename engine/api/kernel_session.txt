@@ -295,10 +295,18 @@
     method func (UserInstructionsView).SessionID() id.SessionID
     method func (WorkspaceFileSourceView).MutableClone() format.WorkspaceFileSource
     method func (WorkspaceFileSourceView).Path() string
+const InvocationFailureAuth InvocationFailureClass = "auth"
+const InvocationFailureContentPolicy InvocationFailureClass = "content-policy"
+const InvocationFailureContextOverflow InvocationFailureClass = "context-overflow"
+const InvocationFailureInvalidRequest InvocationFailureClass = "invalid-request"
 const InvocationFailureLocal InvocationFailureClass = "local"
+const InvocationFailureNotFound InvocationFailureClass = "not-found"
 const InvocationFailureOther InvocationFailureClass = "other"
+const InvocationFailureQuota InvocationFailureClass = "quota"
+const InvocationFailureRateLimit InvocationFailureClass = "rate-limit"
 const InvocationFailureTimeout InvocationFailureClass = "timeout"
 const InvocationFailureTransport InvocationFailureClass = "transport"
+const InvocationFailureUpstream InvocationFailureClass = "upstream"
 const MediaKindAudio MediaKind = "audio"
 const MediaKindDocument MediaKind = "document"
 const MediaKindImage MediaKind = "image"

@@ -51,11 +51,13 @@ type Interaction struct {
 
 	state state
 	res   Result
-	// calls, responseTerminal, usageID, and includedUsage are provisional
-	// outcome-commit results, published in res only once the outcome commit is
-	// accepted.
+	// calls, responseTerminal, failureClass, failureMetadata, usageID, and
+	// includedUsage are provisional outcome-commit results, published in res
+	// only once the outcome commit is accepted.
 	calls            []session.RequestedCallID
 	responseTerminal session.ResponseTerminalClass
+	failureClass     session.InvocationFailureClass
+	failureMetadata  *FailureMetadata
 	usageID          session.UsageID
 	includedUsage    bool
 }
@@ -266,18 +268,28 @@ func (it *Interaction) notifyStage(s Stage) {
 // append is never re-authored.
 func (it *Interaction) capture(out Outcome) (Result, error) {
 	it.enterStage(StageOutcomeCommit)
+	var detachedMeta *FailureMetadata
 	switch {
-	case out.Response != nil && out.Failure == nil:
+	case out.Response != nil && out.Failure == nil && out.FailureMetadata == nil:
 		it.res.OutcomeKind = OutcomeResponse
 	case out.Failure != nil && out.Response == nil:
+		if out.FailureMetadata != nil {
+			// Detach before validation so a concurrent post-return mutation by
+			// an Invoker cannot bypass Validate or alter the published copy.
+			c := out.FailureMetadata.Clone()
+			if err := c.Validate(); err != nil {
+				return it.captureFailed(out.Usage, detailInvalidOutcome)
+			}
+			detachedMeta = &c
+		}
 		it.res.OutcomeKind = OutcomeFailure
 	default:
 		return it.captureFailed(out.Usage, detailInvalidOutcome)
 	}
-	res, err, authorErr := it.commitOutcome(out, true)
+	res, err, authorErr := it.commitOutcome(out, detachedMeta, true)
 	if authorErr == nil && err != nil && it.includedUsage && res.Proposal == (history.CommitRef{}) && errors.Is(err, codec.ErrLimitExceeded) {
 		it.res.UsageErr = err
-		res, err, authorErr = it.commitOutcome(out, false)
+		res, err, authorErr = it.commitOutcome(out, detachedMeta, false)
 	}
 	if authorErr != nil {
 		return it.captureFailed(out.Usage, captureDetail(authorErr))
@@ -289,8 +301,8 @@ func (it *Interaction) capture(out Outcome) (Result, error) {
 // outcome addition failure, in which case the gate discarded the batch without
 // I/O. A usage addition failure is recorded in UsageErr and leaves the outcome
 // addition intact. The Session copies all payloads while authoring.
-func (it *Interaction) commitOutcome(out Outcome, withUsage bool) (res session.CommitResult, err, authorErr error) {
-	it.calls, it.responseTerminal, it.usageID, it.includedUsage = nil, "", session.UsageID{}, false
+func (it *Interaction) commitOutcome(out Outcome, meta *FailureMetadata, withUsage bool) (res session.CommitResult, err, authorErr error) {
+	it.calls, it.responseTerminal, it.failureClass, it.failureMetadata, it.usageID, it.includedUsage = nil, "", "", nil, session.UsageID{}, false
 	reqID := it.res.RequestID
 	res, err = it.gate.Commit(func(b *session.SessionCommit) error {
 		if out.Response != nil {
@@ -309,8 +321,20 @@ func (it *Interaction) commitOutcome(out Outcome, withUsage bool) (res session.C
 			for call := range resp.Calls() {
 				it.calls = append(it.calls, call.ID())
 			}
-		} else if authorErr = b.AddInvocationFailure(reqID, *out.Failure); authorErr != nil {
-			return authorErr
+		} else {
+			if authorErr = b.AddInvocationFailure(reqID, *out.Failure); authorErr != nil {
+				return authorErr
+			}
+			// Derive the failure class from the Session-owned record before
+			// AddUsage appends a trailing usage record, not from the Invoker's backing.
+			view, viewErr := b.View()
+			if viewErr != nil {
+				authorErr = viewErr
+				return viewErr
+			}
+			failView, _ := view.RecordAt(view.RecordCount() - 1).InvocationFailure()
+			it.failureClass = failView.Class()
+			it.failureMetadata = meta
 		}
 		if withUsage && out.Usage != nil {
 			id, usageErr := b.AddUsage(nil, &reqID, it.input.UsagePurpose, *out.Usage)
@@ -343,6 +367,8 @@ func (it *Interaction) afterOutcomeCommit(res session.CommitResult, err error, u
 	it.enterStage(StageCompleted)
 	it.res.RequestedCalls = it.calls
 	it.res.ResponseTerminal = it.responseTerminal
+	it.res.FailureClass = it.failureClass
+	it.res.FailureMetadata = it.failureMetadata
 	if it.includedUsage {
 		it.res.UsageID = it.usageID
 	}
