@@ -533700,6 +533700,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797712290296,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b6d92e96344fb7fee923eeddce533065e0a638df",
+          "message": "chore(deps): update node.js to cea8f53 (#3378)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-19T12:30:09-08:00",
+          "tree_id": "c9c69ca8ecff03e07d63da8b002edc0bf34c61ae",
+          "url": "https://github.com/stacklok/mecatl/commit/b6d92e96344fb7fee923eeddce533065e0a638df"
+        },
+        "date": 1797713038568,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13187,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -693566,6 +693605,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797713033093,
+  "lastUpdate": 1797713039379,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
