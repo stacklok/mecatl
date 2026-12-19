@@ -2,13 +2,21 @@ package kernel
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 	"unicode/utf8"
 
 	oai "github.com/openai/openai-go/v4"
@@ -103,14 +111,28 @@ func (t *streamTranslator) processEvent(ev responses.ResponseStreamEventUnion, e
 		t.handleFailedEvent(ev)
 
 	case "error":
-		t.done = true
-		t.outcome = modelexec.Outcome{
-			Failure: newObservedFailure(
-				session.InvocationFailureOther,
-				failedStreamExplanation("openai-responses stream error", ev.Code),
-				t.responseID,
-			),
-		}
+		t.handleErrorEvent(ev)
+	}
+}
+
+func (t *streamTranslator) handleErrorEvent(ev responses.ResponseStreamEventUnion) {
+	t.done = true
+	fields := providerErrorFields{
+		code:    ev.Code,
+		message: ev.Message,
+		param:   ev.Param,
+	}
+	if (fields.code == "" || fields.message == "" || fields.param == "") && ev.RawJSON() != "" {
+		fields = fillErrorFields(fields, extractErrorEnvelope([]byte(ev.RawJSON())))
+	}
+	class, meta := classifyInBandProviderError(fields)
+	t.outcome = modelexec.Outcome{
+		Failure: newObservedFailure(
+			class,
+			failedStreamExplanation("openai-responses stream error", fields.code),
+			t.responseID,
+		),
+		FailureMetadata: &meta,
 	}
 }
 
@@ -154,13 +176,21 @@ func (t *streamTranslator) handleFailedEvent(ev responses.ResponseStreamEventUni
 	if respID == "" {
 		respID = t.responseID
 	}
+	fields := providerErrorFields{
+		code:    string(ev.Response.Error.Code),
+		errType: ev.Response.Error.Type,
+		message: ev.Response.Error.Message,
+		param:   ev.Response.Error.Param,
+	}
+	class, meta := classifyInBandProviderError(fields)
 	t.outcome = modelexec.Outcome{
 		Failure: newObservedFailure(
-			session.InvocationFailureOther,
-			failedStreamExplanation("openai-responses stream failed", string(ev.Response.Error.Code)),
+			class,
+			failedStreamExplanation("openai-responses stream failed", fields.code),
 			respID,
 		),
-		Usage: usage,
+		FailureMetadata: &meta,
+		Usage:           usage,
 	}
 }
 
@@ -177,6 +207,11 @@ func (t *streamTranslator) finish() modelexec.Outcome {
 			"openai-responses stream ended without terminal event",
 			t.responseID,
 		),
+		FailureMetadata: &modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+			TransportKind:     modelexec.TransportFailureUnexpectedEOF,
+		},
 	}
 	return t.outcome
 }
@@ -250,7 +285,10 @@ func (t *streamTranslator) handleTerminalResponse(resp responses.Response, incom
 	if fail != nil {
 		t.outcome = modelexec.Outcome{
 			Failure: fail,
-			Usage:   usage,
+			FailureMetadata: &modelexec.FailureMetadata{
+				RetryDisposition: modelexec.RetryDispositionUnknown,
+			},
+			Usage: usage,
 		}
 		return
 	}
@@ -559,95 +597,407 @@ func mapUsage(resp responses.Response, model, selectedRoute string) *session.Usa
 	}
 }
 
+// providerErrorFields carries private, disclosure-sensitive error metadata
+// extracted from provider HTTP or SSE payloads. message and param are inspected
+// solely by private classification predicates and never enter Explanation,
+// ObservedEvidence, or FailureMetadata.
+type providerErrorFields struct {
+	code    string
+	errType string
+	message string
+	param   string
+}
+
 // classifyStreamError converts a non-cancellation SDK/HTTP/stream error into a
-// sanitized session.InvocationFailure without embedding raw response bodies,
-// headers, URLs, or transport error strings.
-func classifyStreamError(err error, responseID string) *session.InvocationFailure {
+// sanitized session.InvocationFailure and transient modelexec.FailureMetadata
+// without embedding raw response bodies, headers, URLs, or transport error strings.
+func classifyStreamError(err error, responseID string, now func() time.Time) (*session.InvocationFailure, *modelexec.FailureMetadata) {
 	var maxBytesErr *http.MaxBytesError
 	if errors.As(err, &maxBytesErr) {
 		return newObservedFailure(
 			session.InvocationFailureTransport,
 			"openai-responses response exceeded byte limit",
 			responseID,
-		)
+		), &modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionPermanent,
+		}
 	}
 	if errors.Is(err, errRedirectRefused) {
 		return newObservedFailure(
 			session.InvocationFailureTransport,
 			"openai-responses redirect refused",
 			responseID,
-		)
+		), &modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionPermanent,
+		}
 	}
 
 	var streamErr *ssestream.StreamError
 	if errors.As(err, &streamErr) {
-		code := extractStreamErrorCode(streamErr.Event.Data)
+		fields := extractErrorEnvelope(streamErr.Event.Data)
+		class, meta := classifyInBandProviderError(fields)
 		return newObservedFailure(
-			session.InvocationFailureOther,
-			failedStreamExplanation("openai-responses stream error", code),
+			class,
+			failedStreamExplanation("openai-responses stream error", fields.code),
 			responseID,
-		)
+		), &meta
 	}
 
 	var apiErr *oai.Error
 	if errors.As(err, &apiErr) {
-		corrID := responseID
-		if apiErr.Response != nil {
-			if reqID := apiErr.Response.Header.Get("X-Request-ID"); reqID != "" {
-				corrID = reqID
-			}
-		}
-		class := session.InvocationFailureTransport
-		if apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 && apiErr.StatusCode != http.StatusTooManyRequests {
-			class = session.InvocationFailureOther
-		}
-		explanation := "openai-responses HTTP error"
-		if apiErr.StatusCode >= 100 && apiErr.StatusCode <= 599 {
-			explanation = fmt.Sprintf("openai-responses HTTP %d", apiErr.StatusCode)
-		}
-		return newObservedFailure(class, explanation, corrID)
+		return classifyAPIError(apiErr, responseID, now)
 	}
 
+	return classifyTransportError(err, responseID)
+}
+
+func classifyAPIError(apiErr *oai.Error, responseID string, now func() time.Time) (*session.InvocationFailure, *modelexec.FailureMetadata) {
+	corrID := responseID
+	if apiErr.Response != nil {
+		if reqID := apiErr.Response.Header.Get("X-Request-ID"); reqID != "" {
+			corrID = reqID
+		}
+	}
+	fields := extractAPIErrorFields(apiErr)
+	class, meta := classifyHTTPError(apiErr.StatusCode, fields)
+	if apiErr.StatusCode >= 100 && apiErr.StatusCode <= 599 {
+		meta.HTTPStatus = apiErr.StatusCode
+	}
+	if meta.RetryDisposition == modelexec.RetryDispositionRetryable && apiErr.Response != nil {
+		meta.RetryAfter = parseRetryAfter(apiErr.Response.Header, now)
+	}
+	explanation := "openai-responses HTTP error"
+	if apiErr.StatusCode >= 100 && apiErr.StatusCode <= 599 {
+		explanation = fmt.Sprintf("openai-responses HTTP %d", apiErr.StatusCode)
+	}
+	return newObservedFailure(class, explanation, corrID), &meta
+}
+
+// classifyTransportError classifies non-HTTP wire, timeout, decode, and socket errors.
+func classifyTransportError(err error, responseID string) (*session.InvocationFailure, *modelexec.FailureMetadata) {
+	// Check timeouts before *net.OpError so dial/connect/read timeouts classify
+	// as InvocationFailureTimeout rather than TransportFailureConnect.
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return newObservedFailure(
 			session.InvocationFailureTimeout,
 			"openai-responses request timed out",
 			responseID,
-		)
+		), &modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+		}
 	}
 
 	var syntaxErr *json.SyntaxError
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+	if errors.As(err, &syntaxErr) {
 		return newObservedFailure(
 			session.InvocationFailureTransport,
 			"openai-responses stream JSON decode failed",
 			responseID,
-		)
+		), &modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+			TransportKind:     modelexec.TransportFailureDecode,
+		}
 	}
 
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return newObservedFailure(
+			session.InvocationFailureTransport,
+			"openai-responses stream JSON decode failed",
+			responseID,
+		), &modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionUnknown,
+			TransportKind:    modelexec.TransportFailureDecode,
+		}
+	}
+
+	meta := transportMetadata(err)
 	return newObservedFailure(
 		session.InvocationFailureTransport,
 		"openai-responses stream transport error",
 		responseID,
-	)
+	), &meta
 }
 
-func extractStreamErrorCode(data []byte) string {
+func transportMetadata(err error) modelexec.FailureMetadata {
+	if kind, ok := transportFailureKind(err); ok {
+		return modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+			TransportKind:     kind,
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+		}
+	}
+	return modelexec.FailureMetadata{
+		RetryDisposition: modelexec.RetryDispositionUnknown,
+	}
+}
+
+func transportFailureKind(err error) (modelexec.TransportFailureKind, bool) {
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		return modelexec.TransportFailureUnexpectedEOF, true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return modelexec.TransportFailureDNS, true
+	}
+	if isTLSError(err) {
+		return modelexec.TransportFailureTLS, true
+	}
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) {
+		return modelexec.TransportFailureConnectionReset, true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "connect") {
+		return modelexec.TransportFailureConnect, true
+	}
+	return modelexec.TransportFailureNone, false
+}
+
+// isTLSError reports TLS handshake and x509 verification errors. All matched
+// errors currently classify as retryable and provider-unhealthy (matching
+// legacy llmresilience) because an unhealthy CDN/LB edge node can transiently
+// serve bad records or stale certificates; revisit in #3289 if local
+// trust-store/hostname misconfigurations should split to permanent.
+func isTLSError(err error) bool {
+	var recordHeader tls.RecordHeaderError
+	var certVerify *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var certificateInvalid x509.CertificateInvalidError
+	var systemRoots x509.SystemRootsError
+	return errors.As(err, &recordHeader) ||
+		errors.As(err, &certVerify) ||
+		errors.As(err, &unknownAuthority) ||
+		errors.As(err, &hostname) ||
+		errors.As(err, &certificateInvalid) ||
+		errors.As(err, &systemRoots)
+}
+
+func extractAPIErrorFields(apiErr *oai.Error) providerErrorFields {
+	fields := providerErrorFields{
+		code:    apiErr.Code,
+		errType: apiErr.Type,
+		message: apiErr.Message,
+		param:   apiErr.Param,
+	}
+	if apiErr.RawJSON() != "" {
+		fields = fillErrorFields(fields, extractErrorEnvelope([]byte(apiErr.RawJSON())))
+	}
+	return fields
+}
+
+func fillErrorFields(primary, fallback providerErrorFields) providerErrorFields {
+	return providerErrorFields{
+		code:    cmp.Or(primary.code, fallback.code),
+		errType: cmp.Or(primary.errType, fallback.errType),
+		message: cmp.Or(primary.message, fallback.message),
+		param:   cmp.Or(primary.param, fallback.param),
+	}
+}
+
+type rawErrorFields struct {
+	Code    string `json:"code"`
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Param   string `json:"param"`
+}
+
+func (r rawErrorFields) toProviderFields() providerErrorFields {
+	return providerErrorFields{
+		code:    r.Code,
+		errType: r.Type,
+		message: r.Message,
+		param:   r.Param,
+	}
+}
+
+func extractErrorEnvelope(data []byte) providerErrorFields {
 	var env struct {
-		Code  string `json:"code"`
-		Error *struct {
-			Code string `json:"code"`
-		} `json:"error"`
+		rawErrorFields
+		Error *rawErrorFields `json:"error"`
 	}
 	if json.Unmarshal(data, &env) != nil {
-		return ""
+		return providerErrorFields{}
 	}
-	if env.Error != nil && env.Error.Code != "" {
-		return env.Error.Code
+	top := env.toProviderFields()
+	if env.Error == nil {
+		return top
 	}
-	return env.Code
+	return fillErrorFields(env.Error.toProviderFields(), top)
+}
+
+// isContextOverflowMessage reports whether private upstream error text matches
+// one of the five anchored context-window overflow signatures. It is strictly a
+// private classification predicate; matched text never enters persisted fields.
+func isContextOverflowMessage(s string) bool {
+	if s == "" {
+		return false
+	}
+	m := strings.ToLower(s)
+	return strings.Contains(m, "context window") ||
+		strings.Contains(m, "context length") ||
+		strings.Contains(m, "maximum context") ||
+		strings.Contains(m, "exceeds the token limit") ||
+		strings.Contains(m, "exceeded the token limit")
+}
+
+func isContextOverflow(fields providerErrorFields) bool {
+	return fields.code == "context_length_exceeded" ||
+		isContextOverflowMessage(fields.message) ||
+		isContextOverflowMessage(fields.param)
+}
+
+// defaultFailureMetadata maps a provider-reported durable failure class to its
+// default operational retry and circuit-breaker metadata. Callers with an
+// orthogonal signal (such as HTTP 409 conflict) override explicitly.
+func defaultFailureMetadata(class session.InvocationFailureClass) modelexec.FailureMetadata {
+	switch class {
+	case session.InvocationFailureRateLimit,
+		session.InvocationFailureUpstream,
+		session.InvocationFailureTimeout:
+		return modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+		}
+	case session.InvocationFailureContextOverflow,
+		session.InvocationFailureQuota,
+		session.InvocationFailureAuth,
+		session.InvocationFailureNotFound,
+		session.InvocationFailureInvalidRequest,
+		session.InvocationFailureContentPolicy:
+		return modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionPermanent,
+		}
+	default:
+		return modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionUnknown,
+		}
+	}
+}
+
+// classifyProviderCode maps known OpenAI/Responses provider error codes to
+// their durable InvocationFailureClass.
+func classifyProviderCode(code string) (session.InvocationFailureClass, bool) {
+	switch code {
+	case "context_length_exceeded":
+		return session.InvocationFailureContextOverflow, true
+	case "rate_limit_exceeded", "rate_limit_error":
+		return session.InvocationFailureRateLimit, true
+	case "insufficient_quota":
+		return session.InvocationFailureQuota, true
+	case "server_error", "engine_overloaded", "service_unavailable":
+		return session.InvocationFailureUpstream, true
+	case "gateway_timeout", "timeout":
+		return session.InvocationFailureTimeout, true
+	case "access_denied":
+		return session.InvocationFailureAuth, true
+	case "model_not_found":
+		return session.InvocationFailureNotFound, true
+	case "invalid_request_error", "invalid_prompt", "invalid_encrypted_content":
+		return session.InvocationFailureInvalidRequest, true
+	case "content_filter", "content_policy_violation":
+		return session.InvocationFailureContentPolicy, true
+	default:
+		return "", false
+	}
+}
+
+func classifyInBandProviderError(fields providerErrorFields) (session.InvocationFailureClass, modelexec.FailureMetadata) {
+	if isContextOverflow(fields) {
+		return session.InvocationFailureContextOverflow, defaultFailureMetadata(session.InvocationFailureContextOverflow)
+	}
+	if class, ok := classifyProviderCode(fields.code); ok {
+		return class, defaultFailureMetadata(class)
+	}
+	return session.InvocationFailureOther, defaultFailureMetadata(session.InvocationFailureOther)
+}
+
+func classifyHTTPError(status int, fields providerErrorFields) (session.InvocationFailureClass, modelexec.FailureMetadata) {
+	if isContextOverflow(fields) {
+		return session.InvocationFailureContextOverflow, defaultFailureMetadata(session.InvocationFailureContextOverflow)
+	}
+	if class, ok := classifyProviderCode(fields.code); ok {
+		return class, defaultFailureMetadata(class)
+	}
+	// When code is omitted on HTTP 429, OpenAI may still identify quota exhaustion in type.
+	if fields.code == "" && fields.errType == "insufficient_quota" {
+		return session.InvocationFailureQuota, defaultFailureMetadata(session.InvocationFailureQuota)
+	}
+	if status == http.StatusConflict {
+		return session.InvocationFailureOther, modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionRetryable,
+		}
+	}
+	class := classifyHTTPStatus(status)
+	return class, defaultFailureMetadata(class)
+}
+
+func classifyHTTPStatus(status int) session.InvocationFailureClass {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return session.InvocationFailureAuth
+	case status == http.StatusNotFound:
+		return session.InvocationFailureNotFound
+	case status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:
+		return session.InvocationFailureTimeout
+	case status == http.StatusTooManyRequests:
+		return session.InvocationFailureRateLimit
+	case status >= 500 && status <= 599:
+		return session.InvocationFailureUpstream
+	case status >= 400 && status <= 499:
+		return session.InvocationFailureInvalidRequest
+	default:
+		return session.InvocationFailureOther
+	}
+}
+
+// parseRetryAfter parses a single standard RFC 9110 Retry-After header value
+// (either delay-seconds or HTTP-date). Multiple headers, empty/malformed values,
+// zero delays, and past dates return 0. Positive values exceeding time.Duration
+// range saturate at math.MaxInt64.
+func parseRetryAfter(header http.Header, now func() time.Time) time.Duration {
+	values := header.Values("Retry-After")
+	if len(values) != 1 {
+		return 0
+	}
+	raw := strings.TrimSpace(values[0])
+	if raw == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil {
+		if seconds == 0 {
+			return 0
+		}
+		const maxSeconds = uint64(math.MaxInt64) / uint64(time.Second)
+		if seconds > maxSeconds {
+			return time.Duration(math.MaxInt64)
+		}
+		return time.Duration(seconds) * time.Second
+	} else if errors.Is(err, strconv.ErrRange) && strings.IndexFunc(raw, func(r rune) bool { return r < '0' || r > '9' }) == -1 {
+		return time.Duration(math.MaxInt64)
+	}
+	at, err := http.ParseTime(raw)
+	if err != nil {
+		return 0
+	}
+	ref := time.Now()
+	if now != nil {
+		ref = now()
+	}
+	if !at.After(ref) {
+		return 0
+	}
+	return at.Sub(ref)
 }
 
 // knownProviderErrorCode filters provider error codes through a closed
@@ -659,6 +1009,7 @@ func knownProviderErrorCode(code string) string {
 		"invalid_encrypted_content",
 		"context_length_exceeded",
 		"rate_limit_exceeded",
+		"rate_limit_error",
 		"server_error",
 		"engine_overloaded",
 		"service_unavailable",

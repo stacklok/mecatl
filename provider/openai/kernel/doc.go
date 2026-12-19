@@ -46,7 +46,15 @@
 // Explanation, or returned errors. InvocationFailure.Explanation uses closed
 // adapter-authored strings, ObservedEvidence.Detail is omitted (nil), and
 // ObservedEvidence.Correlation accepts only safe ASCII identifier tokens
-// (1..200 bytes of [A-Za-z0-9._-]).
+// (1..200 bytes of [A-Za-z0-9._-]). Raw upstream error messages and parameters
+// may be inspected privately for context-overflow classification, but are never
+// persisted or echoed.
+//
+// Failure classification and Retry-After: every Failure outcome populates both
+// a durable session.InvocationFailure.Class and transient
+// modelexec.FailureMetadata (RetryDisposition, ProviderUnhealthy, optional
+// RFC 9110 RetryAfter using WithClock or time.Now, HTTPStatus, and
+// TransportKind). RetryAfter is attached only for retryable HTTP failures.
 //
 // Cancellation and timeouts: caller context cancellation or deadline expiry
 // always takes precedence over transport/stream errors, closes the stream, and

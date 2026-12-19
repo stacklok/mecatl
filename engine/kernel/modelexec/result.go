@@ -155,6 +155,21 @@ type Result struct {
 	// is empty before the outcome commit is accepted, including while paused
 	// for RetryCommit, and for OutcomeFailure or any failed Interaction.
 	ResponseTerminal session.ResponseTerminalClass
+	// FailureClass is the normalized failure class read from the accepted
+	// InvocationFailure record, set only at StageCompleted with OutcomeFailure.
+	// It is empty before the outcome commit is accepted, including while paused
+	// for RetryCommit, and for OutcomeResponse or any failed Interaction.
+	FailureClass session.InvocationFailureClass
+	// FailureMetadata is a detached copy of the Invoker's transient
+	// Outcome.FailureMetadata, set only at StageCompleted with OutcomeFailure
+	// when the Invoker supplied one. It is nil before acceptance, including
+	// while paused for RetryCommit, and for OutcomeResponse or any failed
+	// Interaction.
+	//
+	// Provisional: revisit whether Result keeps FailureMetadata alongside
+	// FailureClass once resilience wrapping (#3289) and host retry UX wire
+	// concrete consumers.
+	FailureMetadata *FailureMetadata
 	// UsageID identifies the accepted usage record, set only at
 	// StageCompleted when the UsageReport was captured with the outcome.
 	UsageID session.UsageID
@@ -172,6 +187,10 @@ type Result struct {
 // clone detaches Result's mutable fields.
 func (r Result) clone() Result {
 	r.RequestedCalls = append([]session.RequestedCallID(nil), r.RequestedCalls...)
+	if r.FailureMetadata != nil {
+		c := r.FailureMetadata.Clone()
+		r.FailureMetadata = &c
+	}
 	if r.CaptureFailure != nil {
 		c := r.CaptureFailure.Clone()
 		r.CaptureFailure = &c

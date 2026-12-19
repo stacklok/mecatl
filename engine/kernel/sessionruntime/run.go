@@ -162,12 +162,13 @@ func (in RunInput) detach(limits codec.Limits) (RunInput, error) {
 //
 // RunID and UserInputID come from the first turn's request commit and stay
 // fixed once its ModelRequest is accepted. RequestID, Request, RequestCommit,
-// Invoked, OutcomeKind, OutcomeCommit, ResponseTerminal, RequestedCalls,
-// UsageID, UsageErr, and CaptureFailure describe the latest model turn. A turn's identities and
-// Request are provisional until its RequestCommit reports acceptance; they are
-// zero when its request commit failed before preparation, as are RunID and
-// UserInputID when that was the first turn. Commit results are factual storage
-// evidence as defined by session.CommitResult, never acceptance by themselves.
+// Invoked, OutcomeKind, OutcomeCommit, ResponseTerminal, FailureClass,
+// FailureMetadata, RequestedCalls, UsageID, UsageErr, and CaptureFailure
+// describe the latest model turn. A turn's identities and Request are
+// provisional until its RequestCommit reports acceptance; they are zero when
+// its request commit failed before preparation, as are RunID and UserInputID
+// when that was the first turn. Commit results are factual storage evidence as
+// defined by session.CommitResult, never acceptance by themselves.
 type RunResult struct {
 	// Stage is where the run stopped, paused, or completed.
 	Stage RunStage
@@ -202,6 +203,18 @@ type RunResult struct {
 	// or when its outcome was a failure). Any class other than
 	// session.ResponseTerminalNormal ends the run without invoking tools.
 	ResponseTerminal session.ResponseTerminalClass
+	// FailureClass is the latest accepted invocation failure's class, or empty
+	// before a failure outcome is accepted (including after a later turn starts,
+	// or when its outcome was a response).
+	FailureClass session.InvocationFailureClass
+	// FailureMetadata is a detached copy of the Invoker's transient
+	// modelexec.FailureMetadata for the latest accepted invocation failure, or
+	// nil when absent or before a failure outcome is accepted.
+	//
+	// Provisional: revisit whether RunResult keeps FailureMetadata alongside
+	// FailureClass once resilience wrapping (#3289) and host retry UX wire
+	// concrete consumers.
+	FailureMetadata *modelexec.FailureMetadata
 	// RequestedCalls are the latest accepted response's call identities in
 	// response order.
 	RequestedCalls []session.RequestedCallID
@@ -227,6 +240,10 @@ type RunResult struct {
 // clone detaches RunResult's mutable fields.
 func (r RunResult) clone() RunResult {
 	r.RequestedCalls = append([]session.RequestedCallID(nil), r.RequestedCalls...)
+	if r.FailureMetadata != nil {
+		c := r.FailureMetadata.Clone()
+		r.FailureMetadata = &c
+	}
 	if r.CaptureFailure != nil {
 		c := r.CaptureFailure.Clone()
 		r.CaptureFailure = &c
@@ -507,6 +524,7 @@ func (run *Run) absorb(m modelexec.Result) {
 	res.RequestCommit, res.Invoked = m.RequestCommit, m.Invoked
 	res.OutcomeKind, res.OutcomeCommit = m.OutcomeKind, m.OutcomeCommit
 	res.ResponseTerminal = m.ResponseTerminal
+	res.FailureClass, res.FailureMetadata = m.FailureClass, m.FailureMetadata
 	res.RequestedCalls, res.UsageID, res.UsageErr = m.RequestedCalls, m.UsageID, m.UsageErr
 	res.CaptureFailure, run.pendingUsage = m.CaptureFailure, m.PendingUsage
 }

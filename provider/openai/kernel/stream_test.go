@@ -4,14 +4,22 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	oai "github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/packages/ssestream"
@@ -290,8 +298,11 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 		if out.Failure == nil || out.Response != nil {
 			t.Fatalf("expected Failure, got %+v", out)
 		}
-		if out.Failure.Class != session.InvocationFailureOther {
-			t.Errorf("Class = %q, want other", out.Failure.Class)
+		if out.Failure.Class != session.InvocationFailureInvalidRequest {
+			t.Errorf("Class = %q, want invalid-request", out.Failure.Class)
+		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}) {
+			t.Errorf("FailureMetadata = %+v, want permanent/healthy", out.FailureMetadata)
 		}
 		if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses stream failed (code: invalid_request_error)" {
 			t.Errorf("Explanation = %v", out.Failure.Explanation)
@@ -309,8 +320,12 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
-		if out.Failure == nil || out.Failure.Class != session.InvocationFailureOther {
-			t.Fatalf("expected InvocationFailureOther, got %+v", out)
+		if out.Failure == nil || out.Failure.Class != session.InvocationFailureRateLimit {
+			t.Fatalf("expected InvocationFailureRateLimit, got %+v", out)
+		}
+		wantMeta := modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}
+		if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
+			t.Errorf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
 		}
 		if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses stream error (code: rate_limit_exceeded)" {
 			t.Errorf("Explanation = %v", out.Failure.Explanation)
@@ -326,8 +341,11 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
-		if out.Failure == nil || *out.Failure.Explanation != "openai-responses stream error" {
-			t.Errorf("Explanation = %+v, want sanitized closed string", out.Failure)
+		if out.Failure == nil || out.Failure.Class != session.InvocationFailureOther || *out.Failure.Explanation != "openai-responses stream error" {
+			t.Errorf("Failure = %+v, want other + sanitized closed string", out.Failure)
+		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown}) {
+			t.Errorf("FailureMetadata = %+v, want unknown/healthy", out.FailureMetadata)
 		}
 	})
 
@@ -338,6 +356,14 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 		}
 		if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
 			t.Fatalf("expected InvocationFailureTransport, got %+v", out)
+		}
+		wantMeta := modelexec.FailureMetadata{
+			RetryDisposition:  modelexec.RetryDispositionRetryable,
+			ProviderUnhealthy: true,
+			TransportKind:     modelexec.TransportFailureUnexpectedEOF,
+		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
+			t.Errorf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
 		}
 		if *out.Failure.Explanation != "openai-responses stream ended without terminal event" {
 			t.Errorf("Explanation = %q", *out.Failure.Explanation)
@@ -355,6 +381,9 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 		}
 		if out.Response != nil || out.Failure == nil || out.Failure.Class != session.InvocationFailureOther {
 			t.Fatalf("expected InvocationFailureOther on duplicate call IDs, got %+v", out)
+		}
+		if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown}) {
+			t.Errorf("FailureMetadata = %+v, want unknown/healthy", out.FailureMetadata)
 		}
 		if out.Usage == nil {
 			t.Fatal("expected Usage preserved when buildModelResponse fails")
@@ -653,6 +682,7 @@ func TestClassifyStreamError(t *testing.T) {
 		wantClass session.InvocationFailureClass
 		wantExpl  string
 		wantCorr  string
+		wantMeta  modelexec.FailureMetadata
 	}{
 		{
 			name:      "byte_limit",
@@ -661,27 +691,40 @@ func TestClassifyStreamError(t *testing.T) {
 			wantClass: session.InvocationFailureTransport,
 			wantExpl:  "openai-responses response exceeded byte limit",
 			wantCorr:  "resp_lim",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent},
+		},
+		{
+			name:      "redirect_refused",
+			err:       &url.Error{Op: "Post", URL: "https://example.test?token=leak", Err: errRedirectRefused},
+			respID:    "resp_redir",
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses redirect refused",
+			wantCorr:  "resp_redir",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent},
 		},
 		{
 			name:      "http_401",
 			err:       mkAPI(http.StatusUnauthorized, "req_401"),
-			wantClass: session.InvocationFailureOther,
+			wantClass: session.InvocationFailureAuth,
 			wantExpl:  "openai-responses HTTP 401",
 			wantCorr:  "req_401",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 401},
 		},
 		{
-			name:      "http_429_transport",
+			name:      "http_429_rate_limit",
 			err:       mkAPI(http.StatusTooManyRequests, "req_429"),
-			wantClass: session.InvocationFailureTransport,
+			wantClass: session.InvocationFailureRateLimit,
 			wantExpl:  "openai-responses HTTP 429",
 			wantCorr:  "req_429",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, HTTPStatus: 429},
 		},
 		{
 			name:      "http_500_invalid_req_id_dropped",
 			err:       mkAPI(http.StatusInternalServerError, "bad\nreq id"),
-			wantClass: session.InvocationFailureTransport,
+			wantClass: session.InvocationFailureUpstream,
 			wantExpl:  "openai-responses HTTP 500",
 			wantCorr:  "",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, HTTPStatus: 500},
 		},
 		{
 			name: "sdk_stream_error_known_code",
@@ -689,41 +732,177 @@ func TestClassifyStreamError(t *testing.T) {
 				Event: ssestream.Event{Data: []byte(`{"error":{"code":"server_error","message":"sk-sentinel-leak"}}`)},
 			},
 			respID:    "resp_se",
-			wantClass: session.InvocationFailureOther,
+			wantClass: session.InvocationFailureUpstream,
 			wantExpl:  "openai-responses stream error (code: server_error)",
 			wantCorr:  "resp_se",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true},
+		},
+		{
+			name: "sdk_stream_error_context_overflow_overrides_server_error",
+			err: &ssestream.StreamError{
+				Event: ssestream.Event{Data: []byte(`{"error":{"code":"server_error","message":"prompt exceeds the token limit sk-sentinel-leak"}}`)},
+			},
+			respID:    "resp_ovf",
+			wantClass: session.InvocationFailureContextOverflow,
+			wantExpl:  "openai-responses stream error (code: server_error)",
+			wantCorr:  "resp_ovf",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent},
 		},
 		{
 			name:      "deadline_exceeded",
 			err:       context.DeadlineExceeded,
 			wantClass: session.InvocationFailureTimeout,
 			wantExpl:  "openai-responses request timed out",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true},
 		},
 		{
 			name:      "net_timeout",
 			err:       fakeTimeoutErr{timeout: true},
 			wantClass: session.InvocationFailureTimeout,
 			wantExpl:  "openai-responses request timed out",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true},
+		},
+		{
+			name:      "dial_timeout_prefers_timeout_over_connect",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: &net.OpError{Op: "dial", Net: "tcp", Err: fakeTimeoutErr{timeout: true}}},
+			wantClass: session.InvocationFailureTimeout,
+			wantExpl:  "openai-responses request timed out",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true},
+		},
+		{
+			name:      "json_syntax_error",
+			err:       &json.SyntaxError{Offset: 12},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream JSON decode failed",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureDecode},
+		},
+		{
+			name:      "json_type_error",
+			err:       &json.UnmarshalTypeError{Value: "string"},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream JSON decode failed",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown, TransportKind: modelexec.TransportFailureDecode},
+		},
+		{
+			name:      "unexpected_eof",
+			err:       fmt.Errorf("stream read: %w", io.ErrUnexpectedEOF),
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureUnexpectedEOF},
+		},
+		{
+			name:      "io_eof",
+			err:       fmt.Errorf("stream read: %w", io.EOF),
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureUnexpectedEOF},
+		},
+		{
+			name:      "dns_error",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "api.example"}}},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureDNS},
+		},
+		{
+			name:      "tls_record_header_error",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: tls.RecordHeaderError{Msg: "bad record"}},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
+		},
+		{
+			name:      "tls_certificate_verification_error",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: &tls.CertificateVerificationError{Err: errors.New("verify failed")}},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
+		},
+		{
+			name:      "x509_unknown_authority",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: x509.UnknownAuthorityError{}},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
+		},
+		{
+			name:      "x509_hostname_error",
+			err:       x509.HostnameError{Host: "api.example"},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
+		},
+		{
+			name:      "x509_certificate_invalid",
+			err:       x509.CertificateInvalidError{Reason: x509.Expired},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
+		},
+		{
+			name:      "x509_system_roots",
+			err:       x509.SystemRootsError{},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
+		},
+		{
+			name:      "conn_reset",
+			err:       &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureConnectionReset},
+		},
+		{
+			name:      "epipe",
+			err:       fmt.Errorf("write: %w", syscall.EPIPE),
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureConnectionReset},
+		},
+		{
+			name:      "econnaborted",
+			err:       fmt.Errorf("read: %w", syscall.ECONNABORTED),
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureConnectionReset},
+		},
+		{
+			name:      "dial_connect_error",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}},
+			wantClass: session.InvocationFailureTransport,
+			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureConnect},
 		},
 		{
 			name:      "net_non_timeout",
 			err:       fakeTimeoutErr{timeout: false},
 			wantClass: session.InvocationFailureTransport,
 			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true},
 		},
 		{
 			name:      "generic_error_sanitized",
 			err:       errors.New("dial tcp 1.2.3.4:443?api_key=sk-sentinel-leak"),
 			wantClass: session.InvocationFailureTransport,
 			wantExpl:  "openai-responses stream transport error",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := classifyStreamError(tc.err, tc.respID)
+			f, meta := classifyStreamError(tc.err, tc.respID, nil)
 			if f.Class != tc.wantClass {
 				t.Errorf("Class = %q, want %q", f.Class, tc.wantClass)
+			}
+			if meta == nil || *meta != tc.wantMeta {
+				t.Errorf("FailureMetadata = %+v, want %+v", meta, tc.wantMeta)
+			}
+			if meta != nil {
+				if err := meta.Validate(); err != nil {
+					t.Errorf("FailureMetadata.Validate() = %v", err)
+				}
 			}
 			if f.Explanation == nil || *f.Explanation != tc.wantExpl {
 				t.Errorf("Explanation = %v, want %q", f.Explanation, tc.wantExpl)
@@ -737,6 +916,175 @@ func TestClassifyStreamError(t *testing.T) {
 			}
 			if gotCorr != tc.wantCorr {
 				t.Errorf("Correlation = %q, want %q", gotCorr, tc.wantCorr)
+			}
+		})
+	}
+}
+
+func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
+	codeCases := []struct {
+		code      string
+		wantClass session.InvocationFailureClass
+		wantMeta  modelexec.FailureMetadata
+	}{
+		{"rate_limit_exceeded", session.InvocationFailureRateLimit, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"rate_limit_error", session.InvocationFailureRateLimit, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"insufficient_quota", session.InvocationFailureQuota, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"server_error", session.InvocationFailureUpstream, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"engine_overloaded", session.InvocationFailureUpstream, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"service_unavailable", session.InvocationFailureUpstream, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"gateway_timeout", session.InvocationFailureTimeout, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"timeout", session.InvocationFailureTimeout, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true}},
+		{"access_denied", session.InvocationFailureAuth, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"model_not_found", session.InvocationFailureNotFound, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"invalid_request_error", session.InvocationFailureInvalidRequest, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"invalid_prompt", session.InvocationFailureInvalidRequest, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"invalid_encrypted_content", session.InvocationFailureInvalidRequest, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"content_filter", session.InvocationFailureContentPolicy, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"content_policy_violation", session.InvocationFailureContentPolicy, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"context_length_exceeded", session.InvocationFailureContextOverflow, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}},
+		{"unrecognized_code", session.InvocationFailureOther, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown}},
+		{"", session.InvocationFailureOther, modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown}},
+	}
+	for _, tc := range codeCases {
+		t.Run("sse_error/"+tc.code, func(t *testing.T) {
+			sse := fmt.Sprintf("data: {\"type\":\"error\",\"code\":%q,\"message\":\"secret-msg-canary\"}\n\n", tc.code)
+			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+			if err != nil {
+				t.Fatalf("translateSSEFixture: %v", err)
+			}
+			if out.Failure == nil || out.Failure.Class != tc.wantClass {
+				t.Fatalf("Class = %+v, want %q", out.Failure, tc.wantClass)
+			}
+			if out.FailureMetadata == nil || *out.FailureMetadata != tc.wantMeta {
+				t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, tc.wantMeta)
+			}
+			blob, _ := json.Marshal(out)
+			if strings.Contains(string(blob), "secret-msg-canary") || strings.Contains(string(blob), "unrecognized_code") {
+				t.Fatalf("Outcome leaked raw text: %s", string(blob))
+			}
+		})
+		t.Run("response_failed/"+tc.code, func(t *testing.T) {
+			sse := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_f\",\"status\":\"failed\",\"error\":{\"code\":%q,\"message\":\"secret-msg-canary\"}}}\n\n", tc.code)
+			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+			if err != nil {
+				t.Fatalf("translateSSEFixture: %v", err)
+			}
+			if out.Failure == nil || out.Failure.Class != tc.wantClass {
+				t.Fatalf("Class = %+v, want %q", out.Failure, tc.wantClass)
+			}
+			if out.FailureMetadata == nil || *out.FailureMetadata != tc.wantMeta {
+				t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, tc.wantMeta)
+			}
+			blob, _ := json.Marshal(out)
+			if strings.Contains(string(blob), "secret-msg-canary") || strings.Contains(string(blob), "unrecognized_code") {
+				t.Fatalf("Outcome leaked raw text: %s", string(blob))
+			}
+		})
+	}
+
+	overflowPhrases := []string{
+		"Input exceeds the CONTEXT WINDOW for this model",
+		"Maximum Context Length is 128000",
+		"reached maximum context size",
+		"request exceeds the token limit of 200k",
+		"prompt exceeded the token limit",
+	}
+	for i, phrase := range overflowPhrases {
+		t.Run(fmt.Sprintf("overflow_message_%d", i), func(t *testing.T) {
+			sse := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_ovf\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":%q}}}\n\n", phrase+" secret-canary")
+			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+			if err != nil {
+				t.Fatalf("translateSSEFixture: %v", err)
+			}
+			if out.Failure == nil || out.Failure.Class != session.InvocationFailureContextOverflow {
+				t.Fatalf("Class = %+v, want context-overflow", out.Failure)
+			}
+			wantMeta := modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}
+			if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
+				t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
+			}
+			blob, _ := json.Marshal(out)
+			if strings.Contains(string(blob), "secret-canary") {
+				t.Fatalf("Outcome leaked canary: %s", string(blob))
+			}
+		})
+	}
+	t.Run("overflow_in_param", func(t *testing.T) {
+		sse := `data: {"type":"error","code":"invalid_request_error","message":"rejected","param":"context_length exceeds the token limit"}` + "\n\n"
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		if err != nil {
+			t.Fatalf("translateSSEFixture: %v", err)
+		}
+		if out.Failure == nil || out.Failure.Class != session.InvocationFailureContextOverflow {
+			t.Fatalf("Class = %+v, want context-overflow", out.Failure)
+		}
+	})
+	t.Run("overflow_negative_near_miss_anchored", func(t *testing.T) {
+		nearMisses := []struct {
+			code      string
+			message   string
+			wantClass session.InvocationFailureClass
+		}{
+			{"rate_limit_exceeded", "You hit your per-minute token limit; retry shortly", session.InvocationFailureRateLimit},
+			{"rate_limit_exceeded", "Too many tokens in request context; slow down", session.InvocationFailureRateLimit},
+			{"server_error", "Transient context store failure while serving request", session.InvocationFailureUpstream},
+			{"server_error", "Backend token limit tracker unavailable", session.InvocationFailureUpstream},
+		}
+		for i, nm := range nearMisses {
+			t.Run(fmt.Sprintf("near_miss_%d", i), func(t *testing.T) {
+				sse := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_nm\",\"status\":\"failed\",\"error\":{\"code\":%q,\"message\":%q}}}\n\n", nm.code, nm.message)
+				out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+				if err != nil {
+					t.Fatalf("translateSSEFixture: %v", err)
+				}
+				if out.Failure == nil || out.Failure.Class != nm.wantClass {
+					t.Fatalf("Class = %+v, want %q (must not false-positive as context-overflow)", out.Failure, nm.wantClass)
+				}
+				if out.FailureMetadata == nil || out.FailureMetadata.RetryDisposition != modelexec.RetryDispositionRetryable || !out.FailureMetadata.ProviderUnhealthy {
+					t.Fatalf("FailureMetadata = %+v, want retryable/unhealthy", out.FailureMetadata)
+				}
+			})
+		}
+	})
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return fixedNow }
+
+	cases := []struct {
+		name   string
+		values []string
+		want   time.Duration
+	}{
+		{"absent", nil, 0},
+		{"empty", []string{""}, 0},
+		{"whitespace", []string{"   "}, 0},
+		{"zero_seconds", []string{"0"}, 0},
+		{"delay_seconds", []string{" 120 "}, 120 * time.Second},
+		{"signed_plus_rejected", []string{"+5"}, 0},
+		{"negative_rejected", []string{"-5"}, 0},
+		{"float_rejected", []string{"1.5"}, 0},
+		{"duration_overflow_saturates", []string{"9223372037"}, time.Duration(math.MaxInt64)},
+		{"uint64_overflow_saturates", []string{"999999999999999999999999999"}, time.Duration(math.MaxInt64)},
+		{"overflow_digits_with_trailing_junk_rejected", []string{"999999999999999999999999999abc"}, 0},
+		{"http_date_future", []string{fixedNow.Add(90 * time.Second).Format(http.TimeFormat)}, 90 * time.Second},
+		{"http_date_equal", []string{fixedNow.Format(http.TimeFormat)}, 0},
+		{"http_date_past", []string{fixedNow.Add(-10 * time.Second).Format(http.TimeFormat)}, 0},
+		{"http_date_far_future_saturates", []string{"Fri, 18 Dec 2500 12:00:00 GMT"}, time.Duration(math.MaxInt64)},
+		{"malformed", []string{"soon"}, 0},
+		{"multiple_headers_ignored", []string{"5", "10"}, 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := http.Header{}
+			for _, v := range tc.values {
+				h.Add("Retry-After", v)
+			}
+			if got := parseRetryAfter(h, nowFn); got != tc.want {
+				t.Errorf("parseRetryAfter(%v) = %v, want %v", tc.values, got, tc.want)
 			}
 		})
 	}

@@ -86,8 +86,29 @@ func TestRunEndedEqualUsesRelativeCaptureRequest(t *testing.T) {
 }
 
 func TestInteractionFailuresAndEndingValidation(t *testing.T) {
-	failure := session.InvocationFailure{RunID: 1, RequestID: 1, Class: session.InvocationFailureTransport}
-	mustBatch(t, failure.Validate())
+	allClasses := []session.InvocationFailureClass{
+		session.InvocationFailureRateLimit,
+		session.InvocationFailureQuota,
+		session.InvocationFailureUpstream,
+		session.InvocationFailureContextOverflow,
+		session.InvocationFailureAuth,
+		session.InvocationFailureInvalidRequest,
+		session.InvocationFailureNotFound,
+		session.InvocationFailureContentPolicy,
+		session.InvocationFailureTransport,
+		session.InvocationFailureTimeout,
+		session.InvocationFailureLocal,
+		session.InvocationFailureOther,
+	}
+	for _, class := range allClasses {
+		failure := session.InvocationFailure{RunID: 1, RequestID: 1, Class: class}
+		mustBatch(t, failure.Validate())
+	}
+	for _, bad := range []session.InvocationFailureClass{"", "unknown", "rate_limit", "context_overflow"} {
+		if err := (session.InvocationFailure{RunID: 1, RequestID: 1, Class: bad}).Validate(); err == nil {
+			t.Fatalf("invalid failure class %q validated", bad)
+		}
+	}
 	ending := session.RunEnded{RunID: 1, Reason: session.RunEndedCaptureFailed, Capture: &session.CaptureFailureEvidence{RequestID: 1}}
 	mustBatch(t, ending.Validate())
 	ending.Reason = session.RunEndedError
@@ -98,5 +119,69 @@ func TestInteractionFailuresAndEndingValidation(t *testing.T) {
 	ending.Capture.RequestID = 0
 	if ending.Validate() == nil {
 		t.Fatal("zero capture request validated")
+	}
+}
+
+func TestInvocationFailureAllClassesReplayRoundTrip(t *testing.T) {
+	allClasses := []session.InvocationFailureClass{
+		session.InvocationFailureRateLimit,
+		session.InvocationFailureQuota,
+		session.InvocationFailureUpstream,
+		session.InvocationFailureContextOverflow,
+		session.InvocationFailureAuth,
+		session.InvocationFailureInvalidRequest,
+		session.InvocationFailureNotFound,
+		session.InvocationFailureContentPolicy,
+		session.InvocationFailureTransport,
+		session.InvocationFailureTimeout,
+		session.InvocationFailureLocal,
+		session.InvocationFailureOther,
+	}
+	h, s, p := newIteratorSession(t)
+	scope := s.Snapshot().SessionID()
+	b := beginBatch(t, s)
+	mustBatch(t, b.Create())
+	mustBatch(t, b.ReplaceRootInstructions(scope, session.RootInstructions{}))
+	mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", API: "api", Model: "model"}))
+	submitBatch(t, s, b)
+
+	b = beginBatch(t, s)
+	run := batchRun(t, b)
+	_, err := b.AddUserInput(run, session.UserInput{})
+	mustBatch(t, err)
+	submitBatch(t, s, b)
+
+	for _, class := range allClasses {
+		reqID := addInteractionRequest(t, s, run, nil, []byte(class))
+		b = beginBatch(t, s)
+		mustBatch(t, b.AddInvocationFailure(reqID, session.InvocationFailure{Class: class}))
+		submitBatch(t, s, b)
+	}
+
+	reqID := addInteractionRequest(t, s, run, nil, []byte("invalid"))
+	b = beginBatch(t, s)
+	if err := b.AddInvocationFailure(reqID, session.InvocationFailure{Class: "bogus"}); err == nil {
+		t.Fatal("invalid failure class accepted by AddInvocationFailure")
+	}
+
+	loaded, err := session.Load(t.Context(), h, scope, testConfigFor(p))
+	if err != nil {
+		t.Fatalf("cold replay load: %v", err)
+	}
+	snap := loaded.Snapshot()
+	var seen []session.InvocationFailureClass
+	for rec := range snap.Records() {
+		if fv, ok := rec.InvocationFailure(); ok {
+			seen = append(seen, fv.Class())
+		}
+	}
+	if len(seen) != len(allClasses) {
+		t.Fatalf("replayed %d failure classes, want %d", len(seen), len(allClasses))
+	}
+	for i, want := range allClasses {
+		if seen[i] != want {
+			t.Fatalf("failure[%d]: got %q, want %q", i, seen[i], want)
+		}
 	}
 }

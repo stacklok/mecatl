@@ -10,7 +10,11 @@
 //     reload does the Interaction win final execution admission and call the
 //     Invoker exactly once under the admission's context.
 //  3. Outcome capture: one batch records the Invoker's ModelResponse or
-//     InvocationFailure, plus a best-effort UsageReport.
+//     InvocationFailure, plus a best-effort UsageReport. On a Failure outcome,
+//     optional transient FailureMetadata is strictly validated before commit
+//     (invalid or misplaced metadata fails closed with ErrCaptureFailed without
+//     appending an outcome) and, once accepted, surfaced detached alongside
+//     Result.FailureClass without being persisted to Session history.
 //
 // The Interaction never retries storage, re-invokes the model, truncates or
 // fabricates an outcome, settles requested tool calls, or ends the run. A
@@ -33,7 +37,8 @@
 // and owns no subscribers, and storage attempts are bounded by the gate's
 // ownership context and commit timeout rather than a caller wait context.
 //
-// Provisional: this package is the single-step slice for #2891 and #3262.
-// Revisit the Invoker contract, Stage vocabulary, and usage fallback when
-// partial-output capture on abort (#2664) is designed.
+// Provisional: this package is the single-step slice for #2891, #3262, and
+// #3374. Revisit the Invoker contract, FailureMetadata surfacing and strict
+// capture rejection, Stage vocabulary, and usage fallback when resilience
+// wrapping (#3289) and partial-output capture on abort (#2664) are designed.
 package modelexec

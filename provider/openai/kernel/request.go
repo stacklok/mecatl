@@ -8,6 +8,7 @@ import (
 	"github.com/openai/openai-go/v4/responses"
 	"github.com/openai/openai-go/v4/shared"
 
+	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -286,5 +287,11 @@ func localFailure(explanation string) *session.InvocationFailure {
 	return &session.InvocationFailure{
 		Class:       session.InvocationFailureLocal,
 		Explanation: &explanation,
+	}
+}
+
+func localFailureMetadata() *modelexec.FailureMetadata {
+	return &modelexec.FailureMetadata{
+		RetryDisposition: modelexec.RetryDispositionPermanent,
 	}
 }
