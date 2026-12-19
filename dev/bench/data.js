@@ -481512,6 +481512,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797712283775,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "29139614+renovate[bot]@users.noreply.github.com",
+            "name": "renovate[bot]",
+            "username": "renovate[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b6d92e96344fb7fee923eeddce533065e0a638df",
+          "message": "chore(deps): update node.js to cea8f53 (#3378)\n\nCo-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-19T12:30:09-08:00",
+          "tree_id": "c9c69ca8ecff03e07d63da8b002edc0bf34c61ae",
+          "url": "https://github.com/stacklok/mecatl/commit/b6d92e96344fb7fee923eeddce533065e0a638df"
+        },
+        "date": 1797713032395,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -693532,6 +693566,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797713026827,
+  "lastUpdate": 1797713033093,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
