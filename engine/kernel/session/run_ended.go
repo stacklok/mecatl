@@ -21,6 +21,8 @@ const (
 	RunEndedError RunEndedReason = sessionformat.RunEndedError
 	// RunEndedLimit records owner-selected limit termination.
 	RunEndedLimit RunEndedReason = sessionformat.RunEndedLimit
+	// RunEndedRefusal records termination because the model declined to answer.
+	RunEndedRefusal RunEndedReason = sessionformat.RunEndedRefusal
 	// RunEndedInterrupted records explicit cancellation or execution interruption.
 	// It does not assert remote cancellation or absence of processing or spend.
 	RunEndedInterrupted RunEndedReason = sessionformat.RunEndedInterrupted
@@ -37,8 +39,9 @@ type CaptureFailureEvidence = sessionformat.CaptureFailureEvidence
 
 // RunEnded is the canonical explicit terminal fact. AddRunEnded supplies the
 // destination separately and requires RunID zero. Ordinary endings require each
-// tool call individually settled. Only Limit/CaptureFailed allow explicit bulk
-// settlement. Capture is separate model-request evidence, allowed only for
+// tool call individually settled. Every reason except Completed allows explicit
+// bulk settlement, but only the minimal Limit/CaptureFailed shape may bypass soft
+// limits. Capture is separate model-request evidence, allowed only for
 // CaptureFailed. Assignment shares nested storage; Clone detaches it.
 type RunEnded = sessionformat.RunEnded
 
@@ -72,6 +75,8 @@ func newRunEndedRecord(v RunEnded, run RunID, limits codec.Limits) (*materialize
 
 // minimalEnding recognizes the exact minimal exceptional shape. Preparation
 // separately requires a lone record before allowing it to bypass soft limits.
+// Bulk closeout is valid for more reasons than this; only minimal Limit and
+// CaptureFailed endings get the emergency soft-limit bypass.
 func (r *materializedRecord) minimalEnding() bool {
 	return r != nil && r.value.Kind == sessionformat.KindRunEnded && r.ended.BulkToolCloseout &&
 		(r.ended.Reason == RunEndedLimit || r.ended.Reason == RunEndedCaptureFailed) &&

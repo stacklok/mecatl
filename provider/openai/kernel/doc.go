@@ -12,11 +12,16 @@
 //   - Media content parts are not projected; requests containing Media fail closed
 //     locally with session.InvocationFailureLocal before any network I/O.
 //   - Prompt-cache hints and downstream provider routing metadata are omitted.
-//   - On response.incomplete, function_call items whose status is not "completed"
-//     are omitted so truncated calls cannot be executed. This is a provisional
-//     adapter guard while sessionruntime decides tool continuation from requested
-//     calls without consulting ModelResponse.Terminal; revisit once sessionruntime
-//     honors Terminal.
+//
+// # Incomplete responses
+//
+// On response.incomplete, function_call items whose status is not "completed"
+// are omitted: they are wire-truncated, may lack call_id or name, and may carry
+// invalid partial JSON arguments that would poison replay on later turns.
+// Wire-complete calls (status "completed") are retained in ModelResponse.Items;
+// sessionruntime does not execute them because ModelResponse.Terminal is not
+// normal, and closes the run with a bulk tool closeout, so a later run replays
+// each retained call with a not-invoked result.
 //
 // # Contracts and guarantees
 //

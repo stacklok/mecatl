@@ -954,9 +954,15 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		if exec.execCount.Load() != 0 {
 			t.Fatalf("truncated call was executed %d times, want 0", exec.execCount.Load())
 		}
+		if res.EndReason != session.RunEndedLimit || res.ResponseTerminal != session.ResponseTerminalLimit || len(res.RequestedCalls) != 0 {
+			t.Fatalf("EndReason=%q ResponseTerminal=%q RequestedCalls=%d, want limit/limit/0", res.EndReason, res.ResponseTerminal, len(res.RequestedCalls))
+		}
 		snap, err := rt.Snapshot()
 		if err != nil {
 			t.Fatalf("Snapshot: %v", err)
+		}
+		if end := lastRunEnded(t, snap); end.Reason() != session.RunEndedLimit || end.BulkToolCloseout() {
+			t.Fatalf("RunEnded reason=%q bulk=%t, want limit and no bulk closeout", end.Reason(), end.BulkToolCloseout())
 		}
 		var sawLimit bool
 		for i := range snap.RecordCount() {
@@ -966,6 +972,156 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}
 		if !sawLimit {
 			t.Fatal("expected committed ModelResponse with ResponseTerminalLimit")
+		}
+	})
+
+	t.Run("incomplete_response_retains_complete_call_without_execution", func(t *testing.T) {
+		const completedArgs = `{"topic":"kept"}`
+		var turn atomic.Int32
+		var mu sync.Mutex
+		var wireRequests []map[string]any
+		srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, "bad json", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			wireRequests = append(wireRequests, body)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			switch turn.Add(1) {
+			case 1:
+				// One wire-complete call followed by a wire-truncated one.
+				_, _ = w.Write([]byte("event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"sequence_number\":0,\"response\":{\"id\":\"resp_inc_calls\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"partial\"}]},{\"id\":\"fc1\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_done\",\"name\":\"lookup_codeword\",\"arguments\":\"{\\\"topic\\\":\\\"kept\\\"}\"},{\"id\":\"fc2\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_cut\",\"name\":\"lookup_codeword\",\"arguments\":\"{\\\"topic\\\":\\\"\"}],\"usage\":{\"input_tokens\":20,\"output_tokens\":256}}}\n\n"))
+			case 2:
+				_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_follow\",\"status\":\"completed\",\"output\":[{\"id\":\"m2\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}],\"usage\":{\"input_tokens\":40,\"output_tokens\":2}}}\n\n"))
+			default:
+				http.Error(w, "unexpected extra turn", http.StatusInternalServerError)
+			}
+		})
+
+		ctx := context.Background()
+		rec := newRecordingStore()
+		mgr := newCompositionManager(t, rec)
+		defer func() { _ = mgr.Shutdown(ctx) }()
+		group, err := mgr.Load(ctx, groupid.NewGroupID())
+		if err != nil {
+			t.Fatalf("mgr.Load: %v", err)
+		}
+		_, sessPolicy, histPolicy := compositionPolicies()
+		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
+		inv := New(
+			WithAPIKey("sk-test"),
+			WithBaseURL(srv.URL+"/v1"),
+			WithHTTPClient(srv.Client()),
+			WithRequestOption(option.WithUnsafeAllowHTTP()),
+		)
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+			Session:       session.Config{Policy: sessPolicy, InstanceID: 1},
+			History:       histPolicy,
+			Clock:         wallClock{},
+			CommitTimeout: 2 * time.Second,
+			Invoker:       inv,
+			ToolExecutor:  exec,
+		})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		setupSession(ctx, t, rt, session.ModelBinding{
+			Route: "inc-calls-route",
+			API:   API,
+			Model: "gpt-4.1-mini",
+		}, "", []session.ToolDefinition{{
+			Name:           lookupToolName,
+			ArgumentSchema: []byte(lookupToolSchema),
+		}})
+
+		run, err := rt.StartRun(sessionruntime.RunInput{
+			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxModelSteps: 4,
+		})
+		if err != nil {
+			t.Fatalf("StartRun: %v", err)
+		}
+		res, err := run.Wait(ctx)
+		if err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		if exec.prepareCount.Load() != 0 || exec.execCount.Load() != 0 {
+			t.Fatalf("retained call must not run: prepare=%d exec=%d", exec.prepareCount.Load(), exec.execCount.Load())
+		}
+		if res.EndReason != session.RunEndedLimit || res.ResponseTerminal != session.ResponseTerminalLimit ||
+			res.ModelSteps != 1 || res.ToolCalls != 0 || len(res.RequestedCalls) != 1 {
+			t.Fatalf("EndReason=%q ResponseTerminal=%q ModelSteps=%d ToolCalls=%d RequestedCalls=%d, want limit/limit/1/0/1",
+				res.EndReason, res.ResponseTerminal, res.ModelSteps, res.ToolCalls, len(res.RequestedCalls))
+		}
+
+		snap, err := rt.Snapshot()
+		if err != nil {
+			t.Fatalf("Snapshot: %v", err)
+		}
+		if end := lastRunEnded(t, snap); end.Reason() != session.RunEndedLimit || !end.BulkToolCloseout() {
+			t.Fatalf("RunEnded reason=%q bulk=%t, want limit with bulk closeout", end.Reason(), end.BulkToolCloseout())
+		}
+		var committedCalls []string
+		for i := range snap.RecordCount() {
+			if mr, ok := snap.RecordAt(i).ModelResponse(); ok {
+				for j := range mr.CallCount() {
+					call := mr.CallAt(j)
+					committedCalls = append(committedCalls, call.ProviderCallID()+" "+string(call.Arguments().Copy()))
+				}
+			}
+		}
+		if len(committedCalls) != 1 || committedCalls[0] != "call_done "+completedArgs {
+			t.Fatalf("committed calls = %q, want only the wire-complete call", committedCalls)
+		}
+
+		// A follow-up run on the same session replays the retained call with a
+		// not-invoked result and never replays the truncated call.
+		run2, err := rt.StartRun(sessionruntime.RunInput{
+			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("again")}}},
+			MaxModelSteps: 4,
+		})
+		if err != nil {
+			t.Fatalf("follow-up StartRun: %v", err)
+		}
+		res2, err := run2.Wait(ctx)
+		if err != nil {
+			t.Fatalf("follow-up Wait: %v", err)
+		}
+		if res2.EndReason != session.RunEndedCompleted || exec.execCount.Load() != 0 {
+			t.Fatalf("follow-up EndReason=%q exec=%d, want completed and 0", res2.EndReason, exec.execCount.Load())
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(wireRequests) != 2 {
+			t.Fatalf("wireRequests = %d, want 2", len(wireRequests))
+		}
+		raw, _ := json.Marshal(wireRequests[1])
+		if strings.Contains(string(raw), "call_cut") {
+			t.Fatalf("truncated call replayed on follow-up: %s", raw)
+		}
+		input, _ := wireRequests[1]["input"].([]any)
+		callIdx, outIdx := -1, -1
+		for i, it := range input {
+			m, _ := it.(map[string]any)
+			switch {
+			case m["type"] == "function_call" && m["call_id"] == "call_done":
+				callIdx = i
+				if m["name"] != lookupToolName || m["arguments"] != completedArgs {
+					t.Errorf("replayed function_call = %v", m)
+				}
+			case m["type"] == "function_call_output" && m["call_id"] == "call_done":
+				outIdx = i
+				if out, _ := m["output"].(string); !strings.Contains(out, "Tool was not invoked") {
+					t.Errorf("replayed function_call_output = %v, want not-invoked notice", m)
+				}
+			}
+		}
+		if callIdx < 0 || outIdx != callIdx+1 {
+			t.Fatalf("function_call at %d / output at %d, want adjacent pair; raw=%s", callIdx, outIdx, raw)
 		}
 	})
 
@@ -1036,15 +1192,20 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 	})
 }
 
-func assertLastRunOutcome(t *testing.T, snap session.Snapshot, want session.RunEndedReason) {
+func lastRunEnded(t *testing.T, snap session.Snapshot) session.RunEndedView {
 	t.Helper()
 	for i := snap.RecordCount() - 1; i >= 0; i-- {
 		if end, ok := snap.RecordAt(i).RunEnded(); ok {
-			if end.Reason() != want {
-				t.Fatalf("RunEnded.Reason = %q, want %q", end.Reason(), want)
-			}
-			return
+			return end
 		}
 	}
-	t.Fatalf("no RunEnded record found in snapshot (want %q)", want)
+	t.Fatal("no RunEnded record found in snapshot")
+	return session.RunEndedView{}
+}
+
+func assertLastRunOutcome(t *testing.T, snap session.Snapshot, want session.RunEndedReason) {
+	t.Helper()
+	if end := lastRunEnded(t, snap); end.Reason() != want {
+		t.Fatalf("RunEnded.Reason = %q, want %q", end.Reason(), want)
+	}
 }

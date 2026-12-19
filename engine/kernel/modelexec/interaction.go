@@ -51,11 +51,13 @@ type Interaction struct {
 
 	state state
 	res   Result
-	// calls, usageID, and includedUsage are provisional outcome-commit
-	// results, published in res only once the outcome commit is accepted.
-	calls         []session.RequestedCallID
-	usageID       session.UsageID
-	includedUsage bool
+	// calls, responseTerminal, usageID, and includedUsage are provisional
+	// outcome-commit results, published in res only once the outcome commit is
+	// accepted.
+	calls            []session.RequestedCallID
+	responseTerminal session.ResponseTerminalClass
+	usageID          session.UsageID
+	includedUsage    bool
 }
 
 // New validates its arguments without I/O. It returns ErrInvalid for a nil
@@ -288,21 +290,22 @@ func (it *Interaction) capture(out Outcome) (Result, error) {
 // I/O. A usage addition failure is recorded in UsageErr and leaves the outcome
 // addition intact. The Session copies all payloads while authoring.
 func (it *Interaction) commitOutcome(out Outcome, withUsage bool) (res session.CommitResult, err, authorErr error) {
-	it.calls, it.usageID, it.includedUsage = nil, session.UsageID{}, false
+	it.calls, it.responseTerminal, it.usageID, it.includedUsage = nil, "", session.UsageID{}, false
 	reqID := it.res.RequestID
 	res, err = it.gate.Commit(func(b *session.SessionCommit) error {
 		if out.Response != nil {
 			if authorErr = b.AddModelResponse(reqID, *out.Response); authorErr != nil {
 				return authorErr
 			}
-			// Derive call identities from the Session-owned record, not the
-			// Invoker's backing.
+			// Derive call identities and the terminal class from the
+			// Session-owned record, not the Invoker's backing.
 			view, viewErr := b.View()
 			if viewErr != nil {
 				authorErr = viewErr
 				return viewErr
 			}
 			resp, _ := view.RecordAt(view.RecordCount() - 1).ModelResponse()
+			it.responseTerminal = resp.Terminal()
 			for call := range resp.Calls() {
 				it.calls = append(it.calls, call.ID())
 			}
@@ -339,6 +342,7 @@ func (it *Interaction) afterOutcomeCommit(res session.CommitResult, err error, u
 	}
 	it.enterStage(StageCompleted)
 	it.res.RequestedCalls = it.calls
+	it.res.ResponseTerminal = it.responseTerminal
 	if it.includedUsage {
 		it.res.UsageID = it.usageID
 	}

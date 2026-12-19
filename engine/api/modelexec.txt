@@ -23,7 +23,7 @@ type Outcome struct{Response *session.ModelResponse; Failure *session.Invocation
 type OutcomeKind int
 type Progress struct{ContentDelta *ContentDelta; CallDelta *RequestedCallDelta; UsageSnapshot *session.UsageReport}
 type RequestedCallDelta struct{ItemIndex int; ProviderCallID string; Name string; Arguments []byte}
-type Result struct{Stage Stage; RunID session.RunID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; PendingUsage *session.UsageReport}
+type Result struct{Stage Stage; RunID session.RunID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; ResponseTerminal session.ResponseTerminalClass; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; PendingUsage *session.UsageReport}
 type Stage int
 type StepInput struct{Prepare func(*session.SessionCommit) error; Parameters format.ParametersV1; Limits codec.Limits; UsagePurpose string; Observer Observer}
 var ErrCaptureFailed error

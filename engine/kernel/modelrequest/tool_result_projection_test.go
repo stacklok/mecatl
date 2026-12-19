@@ -179,6 +179,35 @@ func TestConstructBulkCloseoutExplicitDispositionWins(t *testing.T) {
 	requireConstruction(t, f.b.Discard())
 }
 
+// TestConstructBulkCloseoutAnyNonCompletedReason proves replay projection keys on
+// the bulk-closeout fact, not on a Limit/CaptureFailed reason.
+func TestConstructBulkCloseoutAnyNonCompletedReason(t *testing.T) {
+	for _, reason := range []session.RunEndedReason{session.RunEndedError, session.RunEndedRefusal, session.RunEndedInterrupted} {
+		t.Run(string(reason), func(t *testing.T) {
+			f := newConstructionFixture(t)
+			f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "one"}}, {Call: &session.RequestedCall{ProviderCallID: "two"}}}, nil)
+			requireConstruction(t, f.b.AddRunEnded(f.run, session.RunEnded{Reason: reason, BulkToolCloseout: true}))
+			var err error
+			f.run, err = f.b.StartRun()
+			requireConstruction(t, err)
+			got := f.build(format.ParametersV1{}).Request().MutableClone().Conversation
+			for i := 1; i <= 2; i++ {
+				result := got[i].ToolResult
+				if result == nil || result.Outcome != format.ToolOutcomeNotInvoked || len(result.Parts) != 1 || *result.Parts[0].Text != "Tool was not invoked" {
+					t.Fatalf("call %d not projected as not invoked: %#v", i, result)
+				}
+			}
+			f.submit()
+			loaded, err := session.Load(t.Context(), f.h, f.run.SessionID(), testConfigFor(f.policy))
+			requireConstruction(t, err)
+			if _, err := Construct(loaded.Snapshot(), format.ParametersV1{}, testLimits()); err != nil {
+				t.Fatal(err)
+			}
+			requireConstruction(t, f.b.Discard())
+		})
+	}
+}
+
 func TestConstructBoundsExcludeUnrelatedHistory(t *testing.T) {
 	f := newConstructionFixture(t)
 	_, err := f.b.AddUserInput(f.run, session.UserInput{Parts: textParts(strings.Repeat("unselected", 50000))})
