@@ -24,7 +24,7 @@ func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 			submitBatch(t, s, b)
 			before := s.Snapshot()
 			b = beginBatch(t, s)
-			report := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0)), Output: new(int64(5))}}}, Raw: &session.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff}}}
+			report := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0)), Output: new(int64(5))}, SelectedModel: new("model")}, {SelectedRoute: new("route")}}}
 			want := report.Clone()
 			mustBatch(t, b.ReplaceUsage(id, report))
 			next, err := b.AddUsage(nil, nil, "aux", session.UsageReport{State: session.UsageReportActive})
@@ -36,7 +36,8 @@ func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 			}
 			attempt := backend.attempts[len(backend.attempts)-1]
 			*report.Buckets[0].Counters.Output = 99
-			clear(report.Raw.Data)
+			*report.Buckets[0].SelectedModel = "changed"
+			report.Buckets[1] = session.UsageBucket{}
 			if err := b.ReplaceUsage(id, session.UsageReport{State: session.UsageReportWithdrawn}); !errors.Is(err, session.ErrBatch) {
 				t.Fatalf("uncertain report changed: %v", err)
 			}

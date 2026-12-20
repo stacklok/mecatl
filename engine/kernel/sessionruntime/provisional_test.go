@@ -103,7 +103,7 @@ func mutateProvisional(p *sessionruntime.ProvisionalInvocation) {
 	if u := p.Usage; u != nil {
 		*u.Buckets[0].Counters.Input = -1
 		*u.Buckets[0].SelectedModel = "mutated"
-		u.Raw.Data[0] = 'X'
+		u.Buckets[0].SelectedRoute = nil
 	}
 	if s := p.Status; s != nil {
 		s.Phase = modelexec.InvocationStatusWaitingUpstream

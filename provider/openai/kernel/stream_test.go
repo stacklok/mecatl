@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -819,20 +820,6 @@ func TestClassifyStreamError(t *testing.T) {
 			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
 		},
 		{
-			name:      "x509_unknown_authority",
-			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: x509.UnknownAuthorityError{}},
-			wantClass: session.InvocationFailureTransport,
-			wantExpl:  "openai-responses stream transport error",
-			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
-		},
-		{
-			name:      "x509_hostname_error",
-			err:       x509.HostnameError{Host: "api.example"},
-			wantClass: session.InvocationFailureTransport,
-			wantExpl:  "openai-responses stream transport error",
-			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
-		},
-		{
 			name:      "x509_certificate_invalid",
 			err:       x509.CertificateInvalidError{Reason: x509.Expired},
 			wantClass: session.InvocationFailureTransport,
@@ -840,8 +827,8 @@ func TestClassifyStreamError(t *testing.T) {
 			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
 		},
 		{
-			name:      "x509_system_roots",
-			err:       x509.SystemRootsError{},
+			name:      "tls_certificate_verification_wrapping_certificate_invalid",
+			err:       &url.Error{Op: "Post", URL: "https://api.example", Err: &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}}},
 			wantClass: session.InvocationFailureTransport,
 			wantExpl:  "openai-responses stream transport error",
 			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS},
@@ -916,6 +903,94 @@ func TestClassifyStreamError(t *testing.T) {
 			}
 			if gotCorr != tc.wantCorr {
 				t.Errorf("Correlation = %q, want %q", gotCorr, tc.wantCorr)
+			}
+		})
+	}
+}
+
+func TestClassifyStreamErrorLocalTLSMisconfigurationIsPermanentAndBreakerNeutral(t *testing.T) {
+	const leakHost = "leak-host.example"
+	leakCert := func() *x509.Certificate {
+		return &x509.Certificate{Subject: pkix.Name{CommonName: leakHost}}
+	}
+	locals := []struct {
+		name string
+		err  error
+	}{
+		{"system_roots", x509.SystemRootsError{Err: errors.New("sk-sentinel-leak roots")}},
+		{"unknown_authority", x509.UnknownAuthorityError{Cert: leakCert()}},
+		{"hostname", x509.HostnameError{Certificate: leakCert(), Host: leakHost}},
+	}
+	for _, lc := range locals {
+		wrappers := []struct {
+			name string
+			err  error
+		}{
+			{"bare", lc.err},
+			{"url_error", &url.Error{Op: "Post", URL: "https://" + leakHost + "?token=leak", Err: lc.err}},
+			{"tls_verification", &tls.CertificateVerificationError{Err: lc.err}},
+			{"fmt_wrapped_tls_verification", fmt.Errorf("handshake: %w", &tls.CertificateVerificationError{Err: lc.err})},
+			{"url_error_tls_verification", &url.Error{Op: "Post", URL: "https://" + leakHost, Err: &tls.CertificateVerificationError{Err: lc.err}}},
+		}
+		for _, w := range wrappers {
+			t.Run(lc.name+"/"+w.name, func(t *testing.T) {
+				f, meta := classifyStreamError(w.err, "resp_tls", nil)
+				if f.Class != session.InvocationFailureTransport {
+					t.Errorf("Class = %q, want transport", f.Class)
+				}
+				want := modelexec.FailureMetadata{
+					RetryDisposition:  modelexec.RetryDispositionPermanent,
+					ProviderUnhealthy: false,
+					TransportKind:     modelexec.TransportFailureTLS,
+				}
+				if meta == nil || *meta != want {
+					t.Errorf("FailureMetadata = %+v, want %+v", meta, want)
+				}
+				if meta != nil {
+					if err := meta.Validate(); err != nil {
+						t.Errorf("FailureMetadata.Validate() = %v", err)
+					}
+				}
+				if f.Explanation == nil || *f.Explanation != explanationLocalTLS {
+					t.Fatalf("Explanation = %v, want %q", f.Explanation, explanationLocalTLS)
+				}
+				for _, leak := range []string{leakHost, "sk-sentinel-leak", "token=leak"} {
+					if strings.Contains(*f.Explanation, leak) {
+						t.Errorf("Explanation leaked %q", leak)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestClassifyStreamErrorTransientTLSStaysRetryableAndUnhealthy(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"record_header", tls.RecordHeaderError{Msg: "bad record"}},
+		{"certificate_invalid", x509.CertificateInvalidError{Reason: x509.Expired}},
+		{"verification_wrapping_certificate_invalid", &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}}},
+		{"verification_wrapping_arbitrary", &tls.CertificateVerificationError{Err: errors.New("verify failed")}},
+		{"url_wrapped_verification_certificate_invalid", &url.Error{Op: "Post", URL: "https://api.example", Err: fmt.Errorf("handshake: %w", &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}})}},
+	}
+	want := modelexec.FailureMetadata{
+		RetryDisposition:  modelexec.RetryDispositionRetryable,
+		ProviderUnhealthy: true,
+		TransportKind:     modelexec.TransportFailureTLS,
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, meta := classifyStreamError(tc.err, "", nil)
+			if f.Class != session.InvocationFailureTransport {
+				t.Errorf("Class = %q, want transport", f.Class)
+			}
+			if meta == nil || *meta != want {
+				t.Errorf("FailureMetadata = %+v, want %+v", meta, want)
+			}
+			if f.Explanation == nil || *f.Explanation != "openai-responses stream transport error" {
+				t.Errorf("Explanation = %v", f.Explanation)
 			}
 		})
 	}

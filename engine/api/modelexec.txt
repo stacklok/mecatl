@@ -41,6 +41,8 @@ const TransportFailureNone TransportFailureKind = 0
 const TransportFailureTLS TransportFailureKind = 3
 const TransportFailureUnexpectedEOF TransportFailureKind = 5
 func New(gate *sessiongate.Gate, invoker Invoker, input StepInput) (*Interaction, error)
+func RequestIDFromContext(ctx context.Context) (session.ModelRequestID, bool)
+func WithRequestID(ctx context.Context, id session.ModelRequestID) context.Context
 type ContentDelta struct{ItemIndex int; PartIndex int; Kind session.ResponseContentKind; Text string}
 type FailureMetadata struct{RetryDisposition RetryDisposition; ProviderUnhealthy bool; RetryAfter time.Duration; HTTPStatus int; TransportKind TransportFailureKind}
 type Interaction struct{}

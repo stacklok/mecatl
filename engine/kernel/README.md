@@ -47,6 +47,15 @@ retry/upstream trouble status behind an in-flight `emit` barrier) and
 request commitment, final admission, at-most-once invocation, and outcome
 capture with best-effort usage.
 
+[`modelresilience`](modelresilience/doc.go) decorates a `modelexec.Invoker`
+with clock-driven pre-emission retry (`MaxAttempts`, `RecoveryBudget`, jittered
+backoff that never shrinks `RetryAfter`), establishment and stream-idle
+timeouts, slow-upstream status, and a concurrency-safe `Breaker` shared across
+sessions. Failed attempts emit only transient, redacted `InvocationStatus`
+updates and concatenate their usage buckets into the final outcome; retry stops
+at the first content or call delta. Its `Clock` matches `resourcegroup.Clock`,
+so one clock drives both the decorator and `sessionruntime`.
+
 [`toolexec`](toolexec/doc.go) defines the `Executor` contract (`Classify`,
 `Prepare`, and `Execute`), the closed `Concurrency` scheduling vocabulary
 (`ConcurrencySerial` and `ConcurrencyParallelRead`), and `Observer`, and provides two commit-gated
@@ -102,11 +111,13 @@ task generate:data:check
 
 ## Focused checks
 
-Run the accounting/construction examples and regressions, or the broader kernel
-checks, from the repository root:
+Run the accounting/construction examples and regressions, the model resilience
+and `sessionruntime` composition checks, or the broader kernel checks, from the
+repository root:
 
 ```sh
 go -C engine test ./kernel/session ./kernel/modelrequest -run 'Usage|Example'
+go -C engine test -race ./kernel/modelresilience ./kernel/sessionruntime
 cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/...
 ```
 

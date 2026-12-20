@@ -50,6 +50,15 @@
 // may be inspected privately for context-overflow classification, but are never
 // persisted or echoed.
 //
+// Session correlation: when the Invoke context carries a modelexec request
+// identity (modelexec.RequestIDFromContext), each outbound request carries
+// X-Mecatl-Session-ID with that Session's identity, overriding any static value
+// supplied through WithRequestOption. It is a non-authoritative routing and
+// correlation hint, identical across retries of one ModelRequest, and is omitted
+// when no identity is present or the value is not valid header text.
+// RootSessionID (X-Mecatl-Root-Session-ID) propagation across delegation trees
+// is deferred to #2671.
+//
 // Failure classification and Retry-After: every Failure outcome populates both
 // a durable session.InvocationFailure.Class and transient
 // modelexec.FailureMetadata (RetryDisposition, ProviderUnhealthy, optional

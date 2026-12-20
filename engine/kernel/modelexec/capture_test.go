@@ -130,8 +130,7 @@ func errorText(err error) string {
 
 func TestCaptureFailedPendingUsage(t *testing.T) {
 	withdrawn := session.UsageReport{State: session.UsageReportWithdrawn}
-	oversized := usageReport()
-	oversized.Raw.Data = bigBytes(2000)
+	oversized := labeledUsage(16) // over Limits.MaxBytes as a standalone report
 	invalid := usageReport()
 	*invalid.Buckets[0].Counters.Input = -1
 	cases := map[string]struct {
@@ -161,8 +160,11 @@ func TestCaptureFailedPendingUsage(t *testing.T) {
 			if res.PendingUsage == nil || res.UsageErr != nil || !res.PendingUsage.Equal(want) {
 				t.Fatalf("PendingUsage = %+v, UsageErr = %v", res.PendingUsage, res.UsageErr)
 			}
-			tc.usage.Raw.Data[0] = 'X'
-			*tc.usage.Buckets[0].Counters.Input = 999
+			*tc.usage.Buckets[0].SelectedModel = "mutated"
+			tc.usage.Buckets[0].SelectedRoute = nil
+			if tc.usage.Buckets[0].Counters.Input != nil {
+				*tc.usage.Buckets[0].Counters.Input = 999
+			}
 			if !res.PendingUsage.Equal(want) {
 				t.Fatal("PendingUsage aliases Invoker backing")
 			}
@@ -184,7 +186,7 @@ func TestCaptureEvidenceOmittedUnderTinyLimits(t *testing.T) {
 func TestUsageAddFailureKeepsOutcome(t *testing.T) {
 	for name, usage := range map[string]session.UsageReport{
 		"invalid state":       {},
-		"over payload limits": {State: session.UsageReportActive, Raw: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: bigBytes(5000)}},
+		"over payload limits": *labeledUsage(17),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -208,8 +210,7 @@ func TestUsageCommitLimitFallsBackBeforeAppend(t *testing.T) {
 	f := newFixture(t)
 	resp := textResponse("kept")
 	want := resp.Clone()
-	usage := usageReport()
-	usage.Raw.Data = bigBytes(2000) // admissible payload, over the commit limit
+	usage := labeledUsage(8) // admissible payload, over the commit limit
 	inv := returning(modelexec.Outcome{Response: resp, Usage: usage})
 	res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
 	if err != nil || res.Stage != modelexec.StageCompleted || !errors.Is(res.UsageErr, codec.ErrLimitExceeded) || res.UsageID != (session.UsageID{}) || inv.calls != 1 {

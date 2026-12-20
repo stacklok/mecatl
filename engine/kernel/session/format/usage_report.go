@@ -24,22 +24,17 @@ const (
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 //
 //dtogen:validate validateLocal
 type UsageReport struct {
-	// State is required active or withdrawn. Withdrawal requires no buckets or Raw.
+	// State is required active or withdrawn. Withdrawal requires no buckets.
 	State UsageReportState `cbor:"s"`
 	// Buckets are producer-ordered, asserted mutually disjoint consumption. Nil
 	// and empty are equivalent no normalized measurements; no summing, merging,
 	// deduplication or overlap proof is performed within or across usage IDs.
 	Buckets []UsageBucket `cbor:"b"`
-	// Raw is optional report-wide usage-only opaque evidence spanning any buckets.
-	// Nil is absent. Producers must exclude response bodies, prompts, credentials
-	// and unreleased content. Validation checks metadata, not the opaque schema or
-	// disclosure safety; retention never implies automatic disclosure or replay.
-	Raw *OpaqueProviderData `cbor:"x,omitempty"`
 }
 
 // Validate checks report state and all child payloads, not producer assertions.
@@ -52,9 +47,6 @@ func (v UsageReport) Validate() error {
 			return err
 		}
 	}
-	if v.Raw != nil {
-		return v.Raw.Validate()
-	}
 	return nil
 }
 
@@ -64,7 +56,7 @@ func (v UsageReport) validateLocal() error {
 	case UsageReportActive:
 		return nil
 	case UsageReportWithdrawn:
-		if len(v.Buckets) == 0 && v.Raw == nil {
+		if len(v.Buckets) == 0 {
 			return nil
 		}
 	}

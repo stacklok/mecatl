@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 9c3f2ff6477105214888b16541d98e112620d6e1ee6771139134bc00d362ec94.
+// Selected view layouts, source policy and documentation fingerprint: a5e9b5712270ff4d67afe57f385e53041f4765cecc16764bbcf76c255826e32f.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -3233,17 +3233,16 @@ func (v UsageDefinitionView) Purpose() string {
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 // dtogenViewUsageReportView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewUsageReportView(value *dtogenType0.UsageReport) UsageReportView {
 	return UsageReportView{value: value}
 }
 
 var _ = (*struct {
-	State   dtogenType0.UsageReportState    "cbor:\"s\""
-	Buckets []dtogenType0.UsageBucket       "cbor:\"b\""
-	Raw     *dtogenType0.OpaqueProviderData "cbor:\"x,omitempty\""
+	State   dtogenType0.UsageReportState "cbor:\"s\""
+	Buckets []dtogenType0.UsageBucket    "cbor:\"b\""
 })((*dtogenType0.UsageReport)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -3267,10 +3266,10 @@ func (v UsageReportView) MutableClone() dtogenType0.UsageReport {
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 //
-// State is required active or withdrawn. Withdrawal requires no buckets or Raw.
+// State is required active or withdrawn. Withdrawal requires no buckets.
 func (v UsageReportView) State() dtogenType0.UsageReportState {
 	if v.value == nil {
 		return *new(dtogenType0.UsageReportState)
@@ -3289,8 +3288,8 @@ func (v UsageReportView) State() dtogenType0.UsageReportState {
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 //
 // Buckets are producer-ordered, asserted mutually disjoint consumption. Nil
 // and empty are equivalent no normalized measurements; no summing, merging,
@@ -3300,31 +3299,6 @@ func (v UsageReportView) Buckets() dtogenViews.SliceView[dtogenType0.UsageBucket
 		return dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView]{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Buckets, dtogenViewUsageBucketView)
-}
-
-// Raw reads Raw in O(1) without copying sibling payloads.
-// A zero view or nil field returns zero, false; present zero/empty values return true.
-// The returned child borrows backing, which must remain stable for every derived view's lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// UsageReport is a complete cumulative observation, never a delta or field patch.
-// Latest accepted chronological replacement wins, even if counts decrease or an
-// old observation is republished. Missing fields are not filled from prior reports.
-// Measurements are best-effort showback: neither a verified bill nor a guarantee
-// of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
-//
-// Raw is optional report-wide usage-only opaque evidence spanning any buckets.
-// Nil is absent. Producers must exclude response bodies, prompts, credentials
-// and unreleased content. Validation checks metadata, not the opaque schema or
-// disclosure safety; retention never implies automatic disclosure or replay.
-func (v UsageReportView) Raw() (OpaqueProviderDataView, bool) {
-	if v.value == nil || v.value.Raw == nil {
-		return OpaqueProviderDataView{}, false
-	}
-	return dtogenViewOpaqueProviderDataView(v.value.Raw), true
 }
 
 // Backing contract for UsageView.

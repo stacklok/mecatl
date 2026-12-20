@@ -320,7 +320,7 @@ func TestInteractionCaptureEvidenceMembershipAndPreservation(t *testing.T) {
 			s := interactionFixture(t, "pending")
 			pending := s.state.view.lifecycle.pending
 			capture := CaptureFailureEvidence{RequestID: pending.RunRelative(), Evidence: &ObservedEvidence{Correlation: new("safe")}}
-			report := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0))}}}, Raw: &OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff}}}
+			report := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: new("model"), Counters: UsageCounters{Input: new(int64(0))}}, {SelectedRoute: new("route")}}}
 			if wrong {
 				capture.RequestID++
 			}
@@ -345,7 +345,8 @@ func TestInteractionCaptureEvidenceMembershipAndPreservation(t *testing.T) {
 			_, err = b.AddUsage(nil, &pending, UsagePurposeMain, report)
 			interactionCheck(t, err)
 			*report.Buckets[0].Counters.Input = 7
-			report.Raw.Data[0] = 0
+			*report.Buckets[0].SelectedModel = "mutated"
+			report.Buckets[1] = UsageBucket{}
 			_, err = s.SubmitCommit(context.Background(), b)
 			interactionCheck(t, err)
 			v, ok := s.Snapshot().RecordAt(s.Snapshot().RecordCount() - 2).RunEnded()
@@ -357,17 +358,20 @@ func TestInteractionCaptureEvidenceMembershipAndPreservation(t *testing.T) {
 				t.Fatal("capture evidence missing")
 			}
 			usageRecord, usagePresent := s.Snapshot().RecordAt(s.Snapshot().RecordCount() - 1).Usage()
-			raw, rawPresent := usageRecord.Report().Raw()
-			input, inputPresent := usageRecord.Report().Buckets().At(0).Counters().Input()
-			if !usagePresent || !rawPresent || !inputPresent || input != 0 || raw.Data().Copy()[0] != 0xff {
+			buckets := usageRecord.Report().Buckets()
+			input, inputPresent := buckets.At(0).Counters().Input()
+			model, modelPresent := buckets.At(0).SelectedModel()
+			route, routePresent := buckets.At(1).SelectedRoute()
+			if !usagePresent || buckets.Len() != 2 || !inputPresent || input != 0 || !modelPresent || model != "model" || !routePresent || route != "route" {
 				t.Fatal("capture evidence lost/aliased")
 			}
-			data := raw.Data().Copy()
-			data[0] = 1
+			exported := usageRecord.Report().MutableClone()
+			*exported.Buckets[0].Counters.Input = 1
+			exported.Buckets[1] = UsageBucket{}
 			againUsage, _ := s.Snapshot().RecordAt(s.Snapshot().RecordCount() - 1).Usage()
 			againInput, _ := againUsage.Report().Buckets().At(0).Counters().Input()
-			againRaw, _ := againUsage.Report().Raw()
-			if againInput != 0 || againRaw.Data().Copy()[0] != 0xff || s.state.view.lifecycle.pending != pending {
+			againRoute, _ := againUsage.Report().Buckets().At(1).SelectedRoute()
+			if againInput != 0 || againRoute != "route" || s.state.view.lifecycle.pending != pending {
 				t.Fatal("capture export mutated fact or resolved request")
 			}
 			loaded, err := Load(context.Background(), s.history, pending.runID.sessionID, testConfigFor(s.policy))

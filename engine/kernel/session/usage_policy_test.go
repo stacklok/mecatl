@@ -13,9 +13,14 @@ import (
 
 func TestUsagePayloadPolicyBoundaries(t *testing.T) {
 	for field := 0; field < reflect.TypeFor[codec.Limits]().NumField(); field++ {
+		name := reflect.TypeFor[codec.Limits]().Field(field).Name
 		for _, short := range []bool{false, true} {
+			// Usage carries no byte strings, so no valid policy is one short.
+			if short && name == "MaxByteStringBytes" {
+				continue
+			}
 			for _, path := range []string{"submit", "apply", "load"} {
-				t.Run(fmt.Sprintf("%s/short=%t/%s", reflect.TypeFor[codec.Limits]().Field(field).Name, short, path), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s/short=%t/%s", name, short, path), func(t *testing.T) {
 					s := interactionFixture(t, "idle")
 					v := sessionformat.Usage{ID: 1, Definition: &UsageDefinition{Purpose: UsagePurposeMain}, Report: usageReportFixture()}
 					r := interactionRecord(t)(newUsageRecord(v, s.policy.PayloadLimits))

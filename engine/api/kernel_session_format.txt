@@ -444,7 +444,7 @@ type Usage struct{ID uint64 "cbor:\"o\" view:\"manual\""; Definition *UsageDefin
 type UsageBucket struct{SelectedRoute *string "cbor:\"r,omitempty\""; SelectedModel *string "cbor:\"m,omitempty\""; Counters UsageCounters "cbor:\"c\""}
 type UsageCounters struct{Input *int64 "cbor:\"i,omitempty\""; Output *int64 "cbor:\"o,omitempty\""; CacheRead *int64 "cbor:\"r,omitempty\""; CacheWrite *int64 "cbor:\"w,omitempty\""; Reasoning *int64 "cbor:\"n,omitempty\""}
 type UsageDefinition struct{Purpose string "cbor:\"p\""; RunID *uint64 "cbor:\"r,omitempty\" view:\"manual\""; RequestID *uint64 "cbor:\"q,omitempty\" view:\"manual\""}
-type UsageReport struct{State UsageReportState "cbor:\"s\""; Buckets []UsageBucket "cbor:\"b\""; Raw *OpaqueProviderData "cbor:\"x,omitempty\""}
+type UsageReport struct{State UsageReportState "cbor:\"s\""; Buckets []UsageBucket "cbor:\"b\""}
 type UsageReportState string
 type UserInput struct{RunID uint64 "cbor:\"r\" view:\"-\""; ID uint64 "cbor:\"i\" view:\"manual\""; Parts []ContentPart "cbor:\"p\""}
 type UserInstructions struct{Blocks []InstructionBlock "cbor:\"b\""}

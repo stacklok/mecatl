@@ -50,8 +50,7 @@ func completeInteractionFixture(t testing.TB, count, field, sibling int) map[str
 		submitBatch(t, s, b)
 		return id
 	}
-	usage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}}, {SelectedModel: new(string(check))}},
-		Raw: &session.OpaqueProviderData{Producer: "producer", Format: "usage", Version: 19, Data: parameters}}
+	usage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}}, {SelectedRoute: new("route"), SelectedModel: new(string(check))}}}
 	evidence := &session.ObservedEvidence{Detail: new(string(check)), Correlation: new("correlation")}
 	first := request(nil)
 	b = beginBatch(t, s)
@@ -115,7 +114,7 @@ type interactionTraversal struct {
 	requests, retries, failures, responses, endings, captures int
 	items, contents, parts, itemCalls, calls                  int
 	inlineMedia, remoteMedia, providerMedia                   int
-	usages, counters, evidence, providers, recipes            int
+	usages, counters, labels, evidence, providers, recipes    int
 	bytes                                                     int
 }
 
@@ -151,7 +150,7 @@ func inspectInteractionProvider(v session.OpaqueProviderDataView, format string,
 	visits.bytes += inspectInteractionBytes(v.Data(), 0xa5, exports)
 }
 
-func inspectInteractionUsage(report session.UsageReportView, present, exports bool, visits *interactionTraversal) {
+func inspectInteractionUsage(report session.UsageReportView, present bool, visits *interactionTraversal) {
 	v := report.Buckets().At(0).Counters()
 	if !present {
 		panic("usage presence")
@@ -166,11 +165,17 @@ func inspectInteractionUsage(report session.UsageReportView, present, exports bo
 	}
 	visits.usages++
 	visits.counters += 5
-	raw, ok := report.Raw()
-	if !ok {
-		panic("raw presence")
+	if _, ok := report.Buckets().At(0).SelectedModel(); ok {
+		panic("unknown model presence")
 	}
-	inspectInteractionProvider(raw, "usage", exports, visits)
+	labels := report.Buckets().At(1)
+	route, rp := labels.SelectedRoute()
+	model, mp := labels.SelectedModel()
+	// As with evidence detail, the full sibling label is asserted outside timing.
+	if !rp || !mp || route != "route" || len(model) == 0 || model[0] != 0x5a || model[len(model)-1] != 0x5a {
+		panic("usage labels")
+	}
+	visits.labels += 2
 }
 
 func inspectInteractionEvidence(v session.ObservedEvidenceView, present bool, visits *interactionTraversal) {
@@ -189,7 +194,7 @@ func inspectInteractionEvidence(v session.ObservedEvidenceView, present bool, vi
 
 // Concrete indexed record navigation and compiler-visible Items/Parts/Calls
 // iteration measure the direct path, not opaque iter.Seq escape overhead. Both
-// modes inspect every scalar, presence bit and borrowed byte leaf; only Copy is conditional.
+// modes inspect every scalar, presence bit, label and borrowed byte leaf; only Copy is conditional.
 func traverseCompleteInteraction(snap session.Snapshot, exports bool) interactionTraversal {
 	var visits interactionTraversal
 	for i := 0; i < snap.RecordCount(); i++ {
@@ -200,7 +205,7 @@ func traverseCompleteInteraction(snap session.Snapshot, exports bool) interactio
 			if !present || !correlated || request.RunID().SessionID() != snap.SessionID() || definition.Purpose() != session.UsagePurposeMain {
 				panic("usage scope")
 			}
-			inspectInteractionUsage(usage.Report(), true, exports, &visits)
+			inspectInteractionUsage(usage.Report(), true, &visits)
 		}
 		if v, ok := record.ModelRequest(); ok {
 			visits.requests++

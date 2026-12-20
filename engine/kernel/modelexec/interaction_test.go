@@ -112,7 +112,8 @@ func TestExecuteResponseWithUsage(t *testing.T) {
 	resp.Evidence.Detail = new("mutated")
 	resp.Private.Data[0] = 'X'
 	*usage.Buckets[0].Counters.Output = 999
-	usage.Raw.Data[0] = 'X'
+	*usage.Buckets[0].SelectedModel = "mutated"
+	usage.Buckets[0].SelectedRoute = nil
 	for _, s := range []session.Snapshot{snap, f.loaded(t)} {
 		requireResponse(t, s, res.RequestID, wantResp)
 		u := lastUsage(t, s)
@@ -275,7 +276,7 @@ func TestRequestCommitZeroInvocation(t *testing.T) {
 					return err
 				}
 				// Admissible as a payload but over the commit's byte-string limit.
-				_, err := b.AddUsage(nil, nil, session.UsagePurposeMain, session.UsageReport{State: session.UsageReportActive, Raw: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: bigBytes(2000)}})
+				_, err := b.AddUsage(nil, nil, session.UsagePurposeMain, *labeledUsage(8))
 				return err
 			}
 			return in
@@ -506,7 +507,8 @@ func TestOutcomeCommitUnknownRetryKeepsSingleInvocation(t *testing.T) {
 	resp.Private.Data[0] = 'X'
 	resp.Items = append(resp.Items[:1], resp.Items[2:]...)
 	*usage.Buckets[0].Counters.Input = 999
-	usage.Raw.Data[0] = 'X'
+	*usage.Buckets[0].SelectedModel = "mutated"
+	usage.Buckets[0].SelectedRoute = nil
 	if _, err := it.Execute(context.Background()); !errors.Is(err, sessiongate.ErrPendingCommit) || inv.calls != 1 {
 		t.Fatalf("paused Execute() = %v", err)
 	}
@@ -909,8 +911,7 @@ func TestResponseTerminalReadFromAcceptedRecord(t *testing.T) {
 
 func TestResponseTerminalSurvivesUsageDrop(t *testing.T) {
 	f := newFixture(t)
-	usage := usageReport()
-	usage.Raw.Data = bigBytes(2000) // admissible payload, over the commit limit
+	usage := labeledUsage(8) // admissible payload, over the commit limit
 	inv := returning(modelexec.Outcome{Response: terminalResponse(session.ResponseTerminalLimit, 1), Usage: usage})
 	res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
 	if err != nil || res.Stage != modelexec.StageCompleted || !errors.Is(res.UsageErr, codec.ErrLimitExceeded) {
@@ -983,4 +984,111 @@ func TestResponseTerminalEmptyWithoutAcceptedResponse(t *testing.T) {
 			t.Fatalf("Execute() = %+v, %v", res, err)
 		}
 	})
+}
+
+func TestInvokerContextCarriesAcceptedRequestID(t *testing.T) {
+	f := newFixture(t)
+	// A forged caller identity must never reach the Invoker, whether or not the
+	// admission context inherits opCtx values.
+	forged := requestID(t, 7, 9)
+	opCtx := modelexec.WithRequestID(context.Background(), forged)
+	var got session.ModelRequestID
+	var gotOK bool
+	inv := streamer(func(ctx context.Context, _ modelrequest.Request, _ func(modelexec.Progress)) (modelexec.Outcome, error) {
+		got, gotOK = modelexec.RequestIDFromContext(ctx)
+		return modelexec.Outcome{Response: textResponse("ok")}, nil
+	})
+	res, err := newInteraction(t, f, inv, stepInput()).Execute(opCtx)
+	if err != nil || res.Stage != modelexec.StageCompleted {
+		t.Fatalf("Execute() = %+v, %v", res, err)
+	}
+	if !gotOK || got != res.RequestID || got == forged || res.RequestID.RunID().SessionID() != f.sid {
+		t.Fatalf("Invoker RequestID = %v, %v; want accepted %v, not forged %v", got, gotOK, res.RequestID, forged)
+	}
+	// The stamp is confined to the Invoker's context.
+	if id, ok := modelexec.RequestIDFromContext(opCtx); !ok || id != forged {
+		t.Fatalf("caller context changed: %v, %v", id, ok)
+	}
+}
+
+func TestEmitDropsRetryStatusesAfterSemanticDelta(t *testing.T) {
+	status := func(phase modelexec.InvocationStatusPhase) modelexec.Progress {
+		s := modelexec.InvocationStatus{Phase: phase}
+		switch phase {
+		case modelexec.InvocationStatusWaitingRetry, modelexec.InvocationStatusRetrying:
+			s.Attempt, s.MaxAttempts = 2, 3
+		case modelexec.InvocationStatusWaitingBreaker:
+			s.Summary = "circuit open"
+		}
+		return modelexec.Progress{Status: &s}
+	}
+	content := func(kind session.ResponseContentKind) modelexec.Progress {
+		return modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: kind, Text: "x"}}
+	}
+	retry, retrying, breaker := status(modelexec.InvocationStatusWaitingRetry), status(modelexec.InvocationStatusRetrying), status(modelexec.InvocationStatusWaitingBreaker)
+	upstream, cleared := status(modelexec.InvocationStatusWaitingUpstream), status(modelexec.InvocationStatusCleared)
+	allStatuses := []modelexec.Progress{retry, retrying, breaker, upstream, cleared}
+	cases := map[string]struct {
+		trigger []modelexec.Progress
+		locked  bool
+	}{
+		"pre-emission":          {},
+		"usage snapshot only":   {trigger: []modelexec.Progress{{UsageSnapshot: usageReport()}}},
+		"invalid content delta": {trigger: []modelexec.Progress{content("unknown")}},
+		"output delta":          {trigger: []modelexec.Progress{content(session.ResponseContentOutput)}, locked: true},
+		"reasoning delta":       {trigger: []modelexec.Progress{content(session.ResponseContentReasoning)}, locked: true},
+		"refusal delta":         {trigger: []modelexec.Progress{content(session.ResponseContentRefusal)}, locked: true},
+		"call delta":            {trigger: []modelexec.Progress{{CallDelta: &modelexec.RequestedCallDelta{ProviderCallID: "c", Name: "read"}}}, locked: true},
+		"usage after output": {
+			trigger: []modelexec.Progress{content(session.ResponseContentOutput), {UsageSnapshot: usageReport()}},
+			locked:  true,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			var o observed
+			// Pre-emission statuses always pass, then the trigger, then every phase.
+			sent := append(append([]modelexec.Progress{retry, retrying, breaker}, tc.trigger...), allStatuses...)
+			want := []modelexec.Progress{retry, retrying, breaker}
+			for _, p := range tc.trigger {
+				if p.ContentDelta == nil || p.ContentDelta.Kind != "unknown" {
+					want = append(want, p)
+				}
+			}
+			if tc.locked {
+				want = append(want, upstream, cleared)
+			} else {
+				want = append(want, allStatuses...)
+			}
+			inv := streamer(func(_ context.Context, _ modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+				for _, p := range sent {
+					emit(p)
+				}
+				return modelexec.Outcome{Response: textResponse("ok")}, nil
+			})
+			res, err := newInteraction(t, f, inv, observedInput(&o)).Execute(context.Background())
+			if err != nil || res.Stage != modelexec.StageCompleted {
+				t.Fatalf("Execute() = %+v, %v", res, err)
+			}
+			if len(o.progress) != len(want) {
+				t.Fatalf("OnProgress calls = %d; want %d: %+v", len(o.progress), len(want), o.progress)
+			}
+			for i := range want {
+				if want[i].Status != nil {
+					if got := o.progress[i].Status; got == nil || !got.Equal(*want[i].Status) {
+						t.Fatalf("progress[%d] = %+v; want status %+v", i, o.progress[i], *want[i].Status)
+					}
+					continue
+				}
+				if want[i].UsageSnapshot != nil {
+					if got := o.progress[i].UsageSnapshot; got == nil || !got.Equal(*want[i].UsageSnapshot) {
+						t.Fatalf("progress[%d] = %+v; want usage", i, o.progress[i])
+					}
+					continue
+				}
+				requireProgress(t, o.progress[i], want[i])
+			}
+		})
+	}
 }

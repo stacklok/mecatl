@@ -277,7 +277,6 @@
     method func (UsageID).Validate() error
     method func (UsageReportView).Buckets() views.SliceView[format.UsageBucket, UsageBucketView]
     method func (UsageReportView).MutableClone() format.UsageReport
-    method func (UsageReportView).Raw() (OpaqueProviderDataView, bool)
     method func (UsageReportView).State() format.UsageReportState
     method func (UsageView).Definition() (UsageDefinitionView, bool)
     method func (UsageView).ID() UsageID

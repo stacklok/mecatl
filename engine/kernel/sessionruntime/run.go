@@ -211,9 +211,11 @@ type RunResult struct {
 	// modelexec.FailureMetadata for the latest accepted invocation failure, or
 	// nil when absent or before a failure outcome is accepted.
 	//
+	// Behind a resilience decorator, it is the final attempt's causal metadata,
+	// passed through unchanged.
+	//
 	// Provisional: revisit whether RunResult keeps FailureMetadata alongside
-	// FailureClass once resilience wrapping (#3289) and host retry UX wire
-	// concrete consumers.
+	// FailureClass once host retry UX (#2668) wires a concrete consumer.
 	FailureMetadata *modelexec.FailureMetadata
 	// RequestedCalls are the latest accepted response's call identities in
 	// response order.

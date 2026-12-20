@@ -163,8 +163,14 @@ func (m FailureMetadata) Validate() error {
 	if m.RetryAfter < 0 {
 		return errors.New("retry-after duration must be non-negative")
 	}
-	if m.HTTPStatus != 0 && (m.HTTPStatus < 100 || m.HTTPStatus > 599) {
+	if !validHTTPStatus(m.HTTPStatus) {
 		return errors.New("http status must be 0 or in 100..599")
 	}
 	return nil
+}
+
+// validHTTPStatus reports whether code is absent (0) or in the HTTP status
+// range 100..599. FailureMetadata and InvocationStatus share this field rule.
+func validHTTPStatus(code int) bool {
+	return code == 0 || (code >= 100 && code <= 599)
 }

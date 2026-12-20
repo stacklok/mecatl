@@ -110,7 +110,7 @@ func TestRequestAndEndingMaterializationOwnsCompleteValues(t *testing.T) {
 	retry := requestID(run.sessionID, run.ordinal, 1)
 	request := identifiedRequest{ID: id, ModelRequest: ModelRequest{Source: &SourceHead{Sequence: 1, CID: contentid.Sum([]byte("source"))}, Recipe: ConstructionRecipe{Algorithm: "retained", Version: 1, Parameters: []byte{0xff}, Check: []byte{1}}, RetryOf: new(retry.RunRelative())}}
 	ending := RunEnded{Reason: RunEndedCaptureFailed, Explanation: new("retained detail"), Capture: &CaptureFailureEvidence{RequestID: id.RunRelative(), Evidence: &ObservedEvidence{Correlation: new("retained correlation")}}}
-	report := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0))}}}, Raw: &OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff}}}}
+	report := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0))}, SelectedModel: new("model")}, {SelectedRoute: new("route")}}}}
 	wantUsage := report.Clone()
 	u := interactionRecord(t)(newUsageRecord(report, limits))
 	wantRequest, wantEnding := request.Clone(), ending.Clone()
@@ -124,7 +124,8 @@ func TestRequestAndEndingMaterializationOwnsCompleteValues(t *testing.T) {
 	*ending.Explanation = "changed"
 	*ending.Capture.Evidence.Correlation = "changed"
 	*report.Report.Buckets[0].Counters.Input = 99
-	report.Report.Raw.Data[0] = 0
+	*report.Report.Buckets[0].SelectedModel = "changed"
+	report.Report.Buckets[1] = UsageBucket{}
 	if !u.usage.Equal(wantUsage) {
 		t.Fatal("usage materialization borrowed caller storage")
 	}

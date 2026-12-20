@@ -170,7 +170,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 
 	failure := sessionformat.InvocationFailure{Class: sessionformat.InvocationFailureTimeout, Explanation: new("original failure"),
 		Evidence: &sessionformat.ObservedEvidence{Detail: new(""), Correlation: new("failure correlation")}}
-	failureUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0))}}}, Raw: &session.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff, 1}}}
+	failureUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("failure model"), Counters: session.UsageCounters{Input: new(int64(0))}}, {SelectedRoute: new("failure route")}}}
 	originalFailure := failure.Clone()
 	b = canonicalBegin(t, s)
 	canonicalOK(t, b.AddInvocationFailure(first, failure))
@@ -186,7 +186,8 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	*failure.Evidence.Detail = "changed"
 	*failure.Evidence.Correlation = "changed"
 	*failureUsage.Buckets[0].Counters.Input = 99
-	clear(failureUsage.Raw.Data)
+	*failureUsage.Buckets[0].SelectedModel = "changed"
+	failureUsage.Buckets[1] = session.UsageBucket{}
 	canonicalSubmit(t, s, b)
 
 	retry := canonicalRequest(s)
@@ -215,7 +216,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 			{Call: &sessionformat.RequestedCall{Name: "tool", Arguments: []byte{0xff, 4}}}},
 		Evidence: &sessionformat.ObservedEvidence{Detail: new("response detail"), Correlation: new("")},
 		Private:  &sessionformat.OpaqueProviderData{Producer: "p", Format: "private", Version: 2, Data: []byte{0xfb, 6}}}
-	responseUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Output: new(int64(0))}}}, Raw: &session.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xfc, 5}}}
+	responseUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedRoute: new("response route"), Counters: session.UsageCounters{Output: new(int64(0))}}, {SelectedModel: new("response model")}}}
 	originalResponse := response.Clone()
 	b = canonicalBegin(t, s)
 	canonicalOK(t, b.AddModelResponse(second, response))
@@ -234,7 +235,8 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	*response.Evidence.Detail = "changed"
 	*response.Evidence.Correlation = "changed"
 	*responseUsage.Buckets[0].Counters.Output = 99
-	clear(responseUsage.Raw.Data)
+	*responseUsage.Buckets[0].SelectedRoute = "changed"
+	responseUsage.Buckets[1] = session.UsageBucket{}
 	clear(response.Private.Data)
 	canonicalOK(t, b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true}))
 	canonicalSubmit(t, s, b)

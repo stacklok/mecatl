@@ -22,6 +22,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
+	"github.com/stacklok/mecatl/engine/kernel/modelresilience"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -1391,4 +1392,315 @@ func assertLastRunOutcome(t *testing.T, snap session.Snapshot, want session.RunE
 	if end := lastRunEnded(t, snap); end.Reason() != want {
 		t.Fatalf("RunEnded.Reason = %q, want %q", end.Reason(), want)
 	}
+}
+
+// gateClock is a modelresilience.Clock whose Wait blocks until release is
+// closed, so a test can observe the WaitingRetry status before the retry
+// proceeds without spending wall-clock backoff time.
+type gateClock struct{ release chan struct{} }
+
+func (gateClock) Now() time.Time { return time.Now().UTC() }
+
+func (c gateClock) Wait(ctx context.Context, _ time.Time) error {
+	select {
+	case <-c.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(10 * time.Second):
+		return errors.New("gateClock: WaitingRetry status was never observed")
+	}
+}
+
+// observingInvoker records what SessionRuntime hands the Invoker stack: the
+// request identity on the Invoke context and the final Outcome.
+type observingInvoker struct {
+	inner modelexec.Invoker
+
+	mu      sync.Mutex
+	reqIDs  []session.ModelRequestID
+	outcome []modelexec.Outcome
+}
+
+func (o *observingInvoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+	id, _ := modelexec.RequestIDFromContext(ctx)
+	out, err := o.inner.Invoke(ctx, req, emit)
+	o.mu.Lock()
+	o.reqIDs = append(o.reqIDs, id)
+	o.outcome = append(o.outcome, out)
+	o.mu.Unlock()
+	return out, err
+}
+
+func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *testing.T) {
+	const (
+		apiKey     = "sk-sentinel-never-leak-9f8e7d"
+		keySubstr  = "never-leak-9f8e7d"
+		bodySecret = "body-secret-canary-4471"
+		hdrSecret  = "header-secret-canary-9920"
+		finalText  = "recovered after retry"
+	)
+
+	var mu sync.Mutex
+	var attemptSIDs [][]string
+	var attempts atomic.Int32
+	retryingSeen := make(chan struct{})
+	deltaSeen := make(chan struct{})
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		attemptSIDs = append(attemptSIDs, r.Header.Values(sessionIDHeaderName))
+		mu.Unlock()
+		switch attempts.Add(1) {
+		case 1:
+			w.Header().Set("Retry-After", "1")
+			w.Header().Set("X-Upstream-Debug", hdrSecret)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":"rate_limit_exceeded","type":"requests","message":"slow down %s"}}`, bodySecret)
+		case 2:
+			// Hold attempt 2's frames until the subscriber drains Retrying and
+			// ContentDelta so subscriber coalescing and Response-commit drop
+			// cannot hide those transient events under any schedule.
+			select {
+			case <-retryingSeen:
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			flusher, _ := w.(http.Flusher)
+			for _, f := range []string{
+				"event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_retry\",\"status\":\"in_progress\"}}\n\n",
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"output_index\":0,\"content_index\":0,\"delta\":\"" + finalText + "\"}\n\n",
+			} {
+				_, _ = w.Write([]byte(f))
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			select {
+			case <-deltaSeen:
+			case <-r.Context().Done():
+				return
+			}
+			completed := "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_retry\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"" + finalText + "\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":3,\"total_tokens\":13}}}\n\n"
+			_, _ = w.Write([]byte(completed))
+			if flusher != nil {
+				flusher.Flush()
+			}
+		default:
+			http.Error(w, "unexpected extra attempt", http.StatusInternalServerError)
+		}
+	})
+
+	forgedID := testRequestID(t, "SES9999999999999999999999")
+	opCtx := modelexec.WithRequestID(context.Background(), forgedID)
+
+	rec := newRecordingStore()
+	mgr := newCompositionManager(t, rec)
+	defer func() { _ = mgr.Shutdown(context.Background()) }()
+	group, err := mgr.Load(opCtx, groupid.NewGroupID())
+	if err != nil {
+		t.Fatalf("mgr.Load: %v", err)
+	}
+
+	_, sessPolicy, histPolicy := compositionPolicies()
+	openai := New(
+		WithAPIKey(apiKey),
+		WithBaseURL(srv.URL+"/v1"),
+		WithHTTPClient(srv.Client()),
+		WithRequestOption(option.WithUnsafeAllowHTTP()),
+	)
+	innerObs := &observingInvoker{inner: openai}
+	releaseRetry := make(chan struct{})
+	resilient, err := modelresilience.Wrap(innerObs, modelresilience.Config{
+		Clock:          gateClock{release: releaseRetry},
+		MaxAttempts:    3,
+		RecoveryBudget: 30 * time.Second,
+		BaseBackoff:    10 * time.Millisecond,
+		MaxBackoff:     2 * time.Second,
+		Rand:           func() float64 { return 0 },
+	})
+	if err != nil {
+		t.Fatalf("modelresilience.Wrap: %v", err)
+	}
+	obs := &observingInvoker{inner: resilient}
+
+	rt, sid, err := sessionruntime.Create(opCtx, group, sessionruntime.Config{
+		Session:       session.Config{Policy: sessPolicy, InstanceID: 1},
+		History:       histPolicy,
+		Clock:         wallClock{},
+		CommitTimeout: 2 * time.Second,
+		Invoker:       obs,
+	})
+	if err != nil {
+		t.Fatalf("sessionruntime.Create: %v", err)
+	}
+	setupSession(opCtx, t, rt, session.ModelBinding{
+		Route: "loopback-retry",
+		API:   API,
+		Model: "gpt-4.1-mini",
+	}, "", nil)
+
+	_, sub, err := rt.Subscribe(sessionruntime.SubscribeOptions{Buffer: 128})
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	var subEvents []sessionruntime.Event
+	subDone := make(chan struct{})
+	go func() {
+		defer close(subDone)
+		released, sawRetrying, sawDelta := false, false, false
+		for {
+			ev, err := sub.Next(opCtx)
+			if err != nil {
+				return
+			}
+			subEvents = append(subEvents, ev)
+			if ev.Kind == sessionruntime.EventModelProgress && ev.ModelProgress != nil {
+				if st := ev.ModelProgress.Progress.Status; st != nil {
+					if st.Phase == modelexec.InvocationStatusWaitingRetry && !released {
+						released = true
+						close(releaseRetry)
+					}
+					if st.Phase == modelexec.InvocationStatusRetrying && !sawRetrying {
+						sawRetrying = true
+						close(retryingSeen)
+					}
+				}
+				if ev.ModelProgress.Progress.ContentDelta != nil && !sawDelta {
+					sawDelta = true
+					close(deltaSeen)
+				}
+			}
+			if ev.Kind == sessionruntime.EventRunEnded {
+				return
+			}
+		}
+	}()
+
+	run, err := rt.StartRun(sessionruntime.RunInput{
+		UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
+		MaxModelSteps: 1,
+	})
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	res, err := run.Wait(opCtx)
+	if err != nil {
+		t.Fatalf("run.Wait: %v", err)
+	}
+	<-subDone
+	sub.Close()
+
+	if res.ModelSteps != 1 {
+		t.Fatalf("ModelSteps = %d, want 1 (retry must stay inside one ModelRequest)", res.ModelSteps)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("HTTP attempts = %d, want 2", attempts.Load())
+	}
+
+	// Every attempt carries the real Session identity, never the forged one.
+	wantSID := sid.String()
+	if wantSID == forgedID.RunID().SessionID().String() {
+		t.Fatal("forged and real session IDs must differ")
+	}
+	mu.Lock()
+	for i, vals := range attemptSIDs {
+		if len(vals) != 1 || vals[0] != wantSID {
+			t.Errorf("attempt %d %s = %v, want [%s]", i+1, sessionIDHeaderName, vals, wantSID)
+		}
+	}
+	mu.Unlock()
+
+	obs.mu.Lock()
+	if len(obs.reqIDs) != 1 || obs.reqIDs[0].RunID().SessionID() != sid || obs.reqIDs[0] == forgedID {
+		t.Errorf("Invoke ctx request IDs = %v, want one ID in real session %s", obs.reqIDs, wantSID)
+	}
+	outBlob, _ := json.Marshal(obs.outcome)
+	if len(obs.outcome) != 1 || obs.outcome[0].Failure != nil || obs.outcome[0].Response == nil {
+		t.Errorf("final Outcome = %+v, want Response and no Failure", obs.outcome)
+	}
+	obs.mu.Unlock()
+
+	// Subscribers see WaitingRetry -> Retrying -> content deltas.
+	waitIdx, retryIdx, deltaIdx := -1, -1, -1
+	var summaries []string
+	for i, ev := range subEvents {
+		if ev.Kind != sessionruntime.EventModelProgress || ev.ModelProgress == nil {
+			continue
+		}
+		p := ev.ModelProgress.Progress
+		if p.Status != nil {
+			summaries = append(summaries, p.Status.Summary)
+			switch p.Status.Phase {
+			case modelexec.InvocationStatusWaitingRetry:
+				if waitIdx < 0 {
+					waitIdx = i
+				}
+			case modelexec.InvocationStatusRetrying:
+				if retryIdx < 0 {
+					retryIdx = i
+				}
+			}
+		}
+		if p.ContentDelta != nil && deltaIdx < 0 {
+			deltaIdx = i
+		}
+	}
+	if waitIdx < 0 || retryIdx < 0 || deltaIdx < 0 || waitIdx >= retryIdx || retryIdx >= deltaIdx {
+		t.Fatalf("event order waiting=%d retrying=%d delta=%d, want strictly increasing", waitIdx, retryIdx, deltaIdx)
+	}
+
+	// Durable history holds one request and response and no transient failure.
+	snap, err := rt.Snapshot()
+	if err != nil {
+		t.Fatalf("rt.Snapshot: %v", err)
+	}
+	var requests, responses, failures int
+	for i := range snap.RecordCount() {
+		rv := snap.RecordAt(i)
+		if _, ok := rv.ModelRequest(); ok {
+			requests++
+		}
+		if _, ok := rv.ModelResponse(); ok {
+			responses++
+		}
+		if _, ok := rv.InvocationFailure(); ok {
+			failures++
+		}
+	}
+	if requests != 1 || responses != 1 || failures != 0 {
+		t.Errorf("durable records requests=%d responses=%d failures=%d, want 1/1/0", requests, responses, failures)
+	}
+
+	innerObs.mu.Lock()
+	innerBlob, _ := json.Marshal(innerObs.outcome)
+	if len(innerObs.outcome) != 2 || innerObs.outcome[0].Failure == nil || innerObs.outcome[1].Response == nil {
+		t.Errorf("inner attempt outcomes = %+v, want [Failure, Response]", innerObs.outcome)
+	}
+	if len(innerObs.reqIDs) != 2 || innerObs.reqIDs[0] != innerObs.reqIDs[1] || innerObs.reqIDs[0].RunID().SessionID() != sid {
+		t.Errorf("inner attempt request IDs = %v, want two identical IDs in real session %s", innerObs.reqIDs, wantSID)
+	}
+	innerObs.mu.Unlock()
+
+	// No planted secret reaches statuses, any attempt Outcome (including the 429 failure), or committed bytes.
+	for _, s := range summaries {
+		for _, secret := range []string{bodySecret, hdrSecret, apiKey, keySubstr} {
+			if strings.Contains(s, secret) {
+				t.Errorf("status summary %q leaked %q", s, secret)
+			}
+		}
+	}
+	for _, secret := range []string{bodySecret, hdrSecret, apiKey, keySubstr} {
+		if strings.Contains(string(innerBlob), secret) {
+			t.Errorf("inner attempt Outcomes leaked %q", secret)
+		}
+		if strings.Contains(string(outBlob), secret) {
+			t.Errorf("final Outcome leaked %q", secret)
+		}
+	}
+	commits := rec.allCommittedBytes()
+	assertNoSecretInBytes(t, commits, apiKey, keySubstr, finalText)
+	assertNoSecretInBytes(t, commits, bodySecret, "", finalText)
+	assertNoSecretInBytes(t, commits, hdrSecret, "", finalText)
 }

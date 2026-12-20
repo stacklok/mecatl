@@ -88,16 +88,22 @@ func (p InvocationStatusPhase) String() string {
 //     failure's FailureClass, HTTPStatus, and TransportKind when known.
 //   - WaitingUpstream typically omits NextAttemptAt and failure fields.
 //
-// Non-Cleared status updates (such as WaitingUpstream on a mid-stream stall)
-// are legal after ContentDelta or CallDelta emission. Retries themselves remain
-// pre-emission: provisional response items are strictly append-only with no
-// attempt-reset primitive. Consumers treat any ContentDelta, CallDelta, or
-// explicit InvocationStatusCleared as clearing active trouble status;
-// UsageSnapshot does not clear Status.
+// Retries are strictly pre-emission: provisional response items are
+// append-only with no attempt-reset primitive, so a resilience decorator
+// producing these statuses emits WaitingRetry, Retrying, and WaitingBreaker
+// only before the invocation's first ContentDelta or CallDelta, and may emit
+// WaitingUpstream (for a slow first byte or mid-stream stall) and Cleared at
+// any time. Interaction enforces this defensively: once it has accepted a
+// valid ContentDelta or CallDelta, it silently drops later WaitingRetry,
+// Retrying, and WaitingBreaker updates while still delivering WaitingUpstream
+// and Cleared. UsageSnapshot alone does not lock out retry statuses.
+// Consumers treat any ContentDelta, CallDelta, or explicit
+// InvocationStatusCleared as clearing active trouble status; UsageSnapshot does
+// not clear Status.
 //
 // Provisional: the phase vocabulary and metadata fields are shaped for #3289
-// before a kernel resilience Invoker decorator exists; revisit once real retry,
-// circuit-breaker, and stall wrappers exercise it.
+// and the #3386 resilience decorator; revisit once host retry UX (#2668)
+// projects them.
 type InvocationStatus struct {
 	// Phase is required and must be a defined InvocationStatusPhase.
 	Phase InvocationStatusPhase
@@ -169,7 +175,7 @@ func validInvocationStatus(s InvocationStatus, limits codec.Limits) bool {
 	if s.FailureClass != "" && !s.FailureClass.Valid() {
 		return false
 	}
-	if s.HTTPStatus != 0 && (s.HTTPStatus < 100 || s.HTTPStatus > 599) {
+	if !validHTTPStatus(s.HTTPStatus) {
 		return false
 	}
 	if !s.TransportKind.Valid() {
