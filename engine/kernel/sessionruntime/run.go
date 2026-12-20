@@ -294,7 +294,7 @@ type RunStatus struct {
 }
 
 // Run is a handle to one run launched by SessionRuntime.StartRun. Pointer
-// identity correlates a launch across events and ProvisionalResponse, including
+// identity correlates a launch across events and ProvisionalInvocation, including
 // before a session.RunID is accepted. It is safe for concurrent use and only
 // ever controls its own launch. A nil or zero Run returns zero values from
 // accessors and resourcegroup.ErrInvalid from error-returning methods.
@@ -712,9 +712,10 @@ func (r *SessionRuntime) enterRunStage(run *Run, stage RunStage) {
 
 // onRunProgress is the Interaction's OnProgress, called with a detached,
 // validated update while Invoke is active. It folds p into the provisional
-// cache and publishes either EventModelProgress or one
-// EventProvisionalTruncated on truncation; content/call deltas after truncation
-// are suppressed while UsageSnapshot continues. It never blocks on subscribers.
+// cache and publishes EventModelProgress and/or EventProvisionalTruncated;
+// content/call deltas after truncation are suppressed (while still publishing
+// InvocationStatusCleared if an active trouble status was present), and
+// UsageSnapshot and Status updates continue. It never blocks on subscribers.
 func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -722,16 +723,32 @@ func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 		return
 	}
 	if r.provisional == nil {
+		if p.Status != nil && p.Status.Phase == modelexec.InvocationStatusCleared {
+			return
+		}
 		r.provisional = &provisionalBuilder{
 			run: run, requestID: run.acceptedRequestID,
 			limits: r.cfg.Session.Policy.PayloadLimits,
 		}
+	}
+	clearedEvent := func() Event {
+		return Event{Kind: EventModelProgress, ModelProgress: &ModelProgressEvent{
+			Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID,
+			Progress: modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}},
+		}}
 	}
 	switch r.provisional.apply(p) {
 	case progressForward:
 		r.publishProgressLocked(Event{Kind: EventModelProgress, ModelProgress: &ModelProgressEvent{
 			Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID, Progress: p,
 		}})
+	case progressClearStatus:
+		r.publishProgressLocked(clearedEvent())
+	case progressClearAndTruncated:
+		r.publishProgressLocked(clearedEvent())
+		r.publishLocked(Event{Kind: EventProvisionalTruncated, ProvisionalTruncated: &ProvisionalTruncatedEvent{
+			Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID,
+		}}, pruneNone, session.ModelRequestID{})
 	case progressTruncated:
 		r.publishLocked(Event{Kind: EventProvisionalTruncated, ProvisionalTruncated: &ProvisionalTruncatedEvent{
 			Run: run, RunID: run.acceptedRequestID.RunID(), RequestID: run.acceptedRequestID,
@@ -744,7 +761,9 @@ func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 // EventProvisionalDiscarded when m proves its outcome was not persisted: an
 // Invoke error or cancellation, an uncapturable outcome, or an outcome batch
 // rejected before any append. Uncertain or reload-required stops are left for
-// driveStep to clear silently.
+// driveStep to clear silently. If the cache is already empty (for example after
+// a trouble status was explicitly cleared with no items or usage), the cache is
+// dropped without emitting a spurious EventProvisionalDiscarded.
 func (r *SessionRuntime) discardIfUnpersisted(run *Run, m modelexec.Result, err error) {
 	switch {
 	case m.Stage == modelexec.StageInvoke && err != nil:
@@ -760,6 +779,9 @@ func (r *SessionRuntime) discardIfUnpersisted(run *Run, m modelexec.Result, err 
 		return
 	}
 	r.provisional = nil
+	if prov.empty() {
+		return
+	}
 	r.publishLocked(Event{Kind: EventProvisionalDiscarded, ProvisionalDiscarded: &ProvisionalDiscardedEvent{
 		Run: run, RunID: prov.requestID.RunID(), RequestID: prov.requestID,
 	}}, pruneRequest, prov.requestID)

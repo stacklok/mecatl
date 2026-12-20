@@ -424,3 +424,165 @@ func TestRunClearsDriverStateOnDone(t *testing.T) {
 		t.Fatalf("Status() = %+v", got)
 	}
 }
+
+func TestSubscriptionStatusCoalescingAndCausalOrder(t *testing.T) {
+	publish := func(r *SessionRuntime, run *Run, p modelexec.Progress) {
+		r.mu.Lock()
+		r.publishProgressLocked(Event{Kind: EventModelProgress, ModelProgress: &ModelProgressEvent{Run: run, Progress: p}})
+		r.mu.Unlock()
+	}
+	drain := func(t *testing.T, sub *Subscription) []modelexec.Progress {
+		t.Helper()
+		var out []modelexec.Progress
+		for {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			ev, err := sub.Next(ctx)
+			if errors.Is(err, context.Canceled) {
+				return out
+			}
+			if err != nil {
+				t.Fatalf("Next() unexpected error: %v", err)
+			}
+			if ev.ModelProgress == nil {
+				t.Fatalf("unexpected non-progress event: %v", ev.Kind)
+			}
+			out = append(out, ev.ModelProgress.Progress)
+		}
+	}
+
+	t.Run("flooding status coalesces into one slot without lag", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		for i := 1; i <= 500; i++ {
+			publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, i, "backing off"))
+		}
+		got := drain(t, sub)
+		if len(got) != 1 || got[0].Status == nil || got[0].Status.Phase != modelexec.InvocationStatusWaitingRetry || got[0].Status.Attempt != 500 {
+			t.Fatalf("drained = %+v, want single latest status attempt=500", got)
+		}
+		if _, ok := r.subs[sub]; !ok {
+			t.Fatal("subscriber unexpectedly unregistered")
+		}
+	})
+
+	t.Run("content delta removes superseded unread status preventing inversion 1", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		publish(r, run, output(0, 0, "a"))
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
+		publish(r, run, output(0, 0, "b"))
+		got := drain(t, sub)
+		if len(got) != 1 || got[0].ContentDelta == nil || got[0].ContentDelta.Text != "ab" {
+			t.Fatalf("drained = %+v, want single ContentDelta(ab)", got)
+		}
+	})
+
+	t.Run("content delta removes unread status preventing inversion 2", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "retry"))
+		publish(r, run, output(0, 0, "a"))
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
+		got := drain(t, sub)
+		if len(got) != 2 || got[0].ContentDelta == nil || got[0].ContentDelta.Text != "a" ||
+			got[1].Status == nil || got[1].Status.Phase != modelexec.InvocationStatusWaitingUpstream {
+			t.Fatalf("drained = %+v, want [ContentDelta(a), WaitingUpstream]", got)
+		}
+	})
+
+	t.Run("call delta removes superseded unread status in both orders", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		publish(r, run, call(1, "id1", "read", `{"a":`))
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
+		publish(r, run, call(1, "", "", `1}`))
+		got := drain(t, sub)
+		if len(got) != 1 || got[0].CallDelta == nil || string(got[0].CallDelta.Arguments) != `{"a":1}` {
+			t.Fatalf("drained = %+v, want merged CallDelta", got)
+		}
+
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "retry"))
+		publish(r, run, call(2, "id2", "write", `{}`))
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall2"))
+		got = drain(t, sub)
+		if len(got) != 2 || got[0].CallDelta == nil || got[0].CallDelta.Name != "write" ||
+			got[1].Status == nil || got[1].Status.Summary != "stall2" {
+			t.Fatalf("drained = %+v, want [CallDelta, WaitingUpstream]", got)
+		}
+	})
+
+	t.Run("cleared overwrites unread status in place", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "retry"))
+		publish(r, run, clearedStatus())
+		got := drain(t, sub)
+		if len(got) != 1 || got[0].Status == nil || got[0].Status.Phase != modelexec.InvocationStatusCleared {
+			t.Fatalf("drained = %+v, want single Cleared", got)
+		}
+	})
+
+	t.Run("usage does not remove unread status", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "retry"))
+		publish(r, run, modelexec.Progress{UsageSnapshot: usage(12)})
+		got := drain(t, sub)
+		if len(got) != 2 || got[0].Status == nil || got[0].Status.Phase != modelexec.InvocationStatusWaitingRetry ||
+			got[1].UsageSnapshot == nil || *got[1].UsageSnapshot.Buckets[0].Counters.Input != 12 {
+			t.Fatalf("drained = %+v, want [WaitingRetry, Usage(12)]", got)
+		}
+	})
+
+	t.Run("buffer 1 removes superseded status before overflow check", func(t *testing.T) {
+		r, sub := ownershipLost(1)
+		run := &Run{rt: r}
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "retry"))
+		publish(r, run, output(0, 0, "hello"))
+		got := drain(t, sub)
+		if len(got) != 1 || got[0].ContentDelta == nil || got[0].ContentDelta.Text != "hello" {
+			t.Fatalf("drained = %+v, want single ContentDelta(hello) without lag", got)
+		}
+	})
+
+	t.Run("wrapped ring buffer removal keeps tail indices consistent", func(t *testing.T) {
+		r, sub := ownershipLost(4)
+		run := &Run{rt: r}
+		// Push 4 structural events to grow queue to cap 4, then pop 3 so head=3 and count=1.
+		for i := range 4 {
+			r.mu.Lock()
+			r.publishLocked(Event{Kind: EventRunStage, RunStage: &RunStageEvent{Stage: RunStage(i)}}, pruneNone, session.ModelRequestID{})
+			r.mu.Unlock()
+		}
+		for range 3 {
+			if _, err := sub.Next(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sub.mu.Lock()
+		head, count, capQ := sub.head, sub.count, len(sub.queue)
+		sub.mu.Unlock()
+		if head != 3 || count != 1 || capQ != 4 {
+			t.Fatalf("ring pre-wrap state: head=%d count=%d cap=%d; want 3, 1, 4", head, count, capQ)
+		}
+		// Now head=3, count=1 (stage 3 at slot 3). Push Content@0, Status@1, Usage@2 (wraps!).
+		publish(r, run, output(0, 0, "a"))
+		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
+		publish(r, run, modelexec.Progress{UsageSnapshot: usage(10)})
+		// Removing Status@1 must shift Usage from 2 -> 1 and update tail[progressUsage]=1.
+		publish(r, run, output(0, 0, "b"))
+		// Updating Usage again must coalesce into the shifted slot 1, not push a duplicate.
+		publish(r, run, modelexec.Progress{UsageSnapshot: usage(20)})
+
+		ev0, err := sub.Next(context.Background())
+		if err != nil || ev0.RunStage == nil || ev0.RunStage.Stage != RunStage(3) {
+			t.Fatalf("ev0 = %+v, %v; want stage 3", ev0, err)
+		}
+		got := drain(t, sub)
+		if len(got) != 2 || got[0].ContentDelta == nil || got[0].ContentDelta.Text != "ab" ||
+			got[1].UsageSnapshot == nil || *got[1].UsageSnapshot.Buckets[0].Counters.Input != 20 {
+			t.Fatalf("drained after wrapped removal = %+v, want [ContentDelta(ab), Usage(20)]", got)
+		}
+	})
+}

@@ -23,9 +23,10 @@ const (
 // SubscribeOptions bounds one Subscription's in-memory queue.
 type SubscribeOptions struct {
 	// Buffer bounds queued events. Unread EventModelProgress deltas in the
-	// contiguous queue tail coalesce in place by item/part/usage key; when
-	// Buffer still fills, the subscriber closes with ErrSubscriberLagged. Zero
-	// selects 256; negative is invalid.
+	// contiguous queue tail coalesce in place by item/part/usage/status key
+	// (with unread status slots removed when superseded by a content or call
+	// delta); when Buffer still fills, the subscriber closes with
+	// ErrSubscriberLagged. Zero selects 256; negative is invalid.
 	Buffer int
 }
 
@@ -50,8 +51,9 @@ type SubscribeState struct {
 	// ActiveRun is the owned driving or paused run, or nil.
 	ActiveRun *Run
 	// Provisional is a detached copy of the active request's provisional tip
-	// cache, or nil when no unresolved request has streamed progress.
-	Provisional *ProvisionalResponse
+	// cache, or nil when no unresolved request has active items, usage,
+	// truncation, or trouble status.
+	Provisional *ProvisionalInvocation
 }
 
 // EventKind discriminates Event. It is a closed in-memory vocabulary.
@@ -63,12 +65,13 @@ const (
 	// EventReloaded reports state replaced by an explicit Reload.
 	EventReloaded
 	// EventModelProgress delivers one provisional streamed update (possibly
-	// coalesced across unread deltas for the same item/part or usage key).
+	// coalesced across unread deltas for the same item/part, usage, or status
+	// key). See modelexec.Progress for status-clearing semantics.
 	EventModelProgress
 	// EventProvisionalTruncated reports that the active request's provisional
 	// content/call stream hit PayloadLimits or a branch/kind conflict and froze;
 	// further content/call EventModelProgress updates are suppressed while
-	// UsageSnapshot updates continue.
+	// UsageSnapshot and Status updates continue (see ProvisionalInvocation).
 	EventProvisionalTruncated
 	// EventProvisionalDiscarded reports that the active request's provisional
 	// output was proven not persisted.
@@ -226,8 +229,10 @@ type ReloadedEvent struct {
 }
 
 // ModelProgressEvent is one provisional streamed update of the active request.
-// Unread updates for the same content part, call item, or usage snapshot may be
-// coalesced before delivery.
+// Unread updates for the same content part, call item, usage snapshot, or
+// invocation status may be coalesced before delivery, and an unread status slot
+// is dropped when superseded by a ContentDelta or CallDelta for the same
+// request. See modelexec.Progress for status-clearing semantics.
 type ModelProgressEvent struct {
 	// Run is the streaming run handle.
 	Run *Run
@@ -242,8 +247,9 @@ type ModelProgressEvent struct {
 // ProvisionalTruncatedEvent reports that the active request's provisional
 // content/call stream hit Config.Session.Policy.PayloadLimits or a branch/kind
 // conflict and froze. No further content or call EventModelProgress updates
-// arrive for this request; UsageSnapshot updates continue, and the committed
-// ModelResponse supersedes provisional output.
+// arrive for this request; UsageSnapshot and Status updates continue (see
+// ProvisionalInvocation), and the committed ModelResponse supersedes
+// provisional output.
 type ProvisionalTruncatedEvent struct {
 	// Run is the streaming run handle.
 	Run *Run
@@ -316,6 +322,7 @@ const (
 	progressContent progressKind = iota + 1
 	progressCall
 	progressUsage
+	progressStatus
 )
 
 // progressKey identifies one coalescing progress slot within the unread tail.
@@ -523,6 +530,32 @@ func (s *Subscription) pruneLocked(request session.ModelRequestID, all bool) {
 	clear(s.tail)
 }
 
+// removeSlotLocked removes the live ring-buffer entry at physical index
+// removeIdx, shifting subsequent live entries left by one slot and updating
+// any affected s.tail indices so ring order and tail pointers stay consistent.
+func (s *Subscription) removeSlotLocked(removeIdx int) {
+	capQ := len(s.queue)
+	pos := (removeIdx - s.head + capQ) % capQ
+	removed := s.queue[removeIdx]
+	if removed.key != (progressKey{}) && s.tail[removed.key] == removeIdx {
+		delete(s.tail, removed.key)
+	}
+	for i := pos + 1; i < s.count; i++ {
+		src := (s.head + i) % capQ
+		dst := (s.head + i - 1) % capQ
+		item := s.queue[src]
+		s.queue[dst] = item
+		if item.key != (progressKey{}) && s.tail[item.key] == src {
+			s.tail[item.key] = dst
+		}
+	}
+	s.queue[(s.head+s.count-1)%capQ] = queuedEvent{}
+	s.count--
+	if s.count == 0 {
+		s.head = 0
+	}
+}
+
 // progressKeyFor derives the unread tail-coalescing key for p.
 func progressKeyFor(p modelexec.Progress) progressKey {
 	switch {
@@ -530,52 +563,92 @@ func progressKeyFor(p modelexec.Progress) progressKey {
 		return progressKey{kind: progressContent, itemIndex: p.ContentDelta.ItemIndex, partIndex: p.ContentDelta.PartIndex}
 	case p.CallDelta != nil:
 		return progressKey{kind: progressCall, itemIndex: p.CallDelta.ItemIndex}
-	default:
+	case p.UsageSnapshot != nil:
 		return progressKey{kind: progressUsage}
+	default:
+		return progressKey{kind: progressStatus}
 	}
 }
 
 // enqueueProgressLocked coalesces ev into an existing unread tail slot for the
 // same request and key when possible, or pushes a new subscriber-owned slot.
-// On buffer overflow it marks s lagged and returns remove=true.
+// When ev is a ContentDelta or CallDelta, any superseded unread progressStatus
+// slot for the same request is removed first so causal clear ordering cannot
+// invert across coalesced slots. On buffer overflow it marks s lagged and
+// returns remove=true.
 func (s *Subscription) enqueueProgressLocked(ev Event) (remove bool) {
 	if s.closed || s.lagged || s.shutdown {
 		return false
 	}
 	mp := ev.ModelProgress
 	key := progressKeyFor(mp.Progress)
-	if idx, ok := s.tail[key]; ok {
-		slot := &s.queue[idx]
-		if slot.ev.ModelProgress.RequestID == mp.RequestID {
-			switch key.kind {
-			case progressContent:
-				d := mp.Progress.ContentDelta
-				if slot.ev.ModelProgress.Progress.ContentDelta.Kind == d.Kind {
-					slot.text.WriteString(d.Text)
-					return false
-				}
-			case progressCall:
-				d := mp.Progress.CallDelta
-				c := slot.ev.ModelProgress.Progress.CallDelta
-				if d.ProviderCallID != "" {
-					c.ProviderCallID = d.ProviderCallID
-				}
-				if d.Name != "" {
-					c.Name = d.Name
-				}
-				slot.args = append(slot.args, d.Arguments...)
-				return false
-			case progressUsage:
-				u := mp.Progress.UsageSnapshot.Clone()
-				slot.ev.ModelProgress.Progress.UsageSnapshot = &u
-				return false
-			}
+	if key.kind == progressContent || key.kind == progressCall {
+		if statusIdx, ok := s.tail[progressKey{kind: progressStatus}]; ok &&
+			s.queue[statusIdx].ev.ModelProgress.RequestID == mp.RequestID {
+			s.removeSlotLocked(statusIdx)
 		}
+	}
+	if s.coalesceTailLocked(key, mp) {
+		return false
 	}
 	if s.count >= s.buffer {
 		s.markLaggedLocked()
 		return true
 	}
+	idx := s.pushLocked(newQueuedProgress(key, mp))
+	if s.tail == nil {
+		s.tail = map[progressKey]int{}
+	}
+	s.tail[key] = idx
+	s.wakeLocked()
+	return false
+}
+
+// coalesceTailLocked merges mp into an existing unread tail slot for the same
+// request and key, returning true when coalesced in place.
+func (s *Subscription) coalesceTailLocked(key progressKey, mp *ModelProgressEvent) bool {
+	idx, ok := s.tail[key]
+	if !ok {
+		return false
+	}
+	slot := &s.queue[idx]
+	if slot.ev.ModelProgress.RequestID != mp.RequestID {
+		return false
+	}
+	switch key.kind {
+	case progressContent:
+		d := mp.Progress.ContentDelta
+		if slot.ev.ModelProgress.Progress.ContentDelta.Kind != d.Kind {
+			return false
+		}
+		slot.text.WriteString(d.Text)
+		return true
+	case progressCall:
+		d := mp.Progress.CallDelta
+		c := slot.ev.ModelProgress.Progress.CallDelta
+		if d.ProviderCallID != "" {
+			c.ProviderCallID = d.ProviderCallID
+		}
+		if d.Name != "" {
+			c.Name = d.Name
+		}
+		slot.args = append(slot.args, d.Arguments...)
+		return true
+	case progressUsage:
+		u := mp.Progress.UsageSnapshot.Clone()
+		slot.ev.ModelProgress.Progress.UsageSnapshot = &u
+		return true
+	case progressStatus:
+		st := mp.Progress.Status.Clone()
+		slot.ev.ModelProgress.Progress.Status = &st
+		return true
+	default:
+		return false
+	}
+}
+
+// newQueuedProgress detaches mp into a subscriber-owned ring-buffer slot.
+func newQueuedProgress(key progressKey, mp *ModelProgressEvent) queuedEvent {
 	qe := queuedEvent{key: key}
 	mpCopy := *mp
 	switch key.kind {
@@ -594,15 +667,12 @@ func (s *Subscription) enqueueProgressLocked(ev Event) (remove bool) {
 	case progressUsage:
 		u := mp.Progress.UsageSnapshot.Clone()
 		mpCopy.Progress = modelexec.Progress{UsageSnapshot: &u}
+	case progressStatus:
+		st := mp.Progress.Status.Clone()
+		mpCopy.Progress = modelexec.Progress{Status: &st}
 	}
 	qe.ev = Event{Kind: EventModelProgress, ModelProgress: &mpCopy}
-	idx := s.pushLocked(qe)
-	if s.tail == nil {
-		s.tail = map[progressKey]int{}
-	}
-	s.tail[key] = idx
-	s.wakeLocked()
-	return false
+	return qe
 }
 
 // enqueueStructuralLocked first prunes progress made obsolete by ev, closes

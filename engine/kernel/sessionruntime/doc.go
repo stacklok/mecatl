@@ -62,16 +62,24 @@
 // accepted commit, chained by PrevHead) and EventReloaded carry durable state;
 // run stage, pause, and end events and streamed model progress are
 // runtime-local and never persisted. The provisional tip cache
-// (ProvisionalResponse) coalesces the active request's streamed progress
-// within Config.Session.Policy.PayloadLimits, stays frozen through its
+// (ProvisionalInvocation) coalesces the active request's streamed progress
+// within Config.Session.Policy.PayloadLimits and tracks any active transient
+// trouble status (retry backoff, retry attempt, circuit-breaker wait, or
+// slow-upstream stall). Trouble status is cleared explicitly via
+// modelexec.InvocationStatusCleared or automatically on any ContentDelta or
+// CallDelta (UsageSnapshot does not clear Status); when nothing active remains,
+// SubscribeState.Provisional is nil. The cache stays frozen through its
 // outcome commit, and is cleared when the outcome is accepted, when
 // non-persistence is proven (EventProvisionalDiscarded), or silently when the
 // run ends unresolved. If content or call deltas overflow PayloadLimits or
 // conflict in branch or kind, the cache freezes (Truncated), publishes one
 // EventProvisionalTruncated, and suppresses further content and call deltas
-// while continuing to forward UsageSnapshot updates. Each Subscription is
-// bounded: unread EventModelProgress deltas in the queue tail coalesce in
-// place by item/part/usage key, obsolete progress is pruned when its request
+// while continuing to forward UsageSnapshot and Status updates (emitting
+// InvocationStatusCleared if a suppressed delta clears an active trouble
+// status). Each Subscription is bounded: unread EventModelProgress deltas in
+// the queue tail coalesce in place by item/part/usage/status key (with
+// ContentDelta/CallDelta removing any superseded unread status slot so causal
+// clear ordering never inverts), obsolete progress is pruned when its request
 // resolves, and any buffer overflow closes only that subscriber with
 // ErrSubscriberLagged. Publishers never block on subscribers.
 //

@@ -95,7 +95,7 @@ func deltaText(from, through int) string {
 }
 
 // provisionalText concatenates p's content text in item and part order.
-func provisionalText(p *sessionruntime.ProvisionalResponse) string {
+func provisionalText(p *sessionruntime.ProvisionalInvocation) string {
 	var b strings.Builder
 	for _, it := range p.Items {
 		if it.Content != nil {

@@ -63,6 +63,27 @@ const (
 	InvocationFailureOther InvocationFailureClass = "other"
 )
 
+// Valid reports whether c is one of the defined closed-vocabulary
+// InvocationFailureClass values. Empty and unknown values return false.
+func (c InvocationFailureClass) Valid() bool {
+	switch c {
+	case InvocationFailureRateLimit,
+		InvocationFailureQuota,
+		InvocationFailureUpstream,
+		InvocationFailureContextOverflow,
+		InvocationFailureAuth,
+		InvocationFailureInvalidRequest,
+		InvocationFailureNotFound,
+		InvocationFailureContentPolicy,
+		InvocationFailureTransport,
+		InvocationFailureTimeout,
+		InvocationFailureLocal,
+		InvocationFailureOther:
+		return true
+	}
+	return false
+}
+
 // InvocationFailure records an observed invocation or delivery failure without
 // constructing a provider response or asserting no remote processing. Assignment
 // shares nested storage; Clone detaches it. Session authoring supplies the full
@@ -107,20 +128,7 @@ func (v InvocationFailure) validateLocal() error {
 	if v.RunID == 0 || v.RequestID == 0 {
 		return errors.New("invocation failure requires positive run and request ordinals")
 	}
-	switch v.Class {
-	case InvocationFailureRateLimit,
-		InvocationFailureQuota,
-		InvocationFailureUpstream,
-		InvocationFailureContextOverflow,
-		InvocationFailureAuth,
-		InvocationFailureInvalidRequest,
-		InvocationFailureNotFound,
-		InvocationFailureContentPolicy,
-		InvocationFailureTransport,
-		InvocationFailureTimeout,
-		InvocationFailureLocal,
-		InvocationFailureOther:
-	default:
+	if !v.Class.Valid() {
 		return errors.New("unknown invocation failure class")
 	}
 	if v.Explanation != nil && !utf8.ValidString(*v.Explanation) {

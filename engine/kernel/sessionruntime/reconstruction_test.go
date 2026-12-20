@@ -185,16 +185,17 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 	defer r1Once.Do(func() { close(releaseR1) })
 
 	const (
-		read1ReqArgs            = `{"path":"./raw-1","extra":1}`
-		read1EffName            = "eff_read_file"
-		read2ReqArgs            = `{"key":"raw-2"}`
-		write3ReqArgs           = `{"path":"./out.txt","body":"raw"}`
-		deny4ReqArgs            = `{"cmd":"rm"}`
-		read2Out                = "OUT_READ_2"
-		write3Out               = "WROTE_OK"
-		provisionalContentDelta = "PROVISIONAL_CONTENT_DELTA"
-		provisionalCallDelta    = "PROVISIONAL_CALL_DELTA"
-		provisionalFinalDelta   = "PROVISIONAL_FINAL_DELTA"
+		read1ReqArgs             = `{"path":"./raw-1","extra":1}`
+		read1EffName             = "eff_read_file"
+		read2ReqArgs             = `{"key":"raw-2"}`
+		write3ReqArgs            = `{"path":"./out.txt","body":"raw"}`
+		deny4ReqArgs             = `{"cmd":"rm"}`
+		read2Out                 = "OUT_READ_2"
+		write3Out                = "WROTE_OK"
+		provisionalContentDelta  = "PROVISIONAL_CONTENT_DELTA"
+		provisionalCallDelta     = "PROVISIONAL_CALL_DELTA"
+		provisionalFinalDelta    = "PROVISIONAL_FINAL_DELTA"
+		provisionalStatusSummary = "PROVISIONAL_STATUS_SUMMARY"
 	)
 
 	liveReqs := &requestLog{}
@@ -210,6 +211,7 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 				emit(modelexec.Progress{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 0, Kind: session.ResponseContentOutput, Text: provisionalContentDelta}})
 				emit(modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-read-1", Name: "read_file", Arguments: []byte(provisionalCallDelta)}})
 				emit(modelexec.Progress{UsageSnapshot: usageWithCounters(90, 10)})
+				emit(modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingUpstream, Summary: provisionalStatusSummary}})
 				close(inv1Entered)
 				select {
 				case <-inv1Release:
@@ -345,11 +347,11 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 	// we observe them.
 	subCtx, cancelSub := context.WithTimeout(context.Background(), testTimeout)
 	defer cancelSub()
-	var sawContent, sawCall, sawUsage bool
-	for !sawContent || !sawCall || !sawUsage {
+	var sawContent, sawCall, sawUsage, sawStatus bool
+	for !sawContent || !sawCall || !sawUsage || !sawStatus {
 		ev, err := liveSub.Next(subCtx)
 		if err != nil {
-			t.Fatalf("liveSub.Next() = %v waiting for provisional progress (content=%t call=%t usage=%t)", err, sawContent, sawCall, sawUsage)
+			t.Fatalf("liveSub.Next() = %v waiting for provisional progress (content=%t call=%t usage=%t status=%t)", err, sawContent, sawCall, sawUsage, sawStatus)
 		}
 		if ev.Kind != sessionruntime.EventModelProgress {
 			continue
@@ -361,6 +363,8 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 			sawCall = true
 		case p.UsageSnapshot != nil:
 			sawUsage = true
+		case p.Status != nil && p.Status.Summary == provisionalStatusSummary:
+			sawStatus = true
 		}
 	}
 	inv1Once.Do(func() { close(inv1Release) })
@@ -661,7 +665,7 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 	}
 	requireContains(t, "durable history", durableBytes(t, p),
 		[]string{"./raw-1", read1EffName, effectivePath, releasedOutput, scrubbedDiag},
-		[]string{unreleasedValue, provisionalContentDelta, provisionalCallDelta, provisionalFinalDelta})
+		[]string{unreleasedValue, provisionalContentDelta, provisionalCallDelta, provisionalFinalDelta, provisionalStatusSummary})
 
 	// Path 1: Offline lease-free read-only reconstruction.
 	offlineSnap := offlineLoadSnapshot(t, p.h.store, p.sid, cfg.History, cfg.Session.Policy)

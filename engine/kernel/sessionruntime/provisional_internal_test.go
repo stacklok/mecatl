@@ -264,10 +264,18 @@ func TestProvisionalLimitsTruncate(t *testing.T) {
 }
 
 // requireSameProvisional compares two snapshots field by field.
-func requireSameProvisional(t *testing.T, got, want *ProvisionalResponse) {
+func requireSameProvisional(t *testing.T, got, want *ProvisionalInvocation) {
 	t.Helper()
-	if got.Truncated != want.Truncated || (got.Usage == nil) != (want.Usage == nil) ||
-		(got.Usage != nil && !got.Usage.Equal(*want.Usage)) || len(got.Items) != len(want.Items) {
+	if (got == nil) != (want == nil) {
+		t.Fatalf("provisional = %+v, want %+v", got, want)
+	}
+	if got == nil {
+		return
+	}
+	if got.Truncated != want.Truncated ||
+		(got.Usage == nil) != (want.Usage == nil) || (got.Usage != nil && !got.Usage.Equal(*want.Usage)) ||
+		(got.Status == nil) != (want.Status == nil) || (got.Status != nil && !got.Status.Equal(*want.Status)) ||
+		len(got.Items) != len(want.Items) {
 		t.Fatalf("provisional = %+v, want %+v", got, want)
 	}
 	for i := range got.Items {
@@ -281,5 +289,141 @@ func requireSameProvisional(t *testing.T, got, want *ProvisionalResponse) {
 		if g.Call != nil && (g.Call.ProviderCallID != w.Call.ProviderCallID || g.Call.Name != w.Call.Name || string(g.Call.Arguments) != string(w.Call.Arguments)) {
 			t.Fatalf("item %d call = %+v, want %+v", i, g.Call, w.Call)
 		}
+	}
+}
+
+func statusUpdate(phase modelexec.InvocationStatusPhase, attempt int, summary string) modelexec.Progress {
+	return modelexec.Progress{Status: &modelexec.InvocationStatus{
+		Phase:   phase,
+		Attempt: attempt,
+		Summary: summary,
+	}}
+}
+
+func clearedStatus() modelexec.Progress {
+	return modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}}
+}
+
+func TestProvisionalStatusLifecycleAndEmptySnapshot(t *testing.T) {
+	b := &provisionalBuilder{limits: roomyLimits()}
+	if !b.empty() || b.snapshot() != nil {
+		t.Fatalf("fresh builder: empty=%v snapshot=%+v; want empty/nil", b.empty(), b.snapshot())
+	}
+	// Redundant clear on empty builder drops without populating state.
+	if got := b.apply(clearedStatus()); got != progressDrop {
+		t.Fatalf("redundant clear apply() = %v, want progressDrop", got)
+	}
+	if !b.empty() || b.snapshot() != nil {
+		t.Fatalf("after redundant clear: empty=%v snapshot=%+v", b.empty(), b.snapshot())
+	}
+
+	// Trouble status populates snapshot outside element/byte budgets.
+	waiting := statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "rate limit")
+	if got := b.apply(waiting); got != progressForward {
+		t.Fatalf("waiting apply() = %v, want progressForward", got)
+	}
+	if b.empty() || b.elements != 0 || b.bytes != 0 {
+		t.Fatalf("after waiting: empty=%v elements=%d bytes=%d", b.empty(), b.elements, b.bytes)
+	}
+	snap := b.snapshot()
+	if snap == nil || snap.Status == nil || !snap.Status.Equal(*waiting.Status) || snap.Items != nil || snap.Usage != nil || snap.Truncated {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	// Mutating returned snapshot never aliases builder status.
+	snap.Status.Summary = "mutated"
+	if again := b.snapshot(); again.Status.Summary != "rate limit" {
+		t.Fatalf("snapshot aliased builder status: %+v", again.Status)
+	}
+
+	// Explicit clear drops back to empty/nil when no items/usage/truncation exist.
+	if got := b.apply(clearedStatus()); got != progressForward {
+		t.Fatalf("clear apply() = %v, want progressForward", got)
+	}
+	if !b.empty() || b.snapshot() != nil {
+		t.Fatalf("after clear: empty=%v snapshot=%+v; want empty/nil", b.empty(), b.snapshot())
+	}
+	if got := b.apply(clearedStatus()); got != progressDrop {
+		t.Fatalf("second clear apply() = %v, want progressDrop", got)
+	}
+
+	// Usage does not clear active status; ContentDelta and CallDelta do.
+	b.apply(waiting)
+	if got := b.apply(modelexec.Progress{UsageSnapshot: usage(11)}); got != progressForward {
+		t.Fatalf("usage apply() = %v, want progressForward", got)
+	}
+	if snap := b.snapshot(); snap == nil || snap.Status == nil || snap.Usage == nil {
+		t.Fatalf("usage cleared status: %+v", snap)
+	}
+	if got := b.apply(output(0, 0, "hi")); got != progressForward {
+		t.Fatalf("content apply() = %v, want progressForward", got)
+	}
+	if snap := b.snapshot(); snap == nil || snap.Status != nil {
+		t.Fatalf("content did not clear status: %+v", snap)
+	}
+	b.apply(statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
+	if got := b.apply(call(1, "c1", "read", "{}")); got != progressForward {
+		t.Fatalf("call apply() = %v, want progressForward", got)
+	}
+	if snap := b.snapshot(); snap == nil || snap.Status != nil {
+		t.Fatalf("call did not clear status: %+v", snap)
+	}
+}
+
+func TestProvisionalStatusAcrossTruncationTransitions(t *testing.T) {
+	l := roomyLimits()
+	l.MaxBytes = 4
+	b := build(l, output(0, 0, "abcd"))
+	b.apply(statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
+
+	// Delta overflowing budget while status is active clears status and truncates.
+	if got := b.apply(output(0, 0, "e")); got != progressClearAndTruncated {
+		t.Fatalf("overflow apply() = %v, want progressClearAndTruncated", got)
+	}
+	if snap := b.snapshot(); snap == nil || !snap.Truncated || snap.Status != nil {
+		t.Fatalf("after clear+truncate: %+v", snap)
+	}
+
+	// Status updates still apply after truncation; suppressed deltas clear them once.
+	stall := statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stalled again")
+	if got := b.apply(stall); got != progressForward {
+		t.Fatalf("post-truncation status apply() = %v, want progressForward", got)
+	}
+	if snap := b.snapshot(); snap == nil || !snap.Truncated || snap.Status == nil || !snap.Status.Equal(*stall.Status) {
+		t.Fatalf("after post-truncation status: %+v", snap)
+	}
+	if got := b.apply(output(0, 0, "more")); got != progressClearStatus {
+		t.Fatalf("post-truncation content apply() with status = %v, want progressClearStatus", got)
+	}
+	if snap := b.snapshot(); snap == nil || !snap.Truncated || snap.Status != nil {
+		t.Fatalf("after post-truncation clear: %+v", snap)
+	}
+	if got := b.apply(call(2, "c2", "fn", "{}")); got != progressDrop {
+		t.Fatalf("post-truncation call apply() without status = %v, want progressDrop", got)
+	}
+	// Post-truncation explicit clear also forwards when status is active.
+	b.apply(stall)
+	if got := b.apply(clearedStatus()); got != progressForward {
+		t.Fatalf("post-truncation explicit clear = %v, want progressForward", got)
+	}
+	if got := b.apply(clearedStatus()); got != progressDrop {
+		t.Fatalf("post-truncation redundant clear = %v, want progressDrop", got)
+	}
+
+	// CallDelta triggering truncation while status is active clears status and truncates,
+	// and a suppressed post-truncation CallDelta clears an active status once.
+	bc := build(l, call(0, "ab", "cd", ""))
+	bc.apply(statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "call stall"))
+	if got := bc.apply(call(0, "", "", "e")); got != progressClearAndTruncated {
+		t.Fatalf("call overflow apply() = %v, want progressClearAndTruncated", got)
+	}
+	if snap := bc.snapshot(); snap == nil || !snap.Truncated || snap.Status != nil {
+		t.Fatalf("after call clear+truncate: %+v", snap)
+	}
+	bc.apply(stall)
+	if got := bc.apply(call(0, "", "", "more")); got != progressClearStatus {
+		t.Fatalf("post-truncation call apply() with status = %v, want progressClearStatus", got)
+	}
+	if got := bc.apply(call(0, "", "", "again")); got != progressDrop {
+		t.Fatalf("post-truncation call apply() without status = %v, want progressDrop", got)
 	}
 }

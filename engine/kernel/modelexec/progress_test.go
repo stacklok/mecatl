@@ -62,17 +62,21 @@ func requireProgress(t *testing.T, got, want modelexec.Progress) {
 	t.Helper()
 	switch {
 	case want.ContentDelta != nil:
-		if got.ContentDelta == nil || got.CallDelta != nil || got.UsageSnapshot != nil || *got.ContentDelta != *want.ContentDelta {
+		if got.ContentDelta == nil || got.CallDelta != nil || got.UsageSnapshot != nil || got.Status != nil || *got.ContentDelta != *want.ContentDelta {
 			t.Fatalf("progress = %+v; want content %+v", got, *want.ContentDelta)
 		}
 	case want.CallDelta != nil:
 		g, w := got.CallDelta, want.CallDelta
-		if g == nil || got.ContentDelta != nil || got.UsageSnapshot != nil || g.ItemIndex != w.ItemIndex || g.ProviderCallID != w.ProviderCallID || g.Name != w.Name || !bytes.Equal(g.Arguments, w.Arguments) {
+		if g == nil || got.ContentDelta != nil || got.UsageSnapshot != nil || got.Status != nil || g.ItemIndex != w.ItemIndex || g.ProviderCallID != w.ProviderCallID || g.Name != w.Name || !bytes.Equal(g.Arguments, w.Arguments) {
 			t.Fatalf("progress = %+v; want call %+v", got, *w)
 		}
-	default:
-		if got.UsageSnapshot == nil || got.ContentDelta != nil || got.CallDelta != nil || !got.UsageSnapshot.Equal(*want.UsageSnapshot) {
+	case want.UsageSnapshot != nil:
+		if got.UsageSnapshot == nil || got.ContentDelta != nil || got.CallDelta != nil || got.Status != nil || !got.UsageSnapshot.Equal(*want.UsageSnapshot) {
 			t.Fatalf("progress = %+v; want usage %+v", got, *want.UsageSnapshot)
+		}
+	default:
+		if got.Status == nil || got.ContentDelta != nil || got.CallDelta != nil || got.UsageSnapshot != nil || !got.Status.Equal(*want.Status) {
+			t.Fatalf("progress = %+v; want status %+v", got, *want.Status)
 		}
 	}
 }
@@ -157,18 +161,21 @@ func TestProgressClone(t *testing.T) {
 		ContentDelta:  &modelexec.ContentDelta{ItemIndex: 1, PartIndex: 2, Kind: session.ResponseContentOutput, Text: "x"},
 		CallDelta:     &modelexec.RequestedCallDelta{ItemIndex: 3, ProviderCallID: "id", Name: "n", Arguments: []byte("args")},
 		UsageSnapshot: usageReport(),
+		Status:        &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingRetry, Attempt: 1, Summary: "retry"},
 	}
 	wantUsage := orig.UsageSnapshot.Clone()
+	wantStatus := orig.Status.Clone()
 	c := orig.Clone()
-	if c.ContentDelta == orig.ContentDelta || c.CallDelta == orig.CallDelta || c.UsageSnapshot == orig.UsageSnapshot {
+	if c.ContentDelta == orig.ContentDelta || c.CallDelta == orig.CallDelta || c.UsageSnapshot == orig.UsageSnapshot || c.Status == orig.Status {
 		t.Fatal("Clone shares branch pointers")
 	}
 	orig.ContentDelta.Text = "mutated"
 	orig.CallDelta.Arguments[0] = 'X'
 	*orig.UsageSnapshot.Buckets[0].Counters.Input = -1
 	orig.UsageSnapshot.Raw.Data[0] = 'X'
-	if c.ContentDelta.Text != "x" || string(c.CallDelta.Arguments) != "args" || !c.UsageSnapshot.Equal(wantUsage) {
-		t.Fatalf("Clone aliases source: %+v %+v %+v", *c.ContentDelta, *c.CallDelta, *c.UsageSnapshot)
+	orig.Status.Summary = "mutated"
+	if c.ContentDelta.Text != "x" || string(c.CallDelta.Arguments) != "args" || !c.UsageSnapshot.Equal(wantUsage) || !c.Status.Equal(wantStatus) {
+		t.Fatalf("Clone aliases source: %+v %+v %+v %+v", *c.ContentDelta, *c.CallDelta, *c.UsageSnapshot, *c.Status)
 	}
 	nilArgs := modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{}}.Clone()
 	if nilArgs.CallDelta.Arguments != nil {

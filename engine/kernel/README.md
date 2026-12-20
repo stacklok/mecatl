@@ -41,10 +41,11 @@ synchronous commit attempts with ordered `OnCommit` notification, explicit
 `Retry`/`Reload`, and final execution admission, with bounded `Shutdown`.
 
 [`modelexec`](modelexec/doc.go) defines the provider-neutral streaming
-`Invoker` (`Progress` deltas and per-invocation usage snapshots behind an in-flight
-`emit` barrier) and `Observer`, and drives one synchronous model interaction
-through a gate: atomic request commitment, final admission, at-most-once
-invocation, and outcome capture with best-effort usage.
+`Invoker` (`Progress` deltas, per-invocation usage snapshots, and transient
+retry/upstream trouble status behind an in-flight `emit` barrier) and
+`Observer`, and drives one synchronous model interaction through a gate: atomic
+request commitment, final admission, at-most-once invocation, and outcome
+capture with best-effort usage.
 
 [`toolexec`](toolexec/doc.go) defines the `Executor` contract (`Classify`,
 `Prepare`, and `Execute`), the closed `Concurrency` scheduling vocabulary
@@ -64,7 +65,7 @@ multi-turn `model → tool → model` runs (executing response tool phases via
 `toolexec.Batch` with optional `ToolExecutor` and `MaxModelSteps`, `ActiveRun`,
 and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
 `Subscribe` event streams with atomic snapshot and bounded in-RAM
-`ProvisionalResponse` handoff plus unread progress coalescing and lag handling,
+`ProvisionalInvocation` handoff plus unread progress coalescing and lag handling,
 explicit `Reload`, and ordered `Shutdown` that drains an interrupted run's
 closeout and any admitted tool workers before closing subscriptions and the
 gate. Recovery of runs the runtime does not drive remains deferred (`#2665`).

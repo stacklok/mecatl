@@ -6,38 +6,63 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
 )
 
-func TestProvisionalResponseClone(t *testing.T) {
-	if got := (sessionruntime.ProvisionalResponse{}).Clone(); !reflect.DeepEqual(got, sessionruntime.ProvisionalResponse{}) {
+func TestProvisionalInvocationClone(t *testing.T) {
+	if got := (sessionruntime.ProvisionalInvocation{}).Clone(); !reflect.DeepEqual(got, sessionruntime.ProvisionalInvocation{}) {
 		t.Fatalf("zero Clone() = %+v", got)
 	}
 	run := new(sessionruntime.Run)
-	orig := sessionruntime.ProvisionalResponse{
+	nextAt := time.Date(2026, 12, 19, 12, 0, 5, 0, time.UTC)
+	orig := sessionruntime.ProvisionalInvocation{
 		Run: run,
 		Items: []sessionruntime.ProvisionalItem{
 			{ItemIndex: 0, Content: &sessionruntime.ProvisionalContent{Kind: session.ResponseContentOutput, Parts: []sessionruntime.ProvisionalTextPart{{PartIndex: 0, Text: "hello"}}}},
 			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a":1}`)}},
 		},
-		Usage:     usageReport(),
+		Usage: usageReport(),
+		Status: &modelexec.InvocationStatus{
+			Phase:         modelexec.InvocationStatusWaitingRetry,
+			Attempt:       2,
+			MaxAttempts:   4,
+			NextAttemptAt: nextAt,
+			FailureClass:  session.InvocationFailureRateLimit,
+			HTTPStatus:    429,
+			TransportKind: modelexec.TransportFailureConnectionReset,
+			Summary:       "backing off",
+		},
 		Truncated: true,
 	}
-	want := sessionruntime.ProvisionalResponse{
+	want := sessionruntime.ProvisionalInvocation{
 		Run: run,
 		Items: []sessionruntime.ProvisionalItem{
 			{ItemIndex: 0, Content: &sessionruntime.ProvisionalContent{Kind: session.ResponseContentOutput, Parts: []sessionruntime.ProvisionalTextPart{{PartIndex: 0, Text: "hello"}}}},
 			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a":1}`)}},
 		},
-		Usage:     usageReport(),
+		Usage: usageReport(),
+		Status: &modelexec.InvocationStatus{
+			Phase:         modelexec.InvocationStatusWaitingRetry,
+			Attempt:       2,
+			MaxAttempts:   4,
+			NextAttemptAt: nextAt,
+			FailureClass:  session.InvocationFailureRateLimit,
+			HTTPStatus:    429,
+			TransportKind: modelexec.TransportFailureConnectionReset,
+			Summary:       "backing off",
+		},
 		Truncated: true,
 	}
 	c := orig.Clone()
 	if !sameProvisional(c, want) {
 		t.Fatalf("Clone() = %+v, want %+v", c, want)
+	}
+	if c.Status == orig.Status {
+		t.Fatal("Clone() aliased Status pointer")
 	}
 	mutateProvisional(&c)
 	if !sameProvisional(orig, want) {
@@ -45,18 +70,22 @@ func TestProvisionalResponseClone(t *testing.T) {
 	}
 }
 
-// sameProvisional compares usage by value and everything else deeply.
-func sameProvisional(a, b sessionruntime.ProvisionalResponse) bool {
+// sameProvisional compares usage and status by value and everything else deeply.
+func sameProvisional(a, b sessionruntime.ProvisionalInvocation) bool {
 	if (a.Usage == nil) != (b.Usage == nil) || (a.Usage != nil && !a.Usage.Equal(*b.Usage)) {
 		return false
 	}
+	if (a.Status == nil) != (b.Status == nil) || (a.Status != nil && !a.Status.Equal(*b.Status)) {
+		return false
+	}
 	a.Usage, b.Usage = nil, nil
+	a.Status, b.Status = nil, nil
 	return reflect.DeepEqual(a, b)
 }
 
 // mutateProvisional rewrites every mutable field of p in place, including
 // shared backing a shallow copy would alias.
-func mutateProvisional(p *sessionruntime.ProvisionalResponse) {
+func mutateProvisional(p *sessionruntime.ProvisionalInvocation) {
 	for i := range p.Items {
 		if c := p.Items[i].Content; c != nil {
 			c.Kind = session.ResponseContentRefusal
@@ -75,6 +104,10 @@ func mutateProvisional(p *sessionruntime.ProvisionalResponse) {
 		*u.Buckets[0].Counters.Input = -1
 		*u.Buckets[0].SelectedModel = "mutated"
 		u.Raw.Data[0] = 'X'
+	}
+	if s := p.Status; s != nil {
+		s.Phase = modelexec.InvocationStatusWaitingUpstream
+		s.Summary = "mutated"
 	}
 	if len(p.Items) > 0 {
 		p.Items[0] = sessionruntime.ProvisionalItem{ItemIndex: 99}
@@ -109,12 +142,16 @@ func TestCallDeltaIsDisplayOnly(t *testing.T) {
 	}
 }
 
-// sameProgress compares usage by value and deltas deeply.
+// sameProgress compares usage and status by value and deltas deeply.
 func sameProgress(a, b modelexec.Progress) bool {
 	if (a.UsageSnapshot == nil) != (b.UsageSnapshot == nil) || (a.UsageSnapshot != nil && !a.UsageSnapshot.Equal(*b.UsageSnapshot)) {
 		return false
 	}
+	if (a.Status == nil) != (b.Status == nil) || (a.Status != nil && !a.Status.Equal(*b.Status)) {
+		return false
+	}
 	a.UsageSnapshot, b.UsageSnapshot = nil, nil
+	a.Status, b.Status = nil, nil
 	return reflect.DeepEqual(a, b)
 }
 

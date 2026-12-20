@@ -25,7 +25,7 @@
     method func (CommitSource).String() string
     method func (Config).Validate() error
     method func (EventKind).String() string
-    method func (ProvisionalResponse).Clone() ProvisionalResponse
+    method func (ProvisionalInvocation).Clone() ProvisionalInvocation
     method func (RunStage).String() string
     method func (RunState).String() string
 const CommitSourceOutOfBand CommitSource = 0
@@ -62,8 +62,8 @@ type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.
 type ProvisionalCall struct{ProviderCallID string; Name string; Arguments []byte}
 type ProvisionalContent struct{Kind session.ResponseContentKind; Parts []ProvisionalTextPart}
 type ProvisionalDiscardedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
+type ProvisionalInvocation struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Items []ProvisionalItem; Usage *session.UsageReport; Status *modelexec.InvocationStatus; Truncated bool}
 type ProvisionalItem struct{ItemIndex int; Content *ProvisionalContent; Call *ProvisionalCall}
-type ProvisionalResponse struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Items []ProvisionalItem; Usage *session.UsageReport; Truncated bool}
 type ProvisionalTextPart struct{PartIndex int; Text string}
 type ProvisionalTruncatedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
 type ReloadedEvent struct{Snapshot session.Snapshot}
@@ -78,7 +78,7 @@ type RunState int
 type RunStatus struct{State RunState; Result RunResult; Err error}
 type SessionRuntime struct{}
 type SubscribeOptions struct{Buffer int}
-type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalResponse}
+type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalInvocation}
 type Subscription struct{}
 var ErrNoInvoker error
 var ErrRunEnded error

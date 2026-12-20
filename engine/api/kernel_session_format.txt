@@ -111,6 +111,7 @@
     method func (InvocationFailureClass).CheckCBOR(b *codec.Budget, depth int, fieldMax int) error
     method func (InvocationFailureClass).Clone() InvocationFailureClass
     method func (InvocationFailureClass).Equal(other InvocationFailureClass) bool
+    method func (InvocationFailureClass).Valid() bool
     method func (Media).AppendCBOR(dst []byte) []byte
     method func (Media).CheckCBOR(b *codec.Budget, depth int, fieldMax int) error
     method func (Media).Clone() Media

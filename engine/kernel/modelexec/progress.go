@@ -14,9 +14,17 @@ import (
 // persisted and never alters the canonical Outcome; consumers must reconcile
 // to the committed ModelResponse and usage once the outcome commit resolves.
 //
-// Provisional: the branch set and coordinate model are settled for #3262 but
-// still need provider usage experience; revisit when real streaming adapters
-// or partial-response capture (#2664) land.
+// Status updates may arrive before response emission (retry backoff, retry
+// attempts, circuit-breaker waits) or mid-stream (such as WaitingUpstream on a
+// silent stall), while retries themselves remain pre-emission because
+// provisional response items are append-only with no attempt-reset primitive.
+// Receiving any ContentDelta, CallDelta, or explicit InvocationStatusCleared
+// clears any active trouble status; UsageSnapshot does not.
+//
+// Provisional: the branch set and coordinate model are settled for #3262 and
+// #3289 but still need provider and resilience-wrapper usage experience;
+// revisit when real streaming adapters, resilience wrappers, or
+// partial-response capture (#2664) land.
 type Progress struct {
 	// ContentDelta appends text to one provisional content part.
 	ContentDelta *ContentDelta
@@ -27,6 +35,10 @@ type Progress struct {
 	// snapshot replaces the previous one (never summed) and is superseded by
 	// the Outcome's Usage. It must be active.
 	UsageSnapshot *session.UsageReport
+	// Status reports transient retry, circuit-breaker, or slow-upstream trouble
+	// status, or explicitly clears it via InvocationStatusCleared. Each update
+	// replaces any earlier status (never accumulated) and is never persisted.
+	Status *InvocationStatus
 }
 
 // Clone returns a deep copy of p that shares no mutable backing with it. The
@@ -44,6 +56,10 @@ func (p Progress) Clone() Progress {
 	if p.UsageSnapshot != nil {
 		c := p.UsageSnapshot.Clone()
 		p.UsageSnapshot = &c
+	}
+	if p.Status != nil {
+		c := p.Status.Clone()
+		p.Status = &c
 	}
 	return p
 }
@@ -102,9 +118,11 @@ type Observer struct {
 // validateAndDetachProgress checks one Progress update against limits and
 // returns a detached copy, or false if the update must be dropped. Bounds
 // apply per update; cumulative assembly budgets belong to the consumer.
+// Non-zero Status.NextAttemptAt values are normalized to UTC with any
+// monotonic clock reading stripped.
 func validateAndDetachProgress(p Progress, limits codec.Limits) (Progress, bool) {
 	branches := 0
-	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil} {
+	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
 		if set {
 			branches++
 		}
@@ -118,13 +136,19 @@ func validateAndDetachProgress(p Progress, limits codec.Limits) (Progress, bool)
 		ok = validContentDelta(*p.ContentDelta, limits)
 	case p.CallDelta != nil:
 		ok = validCallDelta(*p.CallDelta, limits)
-	default:
+	case p.UsageSnapshot != nil:
 		ok = p.UsageSnapshot.State == session.UsageReportActive && codec.Check(*p.UsageSnapshot, limits) == nil
+	default:
+		ok = validInvocationStatus(*p.Status, limits)
 	}
 	if !ok {
 		return Progress{}, false
 	}
-	return p.Clone(), true
+	out := p.Clone()
+	if out.Status != nil && !out.Status.NextAttemptAt.IsZero() {
+		out.Status.NextAttemptAt = out.Status.NextAttemptAt.UTC().Round(0)
+	}
+	return out, true
 }
 
 // validContentDelta validates one ContentDelta against per-update bounds.

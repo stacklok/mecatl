@@ -24,21 +24,23 @@
 // RunEndedCaptureFailed closeout.
 //
 // While invoked, the Invoker may stream display-only Progress (content
-// deltas, requested-call deltas, and per-invocation usage snapshots) through the
-// emit callback. Each update is validated against StepInput.Limits, detached,
-// and passed to StepInput.Observer.OnProgress; invalid updates are dropped
-// without failing the invocation. emit is an in-flight barrier: callbacks are
-// serialized and none runs after Invoke returns, so Progress never interleaves
-// with the outcome commit. Progress is never persisted, grants no tool
-// authority, and is superseded by the committed outcome. Observer.OnStage
-// reports each stage entry.
+// deltas, requested-call deltas, per-invocation usage snapshots, and
+// transient retry/upstream trouble status) through the emit callback. Each
+// update is validated against StepInput.Limits, detached, and passed to
+// StepInput.Observer.OnProgress; invalid updates are dropped without failing
+// the invocation. emit is an in-flight barrier: callbacks are serialized and
+// none runs after Invoke returns, so Progress never interleaves with the
+// outcome commit. Progress is never persisted, grants no tool authority, and
+// is superseded by the committed outcome. Observer.OnStage reports each stage
+// entry.
 //
 // Interaction is synchronous and caller-serialized: it starts no goroutines
 // and owns no subscribers, and storage attempts are bounded by the gate's
 // ownership context and commit timeout rather than a caller wait context.
 //
-// Provisional: this package is the single-step slice for #2891, #3262, and
-// #3374. Revisit the Invoker contract, FailureMetadata surfacing and strict
-// capture rejection, Stage vocabulary, and usage fallback when resilience
-// wrapping (#3289) and partial-output capture on abort (#2664) are designed.
+// Provisional: this package is the single-step slice for #2891, #3262, #3289,
+// and #3374. Revisit the Invoker contract, FailureMetadata surfacing and strict
+// capture rejection, InvocationStatus vocabulary, Stage vocabulary, and usage
+// fallback when resilience wrapping and partial-output capture on abort (#2664)
+// are designed.
 package modelexec
