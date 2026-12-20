@@ -48,6 +48,13 @@ patterns here as they emerge; keep unrelated legacy cleanup out of scope.
   Keep the declaration, methods, and type-specific helpers together, including
   validation, cloning, equality, and encoding/decoding. Avoid capability-wide
   files such as `dto.go` or `validate.go` that scatter each type's implementation.
+- Order each owning-type file from outside in: exported API first, then the
+  package-internal caller surface (unexported types, methods, and functions
+  called by sibling files in the same package), then file-private state and
+  helpers. When a type has a non-trivial package-internal seam (as in
+  `modelresilience/breaker.go`), separate the package-internal caller surface
+  from file-private internals with concise section comments so readers can see
+  what sibling files depend on without scanning the package.
 - Keep a record DTO's exclusively owned sub-structs in the record's file, with
   their methods and helpers. Put types shared across records in clearly named
   files; generated codec references alone do not constitute sharing. Separate
