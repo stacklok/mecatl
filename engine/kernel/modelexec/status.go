@@ -2,6 +2,7 @@ package modelexec
 
 import (
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -135,6 +136,7 @@ type InvocationStatus struct {
 	// Summary is an optional, redacted, display-only valid UTF-8 message
 	// bounded by min(MaxInvocationStatusSummaryBytes, limits.MaxStringBytes,
 	// limits.MaxBytes). It must never contain raw headers or credentials.
+	// Producers and projectors without custom copy may use DefaultSummary.
 	Summary string
 }
 
@@ -158,6 +160,63 @@ func (s InvocationStatus) Equal(other InvocationStatus) bool {
 		s.HTTPStatus == other.HTTPStatus &&
 		s.TransportKind == other.TransportKind &&
 		s.Summary == other.Summary
+}
+
+// DefaultSummary returns a short, disclosure-safe display summary synthesized
+// solely from s's classified fields: Phase, Attempt, MaxAttempts, FailureClass,
+// HTTPStatus, and TransportKind. Because it renders only closed-vocabulary
+// labels and range-checked numbers, the result is valid ASCII, well below
+// MaxInvocationStatusSummaryBytes, and cannot disclose provider explanations,
+// evidence, headers, credentials, or any pre-existing Summary.
+// InvocationStatusCleared and invalid or unset phases return "".
+func (s InvocationStatus) DefaultSummary() string {
+	var b strings.Builder
+	switch s.Phase {
+	case InvocationStatusWaitingRetry:
+		b.WriteString("Waiting to retry after ")
+		writeStatusCause(&b, s)
+	case InvocationStatusRetrying:
+		b.WriteString("Retrying after ")
+		writeStatusCause(&b, s)
+	case InvocationStatusWaitingBreaker:
+		b.WriteString("Provider circuit breaker is open; waiting")
+	case InvocationStatusWaitingUpstream:
+		b.WriteString("Waiting for the provider to respond")
+	default:
+		return ""
+	}
+	if s.Attempt > 0 {
+		b.WriteString("; attempt ")
+		b.WriteString(strconv.Itoa(s.Attempt))
+		if s.MaxAttempts > 0 {
+			b.WriteString(" of ")
+			b.WriteString(strconv.Itoa(s.MaxAttempts))
+		}
+	}
+	return b.String()
+}
+
+// writeStatusCause describes the preceding failure from its classified fields
+// only, omitting any that are absent or outside their closed vocabularies.
+func writeStatusCause(b *strings.Builder, s InvocationStatus) {
+	if s.FailureClass.Valid() {
+		b.WriteString(string(s.FailureClass))
+		b.WriteString(" failure")
+	} else {
+		b.WriteString("a transient failure")
+	}
+	var details []string
+	if s.HTTPStatus != 0 && validHTTPStatus(s.HTTPStatus) {
+		details = append(details, "HTTP "+strconv.Itoa(s.HTTPStatus))
+	}
+	if s.TransportKind != TransportFailureNone && s.TransportKind.Valid() {
+		details = append(details, s.TransportKind.String())
+	}
+	if len(details) > 0 {
+		b.WriteString(" (")
+		b.WriteString(strings.Join(details, ", "))
+		b.WriteString(")")
+	}
 }
 
 // validInvocationStatus validates one InvocationStatus against per-field rules

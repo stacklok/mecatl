@@ -3,7 +3,7 @@
 //
 // The decorator retries failed attempts with backoff only before any output
 // has been emitted, so a partially streamed response is never replayed. It
-// admits every attempt through a Breaker that may be shared by every wrapped
+// gates every attempt through a Breaker that may be shared by every wrapped
 // Invoker targeting the same provider or route, bounds attempt establishment
 // and stream idleness with timeouts, reports slow or stalled upstreams as
 // transient status, and aggregates usage from each attempt as disjoint

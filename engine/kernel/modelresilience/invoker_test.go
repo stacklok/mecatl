@@ -204,7 +204,7 @@ func checkStatus(t *testing.T, s modelexec.InvocationStatus) {
 		t.Errorf("invalid transport kind in %+v", s)
 	case !utf8.ValidString(s.Summary) || len(s.Summary) > modelexec.MaxInvocationStatusSummaryBytes:
 		t.Errorf("invalid summary in %+v", s)
-	case s.Summary != summarize(s):
+	case s.Summary != s.DefaultSummary():
 		t.Errorf("summary %q not derived from classified fields", s.Summary)
 	}
 }
@@ -392,13 +392,13 @@ func TestInvokeRetriesAndRecovers(t *testing.T) {
 		NextAttemptAt: t0.Add(500 * time.Millisecond), FailureClass: session.InvocationFailureUpstream,
 		HTTPStatus: 503, TransportKind: modelexec.TransportFailureConnectionReset,
 	}
-	want.Summary = summarize(want)
+	want.Summary = want.DefaultSummary()
 	statuses := rec.statuses()
 	if !statuses[0].Equal(want) {
 		t.Fatalf("WaitingRetry = %+v, want %+v", statuses[0], want)
 	}
 	want.Phase, want.NextAttemptAt = modelexec.InvocationStatusRetrying, time.Time{}
-	want.Summary = summarize(want)
+	want.Summary = want.DefaultSummary()
 	if !statuses[1].Equal(want) {
 		t.Fatalf("Retrying = %+v, want %+v", statuses[1], want)
 	}

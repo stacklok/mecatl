@@ -62,8 +62,8 @@ func Wrap(inner modelexec.Invoker, cfg Config) (*Invoker, error) {
 // one logical invocation, propagating ctx and its values to every attempt.
 // A nil emit is treated as a no-op.
 //
-// Each attempt is first admitted by the Breaker, if any, waiting out a
-// cooldown or active probe within RecoveryBudget and otherwise failing fast.
+// Each attempt is first gated by the Breaker, if any, waiting out a cooldown
+// or active probe within RecoveryBudget and otherwise failing fast.
 // An attempt failure is retried only when its FailureMetadata is
 // RetryDispositionRetryable, attempts remain, and no ContentDelta or CallDelta
 // has been emitted; a UsageSnapshot alone does not prevent retry. The final
@@ -114,7 +114,7 @@ type invocation struct {
 func (r *invocation) run(ctx context.Context, req modelrequest.Request) (modelexec.Outcome, error) {
 	cfg := &r.inv.cfg
 	for attempt := 1; ; attempt++ {
-		lease, out, done, err := r.admit(ctx, attempt)
+		lease, out, done, err := r.acquireBreakerLease(ctx, attempt)
 		if err != nil || done {
 			return out, err
 		}
@@ -173,13 +173,13 @@ func (r *invocation) shouldRetry(out modelexec.Outcome, attempt int) bool {
 		attempt < r.inv.cfg.MaxAttempts
 }
 
-// admit acquires a breaker lease for attempt, waiting within the recovery
-// budget while the breaker is open or probing. It returns done with a
+// acquireBreakerLease obtains a breaker lease for attempt, waiting within the
+// recovery budget while the breaker is open or probing. It returns done with a
 // fail-fast Outcome when the wait cannot fit, and ctx.Err() when canceled.
 // Leaving a breaker wait into attempt 1 emits Cleared; later attempts emit
-// Retrying afterward anyway. A nil Breaker admits with a nil lease, whose
-// finish is a no-op.
-func (r *invocation) admit(ctx context.Context, attempt int) (lease *breakerLease, out modelexec.Outcome, done bool, err error) {
+// Retrying afterward anyway. A nil Breaker returns a nil lease, whose finish
+// is a no-op.
+func (r *invocation) acquireBreakerLease(ctx context.Context, attempt int) (lease *breakerLease, out modelexec.Outcome, done bool, err error) {
 	cfg := &r.inv.cfg
 	if err := ctx.Err(); err != nil {
 		return nil, modelexec.Outcome{}, false, err
@@ -189,25 +189,25 @@ func (r *invocation) admit(ctx context.Context, attempt int) (lease *breakerLeas
 	}
 	waited := false
 	for {
-		adm := cfg.Breaker.allow(ctx)
-		if adm.lease != nil {
+		dec := cfg.Breaker.allow(ctx)
+		if dec.lease != nil {
 			if waited && attempt == 1 {
 				r.emit(newStatus(modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}))
 			}
-			return adm.lease, modelexec.Outcome{}, false, nil
+			return dec.lease, modelexec.Outcome{}, false, nil
 		}
 		now := cfg.Clock.Now()
 		r.startWindow(now)
 		if cfg.RecoveryBudget == 0 {
-			return nil, r.breakerFailFast(adm), true, nil
+			return nil, r.breakerFailFast(dec), true, nil
 		}
 		remaining := max(r.deadline.Sub(now), 0)
-		if remaining == 0 || (!adm.probeActive && adm.retryAfter > remaining) {
-			return nil, r.breakerFailFast(adm), true, nil
+		if remaining == 0 || (!dec.probeActive && dec.retryAfter > remaining) {
+			return nil, r.breakerFailFast(dec), true, nil
 		}
 		until, next := r.deadline, time.Time{}
-		if !adm.probeActive && adm.retryAfter > 0 {
-			next = now.Add(adm.retryAfter)
+		if !dec.probeActive && dec.retryAfter > 0 {
+			next = now.Add(dec.retryAfter)
 			until = next
 		}
 		r.emit(newStatus(modelexec.InvocationStatus{
@@ -217,7 +217,7 @@ func (r *invocation) admit(ctx context.Context, attempt int) (lease *breakerLeas
 			NextAttemptAt: next,
 		}))
 		waited = true
-		if err := r.waitBreaker(ctx, until, adm.changed); err != nil {
+		if err := r.waitBreaker(ctx, until, dec.changed); err != nil {
 			return nil, modelexec.Outcome{}, false, err
 		}
 	}
@@ -247,7 +247,7 @@ func (r *invocation) waitBreaker(ctx context.Context, until time.Time, changed <
 // otherwise a synthesized retryable upstream failure. The synthesized failure
 // is never recorded to the Breaker and is not provider-unhealthy, so a
 // short-circuit cannot prolong its own cooldown.
-func (r *invocation) breakerFailFast(adm breakerAdmission) modelexec.Outcome {
+func (r *invocation) breakerFailFast(dec breakerDecision) modelexec.Outcome {
 	if r.prior.Failure != nil {
 		return r.priorFailure()
 	}
@@ -256,7 +256,7 @@ func (r *invocation) breakerFailFast(adm breakerAdmission) modelexec.Outcome {
 		Failure: &session.InvocationFailure{Class: session.InvocationFailureUpstream, Explanation: &explanation},
 		FailureMetadata: &modelexec.FailureMetadata{
 			RetryDisposition: modelexec.RetryDispositionRetryable,
-			RetryAfter:       adm.retryAfter,
+			RetryAfter:       dec.retryAfter,
 		},
 	}
 }
@@ -324,6 +324,14 @@ func (r *invocation) failureStatus(phase modelexec.InvocationStatusPhase, attemp
 		s.FailureClass = failure.Failure.Class
 	}
 	return s
+}
+
+// newStatus wraps s as an emittable Progress populated with its disclosure-safe
+// DefaultSummary. Cleared statuses carry no metadata, so callers pass only the
+// Phase and DefaultSummary yields "".
+func newStatus(s modelexec.InvocationStatus) modelexec.Progress {
+	s.Summary = s.DefaultSummary()
+	return modelexec.Progress{Status: &s}
 }
 
 // backoffCeiling returns base doubled for each attempt after the first,

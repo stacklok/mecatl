@@ -4,6 +4,7 @@
     method func (FailureMetadata).Clone() FailureMetadata
     method func (FailureMetadata).Validate() error
     method func (InvocationStatus).Clone() InvocationStatus
+    method func (InvocationStatus).DefaultSummary() string
     method func (InvocationStatus).Equal(other InvocationStatus) bool
     method func (InvocationStatusPhase).String() string
     method func (InvocationStatusPhase).Valid() bool

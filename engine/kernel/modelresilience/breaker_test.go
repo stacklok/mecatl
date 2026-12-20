@@ -38,11 +38,11 @@ func mustLease(ctx context.Context, t *testing.T, b *Breaker) *breakerLease {
 }
 
 // mustReject asserts the breaker is open and returns the reported wait.
-func mustReject(t *testing.T, b *Breaker) breakerAdmission {
+func mustReject(t *testing.T, b *Breaker) breakerDecision {
 	t.Helper()
 	a := b.allow(context.Background())
 	if a.lease != nil {
-		t.Fatalf("allow() admitted lease (probe=%v), want rejection", a.lease.probe)
+		t.Fatalf("allow() allowed lease (probe=%v), want rejection", a.lease.probe)
 	}
 	return a
 }
@@ -195,7 +195,7 @@ func TestBreakerSingleProbeContention(t *testing.T) {
 			clock.Advance(testCooldown)
 
 			start := make(chan struct{})
-			results := make([]breakerAdmission, n)
+			results := make([]breakerDecision, n)
 			var wg sync.WaitGroup
 			for i := range n {
 				wg.Go(func() {
