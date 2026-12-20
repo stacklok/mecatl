@@ -11,17 +11,18 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// ProvisionalResponse is a detached, display-only snapshot of the streamed
-// progress of the single active, not yet resolved model request. It is held
-// only in memory, never persisted, and never replaces durable history: once the
-// outcome commit resolves, the canonical ModelResponse in the committed
-// Snapshot supersedes it.
+// ProvisionalInvocation is a detached, display-only snapshot of the streamed
+// progress and active trouble status of the single active, not yet resolved
+// model request. It is held only in memory, never persisted, and never replaces
+// durable history: once the outcome commit resolves, the canonical
+// ModelResponse or InvocationFailure in the committed Snapshot supersedes it.
 //
 // Provisional: the coalescing model (content keyed by item and part index,
-// calls keyed by item index) follows modelexec.Progress coordinates and needs
-// provider usage experience; revisit with real streaming adapters.
-type ProvisionalResponse struct {
-	// Run is the run handle that streamed this response.
+// calls keyed by item index) and transient status surface follow
+// modelexec.Progress and need provider and resilience-wrapper usage experience;
+// revisit with real streaming and retry adapters.
+type ProvisionalInvocation struct {
+	// Run is the run handle that streamed this invocation.
 	Run *Run
 	// RunID is the accepted run of the request.
 	RunID session.RunID
@@ -32,16 +33,23 @@ type ProvisionalResponse struct {
 	// Usage is the latest complete provisional usage snapshot for this single
 	// request (not the whole session), or nil.
 	Usage *session.UsageReport
+	// Status is the latest active transient trouble status (retry backoff,
+	// retry attempt, circuit-breaker wait, or slow-upstream stall) for this
+	// invocation, or nil when no trouble status is active. When non-nil,
+	// Status.Phase is never modelexec.InvocationStatusCleared.
+	Status *modelexec.InvocationStatus
 	// Truncated reports that cumulative Config.Session.Policy.PayloadLimits
 	// overflowed or that a delta conflicted with an item's branch or content
 	// kind. Items then freeze and further content/call EventModelProgress
 	// updates are suppressed; reconcile to the committed ModelResponse. Usage
-	// replacement and forwarding continue.
+	// and Status replacement and forwarding continue, and a suppressed
+	// post-truncation content/call delta clears any active Status by publishing
+	// an explicit modelexec.InvocationStatusCleared update.
 	Truncated bool
 }
 
 // Clone returns a deep copy sharing no mutable backing with p.
-func (p ProvisionalResponse) Clone() ProvisionalResponse {
+func (p ProvisionalInvocation) Clone() ProvisionalInvocation {
 	if p.Items != nil {
 		items := make([]ProvisionalItem, len(p.Items))
 		for i, it := range p.Items {
@@ -52,6 +60,10 @@ func (p ProvisionalResponse) Clone() ProvisionalResponse {
 	if p.Usage != nil {
 		u := p.Usage.Clone()
 		p.Usage = &u
+	}
+	if p.Status != nil {
+		s := p.Status.Clone()
+		p.Status = &s
 	}
 	return p
 }
@@ -128,6 +140,7 @@ type provisionalBuilder struct {
 	// counts text, call identifier, name, and argument bytes against MaxBytes.
 	elements, bytes int
 	usage           *session.UsageReport
+	status          *modelexec.InvocationStatus
 	truncated       bool
 }
 
@@ -164,10 +177,21 @@ type progressAction int
 const (
 	// progressForward publishes the update as EventModelProgress.
 	progressForward progressAction = iota
-	// progressTruncated reports the false->true truncation transition; the
-	// runtime publishes one EventProvisionalTruncated and drops the update.
+	// progressTruncated reports the false->true truncation transition when no
+	// trouble status was active; the runtime publishes one
+	// EventProvisionalTruncated and drops the update.
 	progressTruncated
-	// progressDrop suppresses a content or call delta after truncation.
+	// progressClearAndTruncated reports a delta that both cleared an active
+	// trouble status and triggered the false->true truncation transition; the
+	// runtime publishes EventModelProgress(InvocationStatusCleared) followed by
+	// EventProvisionalTruncated.
+	progressClearAndTruncated
+	// progressClearStatus reports a suppressed post-truncation content/call
+	// delta that cleared an active trouble status; the runtime publishes one
+	// EventModelProgress(InvocationStatusCleared).
+	progressClearStatus
+	// progressDrop suppresses an update without publishing any event (redundant
+	// InvocationStatusCleared or post-truncation delta with no active status).
 	progressDrop
 )
 
@@ -175,23 +199,46 @@ const (
 // publication action for subscribers.
 func (b *provisionalBuilder) apply(p modelexec.Progress) progressAction {
 	switch {
+	case p.Status != nil:
+		if p.Status.Phase == modelexec.InvocationStatusCleared {
+			if b.status == nil {
+				return progressDrop
+			}
+			b.status = nil
+			return progressForward
+		}
+		s := p.Status.Clone()
+		b.status = &s
+		return progressForward
 	case p.UsageSnapshot != nil:
 		u := p.UsageSnapshot.Clone()
 		b.usage = &u
 		return progressForward
-	case b.truncated:
-		return progressDrop
-	case p.ContentDelta != nil:
-		b.applyContent(*p.ContentDelta)
-	case p.CallDelta != nil:
-		b.applyCall(*p.CallDelta)
+	case p.ContentDelta != nil || p.CallDelta != nil:
+		if b.truncated {
+			if b.status != nil {
+				b.status = nil
+				return progressClearStatus
+			}
+			return progressDrop
+		}
+		hadStatus := b.status != nil
+		b.status = nil
+		if p.ContentDelta != nil {
+			b.applyContent(*p.ContentDelta)
+		} else {
+			b.applyCall(*p.CallDelta)
+		}
+		if b.truncated {
+			if hadStatus {
+				return progressClearAndTruncated
+			}
+			return progressTruncated
+		}
+		return progressForward
 	default:
 		return progressDrop
 	}
-	if b.truncated {
-		return progressTruncated
-	}
-	return progressForward
 }
 
 // applyContent appends d's text to its part, creating the item and part as
@@ -308,9 +355,19 @@ func (b *provisionalBuilder) applyCall(d modelexec.RequestedCallDelta) {
 	b.bytes = l.MaxBytes - avail
 }
 
-// snapshot returns a freshly allocated, fully detached copy of the cache.
-func (b *provisionalBuilder) snapshot() *ProvisionalResponse {
-	out := &ProvisionalResponse{Run: b.run, RunID: b.requestID.RunID(), RequestID: b.requestID, Truncated: b.truncated}
+// empty reports whether b holds no items, usage, active trouble status, or
+// truncation flag.
+func (b *provisionalBuilder) empty() bool {
+	return len(b.items) == 0 && b.usage == nil && b.status == nil && !b.truncated
+}
+
+// snapshot returns a freshly allocated, fully detached copy of the cache, or
+// nil when b is empty.
+func (b *provisionalBuilder) snapshot() *ProvisionalInvocation {
+	if b.empty() {
+		return nil
+	}
+	out := &ProvisionalInvocation{Run: b.run, RunID: b.requestID.RunID(), RequestID: b.requestID, Truncated: b.truncated}
 	if len(b.items) > 0 {
 		out.Items = make([]ProvisionalItem, len(b.items))
 		for i, it := range b.items {
@@ -330,6 +387,10 @@ func (b *provisionalBuilder) snapshot() *ProvisionalResponse {
 	if b.usage != nil {
 		u := b.usage.Clone()
 		out.Usage = &u
+	}
+	if b.status != nil {
+		s := b.status.Clone()
+		out.Status = &s
 	}
 	return out
 }

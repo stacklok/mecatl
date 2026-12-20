@@ -395,6 +395,14 @@ func logModelProgressEvent(t *testing.T, elapsed time.Duration, mp *sessionrunti
 		t.Logf("+[%s] stream [item=%d call]: id=%q name=%q args=%q", elapsed, d.ItemIndex, d.ProviderCallID, d.Name, string(d.Arguments))
 	case p.UsageSnapshot != nil:
 		t.Logf("+[%s] stream [usage]: %s", elapsed, formatUsageReport(*p.UsageSnapshot))
+	case p.Status != nil:
+		s := p.Status
+		next := "-"
+		if !s.NextAttemptAt.IsZero() {
+			next = s.NextAttemptAt.Format(time.RFC3339)
+		}
+		t.Logf("+[%s] stream [status]: phase=%s attempt=%d/%d class=%s http=%d transport=%s next=%s summary=%q",
+			elapsed, s.Phase, s.Attempt, s.MaxAttempts, s.FailureClass, s.HTTPStatus, s.TransportKind, next, s.Summary)
 	}
 }
 

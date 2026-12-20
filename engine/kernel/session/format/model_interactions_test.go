@@ -74,6 +74,9 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 		{format.InvocationFailureOther, "other"},
 	}
 	for _, tc := range allFailureClasses {
+		if !tc.class.Valid() {
+			t.Fatalf("InvocationFailureClass(%q).Valid() = false, want true", tc.class)
+		}
 		if string(tc.class) != tc.wire {
 			t.Fatalf("InvocationFailureClass wire value = %q, want %q", tc.class, tc.wire)
 		}
@@ -91,6 +94,9 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 		}
 	}
 	for _, unknown := range []string{"", "unknown", "rate_limit", "context_overflow", "invalid_request", "not_found", "content_policy", "RATE-LIMIT"} {
+		if format.InvocationFailureClass(unknown).Valid() {
+			t.Fatalf("InvocationFailureClass(%q).Valid() = true, want false", unknown)
+		}
 		for _, v := range []codec.Marshaler{format.ResponseContent{Kind: format.ResponseContentKind(unknown)}, format.ModelResponse{RunID: 1, RequestID: 1, Terminal: format.ResponseTerminalClass(unknown)}, format.InvocationFailure{RunID: 1, RequestID: 1, Class: format.InvocationFailureClass(unknown)}} {
 			if wire, err := codec.Encode(v, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
 				t.Fatalf("unknown category %q encoded: %v", unknown, err)
