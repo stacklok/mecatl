@@ -141,6 +141,47 @@ func TestTranslateCacheDeltaTurn(t *testing.T) {
 	assertChunks(t, got, want)
 }
 
+// TestTranslateInputTokensFromMessageDelta pins the precedence between the two
+// input_tokens fields: a non-zero message_delta value wins (some
+// Anthropic-compatible gateways report 0 on message_start), while an absent one
+// keeps the message_start value.
+func TestTranslateInputTokensFromMessageDelta(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		start, delta, want int64
+	}{
+		{name: "only on delta", start: 0, delta: 30, want: 30},
+		{name: "only on start", start: 30, delta: 0, want: 30},
+		{name: "delta overrides start", start: 10, delta: 30, want: 30},
+		{name: "absent from both", start: 0, delta: 0, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st streamState
+			start := sdk.MessageStreamEventUnion{Type: "message_start"}
+			start.Message.Usage.InputTokens = tc.start
+			delta := sdk.MessageStreamEventUnion{Type: "message_delta"}
+			delta.Usage.InputTokens = tc.delta
+			var chunks []port.Chunk
+			for _, ev := range []sdk.MessageStreamEventUnion{start, delta, {Type: "message_stop"}} {
+				got, err := translate(ev, &st)
+				if err != nil {
+					t.Fatalf("%s: %v", ev.Type, err)
+				}
+				chunks = append(chunks, got...)
+			}
+			for _, c := range chunks {
+				if c.Kind == port.ChunkUsage {
+					if got := int64(c.Usage.InputTokens); got != tc.want {
+						t.Errorf("InputTokens = %d, want %d", got, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("no ChunkUsage emitted at message_stop")
+		})
+	}
+}
+
 // TestUsageCacheReadSubsetOfInput is the anthropic half of the cross-provider
 // parity guard: every Usage chunk produced from the recorded fixtures must
 // satisfy CacheReadTokens <= InputTokens (the engine/session contract that
