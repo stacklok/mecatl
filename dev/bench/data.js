@@ -534097,6 +534097,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797713038568,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1231cbb8704707d4abdb7624df09aa84757b499",
+          "message": "feat(kernel): surface in-flight invocation retry and trouble status (#3289) (#3385)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-19T17:56:06-08:00",
+          "tree_id": "6fb85a3a56db1b97968a4058e54a1add030ca200",
+          "url": "https://github.com/stacklok/mecatl/commit/c1231cbb8704707d4abdb7624df09aa84757b499"
+        },
+        "date": 1797732507638,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13167,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12878,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -694077,6 +694116,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797732501905,
+  "lastUpdate": 1797732508522,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
