@@ -481870,6 +481870,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797713032395,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1231cbb8704707d4abdb7624df09aa84757b499",
+          "message": "feat(kernel): surface in-flight invocation retry and trouble status (#3289) (#3385)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-19T17:56:06-08:00",
+          "tree_id": "6fb85a3a56db1b97968a4058e54a1add030ca200",
+          "url": "https://github.com/stacklok/mecatl/commit/c1231cbb8704707d4abdb7624df09aa84757b499"
+        },
+        "date": 1797732501137,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -694043,6 +694077,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797732495989,
+  "lastUpdate": 1797732501905,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
