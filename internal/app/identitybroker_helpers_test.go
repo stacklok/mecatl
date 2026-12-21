@@ -22,7 +22,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // lockedDiag records diagnostics from any goroutine.

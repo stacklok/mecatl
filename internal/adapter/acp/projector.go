@@ -9,7 +9,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 )
 
-// projector.go is the ACP analogue of session/server/mapper.go: it
+// projector.go is the ACP analogue of serverkit/server/mapper.go: it
 // translates a domain session.Event into the ACP session/update payload(s) the
 // editor renders. projectUpdate is pure for history replay and table tests; a
 // prompt relay uses runProjector to correlate transient availability with its

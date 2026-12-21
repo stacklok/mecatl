@@ -33,7 +33,7 @@ import (
 	microvmadapter "github.com/stacklok/mecatl/internal/adapter/microvm"
 	"github.com/stacklok/mecatl/internal/adapter/microvmmanager"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 const guestObjectStore = "/run/mecatl/git-objects"

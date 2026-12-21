@@ -16,7 +16,7 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func localSessionContextMockAppConfig(t testing.TB, workspace string) app.Config {

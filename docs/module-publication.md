@@ -12,8 +12,8 @@ annotated `vX.Y.Z` tags. Create module tags through the workflow, not by hand.
 
 1. Follow each selected module's compatibility and changelog policy, including the
    [engine](../engine/COMPATIBILITY.md), [adapter](../adapters/COMPATIBILITY.md) or
-   [session](../session/COMPATIBILITY.md) policy where applicable. Obtain approval
-   for the exact module versions. The session module depends on `engine` and
+   [session](../serverkit/COMPATIBILITY.md) policy where applicable. Obtain approval
+   for the exact module versions. The serverkit module depends on `engine` and
    `contracts`: when it needs an API of theirs that is not published yet, select
    all three in one run, which publishes them in that order.
 2. Choose the full SHA of a reviewed commit reachable from `main` as `source`.

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The tests of the session server package (session/server) build in the session
+// The tests of the session server package (serverkit/server) build in the session
 // module (#3093, #3195, #3196): a module that the root module imports cannot
 // require the root module in return. So the server's tests must reach no package
 // of the root module. This ratchet is the test-build sibling of TestServerImportClosure
@@ -22,11 +22,11 @@ import (
 //
 // The last root-dependent test moved to the root integration package
 // (internal/serverintegration, #3195), and the root packages the server's
-// non-test build reached moved with it into the session module (#3196), so the
+// non-test build reached moved with it into the serverkit module (#3196), so the
 // file lists nothing. A listed package the non-test build does not reach
 // (testdata/server_closure.txt) fails the test, so no test may start needing a
 // root package of its own again, not even by a line added by hand.
-// TestSessionModuleReachesNoRootPackage (session_module_contract_test.go) checks
+// TestServerkitModuleReachesNoRootPackage (session_module_contract_test.go) checks
 // the whole module, and .github/scripts/server-tests-standalone.sh (task
 // test:server-tests-standalone) builds it with GOWORK=off.
 //
@@ -34,7 +34,7 @@ import (
 // the module may require (engine, contracts, identitybroker, and what they bring;
 // .github/scripts/server-tests-standalone.sh holds the list) and
 // third-party modules are not listed here (the non-test closure test lists them). The server package itself and everything
-// under session/server/ (the servertest fixtures) belong to the session module,
+// under serverkit/server/ (the servertest fixtures) belong to the serverkit module,
 // so they do not count either.
 //
 // The query is the one a reader can run by hand from the root of a checkout. It
@@ -44,7 +44,7 @@ import (
 //
 //	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOWORK="$PWD/go.work" go list -test -deps \
 //	  -f '{{if and (not .Standard) .Module}}{{.Module.Path}} {{.ImportPath}}{{end}}' \
-//	  ./session/server/...
+//	  ./serverkit/server/...
 
 const serverTestClosureFile = "testdata/server_test_closure.txt"
 
@@ -130,19 +130,19 @@ func serverTestClosure(t *testing.T) []closureEntry {
 	repo := repoRoot(t)
 	cmd := checkoutGoCommand(repo, repo, "list", "-test", "-deps",
 		"-f", "{{if and (not .Standard) .Module}}{{.Module.Path}}\t{{.ImportPath}}\t{{.Dir}}{{end}}",
-		"./session/server/...")
+		"./serverkit/server/...")
 	cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -test -deps ./session/server/...: %v\n%s", err, stderr.String())
+		t.Fatalf("go list -test -deps ./serverkit/server/...: %v\n%s", err, stderr.String())
 	}
 	reached, dirs := testClosureFromGoList(string(output))
 	if len(dirs) == 0 {
 		// With the allowlist empty, a query that lists nothing would pass the ratchet
 		// without checking anything.
-		t.Fatalf("go list -test -deps ./session/server/... listed no package of this repository; the ratchet would pass vacuously")
+		t.Fatalf("go list -test -deps ./serverkit/server/... listed no package of this repository; the ratchet would pass vacuously")
 	}
 	for _, dir := range dirs {
 		readSources(t, dir)
@@ -209,15 +209,15 @@ func TestTestClosureFromGoList(t *testing.T) {
 	root := serverClosureRoot
 	output := goListLine(root, root+"/internal/adapter/skills") +
 		// A package rebuilt for the server's test binary counts once, under its plain path.
-		goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/session/server.test]") +
+		goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/serverkit/server.test]") +
 		goListLine(root, root+"/internal/adapter/microvm") +
 		// The server, its two test packages, the generated main, and the fixtures below it.
 		goListLine(serverClosureSession, serverClosurePackage) +
-		goListLine(serverClosureSession, serverClosurePackage+" [github.com/stacklok/mecatl/session/server.test]") +
-		goListLine(serverClosureSession, serverClosurePackage+"_test [github.com/stacklok/mecatl/session/server.test]") +
+		goListLine(serverClosureSession, serverClosurePackage+" [github.com/stacklok/mecatl/serverkit/server.test]") +
+		goListLine(serverClosureSession, serverClosurePackage+"_test [github.com/stacklok/mecatl/serverkit/server.test]") +
 		goListLine(serverClosureSession, serverClosurePackage+".test") +
 		goListLine(serverClosureSession, serverClosurePackage+"/servertest") +
-		// A package that moved with the server into the session module.
+		// A package that moved with the server into the serverkit module.
 		goListLine(serverClosureSession, serverClosureSession+"/mcpbroker") +
 		// Other modules of the repository, and third-party modules, are allowed.
 		goListLine(serverClosureEngine, serverClosureEngine+"/port") +
@@ -257,7 +257,7 @@ func TestTestClosureRejectsAnUnlistedRootPackage(t *testing.T) {
 		}
 		return out
 	}
-	base := goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/session/server.test]") +
+	base := goListLine(root, root+"/internal/adapter/microvm [github.com/stacklok/mecatl/serverkit/server.test]") +
 		goListLine(root, root+"/internal/adapter/skills")
 	for _, tt := range []struct {
 		name                 string
@@ -266,7 +266,7 @@ func TestTestClosureRejectsAnUnlistedRootPackage(t *testing.T) {
 	}{
 		{name: "the tests reach what is listed", output: base},
 		{name: "a test file imports a root package that is not listed", output: base + goListLine(root, root+"/internal/adapter/osfs"), wantAdded: []string{"repo internal/adapter/osfs"}},
-		{name: "the same import reached through a test variant", output: base + goListLine(root, root+"/internal/adapter/osfs [github.com/stacklok/mecatl/session/server.test]"), wantAdded: []string{"repo internal/adapter/osfs"}},
+		{name: "the same import reached through a test variant", output: base + goListLine(root, root+"/internal/adapter/osfs [github.com/stacklok/mecatl/serverkit/server.test]"), wantAdded: []string{"repo internal/adapter/osfs"}},
 		{name: "a test file imports a module the server module may require", output: base + goListLine(serverClosureEngine, serverClosureEngine+"/adapter/memfs") + goListLine(root+"/identitybroker", root+"/identitybroker/contract")},
 		{name: "a listed package is no longer reached", output: goListLine(root, root+"/internal/adapter/skills"), wantStale: []string{"repo internal/adapter/microvm"}},
 	} {

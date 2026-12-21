@@ -55,7 +55,7 @@ never mix. A failed cycle keeps the last usable runtime and marks it stale, and
 Broker mode (`internal/adapter/mcpbroker`) is one in-process runtime owned by
 `app.Built`, and `app.Build` rejects a configuration that also sets global
 `MCPServers`. One composition file constructs the adapter, and depguard keeps
-the rest of composition and the command roots on the `session/mcpbroker`
+the rest of composition and the command roots on the `serverkit/mcpbroker`
 contract. ToolHive runs each upstream's OAuth and injects backend tokens;
 Mecatl holds only an opaque outer broker credential. `mecated` and `mecak8s`
 mount the broker's fixed HTTP surface (the contract's `HTTPHandlers`) and an

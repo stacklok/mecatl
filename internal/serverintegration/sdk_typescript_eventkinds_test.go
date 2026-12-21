@@ -139,7 +139,7 @@ type eventParityPaths struct {
 func sdkTypescriptEventParityPaths(t *testing.T) eventParityPaths {
 	t.Helper()
 	root := repoRoot(t)
-	serverDir := filepath.Join(root, "session", "server")
+	serverDir := filepath.Join(root, "serverkit", "server")
 	return eventParityPaths{
 		eventSource:   filepath.Join(root, "engine", "session", "event.go"),
 		grpcSource:    filepath.Join(serverDir, "grpc.go"),

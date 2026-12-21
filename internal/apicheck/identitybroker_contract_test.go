@@ -7,14 +7,14 @@ import (
 	"testing"
 )
 
-// The session server (session/server) and session/agentcredential
+// The session server (serverkit/server) and serverkit/agentcredential
 // depend on the identity broker's contract package, identitybroker/contract,
 // and not on the broker's root package, so a module that holds the server does
 // not hold the broker, its JWT-SVID signing and its audit records (#3192,
 // #3093). These tests keep it that way. They run the query a reader can run by
 // hand from the root of a checkout:
 //
-//	go list -deps -f '{{.ImportPath}}' ./session/server ./session/agentcredential
+//	go list -deps -f '{{.ImportPath}}' ./serverkit/server ./serverkit/agentcredential
 
 const (
 	identityBrokerRoot     = "github.com/stacklok/mecatl/identitybroker"
@@ -56,7 +56,7 @@ func closureImportPaths(t *testing.T, dir, pattern string) (paths []string, modu
 // not the broker's root package.
 func TestServerAndAgentCredentialImportTheContractNotTheBroker(t *testing.T) {
 	repo := repoRoot(t)
-	for _, pattern := range []string{"./session/agentcredential", "./session/server"} {
+	for _, pattern := range []string{"./serverkit/agentcredential", "./serverkit/server"} {
 		t.Run(pattern, func(t *testing.T) {
 			paths, _ := closureImportPaths(t, repo, pattern)
 			if !slices.Contains(paths, identityBrokerContract) {

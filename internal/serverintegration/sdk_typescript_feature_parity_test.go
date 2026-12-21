@@ -8,18 +8,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
-// The TypeScript halves of the server's SDK parity checks. The session module pins
-// its registries into goldens under session/server/testdata/sdkparity (the tests
+// The TypeScript halves of the server's SDK parity checks. The serverkit module pins
+// its registries into goldens under serverkit/server/testdata/sdkparity (the tests
 // of the same names there fail when a registry and its golden disagree); these
 // tests compare the goldens with the SDK sources in the checkout.
 
-// sdkParityGolden reads one session/server/testdata/sdkparity golden as a set.
+// sdkParityGolden reads one serverkit/server/testdata/sdkparity golden as a set.
 func sdkParityGolden(t *testing.T, name string) map[string]struct{} {
 	t.Helper()
-	path := filepath.Join(repoRoot(t), "session", "server", "testdata", "sdkparity", name)
+	path := filepath.Join(repoRoot(t), "serverkit", "server", "testdata", "sdkparity", name)
 	values := make(map[string]struct{})
 	for _, line := range strings.Split(strings.TrimSuffix(readParitySource(t, path), "\n"), "\n") {
 		if line == "" {

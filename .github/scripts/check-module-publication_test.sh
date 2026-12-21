@@ -5,7 +5,7 @@ root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d "${TMPDIR:-/tmp}/module-publication-fixture.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 repo=$work/repo
-mkdir -p "$repo/agentdef" "$repo/engine" "$repo/internal/adaptersupport" "$repo/contracts/gen/go/mecatl/driver" "$repo/adapters" "$repo/identitybroker" "$repo/session" "$repo/integration/microvm" "$work/bin" "$work/home"
+mkdir -p "$repo/agentdef" "$repo/engine" "$repo/internal/adaptersupport" "$repo/contracts/gen/go/mecatl/driver" "$repo/adapters" "$repo/identitybroker" "$repo/serverkit" "$repo/integration/microvm" "$work/bin" "$work/home"
 export HOME=$work/home GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.com
 export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.com
@@ -13,7 +13,7 @@ export GOWORK=off GOTOOLCHAIN=local
 unset MODULE_PUBLICATION_VERSION MODULE_PUBLICATION_MODULE
 real_go=$(command -v go)
 export REAL_GO=$real_go PUBLIC_LOG=$work/public-log FIXTURE_PUBLISHED_MOD=$work/published.mod
-export FIXTURE_PUBLISHED_SESSION_MOD=$work/published-session.mod
+export FIXTURE_PUBLISHED_SERVERKIT_MOD=$work/published-serverkit.mod
 # Mock only the public Go download/build boundary, not parsing or Git ancestry.
 # Each line of the log names the consumer's module (its directory's parent).
 cat > "$work/bin/go" <<'EOF'
@@ -34,7 +34,7 @@ case "$1 $2" in
   'list -m')
     [ "$GOFLAGS" = -mod=readonly ]
     case "$*" in
-      *' github.com/stacklok/mecatl/session') printf '%s\n' "$FIXTURE_PUBLISHED_SESSION_MOD" ;;
+      *' github.com/stacklok/mecatl/serverkit') printf '%s\n' "$FIXTURE_PUBLISHED_SERVERKIT_MOD" ;;
       *' github.com/stacklok/mecatl/adapters') printf '%s\n' "$FIXTURE_PUBLISHED_MOD" ;;
       *) echo "unexpected module in: $*" >&2; exit 1 ;;
     esac ;;
@@ -43,7 +43,7 @@ case "$1 $2" in
     # The generated smoke test imports exactly the listed packages, each under its module.
     case "$consumer" in
       adapters) suffixes='/grpcdriver /jsonlstore /redisstore' ;;
-      session) suffixes='/server' ;;
+      serverkit) suffixes='/server' ;;
       *) echo "unexpected consumer: $consumer" >&2; exit 1 ;;
     esac
     want=0
@@ -67,9 +67,9 @@ manifest() {
 }
 # consumer_manifest FILE MODULE ADAPTERS SESSION: a root or integration manifest.
 consumer_manifest() {
-  printf 'module %s\n\ngo 1.27.2\n\nrequire (\n\tgithub.com/stacklok/mecatl/adapters %s\n\tgithub.com/stacklok/mecatl/session %s\n)\n' "$2" "$3" "$4" > "$repo/$1"
+  printf 'module %s\n\ngo 1.27.2\n\nrequire (\n\tgithub.com/stacklok/mecatl/adapters %s\n\tgithub.com/stacklok/mecatl/serverkit %s\n)\n' "$2" "$3" "$4" > "$repo/$1"
 }
-# pins ADAPTERS [SESSION [INTEGRATION_SESSION]]; session defaults to its published v0.1.0.
+# pins ADAPTERS [SERVERKIT [INTEGRATION_SERVERKIT]]; serverkit defaults to its published v0.1.0.
 pins() {
   consumer_manifest go.mod example.com/root "$1" "${2:-v0.1.0}"
   consumer_manifest integration/microvm/go.mod example.com/microvm "$1" "${3:-${2:-v0.1.0}}"
@@ -81,8 +81,8 @@ manifest contracts/go.mod github.com/stacklok/mecatl/contracts
 manifest contracts/gen/go/mecatl/driver/go.mod github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver
 manifest adapters/go.mod github.com/stacklok/mecatl/adapters
 manifest identitybroker/go.mod github.com/stacklok/mecatl/identitybroker github.com/stacklok/mecatl/agentdef v0.1.0
-manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.1.0
-cp "$repo/session/go.mod" "$FIXTURE_PUBLISHED_SESSION_MOD"
+manifest serverkit/go.mod github.com/stacklok/mecatl/serverkit github.com/stacklok/mecatl/engine v0.1.0
+cp "$repo/serverkit/go.mod" "$FIXTURE_PUBLISHED_SERVERKIT_MOD"
 pins v0.1.0
 git -C "$repo" add .
 tree=$(git -C "$repo" write-tree)
@@ -92,10 +92,10 @@ main=$(commit main -p "$base")
 git -C "$repo" update-ref refs/remotes/origin/main "$main"
 git -C "$repo" tag v0.2.0 "$base"
 git -C "$repo" tag agentdef/v0.1.0 "$base"
-# The session module was published earlier, on main, against an older engine.
+# The serverkit module was published earlier, on main, against an older engine.
 git -C "$repo" tag engine/v0.1.0 "$base"
-git -C "$repo" tag session/v0.1.0 "$base"
-git -C "$repo" tag session/v0.1.1 "$base"
+git -C "$repo" tag serverkit/v0.1.0 "$base"
+git -C "$repo" tag serverkit/v0.1.1 "$base"
 pins v0.2.0
 manifest adapters/go.mod github.com/stacklok/mecatl/adapters github.com/stacklok/mecatl/engine v0.2.0
 git -C "$repo" add .
@@ -116,7 +116,7 @@ accept() {
   if ! check "$@" > "$work/result" 2>&1; then
     printf 'FAIL: %s\n' "$label" >&2; cat "$work/result" >&2; exit 1
   fi
-  for consumer in adapters session; do
+  for consumer in adapters serverkit; do
     grep -q "^$consumer test ./\.\.\.$" "$PUBLIC_LOG" || { echo "$label: $consumer public smoke skipped" >&2; exit 1; }
   done
 }
@@ -240,63 +240,87 @@ printf '\nrequire github.com/stacklok/mecatl/provider/openai v0.9.9\n' >> "$FIXT
 prospective reject 'unpublished dependency in public manifest' 'no published nested tag'
 cp "$repo/adapters/go.mod" "$FIXTURE_PUBLISHED_MOD"
 
-# The session module: same pin, tag and public-proxy rules as the adapters.
-prospective accept 'session at its pinned tag'
-grep -q '^session require github.com/stacklok/mecatl/session v0.1.0$' "$PUBLIC_LOG" ||
-  { echo 'session consumer did not require the pinned session tag' >&2; exit 1; }
+# The serverkit module: same pin, tag and public-proxy rules as the adapters.
+prospective accept 'serverkit at its pinned tag'
+grep -q '^serverkit require github.com/stacklok/mecatl/serverkit v0.1.0$' "$PUBLIC_LOG" ||
+  { echo 'serverkit consumer did not require the pinned serverkit tag' >&2; exit 1; }
 pins v0.2.0 v0.1.0 v0.1.1
-prospective reject 'root/integration session pin mismatch' 'must pin the same published session version'
+prospective reject 'root/integration serverkit pin mismatch' 'must pin the same published serverkit version'
 manifest go.mod example.com/root github.com/stacklok/mecatl/adapters v0.2.0
-prospective reject 'root without a session pin' 'must pin the same published session version'
+prospective reject 'root without a serverkit pin' 'must pin the same published serverkit version'
 pins v0.2.0
-git -C "$repo" tag -d session/v0.1.0 >/dev/null
-prospective reject 'missing session tag' 'session/v0.1.0 has no published nested tag'
-outside_session=$(commit outside-session -p "$base")
-git -C "$repo" tag session/v0.1.0 "$outside_session"
-prospective reject 'session tag outside main' 'session/v0.1.0 is not on'
-git -C "$repo" tag -d session/v0.1.0 >/dev/null
-git -C "$repo" tag session/v0.1.0 "$base"
-with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v9.9.9 \
-  prospective reject 'session override missing tag' 'session/v9.9.9 has no published nested tag'
-with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v0.1.1 prospective accept 'session override'
-grep -q '^session require github.com/stacklok/mecatl/session v0.1.1$' "$PUBLIC_LOG" &&
+git -C "$repo" tag -d serverkit/v0.1.0 >/dev/null
+prospective reject 'missing serverkit tag' 'serverkit/v0.1.0 has no published nested tag'
+outside_serverkit=$(commit outside-session -p "$base")
+git -C "$repo" tag serverkit/v0.1.0 "$outside_serverkit"
+prospective reject 'serverkit tag outside main' 'serverkit/v0.1.0 is not on'
+git -C "$repo" tag -d serverkit/v0.1.0 >/dev/null
+git -C "$repo" tag serverkit/v0.1.0 "$base"
+with MODULE_PUBLICATION_MODULE=serverkit MODULE_PUBLICATION_VERSION=v9.9.9 \
+  prospective reject 'serverkit override missing tag' 'serverkit/v9.9.9 has no published nested tag'
+with MODULE_PUBLICATION_MODULE=serverkit MODULE_PUBLICATION_VERSION=v0.1.1 prospective accept 'serverkit override'
+grep -q '^serverkit require github.com/stacklok/mecatl/serverkit v0.1.1$' "$PUBLIC_LOG" &&
   grep -q '^adapters require github.com/stacklok/mecatl/adapters v0.2.0$' "$PUBLIC_LOG" ||
-  { echo 'session override did not select the session tag alone' >&2; exit 1; }
-# The default module is adapters: its override must not reach the session pin.
+  { echo 'serverkit override did not select the serverkit tag alone' >&2; exit 1; }
+# The default module is adapters: its override must not reach the serverkit pin.
 git -C "$repo" tag adapters/v0.1.5 "$base"
 with MODULE_PUBLICATION_VERSION=v0.1.5 prospective accept 'adapters override without a module'
 grep -q '^adapters require github.com/stacklok/mecatl/adapters v0.1.5$' "$PUBLIC_LOG" &&
-  grep -q '^session require github.com/stacklok/mecatl/session v0.1.0$' "$PUBLIC_LOG" ||
+  grep -q '^serverkit require github.com/stacklok/mecatl/serverkit v0.1.0$' "$PUBLIC_LOG" ||
   { echo 'adapters override did not select the adapters tag alone' >&2; exit 1; }
 # An empty override keeps the pin.
-with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION= prospective accept 'session with an empty override'
-grep -q '^session require github.com/stacklok/mecatl/session v0.1.0$' "$PUBLIC_LOG" ||
-  { echo 'empty override did not keep the session pin' >&2; exit 1; }
+with MODULE_PUBLICATION_MODULE=serverkit MODULE_PUBLICATION_VERSION= prospective accept 'serverkit with an empty override'
+grep -q '^serverkit require github.com/stacklok/mecatl/serverkit v0.1.0$' "$PUBLIC_LOG" ||
+  { echo 'empty override did not keep the serverkit pin' >&2; exit 1; }
 # The override tag is checked against main on its own, apart from the pin.
-git -C "$repo" tag session/v0.1.2 "$outside_session"
-with MODULE_PUBLICATION_MODULE=session MODULE_PUBLICATION_VERSION=v0.1.2 \
-  prospective reject 'session override tag outside main' 'session/v0.1.2 is not on'
+git -C "$repo" tag serverkit/v0.1.2 "$outside_serverkit"
+with MODULE_PUBLICATION_MODULE=serverkit MODULE_PUBLICATION_VERSION=v0.1.2 \
+  prospective reject 'serverkit override tag outside main' 'serverkit/v0.1.2 is not on'
 git -C "$repo" tag adapters/v0.1.6 "$outside"
 with MODULE_PUBLICATION_VERSION=v0.1.6 prospective reject 'adapters override tag outside main' 'adapters/v0.1.6 is not on'
-git -C "$repo" tag -d session/v0.1.2 adapters/v0.1.6 >/dev/null
-# No session pin in either manifest: both are empty and equal, so only the
+git -C "$repo" tag -d serverkit/v0.1.2 adapters/v0.1.6 >/dev/null
+# No serverkit pin in either manifest: both are empty and equal, so only the
 # empty-pin test rejects it.
 manifest go.mod example.com/root github.com/stacklok/mecatl/adapters v0.2.0
 manifest integration/microvm/go.mod example.com/microvm github.com/stacklok/mecatl/adapters v0.2.0
-prospective reject 'session pin absent from root and integration' 'must pin the same published session version'
+prospective reject 'serverkit pin absent from root and integration' 'must pin the same published serverkit version'
 pins v0.2.0
 with MODULE_PUBLICATION_MODULE=engine MODULE_PUBLICATION_VERSION=v0.2.0 \
-  prospective reject 'unsupported override module' 'MODULE_PUBLICATION_MODULE must be adapters or session'
-manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.9.9
-prospective reject 'unpublished session dependency' 'session/go.mod: github.com/stacklok/mecatl/engine@v0.9.9 has no published nested tag'
-manifest session/go.mod github.com/stacklok/mecatl/session github.com/stacklok/mecatl/engine v0.1.0
+  prospective reject 'unsupported override module' 'MODULE_PUBLICATION_MODULE must be adapters or serverkit'
+manifest serverkit/go.mod github.com/stacklok/mecatl/serverkit github.com/stacklok/mecatl/engine v0.9.9
+prospective reject 'unpublished serverkit dependency' 'serverkit/go.mod: github.com/stacklok/mecatl/engine@v0.9.9 has no published nested tag'
+manifest serverkit/go.mod github.com/stacklok/mecatl/serverkit github.com/stacklok/mecatl/engine v0.1.0
 manifest identitybroker/go.mod github.com/stacklok/mecatl/identitybroker github.com/stacklok/mecatl/agentdef v0.9.8
 prospective reject 'unpublished identitybroker dependency' 'identitybroker/go.mod: github.com/stacklok/mecatl/agentdef@v0.9.8 has no published nested tag'
 manifest identitybroker/go.mod github.com/stacklok/mecatl/identitybroker github.com/stacklok/mecatl/agentdef v0.1.0
-printf '\nrequire github.com/stacklok/mecatl/provider/openai v0.9.9\n' >> "$FIXTURE_PUBLISHED_SESSION_MOD"
-prospective reject 'unpublished dependency in public session manifest' 'provider/openai@v0.9.9 has no published nested tag'
-cp "$repo/session/go.mod" "$FIXTURE_PUBLISHED_SESSION_MOD"
-prospective accept 'session restored'
+printf '\nrequire github.com/stacklok/mecatl/provider/openai v0.9.9\n' >> "$FIXTURE_PUBLISHED_SERVERKIT_MOD"
+prospective reject 'unpublished dependency in public serverkit manifest' 'provider/openai@v0.9.9 has no published nested tag'
+cp "$repo/serverkit/go.mod" "$FIXTURE_PUBLISHED_SERVERKIT_MOD"
+prospective accept 'serverkit restored'
+
+# Before its first publication the module is pinned at the v0.0.0 placeholder
+# and has no tag: its public proof is skipped, the adapters proof still runs.
+serverkit_tags=$(git -C "$repo" tag -l 'serverkit/v*')
+for tag in $serverkit_tags; do git -C "$repo" tag -d "$tag" >/dev/null; done
+pins v0.2.0 v0.0.0
+: > "$PUBLIC_LOG"
+if ! prospective check > "$work/result" 2>&1; then
+  echo 'FAIL: unpublished placeholder rejected' >&2; cat "$work/result" >&2; exit 1
+fi
+grep -q '^adapters test ./\.\.\.$' "$PUBLIC_LOG" && ! grep -q '^serverkit ' "$PUBLIC_LOG" &&
+  grep -q 'serverkit is not published yet' "$work/result" ||
+  { echo 'unpublished placeholder: wrong public proof' >&2; cat "$work/result" >&2; exit 1; }
+pins v0.2.0 v0.0.0 v0.1.0
+prospective reject 'placeholder pin mismatch' 'must pin the same published serverkit version'
+pins v0.2.0 v0.0.0
+with MODULE_PUBLICATION_MODULE=serverkit MODULE_PUBLICATION_VERSION=v0.1.0 \
+  prospective reject 'placeholder with a version to check' 'serverkit/v0.0.0 has no published nested tag'
+# Once any tag exists, the placeholder is an untagged pin like any other.
+git -C "$repo" tag serverkit/v0.1.0 "$base"
+prospective reject 'placeholder after the first tag' 'serverkit/v0.0.0 has no published nested tag'
+for tag in $serverkit_tags; do git -C "$repo" tag -f "$tag" "$base" >/dev/null; done
+pins v0.2.0
+prospective accept 'serverkit published again'
 short=$(git -C "$repo" rev-parse --short=12 "$engine")
 printf 'module github.com/stacklok/mecatl/adapters\n\ngo 1.27.2\n\nrequire github.com/stacklok/mecatl/engine v0.0.0-20260929205240-%s\n' "$short" > "$FIXTURE_PUBLISHED_MOD"
 prospective reject 'PR-only pseudo-version in public manifest' 'not on origin/main (squash-merge risk)'

@@ -9,7 +9,7 @@ import (
 // repoRoot returns the directory of the checkout: the nearest directory above the
 // test's working directory (or that directory itself) that holds go.work. It fails
 // the test when there is none; it never skips, because a skipped guard on the wire
-// contract would pass vacuously. The session module's own tests never read the
+// contract would pass vacuously. The serverkit module's own tests never read the
 // checkout, so they pass outside the monorepo.
 func repoRoot(t *testing.T) string {
 	t.Helper()

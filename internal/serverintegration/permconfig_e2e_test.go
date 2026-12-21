@@ -15,8 +15,8 @@ import (
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
 // seededWorkspaces returns a server.WorkspaceFactory that builds a memfs

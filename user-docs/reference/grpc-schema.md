@@ -3055,7 +3055,7 @@ ServerCapabilities reports which optional features this server has ENABLED,
 so a client can present an honest UI (advertise only reachable features, and
 explain an empty inventory as &#34;not enabled&#34; vs &#34;enabled but empty&#34;). Each
 field reflects the BUILT service state (registered tools / wired seams), never
-a static guess — see session/server.Service.capabilities(). All
+a static guess — see serverkit/server.Service.capabilities(). All
 fields default false, so a client talking to an OLDER server (no caps field)
 degrades safely to &#34;nothing advertised&#34; rather than over-promising. The set is
 designed to grow additively: a new feature adds a new `bool field = N;` that

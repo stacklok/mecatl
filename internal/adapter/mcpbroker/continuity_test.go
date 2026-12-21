@@ -10,7 +10,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 func TestContinuityPrincipalPartitionsAreRoleSeparated(t *testing.T) {

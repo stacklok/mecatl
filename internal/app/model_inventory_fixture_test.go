@@ -6,7 +6,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // modelInventoryFixture drives consumer-only tests. Discovery lifecycle tests

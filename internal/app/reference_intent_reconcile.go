@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 const referenceIntentReconcileInterval = time.Minute

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stacklok/mecatl/identitybroker"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/session/agentcredential"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
 )
 
 // defaultSendOnceLimit bounds the in-memory send-once record per root

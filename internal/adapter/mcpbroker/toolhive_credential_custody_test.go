@@ -15,7 +15,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/sealedauthstorage"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 type fixedCredentialService struct{ calls int }

@@ -27,8 +27,8 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/tlsreload"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
-	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
-	"github.com/stacklok/mecatl/session/server"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // brokerControlVerifiedIdentity reports whether the API verifies the caller,

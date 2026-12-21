@@ -10,8 +10,8 @@ import (
 	"testing"
 )
 
-// The session server package (session/server) left the root module for the
-// session module (#3093, #3196). An outside host builds it only while it reaches
+// The session server package (serverkit/server) left the root module for the
+// serverkit module (#3093, #3196). An outside host builds it only while it reaches
 // no package of the root module. This ratchet records what it reaches today in
 // testdata/server_closure.txt. The file can only shrink: a package of this
 // repository that is not listed fails the test, and so does such a line the
@@ -24,24 +24,24 @@ import (
 // and does not fail it, because nobody can run -update on a bot's branch. What the
 // server imports from this repository is what must not grow.
 //
-// The packages of the session module itself (the server and the packages that
+// The packages of the serverkit module itself (the server and the packages that
 // moved with it) are not listed: what they reach is. The numbers come from the
 // same query a reader can run by hand from the root of a checkout (standard
-// library, engine and the session module's own packages are not counted). It is
+// library, engine and the serverkit module's own packages are not counted). It is
 // pinned to linux/amd64 without cgo: some dependencies (gopsutil and the packages
 // it pulls in) bring different modules per platform, and the guard must give the
 // same answer on a laptop and on CI.
 //
 //	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOWORK="$PWD/go.work" go list -deps \
 //	  -f '{{if not .Standard}}{{.Module.Path}} {{.ImportPath}} {{.Dir}}{{end}}' \
-//	  github.com/stacklok/mecatl/session/server
+//	  github.com/stacklok/mecatl/serverkit/server
 
 const (
-	serverClosurePackage = "github.com/stacklok/mecatl/session/server"
+	serverClosurePackage = "github.com/stacklok/mecatl/serverkit/server"
 	serverClosureRoot    = "github.com/stacklok/mecatl"
 	serverClosureEngine  = "github.com/stacklok/mecatl/engine"
-	// The session module holds the server and the packages that moved with it.
-	serverClosureSession = "github.com/stacklok/mecatl/session"
+	// The serverkit module holds the server and the packages that moved with it.
+	serverClosureSession = "github.com/stacklok/mecatl/serverkit"
 	// The contracts module holds the generated Harness API code, the session-affinity
 	// contract and two operator protocols (execution/v1, executor/v1) that are not
 	// client contracts. The server requires it, like the engine and the identity
@@ -93,7 +93,7 @@ func compareClosure(allowed, reached []closureEntry) (added, stale []closureEntr
 }
 
 // classifyClosurePackage maps one `go list` line (module path, import path) to an
-// allowlist entry. ok is false for the packages of the session module, the
+// allowlist entry. ok is false for the packages of the serverkit module, the
 // server's own, and for engine packages: the engine module is bounded by its own
 // layering test.
 func classifyClosurePackage(modulePath, importPath string) (e closureEntry, ok bool) {
@@ -215,7 +215,7 @@ func serverClosure(t *testing.T) []closureEntry {
 		}
 		modulePath, importPath, dir := fields[0], fields[1], fields[2]
 		if modulePath == serverClosureRoot || strings.HasPrefix(modulePath, serverClosureRoot+"/") {
-			// The server, the session module and the packages they import from this checkout.
+			// The server, the serverkit module and the packages they import from this checkout.
 			readSources(t, dir)
 		}
 		e, ok := classifyClosurePackage(modulePath, importPath)

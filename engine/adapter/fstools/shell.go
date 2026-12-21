@@ -18,7 +18,7 @@ import (
 // adapter's AND engine/agent's background-capable ShellTool — can import it).
 // Callers probe the catalog for Shell enablement by referencing the constant
 // rather than a local literal that could drift on a rename (see
-// session/server.Service.capabilities).
+// serverkit/server.Service.capabilities).
 const ShellToolName = tool.ShellToolName
 
 // shellDescription is the model-facing documentation for the Shell tool.

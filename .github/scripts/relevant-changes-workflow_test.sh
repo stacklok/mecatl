@@ -155,11 +155,11 @@ grep -Fq 'task test:server-consumer' <<<"$build_block" \
 server_step="$(awk '/- name: Build the session server against the published engine/{f=1} f&&/^$/{exit} f' <<<"$build_block")"
 grep -Fq 'continue-on-error: true' <<<"$server_step" \
   || fail 'the server consumer check must be advisory (continue-on-error: true)'
-# The session module's reference host gates the job: no path classifier, never
+# The serverkit module's reference host gates the job: no path classifier, never
 # advisory (#3196).
-session_step="$(awk '/- name: Run the session module.s reference host/{f=1} f&&/^$/{exit} f' <<<"$build_block")"
-grep -Fq 'run: task test:session-consumer' <<<"$session_step" \
-  || fail 'Build must run the session module reference host (task test:session-consumer)'
+session_step="$(awk '/- name: Run the serverkit module.s reference host/{f=1} f&&/^$/{exit} f' <<<"$build_block")"
+grep -Fq 'run: task test:serverkit-consumer' <<<"$session_step" \
+  || fail 'Build must run the serverkit module reference host (task test:serverkit-consumer)'
 if grep -Eq 'continue-on-error|^        if:' <<<"$session_step"; then
   fail 'the session reference host step must be unconditional and fail the Build job'
 fi

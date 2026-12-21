@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/internal/adapter/memory"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // TestInvariant_owned_access_is_classified is the part of the server tests'

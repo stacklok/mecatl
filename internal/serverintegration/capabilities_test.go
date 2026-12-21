@@ -17,8 +17,8 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/skills"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
 // TestCapabilities asserts that the create response's capabilities reflect the

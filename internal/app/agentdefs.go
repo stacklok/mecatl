@@ -24,7 +24,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/toolkit"
 	"github.com/stacklok/mecatl/internal/adapter/tools"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // callSiteExcluded is the set of tool names a scoped agent-def catalog NEVER

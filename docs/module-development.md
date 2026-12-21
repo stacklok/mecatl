@@ -25,17 +25,17 @@ through [module publication](module-publication.md). Unreleased revisions can
 use sibling APIs that are not available at their declared published versions.
 
 `task test:server-consumer` shows that skew for the session server. It builds
-`session/server` and its closure in a throwaway module that selects
+`serverkit/server` and its closure in a throwaway module that selects
 `engine` and `agentdef` from the module proxy, never from the checkout, and
 replaces only sibling modules whose pinned version has no tag yet. It fails when
 the server uses an API that is not in the published version of `engine`, or of
 another sibling the root `go.mod` pins (for example `identitybroker`); release the
 module as described in [module publication](module-publication.md) and adopt the
 new pin to fix it. The CI step is advisory and goes away when the
-session module builds with `GOWORK=off` against published pins.
+serverkit module builds with `GOWORK=off` against published pins.
 
-`task test:session-consumer` proves the session module from an outside host. It
-copies `session/testdata/consumer/main.go`, a reference host, into a throwaway
+`task test:serverkit-consumer` proves the serverkit module from an outside host. It
+copies `serverkit/testdata/consumer/main.go`, a reference host, into a throwaway
 module whose path is not under `github.com/stacklok/`, with `GOWORK=off`. It fails
 when the host imports anything but the session, engine and contracts modules,
 gRPC, protobuf and the standard library, when the module graph holds the root
@@ -46,9 +46,9 @@ CI step, which fails the Build job) every repository module in the host's graph
 (`engine`, `contracts`, `identitybroker`, `agentdef`) comes from the checkout before
 anything is resolved, so a change that adds an engine API or package and uses it
 in the server needs no release first.
-`task test:session-consumer SIBLINGS=published` takes them from the module proxy at
-the versions `session/go.mod` pins and also fails when one is selected at another
-version or replaced; run it when publishing the session module, after the
+`task test:serverkit-consumer SIBLINGS=published` takes them from the module proxy at
+the versions `serverkit/go.mod` pins and also fails when one is selected at another
+version or replaced; run it when publishing the serverkit module, after the
 publication run has raised those pins to the versions it publishes in the same
 batch.
 
@@ -57,7 +57,7 @@ batch.
 1. Inspect the affected modules' `go.mod` files and their dependents. Assess public
    Go changes under the [engine](../engine/COMPATIBILITY.md),
    [adapter](../adapters/COMPATIBILITY.md) or
-   [session](../session/COMPATIBILITY.md) compatibility policy. Assess
+   [session](../serverkit/COMPATIBILITY.md) compatibility policy. Assess
    [wire compatibility](architecture/api-surface.md#wire-api-compatibility) and
    stored-data compatibility separately when those contracts change.
 2. Develop coordinated source changes together, keeping sibling requirements at

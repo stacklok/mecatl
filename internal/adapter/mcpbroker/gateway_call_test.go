@@ -28,8 +28,8 @@ import (
 	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/session/agentcredential"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 const (

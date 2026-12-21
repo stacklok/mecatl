@@ -59,8 +59,8 @@ import (
 	"github.com/stacklok/mecatl/internal/buildinfo"
 	"github.com/stacklok/mecatl/internal/cliconfig"
 	"github.com/stacklok/mecatl/internal/configgen"
-	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
-	"github.com/stacklok/mecatl/session/server"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 var (

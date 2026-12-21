@@ -8,7 +8,7 @@ import (
 	"path"
 	"strings"
 
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 var _ contract.HTTPHandlers = HandlerBundle{}

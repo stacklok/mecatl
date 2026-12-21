@@ -123,7 +123,7 @@ The table distinguishes those existing boundaries from changed responsibilities 
 
 Today, persistence has several callers rather than one application coordinator.
 The engine's [`save`](../../../engine/agent/loop.go) writes snapshots best-effort, and [`SubagentTool.persistChild`](../../../engine/agent/subagent.go) has its own child-save path.
-Server [`RunEventRecorder`](../../../session/server/event_recorder.go) records activity separately.
+Server [`RunEventRecorder`](../../../serverkit/server/event_recorder.go) records activity separately.
 All of these paths must propose changes through kernel-owned coordination in the redesign; sharing a commit boundary alone does not establish one mutation owner.
 The kernel owns canonical session state and application of accepted transitions, rather than leaving the engine and server as independent mutators with a common persistence helper.
 

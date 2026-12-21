@@ -24,7 +24,7 @@ import (
 	"github.com/stacklok/mecatl/internal/executor/fake"
 	commandsserver "github.com/stacklok/mecatl/internal/executor/server/commands"
 	filesserver "github.com/stacklok/mecatl/internal/executor/server/files"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // osfsExecutor serves the executor Files service over osfs at root.

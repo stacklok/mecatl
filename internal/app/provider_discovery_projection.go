@@ -5,7 +5,7 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/port"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func projectModelEntry(reg *providerRegistry, cfg Config, view *discoverySnapshot, pid string, m modelEntry) *mecatlv1.ModelInfo {

@@ -15,8 +15,8 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	adapterbroker "github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
-	"github.com/stacklok/mecatl/session/server/servertest/brokerfake"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server/servertest/brokerfake"
 )
 
 // The server's broker tests run on brokerfake, not on the real broker runtime

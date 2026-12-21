@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	mcpsource "github.com/stacklok/mecatl/internal/adapter/mcp/source"
-	serveradapter "github.com/stacklok/mecatl/session/server"
+	serveradapter "github.com/stacklok/mecatl/serverkit/server"
 )
 
 // sameStructShape reports every difference in field names and types between a

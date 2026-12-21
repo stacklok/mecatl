@@ -128,7 +128,7 @@ func TestClientWorkspaceCannotOverrideServerPlacement(t *testing.T) {
 // and STILL writes to the worktree root — proving the needsRehydration widening
 // fires for Workspace != DefaultWorkspace and the rehydrated engine rebinds to
 // the persisted worktree. (The pure needsRehydration boolean is pinned directly
-// in session/server/worktree_engine_test.go via the export_test seam.)
+// in serverkit/server/worktree_engine_test.go via the export_test seam.)
 func TestServerPlacementReattachesAfterRestart(t *testing.T) {
 	ctx := context.Background()
 

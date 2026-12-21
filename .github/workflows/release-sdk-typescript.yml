@@ -62,7 +62,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
-            session/go.sum
+            serverkit/go.sum
 
       - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
         with:

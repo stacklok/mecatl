@@ -989,7 +989,7 @@ func TestModelsResetCarryoverClearsAdoptedEffort(t *testing.T) {
 }
 
 // TestAgentBoundModelSwitchFallbackPreservesEffort exercises the real server
-// contract for agent-bound sessions: session/server/service.go always
+// contract for agent-bound sessions: serverkit/server/service.go always
 // leaves Override* fields empty on agent-bound sessions (and ForkSession keeps
 // AgentDefinitionName). A client with an explicit workspace override preserves
 // its effort, while an agent-definition effort never leaks into models.yaml.

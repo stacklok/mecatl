@@ -48,7 +48,7 @@ integrations against the guarded interfaces.
 
 The engine contract does not cover the other published modules, which have
 their own policies. The
-[session module](https://github.com/stacklok/mecatl/blob/main/session/COMPATIBILITY.md),
+[serverkit module](https://github.com/stacklok/mecatl/blob/main/serverkit/COMPATIBILITY.md),
 which [hosts the session service](host-session-service.md), is experimental: any
 minor release can change its Go API. See also the
 [contracts module](https://github.com/stacklok/mecatl/blob/main/contracts/COMPATIBILITY.md)

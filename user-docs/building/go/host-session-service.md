@@ -4,12 +4,12 @@ sidebar_position: 4.5
 title: Host the session service
 description:
   Serve the Harness API over gRPC and HTTP from your own Go service with the
-  session module.
+  serverkit module.
 ---
 
 # Host the session service
 
-The session module, `github.com/stacklok/mecatl/session`, is the session service
+The serverkit module, `github.com/stacklok/mecatl/serverkit`, is the session service
 that `mecated` and `mecak8s` run, published so your own Go program can serve the
 Harness API over gRPC and HTTP/SSE. Use it when you need that API with your own
 engine, storage, authentication, and deployment. To run the agent loop in
@@ -17,11 +17,11 @@ process without a network API, [embed the engine](embed-engine.md) instead. To
 call a server that someone else runs, see
 [Connect with gRPC or HTTP](/building/grpc-http.md).
 
-The module is experimental. Its versions are `session/v0.x` tags, and any minor
+The module is experimental. Its versions are `serverkit/v0.x` tags, and any minor
 release can change the Go API; the
-[changelog](https://github.com/stacklok/mecatl/blob/main/session/CHANGELOG.md)
+[changelog](https://github.com/stacklok/mecatl/blob/main/serverkit/CHANGELOG.md)
 says which. The
-[session module compatibility policy](https://github.com/stacklok/mecatl/blob/main/session/COMPATIBILITY.md)
+[serverkit module compatibility policy](https://github.com/stacklok/mecatl/blob/main/serverkit/COMPATIBILITY.md)
 states what a host can rely on and how the Harness API is versioned.
 
 ## Prerequisites
@@ -34,7 +34,7 @@ service.
 ## Install the module
 
 ```sh
-go get github.com/stacklok/mecatl/session@latest
+go get github.com/stacklok/mecatl/serverkit@latest
 ```
 
 Go adds the `engine` and `contracts` versions the module was released with. Pin
@@ -44,7 +44,7 @@ build. The module does not depend on the Mecatl root module.
 ## Start a minimal host
 
 This program serves both transports on loopback. It is a trimmed copy of the
-[reference host](https://github.com/stacklok/mecatl/blob/main/session/testdata/consumer/main.go)
+[reference host](https://github.com/stacklok/mecatl/blob/main/serverkit/testdata/consumer/main.go)
 that the Mecatl CI builds and runs. Replace `mockllm` with your model provider
 and `memstore` with a durable store, and give the placement provider your real
 workspaces.
@@ -74,7 +74,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 const (
@@ -176,7 +176,7 @@ is missing. The fields the program sets are the ones every host needs:
 Every other field of `server.Config` is optional. Its zero value turns its
 feature off, and `GetCompatibilityInfo` reports the feature as off. The Go
 documentation of each field on
-[pkg.go.dev](https://pkg.go.dev/github.com/stacklok/mecatl/session/server#Config)
+[pkg.go.dev](https://pkg.go.dev/github.com/stacklok/mecatl/serverkit/server#Config)
 says what it enables.
 
 ## Build an engine per session

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/session"
-	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 func inspectMultiUpstream(t *testing.T, f *multiUpstreamFixture, enrollment brokercontract.EnrollmentState, catalogue brokercontract.CatalogueState) {

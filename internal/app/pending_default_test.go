@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // --- F1 (issue #262 review finding 1): the healed default must reach a
@@ -175,7 +175,7 @@ func driveOneTurn(t *testing.T, eng *agent.Engine) string {
 }
 
 // The sessionNeedsPerFactory/needsRehydration table extensions for the
-// DefaultModelPending arm live in session/server
+// DefaultModelPending arm live in serverkit/server
 // (default_model_pending_test.go) — that package owns those predicates.
 
 // TestToolhiveSole_ProbeDown_HealedDefaultReachesZeroSelectorSession is the
@@ -255,7 +255,7 @@ func TestToolhiveSole_ProbeDown_HealedDefaultReachesZeroSelectorSession(t *testi
 // toolhive with available_not_default==true AND model_count==N (the live
 // listing's length).
 //
-// NOTE: this e2e lives in internal/app (not session/server, where the
+// NOTE: this e2e lives in internal/app (not serverkit/server, where the
 // TestGRPCListModelsCarriesProviderStatus sibling lives) because the
 // liveModelHTTPClient + toolhiveConfigPath composition-only test seams are
 // unexported Config fields reachable only from within package app; the server

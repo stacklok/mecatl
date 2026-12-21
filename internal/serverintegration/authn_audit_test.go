@@ -28,8 +28,8 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
 // auditSecret is planted in every bearer; no record may hold it.

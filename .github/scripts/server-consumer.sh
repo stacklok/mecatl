@@ -12,7 +12,7 @@
 # origin), so a shallow CI checkout without tags works.
 #
 # Needs network access to the Go module proxy. Delete this check, its task, and
-# the server_skew category of relevant-changes.sh when the session module (#3093)
+# the server_skew category of relevant-changes.sh when the serverkit module (#3093)
 # builds under GOWORK=off against published pins and replaces it.
 set -eu
 
@@ -21,7 +21,7 @@ prefix=github.com/stacklok/mecatl/
 engine=${prefix}engine
 agentdef=${prefix}agentdef
 remote=${SERVER_CONSUMER_REMOTE:-origin}
-server=github.com/stacklok/mecatl/session/server
+server=github.com/stacklok/mecatl/serverkit/server
 
 # Emit "path version" for every require directive of the root go.mod, single-line
 # or block form, indirect or not. Replace, exclude, and retract are ignored.

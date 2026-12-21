@@ -73,7 +73,7 @@ only the built-in floor: every Deny and configured Ask still applies at `yolo`. 
 `yolo` lets the main engine and children auto-run substitutions, which turns off the
 child prompt-injection defense.
 
-`Service.admitMode` (`session/server/service.go`) refuses a created or switched
+`Service.admitMode` (`serverkit/server/service.go`) refuses a created or switched
 mode above the ceiling, and `auto` without an enforcing guardrails checker; a server
 whose default mode is `auto` refuses to start without one. Unchecked autonomy is the
 explicit `yolo` choice, where a configured checker never blocks: the engine skips it

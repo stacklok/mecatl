@@ -18,7 +18,7 @@
 // Validation: required-field annotations are authored with
 // `buf.validate.field` for documentation and future runtime enforcement.
 // V1 enforces the required-field checks in the Go server (see
-// session/server); wiring the protovalidate runtime is a deferred
+// serverkit/server); wiring the protovalidate runtime is a deferred
 // follow-up and is not required for the WP10 milestone.
 
 syntax = "proto3";
@@ -788,7 +788,7 @@ message GetCompatibilityInfoResponse {
 // so a client can present an honest UI (advertise only reachable features, and
 // explain an empty inventory as "not enabled" vs "enabled but empty"). Each
 // field reflects the BUILT service state (registered tools / wired seams), never
-// a static guess — see session/server.Service.capabilities(). All
+// a static guess — see serverkit/server.Service.capabilities(). All
 // fields default false, so a client talking to an OLDER server (no caps field)
 // degrades safely to "nothing advertised" rather than over-promising. The set is
 // designed to grow additively: a new feature adds a new `bool field = N;` that

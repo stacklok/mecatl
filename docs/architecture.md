@@ -47,8 +47,8 @@ on the Go toolchain version that `go.work` declares.
 - **`engine`** is the core plus reference adapters. It never imports the root module,
   so a library consumer pulls in only a handful of small dependencies.
 - **The root module** holds the host: heavy adapters, composition, and the binaries.
-  `internal/app` and the `cmd` mains import the API server from `session`.
-- **`session`** is the session layer: the gRPC and HTTP API server (`session/server`)
+  `internal/app` and the `cmd` mains import the API server from `serverkit`.
+- **`serverkit`** is the session layer: the gRPC and HTTP API server (`serverkit/server`)
   and the packages it needs. It imports `engine`, `contracts`, `identitybroker` and a
   short list of third-party modules, never the root module, so an outside service can
   serve the Harness API from it. It is experimental, with no compatibility promise
@@ -120,7 +120,7 @@ sequenceDiagram
   S-->>C: relay public events
 ```
 
-1. The gRPC and HTTP adapters (`session/server`) and the ACP adapter
+1. The gRPC and HTTP adapters (`serverkit/server`) and the ACP adapter
    (`internal/adapter/acp`) hand the prompt to the same `server.Service`.
 2. The service loads the session, confirms this process holds its lease, reattaches
    its execution environment, and mints a run ID.
@@ -165,7 +165,7 @@ skips the server and calls `Engine.Run` directly.
 | `internal/buildinfo` | The build identity stamped into every binary |
 | `contracts/` | Protobuf sources (`proto/`) and generated Go code (`gen/`) for the public, driver, and execution APIs |
 
-### Session module (`session/`)
+### Serverkit module (`serverkit/`)
 
 | Path | Contents |
 | --- | --- |

@@ -96,9 +96,9 @@ import (
 	"github.com/stacklok/mecatl/internal/buildinfo"
 	"github.com/stacklok/mecatl/internal/syscaller"
 	"github.com/stacklok/mecatl/provider/openai"
-	"github.com/stacklok/mecatl/session/agentcredential"
-	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // defaultContextWindowTokens is the model context window the loop uses to decide
@@ -1179,7 +1179,7 @@ type Config struct {
 	// MaxAllowedMode is the server ceiling: the most-permissive mode a session on
 	// this server is allowed to enter. SetMode rejects a mode above this ceiling.
 	// It is set by foldPermissionMode from the permission-mode token. Empty means
-	// no ceiling (all modes reachable). See session/server/service.go SetMode.
+	// no ceiling (all modes reachable). See serverkit/server/service.go SetMode.
 	MaxAllowedMode session.PermissionMode
 	// permissionModeName is the token the operator chose, for messages. Set by
 	// foldPermissionMode; empty when only the deprecated surface was used.

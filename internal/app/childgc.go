@@ -20,8 +20,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/syscaller"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/sessionretention"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/sessionretention"
 )
 
 // childSessionPrefixes are the delegation families' child-session id

@@ -12,7 +12,7 @@ import (
 // of the placement boundary: a stored session keeps its exact private
 // environment_ref (kind, id, revision). The public side, that no Harness field or
 // HTTP projection exposes placement, is TestPathSurfaceInventoryEnforcesPublicBoundary
-// in session/server. The check lives here so the session module does not require
+// in serverkit/server. The check lives here so the serverkit module does not require
 // the driver contracts module for it.
 func TestDriverStorageKeepsExactEnvironmentRef(t *testing.T) {
 	driverFields := (&driverv1.SessionMetadataEntry{}).ProtoReflect().Descriptor().Fields()

@@ -9,7 +9,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	serveradapter "github.com/stacklok/mecatl/session/server"
+	serveradapter "github.com/stacklok/mecatl/serverkit/server"
 )
 
 var errMCPRuntimeUnavailable = errors.New("mcp runtime is unavailable")

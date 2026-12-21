@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/session"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 // The types in this file are a broker-internal contract between a broker's

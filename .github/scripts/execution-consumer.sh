@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds execution/testdata/consumer as an outside host: engine resolves to the
 # published version the root go.mod requires. A sibling module the root pins at the
-# untagged placeholder v0.0.0 (contracts or session, before their first tag) resolves
+# untagged placeholder v0.0.0 (contracts or serverkit, before their first tag) resolves
 # to the checkout instead, because no proxy can serve it. Any other sibling pinned at
 # v0.0.0 still fails the `go list -m all` below.
 set -eu
@@ -19,11 +19,11 @@ go mod edit \
 	-require=github.com/stacklok/mecatl@v0.0.0 \
 	-replace=github.com/stacklok/mecatl="$root"
 # Go ignores the root's own replace directives when the root is a dependency, so the
-# contracts and session modules, which the root pins at the placeholder v0.0.0 until
+# contracts and serverkit modules, which the root pins at the placeholder v0.0.0 until
 # their first tag, have to be replaced here. Only these two: a different sibling at
 # v0.0.0 must fail the `go list -m all` below. Once the root pins a real version of a
 # module this adds nothing for it.
-for nested in contracts session; do
+for nested in contracts serverkit; do
 	placeholder=github.com/stacklok/mecatl/$nested
 	if [ "$(cd "$root" && GOWORK=off go list -m -f '{{.Version}}' "$placeholder")" = v0.0.0 ]; then
 		go mod edit -replace="$placeholder=$root/$nested"

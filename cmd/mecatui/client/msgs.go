@@ -823,7 +823,7 @@ const deliveryNotePrefix = "[scheduled task "
 // body). Detection keys off the fence opener FOLLOWED by the header prefix so a
 // non-delivery user prompt (never fenced) cannot match, and a user who literally
 // typed "[scheduled task …" (un-fenced) is NOT mis-detected. This mirrors the
-// server relay's isDeliveryNoteText (session/server/grpc.go) — the two
+// server relay's isDeliveryNoteText (serverkit/server/grpc.go) — the two
 // share the SAME detection contract.
 const deliveryNoteFenceOpener = "<<<UNTRUSTED\n"
 

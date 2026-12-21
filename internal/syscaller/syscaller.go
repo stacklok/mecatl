@@ -24,7 +24,7 @@ import (
 	"context"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/session/sysprincipal"
+	"github.com/stacklok/mecatl/serverkit/sysprincipal"
 )
 
 // Root names one internal goroutine root. It is the Subject of that root's
@@ -49,7 +49,7 @@ const (
 	// AND (issue #1334) clears this process's own lease-loss tombstones for
 	// awaiting/cancelled sessions once a trial-Acquire proves the lease free.
 	// The session server authorizes it by name, so its value comes from the
-	// session module.
+	// serverkit module.
 	RootStaleSessionReconcile Root = sysprincipal.StaleSessionReconcileSubject
 	// RootJWKSRefresh is the token validator's background JWKS refresh, which
 	// owns the server-root context handed to the validator constructor.
@@ -59,7 +59,7 @@ const (
 // Issuer is the synthetic issuer half of a system principal's (iss, sub)
 // identity pair. It is deliberately not a URL: no IdP mints these. The session
 // server's edge refuses an external caller that claims it, so its value comes
-// from the session module.
+// from the serverkit module.
 const Issuer = sysprincipal.Issuer
 
 // Roots is the registry of internal context roots — the single enumeration the
