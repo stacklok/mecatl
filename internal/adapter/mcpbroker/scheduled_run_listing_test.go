@@ -13,7 +13,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 // scheduledRunAttachment is the test attachment of a runtime whose gateway

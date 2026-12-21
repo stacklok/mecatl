@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestSDKTypescriptLocal_Scenario9_ReadyDocSchemaParity(t *testing.T) {

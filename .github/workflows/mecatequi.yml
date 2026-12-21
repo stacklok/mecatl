@@ -179,7 +179,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
-            session/go.sum
+            serverkit/go.sum
 
       # NO repo-token here, ON PURPOSE: this job runs the agent and its ONLY secret is the
       # LLM key (the token-boundary invariant above). setup-task's `repo-token` exists solely

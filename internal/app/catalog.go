@@ -42,7 +42,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/memory"
 	"github.com/stacklok/mecatl/internal/adapter/skills"
 	"github.com/stacklok/mecatl/internal/adapter/tools"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // catalogAssets are the PHASE-A PRODUCTS: the collaborators buildCatalog itself

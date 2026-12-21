@@ -55,7 +55,7 @@ vars:
     - internal/adaptersupport
     - contracts
     - identitybroker
-    - session
+    - serverkit
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
@@ -89,7 +89,7 @@ vars:
   RACE_SHARD_DTOGEN: ./internal/dtogen
   RACE_SHARD_TUI: ./cmd/mecatui/ui
   RACE_SHARD_APP: ./internal/app
-  # The server shard also runs the session module (session/server is its longest test binary).
+  # The server shard also runs the serverkit module (serverkit/server is its longest test binary).
   RACE_SHARD_SERVER: ./internal/identitybrokerintegration ./internal/serverintegration
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
@@ -130,9 +130,9 @@ tasks:
       # The identity broker is its own module so the session server and outside
       # hosts can embed it without the root module.
       - cd identitybroker && go build ./...
-      # The session module holds the session server (session/server) and the
+      # The serverkit module holds the session server (serverkit/server) and the
       # packages it needs, so an outside host can serve the Harness API from it.
-      - cd session && go build ./...
+      - cd serverkit && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
       # agentdef is the agent definition format shared by the identity broker
@@ -580,7 +580,7 @@ tasks:
   # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
   # test binaries of up to 17 minutes under -race, so their top-level tests are
   # split into parts; app and server run their RACE_SHARD_* packages, and server also runs the
-  # session module; `root` runs every other root package; `modules` runs every other module and
+  # serverkit module; `root` runs every other root package; `modules` runs every other module and
   # the microvm_dev gates.
   # Together the shards run exactly test:race.
   test:race:shard:
@@ -639,7 +639,7 @@ tasks:
     internal: true
     cmds:
       - task: test:_module
-        vars: {MODULE: session, RACE: '-race'}
+        vars: {MODULE: serverkit, RACE: '-race'}
       - task: test:_race-packages
         vars: {PACKAGES: '{{.RACE_SHARD_SERVER}}'}
 
@@ -651,7 +651,7 @@ tasks:
   test:_race-shard-modules:
     internal: true
     vars:
-      MODULES: {ref: 'without .GO_MODULES "." "session"'}
+      MODULES: {ref: 'without .GO_MODULES "." "serverkit"'}
     deps:
       - for: {var: MODULES}
         task: test:_module
@@ -773,7 +773,7 @@ tasks:
       - go test .github/scripts/module-publication-workflow_test.go
 
   test:module-publication:
-    desc: Check releaseable module pins against main and compile the published adapters and session tags through the public Go proxy without workspace replacements; VERSION checks that tag of MODULE (adapters by default, or session) instead of its pin.
+    desc: Check releaseable module pins against main and compile the published adapters and serverkit tags through the public Go proxy without workspace replacements; VERSION checks that tag of MODULE (adapters by default, or session) instead of its pin.
     vars:
       VERSION: '{{.VERSION | default .MODULE_PUBLICATION_VERSION | default ""}}'
       MODULE: '{{.MODULE | default .MODULE_PUBLICATION_MODULE | default "adapters"}}'
@@ -807,22 +807,22 @@ tasks:
     cmds:
       - sh .github/scripts/server-consumer.sh
 
-  test:session-consumer:
-    desc: Build and run session/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network; last line PASS). SIBLINGS=checkout (default, CI) takes every repository module in the host's graph (engine, contracts, identitybroker, agentdef) from the checkout; SIBLINGS=published takes the versions session/go.mod pins from the proxy (run it when publishing the session module). SESSION_CONSUMER_SIBLINGS in the environment works too.
+  test:serverkit-consumer:
+    desc: Build and run serverkit/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network; last line PASS). SIBLINGS=checkout (default, CI) takes every repository module in the host's graph (engine, contracts, identitybroker, agentdef) from the checkout; SIBLINGS=published takes the versions serverkit/go.mod pins from the proxy (run it when publishing the serverkit module). SERVERKIT_CONSUMER_SIBLINGS in the environment works too.
     vars:
-      SIBLINGS: '{{.SIBLINGS | default .SESSION_CONSUMER_SIBLINGS | default "checkout"}}'
+      SIBLINGS: '{{.SIBLINGS | default .SERVERKIT_CONSUMER_SIBLINGS | default "checkout"}}'
     cmds:
       # Inline and quoted, not an env: block: Task lets an exported
-      # SESSION_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
-      - SESSION_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/session-consumer.sh
+      # SERVERKIT_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
+      - SERVERKIT_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/serverkit-consumer.sh
 
   test:server-tests-standalone:
-    desc: Build the session module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
+    desc: Build the serverkit module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
     cmds:
       - sh .github/scripts/server-tests-standalone.sh
 
   server:closure:
-    desc: Check and count what session/server reaches in this repository's modules and third-party modules (#3093).
+    desc: Check and count what serverkit/server reaches in this repository's modules and third-party modules (#3093).
     cmds:
       - go test ./internal/apicheck -run TestServerImportClosure -v -count=1
 
@@ -837,10 +837,10 @@ tasks:
     cmds:
       - cd integration/microvm && GOWORK=off go test ./...
 
-  test:session-standalone:
+  test:serverkit-standalone:
     desc: |
-      Prove the session module builds, vets + tests with NO workspace
-      (GOWORK=off) against the sibling versions session/go.mod pins: it, tests
+      Prove the serverkit module builds, vets + tests with NO workspace
+      (GOWORK=off) against the sibling versions serverkit/go.mod pins: it, tests
       included, never reaches the root module. Its go.mod must not require the
       root module, its module graph must not hold it, and no package in its
       `go list -deps -test` closure may belong to it. Until the engine API the
@@ -849,30 +849,30 @@ tasks:
       runs the same build with the siblings taken from the checkout.
     cmds:
       - cmd: |
-          cd session
+          cd serverkit
           if go mod edit -json | grep -E '"Path": "github\.com/stacklok/mecatl"'; then
-            echo "session/go.mod requires the root module" >&2
+            echo "serverkit/go.mod requires the root module" >&2
             exit 1
           fi
           if go mod edit -json | grep -E '"Replace"'; then
-            echo "session/go.mod has a replace directive; a publishable module has none" >&2
+            echo "serverkit/go.mod has a replace directive; a publishable module has none" >&2
             exit 1
           fi
-      - cd session && GOWORK=off go build ./...
-      - cd session && GOWORK=off go vet ./...
+      - cd serverkit && GOWORK=off go build ./...
+      - cd serverkit && GOWORK=off go vet ./...
       - cmd: |
-          cd session
+          cd serverkit
           modules="$(GOWORK=off go list -m all)" || exit 1
           if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl '; then
-            echo "the session module's graph holds the root module" >&2
+            echo "the serverkit module's graph holds the root module" >&2
             exit 1
           fi
           deps="$(GOWORK=off go list -deps -test -f '{{"{{"}}.ImportPath{{"}}"}} {{"{{"}}with .Module{{"}}"}}{{"{{"}}.Path{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)" || exit 1
           if printf '%s\n' "$deps" | grep -E ' github\.com/stacklok/mecatl$'; then
-            echo "the session module, tests included, reaches root module packages" >&2
+            echo "the serverkit module, tests included, reaches root module packages" >&2
             exit 1
           fi
-      - cd session && GOWORK=off go test ./...
+      - cd serverkit && GOWORK=off go test ./...
 
   test:engine-standalone:
     desc: |
@@ -1453,7 +1453,7 @@ tasks:
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd identitybroker && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
-      - 'cd session && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd serverkit && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1502,10 +1502,10 @@ tasks:
       # contracts/ is the published module of the generated Harness API code; its own
       # grpc/protobuf/x/net pins, not the root's selected versions, are what outside clients get.
       - cmd: set -o pipefail; cd contracts && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
-      # The session module is published for outside hosts of the Harness API. go.work
-      # is active, so this scans the workspace-selected versions, not session/go.mod's
+      # The serverkit module is published for outside hosts of the Harness API. go.work
+      # is active, so this scans the workspace-selected versions, not serverkit/go.mod's
       # own pins; it moves to GOWORK=off once the sibling tags exist (#3197). No allowlist.
-      - cmd: set -o pipefail; cd session && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      - cmd: set -o pipefail; cd serverkit && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # The identity broker carries toolhive/pkg/authserver: the root's allowlist, same expiry.
       - cmd: set -o pipefail; cd identitybroker && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
@@ -1530,7 +1530,7 @@ tasks:
       - '"$GOLANGCI_LINT" run --allow-parallel-runners --fix ./...'
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
-      - 'cd session && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
+      - 'cd serverkit && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd environment/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd provider/ssefilter && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
@@ -1568,7 +1568,7 @@ tasks:
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/server-consumer_test.sh
-      - sh .github/scripts/session-consumer_test.sh
+      - sh .github/scripts/serverkit-consumer_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py

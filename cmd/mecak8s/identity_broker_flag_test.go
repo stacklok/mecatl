@@ -12,7 +12,7 @@ import (
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // TestIdentityBrokerRequiresOwnerIdentitySubID pins fail-closed startup: with

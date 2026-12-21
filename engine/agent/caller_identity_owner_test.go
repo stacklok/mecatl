@@ -38,7 +38,7 @@ var (
 // attribution unproven.
 //
 // The service half (a forked session inheriting the source session's owner) is
-// pinned by the same-named test in session/server.
+// pinned by the same-named test in serverkit/server.
 func TestCallerIdentity_Scenario3_ForkInheritsSourceOwner(t *testing.T) {
 	for _, path := range []struct {
 		name string

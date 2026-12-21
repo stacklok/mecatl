@@ -1,8 +1,8 @@
 package serverintegration
 
-// Copies of the session/server test helpers that the store-backed tests moved
+// Copies of the serverkit/server test helpers that the store-backed tests moved
 // here use (#3196): those tests need a real store backend (jsonlstore,
-// redisstore), which the session module does not depend on.
+// redisstore), which the serverkit module does not depend on.
 
 import (
 	"context"
@@ -29,8 +29,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
 var (

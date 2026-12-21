@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/stacklok/mecatl/internal/syscaller"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // systemAccessTable classifies each syscaller.Root's explicit
@@ -13,7 +13,7 @@ import (
 // universal ownership bypass — every other caller-owned boundary (GetSession,
 // GetSchedule, …) denies it exactly like any other non-matching identity
 // (TestCallerSeparation_Scenario4_SystemPrincipalIsNotUniversalBypass in
-// session/server).
+// serverkit/server).
 //
 // syscaller is a root-module package, so this half of the server's
 // classification guard lives here; server.ValidateClassifiedNames validates

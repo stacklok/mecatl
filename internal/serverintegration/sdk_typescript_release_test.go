@@ -14,7 +14,7 @@ import (
 
 	_ "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/agent"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 type sdkRPCCatalogRow struct {
@@ -179,7 +179,7 @@ func TestSDKTypescriptRelease_Scenario1_PublicServiceProjectionParity(t *testing
 		}
 		mapped[row.backingService] = struct{}{}
 		if row.backingService == "serverInfoResponse" {
-			serverInfoSource, err := os.ReadFile(filepath.Join(repoRoot(t), "session", "server", "serverinfo.go"))
+			serverInfoSource, err := os.ReadFile(filepath.Join(repoRoot(t), "serverkit", "server", "serverinfo.go"))
 			if err != nil {
 				t.Fatalf("read server-info projection source: %v", err)
 			}

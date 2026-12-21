@@ -36,7 +36,7 @@ import (
 	anthropicprovider "github.com/stacklok/mecatl/provider/anthropic"
 	openairesponse "github.com/stacklok/mecatl/provider/openai"
 	openaichatprovider "github.com/stacklok/mecatl/provider/openaichat"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestRootSessionProviderCorrelation_ConfiguredGuardrailDispatchPreservesRoot(t *testing.T) {

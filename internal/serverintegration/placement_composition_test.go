@@ -12,7 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	microvmadapter "github.com/stacklok/mecatl/internal/adapter/microvm"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestPlacementReadinessFailurePersistsNothingAndDoesNotFallBack(t *testing.T) {

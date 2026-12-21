@@ -22,7 +22,7 @@ import (
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 const (

@@ -22,7 +22,7 @@ import (
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 type pendingCreateBackend struct {

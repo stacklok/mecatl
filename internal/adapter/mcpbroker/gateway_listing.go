@@ -10,8 +10,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/identitybroker"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/session/agentcredential"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 // defaultGatewayListingInterval is the least time between two listings of a

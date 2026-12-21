@@ -28,7 +28,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 var fakeExecutorFingerprint = strings.Repeat("ab", 32)

@@ -23,7 +23,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/envscrub"
 	"github.com/stacklok/mecatl/internal/adapter/jevrouter"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	serveradapter "github.com/stacklok/mecatl/session/server"
+	serveradapter "github.com/stacklok/mecatl/serverkit/server"
 )
 
 func jevTestServer(t *testing.T, choice string, confidence float64, input, output int) (*httptest.Server, *atomic.Int32) {

@@ -20,7 +20,7 @@ func TestSDKTypescriptCore_Scenario3_ErrorCodeParity(t *testing.T) {
 		regexp.MustCompile(`^[a-z0-9_]+$`),
 	)
 
-	// The server's error registries, pinned by the session/server test of the same name.
+	// The server's error registries, pinned by the serverkit/server test of the same name.
 	wire := sdkParityGolden(t, "error_codes.golden")
 
 	missing := setDifference(wire, typed)

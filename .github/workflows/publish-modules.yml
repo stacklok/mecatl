@@ -260,13 +260,13 @@ jobs:
       branch: ${{ needs.preflight.outputs.branch }}
       parent: ${{ needs.openaichat.outputs.head }}
 
-  session:
+  serverkit:
     needs: [preflight, adapters]
     uses: ./.github/workflows/publish-module.yml
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     with:
-      module: session
+      module: serverkit
       source: ${{ needs.preflight.outputs.source }}
       versions: ${{ needs.preflight.outputs.versions }}
       branch: ${{ needs.preflight.outputs.branch }}
@@ -279,7 +279,7 @@ jobs:
   # null represents a deleted sum file. This is a current-run Actions artifact,
   # not a cache or executable patch; adoption-pr validates it on a fresh runner.
   reconcile:
-    needs: [preflight, session]
+    needs: [preflight, serverkit]
     if: ${{ !inputs.preflight_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -288,7 +288,7 @@ jobs:
     env:
       SOURCE: ${{ needs.preflight.outputs.source }}
       VERSIONS: ${{ needs.preflight.outputs.versions }}
-      PARENT: ${{ needs.session.outputs.head }}
+      PARENT: ${{ needs.serverkit.outputs.head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -297,7 +297,7 @@ jobs:
           path: tooling
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.session.outputs.head }}
+          ref: ${{ needs.serverkit.outputs.head }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
@@ -328,7 +328,7 @@ jobs:
   # merge commit, tags must actually be ancestors of main. Concurrency above does
   # not reserve a release across PR review waits: humans coordinate open adoptions.
   adoption-pr:
-    needs: [preflight, session, reconcile]
+    needs: [preflight, serverkit, reconcile]
     if: ${{ !inputs.preflight_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -336,7 +336,7 @@ jobs:
     env:
       SOURCE: ${{ needs.preflight.outputs.source }}
       VERSIONS: ${{ needs.preflight.outputs.versions }}
-      PARENT: ${{ needs.session.outputs.head }}
+      PARENT: ${{ needs.serverkit.outputs.head }}
       BRANCH: ${{ needs.preflight.outputs.branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

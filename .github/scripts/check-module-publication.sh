@@ -82,13 +82,13 @@ check_requirements contracts/go.mod
 check_requirements contracts/gen/go/mecatl/driver/go.mod
 check_requirements adapters/go.mod
 check_requirements identitybroker/go.mod
-check_requirements session/go.mod
+check_requirements serverkit/go.mod
 
 # MODULE_PUBLICATION_VERSION checks that tag of one module instead of its pin.
 selected=${MODULE_PUBLICATION_MODULE:-adapters}
 case "$selected" in
-  adapters|session) ;;
-  *) echo "MODULE_PUBLICATION_MODULE must be adapters or session, not $selected" >&2; exit 1 ;;
+  adapters|serverkit) ;;
+  *) echo "MODULE_PUBLICATION_MODULE must be adapters or serverkit, not $selected" >&2; exit 1 ;;
 esac
 
 # A checkout's go.work, replace directives, and warmed cache must not provide
@@ -112,6 +112,15 @@ check_published() {
     echo "root and microVM integration must pin the same published $published version" >&2
     exit 1
   }
+  # Before its first publication a module is pinned at the v0.0.0 placeholder
+  # with a local replace, and has no tag; the publication run raises the pins.
+  # Once any tag of the module exists, v0.0.0 fails below like any untagged pin.
+  if [ "$pin" = v0.0.0 ] && [ -z "$(git -C "$root" tag -l "$published/v*")" ]; then
+    if [ "$published" != "$selected" ] || [ -z "${MODULE_PUBLICATION_VERSION:-}" ]; then
+      echo "$published is not published yet (v0.0.0 placeholder, no $published/v* tag): public proof skipped" >&2
+      return 0
+    fi
+  fi
   want=$pin
   if [ "$published" = "$selected" ]; then
     want=${MODULE_PUBLICATION_VERSION:-$pin}
@@ -153,4 +162,4 @@ EOF
   )
 }
 check_published adapters /grpcdriver /jsonlstore /redisstore
-check_published session /server
+check_published serverkit /server

@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/session/mcpapi"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/mcpapi"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // The server asks its MCP provider only for resources and prompts, through its own

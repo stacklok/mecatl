@@ -34,7 +34,7 @@ func TestSDKServerDiscovery_Scenario4_ConstantRegistryParity(t *testing.T) {
 		regexp.MustCompile(`(?m)^  [A-Za-z][A-Za-z0-9]*: "([a-z0-9_]+)",$`),
 		"TypeScript server features",
 	)
-	// The server's feature registry, pinned by the session/server test of the same name.
+	// The server's feature registry, pinned by the serverkit/server test of the same name.
 	wireFeatures := sdkParityGolden(t, "features.golden")
 	assertParitySets(t, "Go/TypeScript server-feature registry", wireFeatures, typedFeatures)
 

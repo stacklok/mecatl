@@ -14,7 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/dream"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 const duplicateDreamPlan = `{"exact_duplicates":[{"survivor":"a","superseded":["b"],"reason":"same"}],"synthesized_replacements":[]}`

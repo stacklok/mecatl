@@ -65,8 +65,8 @@ func TestSessionLoadFailureClassificationIsClosedAndPortOwned(t *testing.T) {
 		t.Fatalf("open-ended class accepted: %d %q", class, class.String())
 	}
 
-	// The session server lives in the session module of the same checkout.
-	root := filepath.Join("..", "..", "session", "server")
+	// The session server lives in the serverkit module of the same checkout.
+	root := filepath.Join("..", "..", "serverkit", "server")
 	files, err := filepath.Glob(filepath.Join(root, "*.go"))
 	if err != nil {
 		t.Fatal(err)

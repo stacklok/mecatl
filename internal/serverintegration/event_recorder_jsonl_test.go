@@ -15,11 +15,11 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
-// The test of the same name in session/server pins the recorder's chunk bound
+// The test of the same name in serverkit/server pins the recorder's chunk bound
 // (maxCoalescedTextBytes, 1 MiB) over an in-memory log; this one runs the same
 // text through a real JSONL log and checks that it round-trips exactly.
 const recorderTextBytes = 1 << 20

@@ -32,8 +32,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
 // --- harness -----------------------------------------------------------------
@@ -811,7 +811,7 @@ func TestSDKServerEnablers_Scenario9_SingleMCPValidationPath(t *testing.T) {
 		// classifier that wraps it. A consuming adapter may call the classifier (that
 		// is the shared path) but must never reach past it to the URL check, which
 		// would mean it had classified the entry itself.
-		for _, pkg := range []string{"internal/adapter/acp", "session/server"} {
+		for _, pkg := range []string{"internal/adapter/acp", "serverkit/server"} {
 			for _, file := range goFilesIn(t, pkg) {
 				src := parseGo(t, file)
 				ast.Inspect(src, func(n ast.Node) bool {
@@ -842,7 +842,7 @@ func TestSDKServerEnablers_Scenario9_SingleMCPValidationPath(t *testing.T) {
 		// seam, the unforgeable ClientMCPGrant type — see
 		// TestSDKServerEnablers_Scenario9_ClientMCPGrantIsUnforgeable. Kept because
 		// it costs nothing and does occasionally fire, not because it proves the AC.
-		for _, pkg := range []string{"internal/adapter/acp", "session/server"} {
+		for _, pkg := range []string{"internal/adapter/acp", "serverkit/server"} {
 			for _, file := range goFilesIn(t, pkg) {
 				body, err := os.ReadFile(file)
 				if err != nil {

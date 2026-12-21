@@ -13,7 +13,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/stacklok/mecatl/engine/session"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 type authenticatedDiscoveryFunc func(context.Context, oauth2.TokenSource, string) (AuthenticatedCapabilities, error)

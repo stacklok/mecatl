@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 var errReflectionMaterializationClosed = errors.New("reflection materialization is closed")

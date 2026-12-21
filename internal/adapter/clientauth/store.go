@@ -24,7 +24,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
-	"github.com/stacklok/mecatl/session/resourceurl"
+	"github.com/stacklok/mecatl/serverkit/resourceurl"
 )
 
 // #nosec G101 -- this is a namespace identifier, not a credential.

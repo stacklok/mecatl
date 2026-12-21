@@ -29,9 +29,9 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
-	brokercontract "github.com/stacklok/mecatl/session/mcpbroker"
-	"github.com/stacklok/mecatl/session/server"
-	"github.com/stacklok/mecatl/session/server/servertest"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
 )
 
 type multiUpstreamTokenStore struct {

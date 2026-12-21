@@ -45,7 +45,7 @@
 #          server-consumer.sh against the PUBLISHED engine. Engine source is not
 #          relevant: the check never compiles the checkout's engine, so a PR that
 #          changes only engine/ skips it. Delete this category with the script
-#          when the session module (#3093) replaces the check.
+#          when the serverkit module (#3093) replaces the check.
 #
 # The classification is fail-closed. Any malformed, empty, or unterminated input
 # prints "true" (RUN the family) regardless of category, and an unknown category
@@ -110,11 +110,11 @@ irrelevant() {
       return 0
       ;;
     module_publication)
-      # The published adapters and session closures change only when their module
+      # The published adapters and serverkit closures change only when their module
       # pins or this proof's own recipe/classifier changes. A Go source edit alone
       # cannot alter an existing immutable tag.
       case "$1" in
-        go.mod|go.sum|agentdef/go.mod|agentdef/go.sum|engine/go.mod|engine/go.sum|adapters/go.mod|adapters/go.sum|internal/adaptersupport/go.mod|internal/adaptersupport/go.sum|contracts/go.mod|contracts/go.sum|contracts/gen/go/mecatl/driver/go.mod|contracts/gen/go/mecatl/driver/go.sum|identitybroker/go.mod|identitybroker/go.sum|session/go.mod|session/go.sum|integration/microvm/go.mod|integration/microvm/go.sum|Taskfile.yml|.github/workflows/ci.yml|.github/scripts/check-module-publication*.sh|.github/scripts/relevant-changes*.sh)
+        go.mod|go.sum|agentdef/go.mod|agentdef/go.sum|engine/go.mod|engine/go.sum|adapters/go.mod|adapters/go.sum|internal/adaptersupport/go.mod|internal/adaptersupport/go.sum|contracts/go.mod|contracts/go.sum|contracts/gen/go/mecatl/driver/go.mod|contracts/gen/go/mecatl/driver/go.sum|identitybroker/go.mod|identitybroker/go.sum|serverkit/go.mod|serverkit/go.sum|integration/microvm/go.mod|integration/microvm/go.sum|Taskfile.yml|.github/workflows/ci.yml|.github/scripts/check-module-publication*.sh|.github/scripts/relevant-changes*.sh)
           return 1 ;;
       esac
       return 0
@@ -125,7 +125,7 @@ irrelevant() {
       case "$1" in
         environment/microvm/*|integration/microvm/*|engine/*|internal/adapter/microvm/*|internal/adapter/microvmmanager/*|internal/app/*|cmd/mecated/*|cmd/mecatui/*|go.mod|go.sum|go.work|Taskfile.yml|.golangci.yml|.github/workflows/ci.yml|.github/workflows/microvm-e2e.yml|.github/scripts/relevant-changes.sh|.github/scripts/relevant-changes_test.sh|.github/scripts/relevant-changes-workflow_test.sh|.github/scripts/microvm-ci-release_test.sh|.github/scripts/install-microvm-release.sh)
           return 1 ;;
-        README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|authn/*|provider/*|contracts/*|deploy/*|examples/*|perf/*|cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|internal/adapter/*|session/*|internal/apicheck/*|internal/buildinfo/*|internal/codex/*|internal/fixture/*|internal/test/*)
+        README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|authn/*|provider/*|contracts/*|deploy/*|examples/*|perf/*|cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|internal/adapter/*|serverkit/*|internal/apicheck/*|internal/buildinfo/*|internal/codex/*|internal/fixture/*|internal/test/*)
           return 0 ;;
       esac
       return 1
@@ -142,7 +142,7 @@ irrelevant() {
       ;;
     server_skew)
       case "$1" in
-        internal/*|session/*|contracts/*|mcp/*|\
+        internal/*|serverkit/*|contracts/*|mcp/*|\
         go.mod|go.sum|go.work|Taskfile.yml|.github/workflows/ci.yml|\
         .github/scripts/server-consumer.sh|.github/scripts/server-consumer_test.sh|\
         .github/scripts/relevant-changes.sh)

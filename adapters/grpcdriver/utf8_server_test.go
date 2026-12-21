@@ -56,7 +56,7 @@ func (utf8BadSource) CommandBody(context.Context, string) (string, bool, error) 
 }
 
 // TestDriverServersSurviveInvalidUTF8 is the issue-#402 backstop for the DRIVER
-// protocol — the second proto projection, which session/server's mapper
+// protocol — the second proto projection, which serverkit/server's mapper
 // backstop cannot reach. Skill/agent/soul/command content is read off the
 // workspace as raw bytes, so a Latin-1 file would fail proto.Marshal and turn
 // ListSkills / GetSkillBody / ListAgentDefs / LoadSoul into codes.Internal.

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/adapters/jsonlstore"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // TestGapMarkerObservedCrossProcess is AC7.7: the best-effort durable

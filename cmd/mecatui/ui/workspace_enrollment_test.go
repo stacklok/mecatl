@@ -163,7 +163,7 @@ func TestWorkspaceEnrollmentConnectedRechecksAndResubmitsOnce(t *testing.T) {
 }
 
 // enginePendingRefusal is the engine's refusal of a prompt while the workspace
-// enrollment is pending, as a run result carries it. session/server's
+// enrollment is pending, as a run result carries it. serverkit/server's
 // TestPromptWhileEnrollmentIsPendingIsRefusedWithTheTextTheTUIMatches pins the
 // text against a real run.
 const enginePendingRefusal = "agent: record user prompt: session: illegal transition: RecordUserPrompt while workspace enrollment is pending"

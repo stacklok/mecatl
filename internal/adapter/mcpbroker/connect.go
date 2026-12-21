@@ -7,7 +7,7 @@ import (
 	"net/url"
 
 	"github.com/stacklok/mecatl/engine/port"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 // The connect link: an address on the gateway's host, the same for every

@@ -9,22 +9,22 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stacklok/mecatl/internal/adapter/toolkit"
-	"github.com/stacklok/mecatl/session/mcpapi"
+	"github.com/stacklok/mecatl/serverkit/mcpapi"
 )
 
-// Prompt is defined in the leaf package session/mcpapi so the session server can
+// Prompt is defined in the leaf package serverkit/mcpapi so the session server can
 // name it without importing this adapter. The alias names the identical type.
 type Prompt = mcpapi.Prompt
 
-// PromptArgument is defined in the leaf package session/mcpapi; the alias names the
+// PromptArgument is defined in the leaf package serverkit/mcpapi; the alias names the
 // identical type.
 type PromptArgument = mcpapi.PromptArgument
 
-// PromptResult is defined in the leaf package session/mcpapi; the alias names the
+// PromptResult is defined in the leaf package serverkit/mcpapi; the alias names the
 // identical type.
 type PromptResult = mcpapi.PromptResult
 
-// PromptMessage is defined in the leaf package session/mcpapi; the alias names the
+// PromptMessage is defined in the leaf package serverkit/mcpapi; the alias names the
 // identical type.
 type PromptMessage = mcpapi.PromptMessage
 

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/identitybroker"
-	"github.com/stacklok/mecatl/session/agentcredential"
-	contract "github.com/stacklok/mecatl/session/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 const gatewayEnrollmentTestLink = "https://gateway.example/v1/mcp/connect"

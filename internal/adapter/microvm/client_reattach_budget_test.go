@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/session/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestReattachWholeColdAcquisitionUsesCallerBudgetNotHotResolveBudget(t *testing.T) {

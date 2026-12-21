@@ -68,4 +68,4 @@ compares availability; public operator pages own procedures and prerequisites.
 | 3 | [Extension points](../user-docs/building/go/extension-points/index.md) |
 | 4 | [`engine/COMPATIBILITY.md`](../engine/COMPATIBILITY.md), the stability contract |
 | Adapters | [`adapters/COMPATIBILITY.md`](../adapters/COMPATIBILITY.md): published stores and the remote driver |
-| Session server | [Host the session service](../user-docs/building/go/host-session-service.md), then [`session/COMPATIBILITY.md`](../session/COMPATIBILITY.md): serving the Harness API from your own Go service |
+| Session server | [Host the session service](../user-docs/building/go/host-session-service.md), then [`serverkit/COMPATIBILITY.md`](../serverkit/COMPATIBILITY.md): serving the Harness API from your own Go service |

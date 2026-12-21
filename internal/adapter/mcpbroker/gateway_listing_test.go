@@ -22,7 +22,7 @@ import (
 	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/identitybroker/adapter/inprocesshttp"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/session/agentcredential"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
 )
 
 // anonymousMCPProfile serves an anonymous MCP backend, offline, with tools,

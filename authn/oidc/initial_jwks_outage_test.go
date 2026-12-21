@@ -14,7 +14,7 @@ import (
 // startup boundary: an unavailable initial JWKS fetch prevents validator startup.
 // The session server test
 // TestCallerIdentity_Scenario1_JWKSDownIsTransientNotUnauthorized
-// (session/server) independently pins post-start outage mapping (gRPC Unavailable
+// (serverkit/server) independently pins post-start outage mapping (gRPC Unavailable
 // and HTTP 503), handler exclusion, and the distinction from 401-class token
 // rejection.
 func TestInitialJWKSOutagePreventsValidatorStartup(t *testing.T) {

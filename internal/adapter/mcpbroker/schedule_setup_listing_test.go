@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/identitybroker"
-	"github.com/stacklok/mecatl/session/agentcredential"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
 )
 
 // setupListingRuntime is a runtime whose gateway routes servers, listed by

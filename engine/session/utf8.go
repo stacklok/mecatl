@@ -19,7 +19,7 @@ import "strings"
 // proto message must be valid UTF-8 first. This is the single shared repair
 // primitive consumed by BOTH the loop's effective-payload choke point
 // (engine/agent execute, via RepairToolResult) and the protobuf-projection
-// backstop (session/server mapper). engine/session is the domain
+// backstop (serverkit/server mapper). engine/session is the domain
 // leaf (stdlib-only), so both layers may import it without violating the
 // inward-only dependency rule.
 func ToValidUTF8(s string) string {

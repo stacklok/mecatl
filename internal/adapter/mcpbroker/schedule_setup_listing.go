@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/stacklok/mecatl/session/agentcredential"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
 )
 
 // ListScheduleSetupTools is a schedule setup's listing (design "Schedule

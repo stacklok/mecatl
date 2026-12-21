@@ -28,7 +28,7 @@ export type LifecycleHook = () => void | Promise<void>;
  * (it shares the generic `failed_precondition` bucket — see
  * `sdk/typescript/src/errors.ts`), so detection has to match the free-text
  * message the server actually emits
- * (`session/server/mcp_authorization.go`). Exported so
+ * (`serverkit/server/mcp_authorization.go`). Exported so
  * `agentSessions.ts` can use the SAME check to pick the right reply — one
  * predicate, not two that could silently drift apart.
  */

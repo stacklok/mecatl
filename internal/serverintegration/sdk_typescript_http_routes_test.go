@@ -532,7 +532,7 @@ type sdkHTTPSourceAnalysis struct {
 
 func parseSDKServerHTTP(t *testing.T) ([]sdkServerHTTPRoute, *sdkHTTPSourceAnalysis) {
 	t.Helper()
-	path := filepath.Join(repoRoot(t), "session", "server", "http.go")
+	path := filepath.Join(repoRoot(t), "serverkit", "server", "http.go")
 	fileset := token.NewFileSet()
 	file, err := parser.ParseFile(fileset, path, nil, 0)
 	if err != nil {

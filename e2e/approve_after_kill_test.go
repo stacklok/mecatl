@@ -224,7 +224,7 @@ type sseEvent struct {
 }
 
 // parseSSEEvents extracts decoded proto Events from the `data: ` frames of an
-// SSE body. Mirrors the server-test parseSSE helper (session/server/
+// SSE body. Mirrors the server-test parseSSE helper (serverkit/server/
 // http_test.go). A malformed data frame or oversized line fails the observation:
 // skipping either could hide a duplicate tool.result from the exactly-once oracle.
 func parseSSEEvents(body []byte) ([]sseEvent, error) {
