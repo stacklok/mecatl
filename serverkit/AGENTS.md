@@ -34,7 +34,7 @@ API goes under Unreleased, marked breaking when it is.
   publication tool rejects one.
 - Non-test imports follow the strict depguard rule `serverkit-module` in the root
   `.golangci.yml`. A test that needs a root package, a real store backend (the
-  `adapters` module), or files of the checkout outside `session/` belongs in
+  `adapters` module), or files of the checkout outside `serverkit/` belongs in
   `internal/serverintegration`, or uses a module-side fake (`servertest`,
   `engine/adapter/mem*`). The module's tests pass outside the monorepo.
 - `internal/apicheck` guards it: `TestServerkitModuleReachesNoRootPackage` (the whole

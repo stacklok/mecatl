@@ -21,4 +21,4 @@ and `serverkit/go.mod` never requires the root or carries a `replace` line.
   `task test:serverkit-standalone` does it against the published sibling pins.
 - `task test:serverkit-consumer` runs `serverkit/testdata/consumer`, the reference
   host, from a module outside `github.com/stacklok/`; keep it importing only the
-  session, engine and contracts modules, gRPC, protobuf and the standard library.
+  serverkit, engine and contracts modules, gRPC, protobuf and the standard library.
