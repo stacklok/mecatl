@@ -49,7 +49,9 @@ concurrently.
 
 By default, a child can read files and run commands in a temporary worktree. It
 cannot use `Edit` or `Write`, and Mecatl discards any changes made through
-Shell.
+Shell. The worktree includes uncommitted tracked changes and non-ignored
+untracked files, while omitting gitignored files; inline any needed gitignored
+context in `prompt`.
 
 |Argument|Purpose|
 |-|-|
@@ -128,10 +130,12 @@ coordination matters.
 
 Each member has a `name`, `role`, optional `mutating` flag, optional `provider`/`model` selector, and optional `reasoning_effort`. The first member is the lead: describe the final report it must produce. Other members should record findings and notify the lead. A named specialist accepts a model-only override, not a provider-bearing selector.
 
-Members are read-only by default. A mutating member gets a private writable copy
-of the workspace. Team workspaces are never merged or preserved, so the durable
-deliverable is the lead's consolidated report. Use `InspectMember` when you need
-one member's detail, passing the ID from the result's `Team id:` line.
+Members are read-only by default and run in a temporary worktree with the same
+file visibility as a read-only [Subagent](#subagent). A mutating member gets a
+private writable copy of the workspace. Team workspaces are never merged or
+preserved, so the durable deliverable is the lead's consolidated report. Use
+`InspectMember` when you need one member's detail, passing the ID from the
+result's `Team id:` line.
 
 `--max-team-tokens` sets a cumulative team budget. A call can tighten that value
 with `max_team_tokens`. When the team crosses the limit, it stops scheduling

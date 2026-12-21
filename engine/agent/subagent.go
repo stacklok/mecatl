@@ -1450,7 +1450,8 @@ func (t *SubagentTool) Spec() tool.ToolSpec {
 	// Without the note the assembled description is byte-stable
 	// (TestSubagentSpecShellDisabledNoteOption pins both sides).
 	shellClause := "By default the subagent is READ-ONLY: it can Read/Grep/Glob and run build/test/git " +
-		"in a throwaway worktree, but it has no Edit/Write and its file changes are discarded after the run"
+		"in a throwaway worktree (sees uncommitted tracked changes and non-ignored untracked files; " +
+		"gitignored files are absent, so inline them in `prompt`), with no Edit/Write and its changes discarded"
 	if t.shellDisabledNote != "" {
 		shellClause = "By default the subagent is READ-ONLY — " + t.shellDisabledNote + " — with no Edit/Write"
 	}
