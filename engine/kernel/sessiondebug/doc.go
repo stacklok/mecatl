@@ -13,8 +13,10 @@
 // schemas and media bytes are never rendered.
 //
 // Output is pure and deterministic: it carries no wall-clock or elapsed
-// timestamps, so callers prefix their own. Every payload string is rendered as
-// a Go-quoted literal, so payload text can never forge additional lines or
-// fields. The first line of a record or event is its metadata Summary; payload
-// follows on indented lines (or, for streamed progress, appended to that line).
+// timestamps, so callers prefix their own. Every text payload is rendered as a
+// Go-quoted literal (and valid single-line printable JSON arguments as compact
+// JSON), so payload text can never forge additional lines or fields. Session
+// occurrence IDs omit the repeating "<session>:" prefix within transcripts, and
+// headers omit redundant summaries (such as untruncated byte counts or tool-name
+// lists) when the full payloads follow.
 package sessiondebug

@@ -217,15 +217,15 @@ func TestRecordViewSummaryAllKinds(t *testing.T) {
 		"effective-input run=" + run1 + " inputs=2",
 		"model-request id=" + req(run1, "1"),
 		"invocation-failure request=" + req(run1, "1") + " class=transport",
-		"usage id=" + sid + `:usage:1 purpose="main" run=` + run1 + " request=" + req(run1, "1") + ` state=active buckets=2 [route="route" model="first" in=10 out=5 cache-read=1 cache-write=0 reasoning=2] [out=0]`,
+		"usage id=" + sid + `:usage:1 purpose="main" request=` + req(run1, "1") + ` state=active [route="route" model="first" in=10 out=5 cache-read=1 reasoning=2] [out=0]`,
 		"model-request id=" + req(run1, "2") + " retry-of=" + req(run1, "1"),
-		"model-response request=" + req(run1, "2") + ` terminal=normal stop-reason="stop\nreason" items=6 parts=9 calls=3 tools=["read\nfile" "write" "exec"]`,
-		"usage id=" + sid + `:usage:2 purpose="main" run=` + run1 + " request=" + req(run1, "2") + ` state=active buckets=2 [route="route" model="second" in=10 out=5 cache-read=1 cache-write=0 reasoning=2] [out=0]`,
-		"tool-invocation call=" + req(run1, "2") + `:call:1 name="read\nfile" prerequisites=0`,
+		"model-response request=" + req(run1, "2") + ` terminal=normal stop-reason="stop\nreason" parts=9 calls=3 tools=["read\nfile" "write" "exec"]`,
+		"usage id=" + sid + `:usage:2 purpose="main" request=` + req(run1, "2") + ` state=active [route="route" model="second" in=10 out=5 cache-read=1 reasoning=2] [out=0]`,
+		"tool-invocation call=" + req(run1, "2") + `:call:1 name="read\nfile"`,
 		"tool-disposition call=" + req(run1, "2") + ":call:1 outcome=returned status=success capture=complete parts=6",
 		"tool-invocation call=" + req(run1, "2") + `:call:2 name="write" prerequisites=1`,
 		"tool-disposition call=" + req(run1, "2") + ":call:2 outcome=not-invoked reason=policy-rejected",
-		"tool-invocation call=" + req(run1, "2") + `:call:3 name="exec" prerequisites=0`,
+		"tool-invocation call=" + req(run1, "2") + `:call:3 name="exec"`,
 		"tool-disposition call=" + req(run1, "2") + ":call:3 outcome=indeterminate reason=timeout capture=truncated parts=1",
 		"usage id=" + sid + ":usage:2 state=withdrawn buckets=0",
 		"run-ended run=" + run1 + " reason=error",
@@ -269,7 +269,7 @@ func TestModelResponseSummaryOmitsAbsentStopReasonAndTools(t *testing.T) {
 	submitBatch(t, s, b)
 	snap := s.Snapshot()
 	got := snap.RecordAt(snap.RecordCount() - 1).Summary()
-	want := "model-response request=" + request.String() + " terminal=normal items=0 parts=0 calls=0"
+	want := "model-response request=" + request.String() + " terminal=normal items=0"
 	if got != want {
 		t.Fatalf("Summary = %q; want %q", got, want)
 	}

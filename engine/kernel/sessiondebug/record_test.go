@@ -21,11 +21,13 @@ func TestRecordAllKinds(t *testing.T) {
 	if len(kinds) != 15 {
 		t.Fatalf("fixture covered %d record kinds; want 15: %v", len(kinds), kinds)
 	}
-	// Every record is a header line (its Summary) plus payload lines that
-	// are indented, so the transcript's top-level lines are exactly the headers.
+	// Every record is a header line followed by indented payload lines, with
+	// session-relative IDs on occurrence-scoped records.
+	sidPrefix := f.snapshot.SessionID().String() + ":"
 	for i, s := range got {
-		if header, _, _ := strings.Cut(s, "\n"); header != f.snapshot.RecordAt(i).Summary() {
-			t.Errorf("record %d header = %q; want Summary %q", i, header, f.snapshot.RecordAt(i).Summary())
+		header, _, _ := strings.Cut(s, "\n")
+		if strings.Contains(header, sidPrefix) {
+			t.Errorf("record %d header still carries full session prefix: %q", i, header)
 		}
 	}
 	if joined := strings.Join(got, "\n"); joined != wantSnapshot {
@@ -100,5 +102,68 @@ func TestRecordRendersProviderMedia(t *testing.T) {
 	want := `  part[0]: media(document provider provider="prov\nname" reference="ref-1" mime="application/pdf" filename="a.pdf")`
 	if !strings.HasSuffix(got, "\n"+want) {
 		t.Errorf("Record = %q; want suffix %q", got, want)
+	}
+}
+
+func TestRecordJSONArgumentsAndFallback(t *testing.T) {
+	s, sid := newSession(t)
+	var req session.ModelRequestID
+	submit := func(build func(b *session.SessionCommit)) {
+		t.Helper()
+		b, err := s.BeginCommit()
+		must(t, err)
+		build(b)
+		if result, err := s.SubmitCommit(context.Background(), b); err != nil || !result.Accepted {
+			t.Fatalf("SubmitCommit = %+v, %v", result, err)
+		}
+	}
+	submit(func(b *session.SessionCommit) {
+		must(t, b.Create())
+		must(t, b.ReplaceModelBinding(sid, session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	})
+	var run session.RunID
+	submit(func(b *session.SessionCommit) {
+		var err error
+		run, err = b.StartRun()
+		must(t, err)
+		_, err = b.AddUserInput(run, session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}})
+		must(t, err)
+		view, err := b.View()
+		must(t, err)
+		req, err = b.AddModelRequest(run, view, session.ModelRequest{
+			Recipe: session.ConstructionRecipe{Algorithm: "alg", Version: 1, Parameters: []byte("p"), Check: []byte("c")},
+		})
+		must(t, err)
+	})
+	submit(func(b *session.SessionCommit) {
+		must(t, b.AddModelResponse(req, session.ModelResponse{
+			Terminal: session.ResponseTerminalNormal,
+			Items: []session.ResponseItem{
+				{Call: &session.RequestedCall{ProviderCallID: "c1", Name: "pretty", Arguments: []byte("{\n  \"a\": 1,\n  \"b\": \"x\\ny\"\n}")}},
+				{Call: &session.RequestedCall{ProviderCallID: "c2", Name: "broken", Arguments: []byte("{not\njson")}},
+				{Call: &session.RequestedCall{ProviderCallID: "c3", Name: "sep", Arguments: []byte("{\"s\":\"a\u2028b\"}")}},
+			},
+		}))
+	})
+	snap := s.Snapshot()
+	rv := snap.RecordAt(snap.RecordCount() - 1)
+	got := sessiondebug.Renderer{}.Record(rv)
+	for _, want := range []string{
+		`item[0] call id="c1" name="pretty" arguments={"a":1,"b":"x\ny"}`,
+		`item[1] call id="c2" name="broken" arguments="{not\njson"`,
+		`item[2] call id="c3" name="sep" arguments="{\"s\":\"a\u2028b\"}"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Record missing %q in:\n%s", want, got)
+		}
+	}
+	// Each call line stays strictly single-line (no embedded U+2028 or CR).
+	if strings.ContainsAny(got, "\r\u2028\u2029") {
+		t.Errorf("Record contains raw line separator: %q", got)
+	}
+	// MaxTextBytes truncates compact JSON safely.
+	trunc := sessiondebug.Renderer{MaxTextBytes: 8}.Record(rv)
+	if !strings.Contains(trunc, `item[0] call id="c1" name="pretty" arguments="{\"a\":1,\""...`) {
+		t.Errorf("truncated Record = \n%s", trunc)
 	}
 }

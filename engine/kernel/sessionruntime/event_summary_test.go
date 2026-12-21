@@ -84,7 +84,7 @@ func TestEventSummaryTokenQuotingAndTruncation(t *testing.T) {
 		return sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{
 			Result: sessionruntime.RunResult{EndReason: reason}}}.Summary()
 	}
-	const prefix = "run-ended run=none result-stage="
+	const prefix = "run-ended result-stage="
 	if got := ended("bad\nreason"); !strings.HasSuffix(got, ` end-reason="bad\nreason"`) || strings.ContainsAny(got, "\n\r") {
 		t.Errorf("quoted summary = %q", got)
 	}
@@ -121,7 +121,7 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := requireEvents(t, sub, committed)[0]
-	check(ev, fmt.Sprintf("committed prev=%d head=%d source=out-of-band new-records=1 records=%d", before, before+1, ev.Committed.Snapshot.RecordCount()))
+	check(ev, fmt.Sprintf("committed seq=%d->%d source=out-of-band +1 record (total=%d)", before, before+1, ev.Committed.Snapshot.RecordCount()))
 
 	// EventReloaded, after an independent writer makes the runtime stale.
 	p.commitBehind(t, p.sid)
@@ -149,19 +149,19 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		live = append(live, requireEvents(t, sub, progress)...)
 	}
 	for i, want := range []string{
-		"model-progress run=" + run1 + " request=" + req1 + " content-delta item=0 part=0 kind=reasoning bytes=" + fmt.Sprint(len(evDelta)),
-		"model-progress run=" + run1 + " request=" + req1 + " call-delta item=1 provider-call-id=\"c1\" name=\"read\" arg-bytes=" + fmt.Sprint(len(evDeltaArgs)),
-		"model-progress run=" + run1 + " request=" + req1 + " usage-snapshot state=active buckets=1 [in=4]",
-		"model-progress run=" + run1 + " request=" + req1 + " status phase=waiting-upstream",
+		"model-progress content-delta item=0 part=0 kind=reasoning bytes=" + fmt.Sprint(len(evDelta)) + " request=" + req1,
+		"model-progress call-delta item=1 provider-call-id=\"c1\" name=\"read\" arg-bytes=" + fmt.Sprint(len(evDeltaArgs)) + " request=" + req1,
+		"model-progress usage-snapshot state=active [in=4] request=" + req1,
+		"model-progress status phase=waiting-upstream request=" + req1,
 	} {
 		check(live[4+i], want)
 	}
-	check(live[0], "run-stage run=none request=none stage=request-commit")
-	check(live[2], "run-stage run="+run1+" request="+req1+" stage=admission")
+	check(live[0], "run-stage stage=request-commit")
+	check(live[2], "run-stage stage=admission request="+req1)
 	if k := live[1].Committed; k == nil || k.Source != sessionruntime.CommitSourceRun {
 		t.Fatalf("live[1] = %+v; want a run commit", live[1])
 	}
-	check(live[1], fmt.Sprintf("committed prev=%d head=%d source=run new-records=%d records=%d", reloadedHead, reloadedHead+1, recordsIn(t, live[1].Committed), live[1].Committed.Snapshot.RecordCount()))
+	check(live[1], fmt.Sprintf("committed seq=%d->%d source=run +%d records (total=%d)", reloadedHead, reloadedHead+1, recordsIn(t, live[1].Committed), live[1].Committed.Snapshot.RecordCount()))
 
 	sc.finish(t, modelexec.Outcome{Response: &session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop"),
 		Items: []session.ResponseItem{
@@ -178,9 +178,9 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	for _, e := range resolved {
 		switch e.Kind {
 		case sessionruntime.EventRunStage:
-			check(e, "run-stage run="+run1+" request="+req1+" stage="+e.RunStage.Stage.String())
+			check(e, "run-stage stage="+e.RunStage.Stage.String()+" request="+req1)
 		case sessionruntime.EventRunEnded:
-			check(e, "run-ended run="+run1+" result-stage=completed model-steps=1 tool-calls=0 end-reason=completed terminal=normal")
+			check(e, "run-ended result-stage=completed model-steps=1 tool-calls=0 end-reason=completed terminal=normal run="+run1)
 		default:
 			assertEventSummarySafe(t, e.Summary())
 		}
@@ -195,21 +195,21 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	paused := sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{RunID: runID,
 		Stage: sessionruntime.RunStageOutcomeCommit, Err: errors.New(evErr), Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageOutcomeCommit,
 			RunID: runID, ModelSteps: 2, ToolCalls: 3, ResponseTerminal: session.ResponseTerminalNormal, ReloadRequired: true}}}
-	check(paused, "run-paused run="+run1+" stage=outcome-commit result-stage=outcome-commit model-steps=2 tool-calls=3 terminal=normal reload-required=true err=true")
+	check(paused, "run-paused stage=outcome-commit result-stage=outcome-commit model-steps=2 tool-calls=3 terminal=normal reload-required=true err=true run="+run1)
 	failed := sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{Err: errors.New(evErr),
 		Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCloseout, EndReason: session.RunEndedError, FailureClass: session.InvocationFailureTransport}}}
-	check(failed, "run-ended run=none result-stage=closeout model-steps=0 tool-calls=0 end-reason=error failure-class=transport err=true")
+	check(failed, "run-ended result-stage=closeout model-steps=0 tool-calls=0 end-reason=error failure-class=transport err=true")
 	check(sessionruntime.Event{Kind: sessionruntime.EventProvisionalTruncated, ProvisionalTruncated: &sessionruntime.ProvisionalTruncatedEvent{RunID: runID, RequestID: reqID}},
-		"provisional-truncated run="+run1+" request="+req1)
+		"provisional-truncated request="+req1)
 	check(sessionruntime.Event{Kind: sessionruntime.EventProvisionalDiscarded, ProvisionalDiscarded: &sessionruntime.ProvisionalDiscardedEvent{RunID: runID, RequestID: reqID}},
-		"provisional-discarded run="+run1+" request="+req1)
+		"provisional-discarded request="+req1)
 	check(sessionruntime.Event{Kind: sessionruntime.EventRunStage, RunStage: &sessionruntime.RunStageEvent{Stage: sessionruntime.RunStage(99)}},
-		"run-stage run=none request=none stage=RunStage(99)")
+		"run-stage stage=RunStage(99)")
 	check(sessionruntime.Event{Kind: sessionruntime.EventModelProgress, ModelProgress: &sessionruntime.ModelProgressEvent{RunID: runID, RequestID: reqID,
 		Progress: modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: evDelta}}}},
-		"model-progress run="+run1+" request="+req1+" content-delta item=0 part=0 kind=output bytes="+fmt.Sprint(len(evDelta)))
+		"model-progress content-delta item=0 part=0 kind=output bytes="+fmt.Sprint(len(evDelta))+" request="+req1)
 	check(sessionruntime.Event{Kind: sessionruntime.EventCommitted, Committed: &sessionruntime.CommittedEvent{Source: sessionruntime.CommitSource(5), ReloadRequired: true}},
-		"committed prev=none head=none source=CommitSource(5) records=0 reload-required=true")
+		"committed seq=none->none source=CommitSource(5) records=0 reload-required=true")
 
 	for _, kind := range []sessionruntime.EventKind{sessionruntime.EventCommitted, sessionruntime.EventReloaded, sessionruntime.EventModelProgress,
 		sessionruntime.EventProvisionalTruncated, sessionruntime.EventProvisionalDiscarded, sessionruntime.EventRunStage,

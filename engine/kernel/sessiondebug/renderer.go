@@ -1,9 +1,14 @@
 package sessiondebug
 
 import (
-	"strconv"
+	"bytes"
+	"encoding/json"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
+	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
 // Renderer renders session values as payload-bearing diagnostic text; see the
@@ -47,17 +52,60 @@ func indent(s string) string {
 // non-printable runes so one payload stays on one line, after applying
 // MaxTextBytes.
 func (r Renderer) quote(s string) string {
-	cut := r.MaxTextBytes > 0 && len(s) > r.MaxTextBytes
-	if cut {
-		n := r.MaxTextBytes
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
+	return summaryfmt.QuoteBounded(s, r.MaxTextBytes)
+}
+
+// jsonOrQuote renders raw as compact single-line JSON when it is valid JSON,
+// contains only printable UTF-8 runes, and fits within MaxTextBytes (when
+// positive). Otherwise it falls back to quote so non-JSON, control characters,
+// and truncated values stay single-line and bounded.
+func (r Renderer) jsonOrQuote(raw []byte) string {
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) == nil {
+		compact := buf.String()
+		if isPrintableSingleLine(compact) {
+			if r.MaxTextBytes > 0 && len(compact) > r.MaxTextBytes {
+				return r.quote(compact)
+			}
+			return compact
 		}
-		s = s[:n]
 	}
-	q := strconv.Quote(s)
-	if cut {
-		q += "..."
+	return r.quote(string(raw))
+}
+
+func isPrintableSingleLine(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
 	}
-	return q
+	for _, ru := range s {
+		if !unicode.IsPrint(ru) {
+			return false
+		}
+	}
+	return true
+}
+
+// shortScopedID strips the leading "<session>:" prefix from a scoped session
+// occurrence ID ("<session>:run:1:req:2" -> "run:1:req:2"), leaving non-scoped
+// or empty strings unchanged.
+func shortScopedID(s string) string {
+	if _, rest, ok := strings.Cut(s, ":"); ok {
+		return rest
+	}
+	return s
+}
+
+// writeShortRunRequest appends shortened non-zero run/request IDs, omitting run
+// when request already carries the same run prefix.
+func writeShortRunRequest(w *summaryfmt.Writer, runID session.RunID, reqID session.ModelRequestID) {
+	if req := shortScopedID(reqID.String()); req != "" {
+		if run := shortScopedID(runID.String()); run != "" && !runID.Equal(reqID.RunID()) {
+			w.Field("run", run)
+		}
+		w.Field("request", req)
+		return
+	}
+	if run := shortScopedID(runID.String()); run != "" {
+		w.Field("run", run)
+	}
 }

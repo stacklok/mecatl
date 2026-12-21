@@ -3,25 +3,26 @@ package sessiondebug
 import (
 	"strconv"
 
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// Record renders rv as its metadata Summary line followed by the payload that
-// Summary omits, one indented line per item:
+// Record renders rv as a compact metadata header (with session-relative scoped
+// IDs) followed by the payload that Summary omits, one indented line per item:
 //   - user input and effective input parts, instruction block parts and tool
 //     catalog names with descriptions;
 //   - model response content text (output, reasoning, refusal) and requested
-//     calls with their raw arguments;
-//   - tool invocation arguments as JSON, tool output parts and tool disposition
-//     diagnostics;
+//     calls with their arguments (compact JSON when valid, Go-quoted otherwise);
+//   - tool invocation arguments as compact JSON, tool output parts and tool
+//     disposition diagnostics;
 //   - run-end and invocation-failure explanations.
 //
 // Media is summarized by kind, source, type and size, never by its bytes.
-// Every other kind, a zero view and an unknown kind render as their Summary
-// line alone; usage records therefore embed UsageReport's text.
+// Every other kind, a zero view and an unknown kind render as their header line
+// alone; usage records therefore embed UsageReport's text.
 func (r Renderer) Record(rv session.RecordView) string {
 	var l lines
-	l.write(rv.Summary())
+	l.write(recordHeader(rv))
 	if v, ok := rv.UserInput(); ok {
 		r.parts(&l, "part", v.Parts())
 	}
@@ -41,7 +42,7 @@ func (r Renderer) Record(rv session.RecordView) string {
 		if err != nil {
 			l.add(1, "arguments: <unrenderable: ", r.quote(err.Error()), ">")
 		} else {
-			l.add(1, "arguments: ", r.quote(string(args)))
+			l.add(1, "arguments: ", r.jsonOrQuote(args))
 		}
 	}
 	if v, ok := rv.ToolDisposition(); ok {
@@ -79,6 +80,155 @@ func (r Renderer) Snapshot(snap session.Snapshot) string {
 		l.write(r.Record(rv))
 	}
 	return l.String()
+}
+
+// recordHeader renders rv's top line for transcripts: session-relative scoped
+// IDs (omitting the repeating "<session>:" prefix) and without redundant name
+// lists that are immediately expanded below.
+func recordHeader(rv session.RecordView) string {
+	var w summaryfmt.Writer
+	if v, ok := rv.UserInput(); ok {
+		w.Write("user-input")
+		w.Field("id", shortScopedID(v.ID().String()))
+		w.Count("parts", v.Parts().Len())
+		return w.String()
+	}
+	if v, ok := rv.RunStarted(); ok {
+		w.Write("run-started")
+		w.Field("id", shortScopedID(v.ID().String()))
+		return w.String()
+	}
+	if v, ok := rv.RunEnded(); ok {
+		return runEndedHeader(v)
+	}
+	if v, ok := rv.ModelRequest(); ok {
+		w.Write("model-request")
+		w.Field("id", shortScopedID(v.ID().String()))
+		if retry, ok := v.RetryOf(); ok {
+			w.Field("retry-of", shortScopedID(retry.String()))
+		}
+		return w.String()
+	}
+	if v, ok := rv.ModelResponse(); ok {
+		return modelResponseHeader(v)
+	}
+	if v, ok := rv.ToolInvocation(); ok {
+		w.Write("tool-invocation")
+		w.Field("call", shortScopedID(v.CallID().String()))
+		w.Label("name", v.Name())
+		if n := v.Prerequisites().Len(); n > 0 {
+			w.Count("prerequisites", n)
+		}
+		return w.String()
+	}
+	if v, ok := rv.ToolDisposition(); ok {
+		return toolDispositionHeader(v)
+	}
+	if v, ok := rv.Usage(); ok {
+		return usageHeader(v)
+	}
+	if v, ok := rv.InvocationFailure(); ok {
+		w.Write("invocation-failure")
+		w.Field("request", shortScopedID(v.RequestID().String()))
+		w.Field("class", string(v.Class()))
+		return w.String()
+	}
+	if v, ok := rv.EffectiveInput(); ok {
+		w.Write("effective-input")
+		w.Field("run", shortScopedID(v.RunID().String()))
+		w.Count("inputs", v.Inputs().Len())
+		return w.String()
+	}
+	if v, ok := rv.ToolCatalog(); ok {
+		w.Write("tool-catalog")
+		w.Field("session", v.SessionID().String())
+		w.Count("tools", v.Tools().Len())
+		return w.String()
+	}
+	return rv.Summary()
+}
+
+func runEndedHeader(v session.RunEndedView) string {
+	var w summaryfmt.Writer
+	w.Write("run-ended")
+	w.Field("run", shortScopedID(v.RunID().String()))
+	w.Field("reason", string(v.Reason()))
+	if v.BulkToolCloseout() {
+		w.Field("bulk-tool-closeout", "true")
+	}
+	if capture, ok := v.Capture(); ok {
+		w.Field("capture-request", shortScopedID(capture.RequestID().String()))
+	}
+	return w.String()
+}
+
+func modelResponseHeader(v session.ModelResponseView) string {
+	var w summaryfmt.Writer
+	w.Write("model-response")
+	w.Field("request", shortScopedID(v.RequestID().String()))
+	w.Field("terminal", string(v.Terminal()))
+	if reason, ok := v.ProviderStopReason(); ok {
+		w.Label("stop-reason", reason)
+	}
+	parts := 0
+	for _, item := range v.Items().All() {
+		if content, ok := item.Content(); ok {
+			parts += content.Parts().Len()
+		}
+	}
+	calls := v.CallCount()
+	if parts == 0 && calls == 0 {
+		w.Count("items", 0)
+		return w.String()
+	}
+	if parts > 0 {
+		w.Count("parts", parts)
+	}
+	if calls > 0 {
+		w.Count("calls", calls)
+	}
+	return w.String()
+}
+
+func toolDispositionHeader(v session.ToolDispositionView) string {
+	var w summaryfmt.Writer
+	w.Write("tool-disposition")
+	w.Field("call", shortScopedID(v.CallID().String()))
+	if returned, ok := v.Returned(); ok {
+		w.Field("outcome", "returned")
+		w.Field("status", string(returned.Status()))
+		w.Field("capture", string(returned.Output().Capture()))
+		w.Count("parts", returned.Output().Parts().Len())
+	} else if notInvoked, ok := v.NotInvoked(); ok {
+		w.Field("outcome", "not-invoked")
+		w.Field("reason", string(notInvoked.Reason()))
+	} else if ind, ok := v.Indeterminate(); ok {
+		w.Field("outcome", "indeterminate")
+		w.Field("reason", string(ind.Reason()))
+		w.Field("capture", string(ind.Output().Capture()))
+		w.Count("parts", ind.Output().Parts().Len())
+	}
+	return w.String()
+}
+
+func usageHeader(v session.UsageView) string {
+	var w summaryfmt.Writer
+	w.Write("usage")
+	w.Field("id", shortScopedID(v.ID().String()))
+	if def, ok := v.Definition(); ok {
+		w.Label("purpose", def.Purpose())
+		if request, ok := def.RequestID(); ok {
+			if run, ok := def.RunID(); ok && !run.Equal(request.RunID()) {
+				w.Field("run", shortScopedID(run.String()))
+			}
+			w.Field("request", shortScopedID(request.String()))
+		} else if run, ok := def.RunID(); ok {
+			w.Field("run", shortScopedID(run.String()))
+		}
+	}
+	w.Byte(' ')
+	w.Write(v.Report().Summary())
+	return w.String()
 }
 
 // parts adds one "<label>[i]: <part>" line per content part.
@@ -126,7 +276,7 @@ func (r Renderer) effectiveInputs(l *lines, v session.EffectiveInputView) {
 	for i := range inputs.Len() {
 		input, n := inputs.At(i), strconv.Itoa(i)
 		if id, ok := input.UserInputID(); ok {
-			l.add(1, "input[", n, "]: user-input ", id.String())
+			l.add(1, "input[", n, "]: user-input ", shortScopedID(id.String()))
 		}
 		if inline, ok := input.Inline(); ok {
 			l.add(1, "input[", n, "]: inline actor=", r.quote(string(inline.Actor())),
@@ -145,7 +295,7 @@ func (r Renderer) blocks(l *lines, blocks session.InstructionBlockList) {
 }
 
 // modelResponse adds content parts under "item[i] <kind>" and calls with their
-// raw argument bytes.
+// compact JSON (or Go-quoted) arguments.
 func (r Renderer) modelResponse(l *lines, v session.ModelResponseView) {
 	items := v.Items()
 	for i := range items.Len() {
@@ -155,7 +305,7 @@ func (r Renderer) modelResponse(l *lines, v session.ModelResponseView) {
 		}
 		if call, ok := item.Call(); ok {
 			l.add(1, "item[", n, "] call id=", r.quote(call.ProviderCallID()), " name=", r.quote(call.Name()),
-				" arguments=", r.quote(string(call.Arguments().Copy())))
+				" arguments=", r.jsonOrQuote(call.Arguments().Copy()))
 		}
 	}
 }
@@ -183,7 +333,7 @@ func (r Renderer) toolOutput(l *lines, output session.ToolOutputView) {
 			l.add(1, label, ": ", r.part(content))
 		}
 		if data, ok := part.JSON(); ok {
-			l.add(1, label, " json: ", r.quote(string(data.Copy())))
+			l.add(1, label, " json: ", r.jsonOrQuote(data.Copy()))
 		}
 		if link, ok := part.ResourceLink(); ok {
 			l.add(1, label, " resource-link: ", r.resource(link))

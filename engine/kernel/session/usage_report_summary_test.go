@@ -23,18 +23,18 @@ func TestSummarizeUsageReport(t *testing.T) {
 		"zero":                {session.UsageReport{}, "state=unset buckets=0"},
 		"active empty":        {session.UsageReport{State: session.UsageReportActive}, "state=active buckets=0"},
 		"withdrawn":           {session.UsageReport{State: session.UsageReportWithdrawn}, "state=withdrawn buckets=0"},
-		"unknown bucket":      {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{}}}, "state=active buckets=1 []"},
-		"full bucket":         {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{full}}, `state=active buckets=1 [route="route" model="model" in=10 out=20 cache-read=3 cache-write=0 reasoning=7]`},
-		"model only":          {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("m")}}}, `state=active buckets=1 [model="m"]`},
-		"reported zero":       {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Output: new(int64(0))}}}}, "state=active buckets=1 [out=0]"},
-		"two buckets":         {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{full, {Counters: session.UsageCounters{Input: new(int64(1))}}}}, `state=active buckets=2 [route="route" model="model" in=10 out=20 cache-read=3 cache-write=0 reasoning=7] [in=1]`},
+		"unknown bucket":      {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{}}}, "state=active []"},
+		"full bucket":         {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{full}}, `state=active [route="route" model="model" in=10 out=20 cache-read=3 reasoning=7]`},
+		"model only":          {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("m")}}}, `state=active [model="m"]`},
+		"reported zero":       {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Output: new(int64(0))}}}}, "state=active [out=0]"},
+		"two buckets":         {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{full, {Counters: session.UsageCounters{Input: new(int64(1))}}}}, `state=active [route="route" model="model" in=10 out=20 cache-read=3 reasoning=7] [in=1]`},
 		"bounded bucket list": {session.UsageReport{State: session.UsageReportActive, Buckets: many}, "state=active buckets=10 [in=0] [in=1] [in=2] [in=3] [in=4] [in=5] [in=6] [in=7] +2"},
-		"newline label":       {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedRoute: new("a\nb\r\u2028c")}}}, `state=active buckets=1 [route="a\nb\r\u2028c"]`},
-		"long label":          {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new(strings.Repeat("é", 100))}}}, `state=active buckets=1 [model="` + strings.Repeat("é", 32) + `"...]`},
+		"newline label":       {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedRoute: new("a\nb\r\u2028c")}}}, `state=active [route="a\nb\r\u2028c"]`},
+		"long label":          {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new(strings.Repeat("é", 100))}}}, `state=active [model="` + strings.Repeat("é", 32) + `"...]`},
 		// Byte 64 lands inside a 2-byte rune, so the cut backs off to byte 63.
-		"mid-rune label":    {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("a" + strings.Repeat("é", 40))}}}, `state=active buckets=1 [model="a` + strings.Repeat("é", 31) + `"...]`},
+		"mid-rune label":    {session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("a" + strings.Repeat("é", 40))}}}, `state=active [model="a` + strings.Repeat("é", 31) + `"...]`},
 		"unknown state":     {session.UsageReport{State: "bad\nstate"}, `state="bad\nstate" buckets=0`},
-		"withdrawn payload": {session.UsageReport{State: session.UsageReportWithdrawn, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(1))}}}}, "state=withdrawn buckets=1 [in=1]"},
+		"withdrawn payload": {session.UsageReport{State: session.UsageReportWithdrawn, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(1))}}}}, "state=withdrawn [in=1]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := session.SummarizeUsageReport(tc.report)

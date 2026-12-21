@@ -1,9 +1,11 @@
 package session
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/stacklok/mecatl/engine/kernel/history/format"
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 )
@@ -80,21 +82,21 @@ func (v RecordView) Summary() string {
 	if v.record == nil {
 		return "record(unset)"
 	}
-	var w summaryWriter
+	var w summaryfmt.Writer
 	switch v.record.value.Kind {
 	case sessionformat.KindCreated:
 		created, _ := v.Created()
-		w.write("created")
-		w.field("session", created.SessionID().String())
+		w.Write("created")
+		w.Field("session", created.SessionID().String())
 	case sessionformat.KindUserInput:
 		input, _ := v.UserInput()
-		w.write("user-input")
-		w.field("id", input.ID().String())
-		w.count("parts", input.Parts().Len())
+		w.Write("user-input")
+		w.Field("id", input.ID().String())
+		w.Count("parts", input.Parts().Len())
 	case sessionformat.KindRunStarted:
 		started, _ := v.RunStarted()
-		w.write("run-started")
-		w.field("id", started.ID().String())
+		w.Write("run-started")
+		w.Field("id", started.ID().String())
 	case sessionformat.KindRunEnded:
 		ended, _ := v.RunEnded()
 		summarizeRunEnded(&w, ended)
@@ -106,10 +108,12 @@ func (v RecordView) Summary() string {
 		summarizeModelResponse(&w, response)
 	case sessionformat.KindToolInvocation:
 		invocation, _ := v.ToolInvocation()
-		w.write("tool-invocation")
-		w.field("call", invocation.CallID().String())
-		w.label("name", invocation.Name())
-		w.count("prerequisites", invocation.Prerequisites().Len())
+		w.Write("tool-invocation")
+		w.Field("call", invocation.CallID().String())
+		w.Label("name", invocation.Name())
+		if n := invocation.Prerequisites().Len(); n > 0 {
+			w.Count("prerequisites", n)
+		}
 	case sessionformat.KindToolDisposition:
 		disposition, _ := v.ToolDisposition()
 		summarizeToolDisposition(&w, disposition)
@@ -118,42 +122,42 @@ func (v RecordView) Summary() string {
 		summarizeUsage(&w, usage)
 	case sessionformat.KindInvocationFailure:
 		failure, _ := v.InvocationFailure()
-		w.write("invocation-failure")
-		w.field("request", failure.RequestID().String())
-		w.field("class", string(failure.Class()))
+		w.Write("invocation-failure")
+		w.Field("request", failure.RequestID().String())
+		w.Field("class", string(failure.Class()))
 	case sessionformat.KindUserInstructions:
 		instructions, _ := v.UserInstructions()
-		w.write("user-instructions")
-		w.field("session", instructions.SessionID().String())
-		w.count("blocks", instructions.Blocks().Len())
+		w.Write("user-instructions")
+		w.Field("session", instructions.SessionID().String())
+		w.Count("blocks", instructions.Blocks().Len())
 	case sessionformat.KindRootInstructions:
 		instructions, _ := v.RootInstructions()
-		w.write("root-instructions")
-		w.field("session", instructions.SessionID().String())
-		w.count("blocks", instructions.Blocks().Len())
+		w.Write("root-instructions")
+		w.Field("session", instructions.SessionID().String())
+		w.Count("blocks", instructions.Blocks().Len())
 	case sessionformat.KindToolCatalog:
 		catalog, _ := v.ToolCatalog()
-		w.write("tool-catalog")
-		w.field("session", catalog.SessionID().String())
+		w.Write("tool-catalog")
+		w.Field("session", catalog.SessionID().String())
 		tools := catalog.Tools()
-		w.count("tools", tools.Len())
-		w.names("names", tools.Len(), func(i int) string { return tools.At(i).Name() })
+		w.Count("tools", tools.Len())
+		writeSummaryNames(&w, "names", tools.Len(), func(i int) string { return tools.At(i).Name() })
 	case sessionformat.KindModelBinding:
 		binding, _ := v.ModelBinding()
-		w.write("model-binding")
-		w.field("session", binding.SessionID().String())
-		w.label("route", binding.Route())
-		w.label("api", binding.API())
-		w.label("model", binding.Model())
+		w.Write("model-binding")
+		w.Field("session", binding.SessionID().String())
+		w.Label("route", binding.Route())
+		w.Label("api", binding.API())
+		w.Label("model", binding.Model())
 	case sessionformat.KindEffectiveInput:
 		effective, _ := v.EffectiveInput()
-		w.write("effective-input")
-		w.field("run", effective.RunID().String())
-		w.count("inputs", effective.Inputs().Len())
+		w.Write("effective-input")
+		w.Field("run", effective.RunID().String())
+		w.Count("inputs", effective.Inputs().Len())
 	default:
-		w.write("record(unknown")
-		w.label("kind", v.record.value.Kind)
-		w.writeByte(')')
+		w.Write("record(unknown")
+		w.Label("kind", v.record.value.Kind)
+		w.Byte(')')
 	}
 	return w.String()
 }
@@ -281,51 +285,74 @@ func (v RecordView) EffectiveInput() (EffectiveInputView, bool) {
 	return EffectiveInputView{scope: v.scope, value: &v.record.effective}, true
 }
 
-func summarizeRunEnded(w *summaryWriter, ended RunEndedView) {
-	w.write("run-ended")
-	w.field("run", ended.RunID().String())
-	w.field("reason", string(ended.Reason()))
+const maxSummaryListed = 8
+
+// writeSummaryNames appends " key=[\"a\" \"b\" +N]" for n names produced by at,
+// listing at most maxSummaryListed entries.
+func writeSummaryNames(w *summaryfmt.Writer, key string, n int, at func(int) string) {
+	w.Byte(' ')
+	w.Write(key)
+	w.Write("=[")
+	for i := 0; i < n && i < maxSummaryListed; i++ {
+		if i > 0 {
+			w.Byte(' ')
+		}
+		w.Quoted(at(i))
+	}
+	if n > maxSummaryListed {
+		w.Write(" +")
+		w.Write(strconv.Itoa(n - maxSummaryListed))
+	}
+	w.Byte(']')
+}
+
+func summarizeRunEnded(w *summaryfmt.Writer, ended RunEndedView) {
+	w.Write("run-ended")
+	w.Field("run", ended.RunID().String())
+	w.Field("reason", string(ended.Reason()))
 	if ended.BulkToolCloseout() {
-		w.field("bulk-tool-closeout", "true")
+		w.Field("bulk-tool-closeout", "true")
 	}
 	if capture, ok := ended.Capture(); ok {
-		w.field("capture-request", capture.RequestID().String())
+		w.Field("capture-request", capture.RequestID().String())
 	}
 }
 
-func summarizeModelRequest(w *summaryWriter, request ModelRequestView) {
-	w.write("model-request")
-	w.field("id", request.ID().String())
+func summarizeModelRequest(w *summaryfmt.Writer, request ModelRequestView) {
+	w.Write("model-request")
+	w.Field("id", request.ID().String())
 	if retry, ok := request.RetryOf(); ok {
-		w.field("retry-of", retry.String())
+		w.Field("retry-of", retry.String())
 	}
 }
 
-func summarizeUsage(w *summaryWriter, usage UsageView) {
-	w.write("usage")
-	w.field("id", usage.ID().String())
+func summarizeUsage(w *summaryfmt.Writer, usage UsageView) {
+	w.Write("usage")
+	w.Field("id", usage.ID().String())
 	if def, ok := usage.Definition(); ok {
-		w.label("purpose", def.Purpose())
-		if run, ok := def.RunID(); ok {
-			w.field("run", run.String())
-		}
+		w.Label("purpose", def.Purpose())
 		if request, ok := def.RequestID(); ok {
-			w.field("request", request.String())
+			if run, ok := def.RunID(); ok && !run.Equal(request.RunID()) {
+				w.Field("run", run.String())
+			}
+			w.Field("request", request.String())
+		} else if run, ok := def.RunID(); ok {
+			w.Field("run", run.String())
 		}
 	}
-	w.writeByte(' ')
-	w.write(usage.Report().Summary())
+	w.Byte(' ')
+	w.Write(usage.Report().Summary())
 }
 
 // summarizeModelResponse writes response metadata: terminal class, quoted
-// provider stop reason, item/part/call counts and requested tool names. Content
-// text, call arguments, evidence and opaque provider data are never read.
-func summarizeModelResponse(w *summaryWriter, response ModelResponseView) {
-	w.write("model-response")
-	w.field("request", response.RequestID().String())
-	w.field("terminal", string(response.Terminal()))
+// provider stop reason, non-zero part/call counts and requested tool names.
+// Content text, call arguments, evidence and opaque provider data are never read.
+func summarizeModelResponse(w *summaryfmt.Writer, response ModelResponseView) {
+	w.Write("model-response")
+	w.Field("request", response.RequestID().String())
+	w.Field("terminal", string(response.Terminal()))
 	if reason, ok := response.ProviderStopReason(); ok {
-		w.label("stop-reason", reason)
+		w.Label("stop-reason", reason)
 	}
 	items := response.Items()
 	parts := 0
@@ -334,37 +361,42 @@ func summarizeModelResponse(w *summaryWriter, response ModelResponseView) {
 			parts += content.Parts().Len()
 		}
 	}
-	w.count("items", items.Len())
-	w.count("parts", parts)
 	calls := response.CallCount()
-	w.count("calls", calls)
+	if parts == 0 && calls == 0 {
+		w.Count("items", 0)
+		return
+	}
+	if parts > 0 {
+		w.Count("parts", parts)
+	}
 	if calls > 0 {
-		w.names("tools", calls, func(i int) string { return response.CallAt(i).Name() })
+		w.Count("calls", calls)
+		writeSummaryNames(w, "tools", calls, func(i int) string { return response.CallAt(i).Name() })
 	}
 }
 
 // summarizeToolDisposition writes the outcome branch with its closed-vocabulary
 // status or reason and output part count. Output parts and the free-form
 // diagnostic are never read.
-func summarizeToolDisposition(w *summaryWriter, disposition ToolDispositionView) {
-	w.write("tool-disposition")
-	w.field("call", disposition.CallID().String())
+func summarizeToolDisposition(w *summaryfmt.Writer, disposition ToolDispositionView) {
+	w.Write("tool-disposition")
+	w.Field("call", disposition.CallID().String())
 	switch {
 	case disposition.value.Returned != nil:
 		returned, _ := disposition.Returned()
-		w.field("outcome", "returned")
-		w.field("status", string(returned.Status()))
-		w.field("capture", string(returned.Output().Capture()))
-		w.count("parts", returned.Output().Parts().Len())
+		w.Field("outcome", "returned")
+		w.Field("status", string(returned.Status()))
+		w.Field("capture", string(returned.Output().Capture()))
+		w.Count("parts", returned.Output().Parts().Len())
 	case disposition.value.NotInvoked != nil:
 		notInvoked, _ := disposition.NotInvoked()
-		w.field("outcome", "not-invoked")
-		w.field("reason", string(notInvoked.Reason()))
+		w.Field("outcome", "not-invoked")
+		w.Field("reason", string(notInvoked.Reason()))
 	case disposition.value.Indeterminate != nil:
 		indeterminate, _ := disposition.Indeterminate()
-		w.field("outcome", "indeterminate")
-		w.field("reason", string(indeterminate.Reason()))
-		w.field("capture", string(indeterminate.Output().Capture()))
-		w.count("parts", indeterminate.Output().Parts().Len())
+		w.Field("outcome", "indeterminate")
+		w.Field("reason", string(indeterminate.Reason()))
+		w.Field("capture", string(indeterminate.Output().Capture()))
+		w.Count("parts", indeterminate.Output().Parts().Len())
 	}
 }

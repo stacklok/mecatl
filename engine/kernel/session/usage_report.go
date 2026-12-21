@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
 
@@ -59,59 +60,65 @@ func (v UsageReportView) Summary() string {
 }
 
 // SummarizeUsageReport returns bounded single-line diagnostic text for r:
-// "state=<state> buckets=<n>" followed by up to eight bracketed buckets, each
-// listing its quoted selected route/model labels and every present token counter
-// (in, out, cache-read, cache-write, reasoning); unknown values are omitted, so a
-// reported zero stays distinct from unknown. An empty State prints as unset and
-// an unrecognized one as a quoted label. The text is metadata-only and not a wire
-// or parseable format. It does not validate r.
+// "state=<state>" followed by "buckets=<n>" when empty or truncated past eight
+// entries, then up to eight bracketed buckets, each listing its quoted selected
+// route/model labels, present input/output counters (including reported zero),
+// and non-zero optional breakdown counters (cache-read, cache-write, reasoning).
+// An empty State prints as unset and an unrecognized one as a quoted label. The
+// text is metadata-only and not a wire or parseable format. It does not validate r.
 func SummarizeUsageReport(r UsageReport) string {
-	var w summaryWriter
+	var w summaryfmt.Writer
 	switch r.State {
 	case "":
-		w.write("state=unset")
+		w.Write("state=unset")
 	case UsageReportActive, UsageReportWithdrawn:
-		w.write("state=")
-		w.write(string(r.State))
+		w.Write("state=")
+		w.Write(string(r.State))
 	default:
-		w.write("state=")
-		w.quoted(string(r.State))
+		w.Write("state=")
+		w.Quoted(string(r.State))
 	}
-	w.count("buckets", len(r.Buckets))
+	if len(r.Buckets) == 0 || len(r.Buckets) > maxSummaryListed {
+		w.Count("buckets", len(r.Buckets))
+	}
 	for i := range r.Buckets {
 		if i == maxSummaryListed {
-			w.write(" +")
-			w.write(strconv.Itoa(len(r.Buckets) - maxSummaryListed))
+			w.Write(" +")
+			w.Write(strconv.Itoa(len(r.Buckets) - maxSummaryListed))
 			break
 		}
-		w.write(" [")
-		w.write(summarizeUsageBucket(&r.Buckets[i]))
-		w.writeByte(']')
+		w.Write(" [")
+		w.Write(summarizeUsageBucket(&r.Buckets[i]))
+		w.Byte(']')
 	}
 	return w.String()
 }
 
 // summarizeUsageBucket lists a bucket's present fields separated by single spaces.
 func summarizeUsageBucket(b *UsageBucket) string {
-	var w summaryWriter
+	var w summaryfmt.Writer
 	if b.SelectedRoute != nil {
-		w.label("route", *b.SelectedRoute)
+		w.Label("route", *b.SelectedRoute)
 	}
 	if b.SelectedModel != nil {
-		w.label("model", *b.SelectedModel)
+		w.Label("model", *b.SelectedModel)
+	}
+	if b.Counters.Input != nil {
+		w.Int64("in", *b.Counters.Input)
+	}
+	if b.Counters.Output != nil {
+		w.Int64("out", *b.Counters.Output)
 	}
 	for _, c := range []struct {
 		key string
 		n   *int64
 	}{
-		{"in", b.Counters.Input},
-		{"out", b.Counters.Output},
 		{"cache-read", b.Counters.CacheRead},
 		{"cache-write", b.Counters.CacheWrite},
 		{"reasoning", b.Counters.Reasoning},
 	} {
-		if c.n != nil {
-			w.field(c.key, strconv.FormatInt(*c.n, 10))
+		if c.n != nil && *c.n != 0 {
+			w.Int64(c.key, *c.n)
 		}
 	}
 	return strings.TrimPrefix(w.String(), " ")

@@ -39,7 +39,7 @@ func TestProgressSummary(t *testing.T) {
 		"call mid-rune name": {modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{Name: "a" + strings.Repeat("é", 40)}},
 			`call-delta item=0 name="a` + strings.Repeat("é", 31) + `"... arg-bytes=0`},
 		"usage": {modelexec.Progress{UsageSnapshot: &session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("m"), Counters: session.UsageCounters{Input: one}}}}},
-			`usage-snapshot state=active buckets=1 [model="m" in=1]`},
+			`usage-snapshot state=active [model="m" in=1]`},
 		"cleared": {modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}},
 			"status phase=cleared"},
 		"upstream": {modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingUpstream}},

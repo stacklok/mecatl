@@ -3,11 +3,11 @@ package modelexec
 import (
 	"bytes"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
@@ -81,7 +81,7 @@ func (p Progress) Clone() Progress {
 // renders its payloads implicitly.
 func (p Progress) Summary() string {
 	branches := p.branchCount()
-	var b strings.Builder
+	var w summaryfmt.Writer
 	switch {
 	case branches == 0:
 		return "progress(unset)"
@@ -89,54 +89,58 @@ func (p Progress) Summary() string {
 		return "progress(invalid branches=" + strconv.Itoa(branches) + ")"
 	case p.ContentDelta != nil:
 		d := p.ContentDelta
-		b.WriteString("content-delta item=" + strconv.Itoa(d.ItemIndex) + " part=" + strconv.Itoa(d.PartIndex))
-		kind := string(d.Kind)
+		w.Write("content-delta")
+		w.Count("item", d.ItemIndex)
+		w.Count("part", d.PartIndex)
 		switch d.Kind {
 		case session.ResponseContentOutput, session.ResponseContentReasoning, session.ResponseContentRefusal:
+			w.Field("kind", string(d.Kind))
 		default:
-			kind = summaryLabel(kind)
+			w.Label("kind", string(d.Kind))
 		}
-		b.WriteString(" kind=" + kind)
-		b.WriteString(" bytes=" + strconv.Itoa(len(d.Text)))
+		w.Count("bytes", len(d.Text))
 	case p.CallDelta != nil:
 		d := p.CallDelta
-		b.WriteString("call-delta item=" + strconv.Itoa(d.ItemIndex))
+		w.Write("call-delta")
+		w.Count("item", d.ItemIndex)
 		if d.ProviderCallID != "" {
-			b.WriteString(" provider-call-id=" + summaryLabel(d.ProviderCallID))
+			w.Label("provider-call-id", d.ProviderCallID)
 		}
 		if d.Name != "" {
-			b.WriteString(" name=" + summaryLabel(d.Name))
+			w.Label("name", d.Name)
 		}
-		b.WriteString(" arg-bytes=" + strconv.Itoa(len(d.Arguments)))
+		w.Count("arg-bytes", len(d.Arguments))
 	case p.UsageSnapshot != nil:
-		b.WriteString("usage-snapshot " + session.SummarizeUsageReport(*p.UsageSnapshot))
+		w.Write("usage-snapshot ")
+		w.Write(session.SummarizeUsageReport(*p.UsageSnapshot))
 	default:
 		s := p.Status
-		b.WriteString("status phase=" + s.Phase.String())
+		w.Write("status")
+		w.Token("phase", s.Phase.String())
 		if s.Attempt != 0 {
-			b.WriteString(" attempt=" + strconv.Itoa(s.Attempt))
+			w.Count("attempt", s.Attempt)
 		}
 		if s.MaxAttempts != 0 {
-			b.WriteString(" max-attempts=" + strconv.Itoa(s.MaxAttempts))
+			w.Count("max-attempts", s.MaxAttempts)
 		}
 		if s.FailureClass != "" {
-			class := string(s.FailureClass)
-			if !s.FailureClass.Valid() {
-				class = summaryLabel(class)
+			if s.FailureClass.Valid() {
+				w.Field("class", string(s.FailureClass))
+			} else {
+				w.Label("class", string(s.FailureClass))
 			}
-			b.WriteString(" class=" + class)
 		}
 		if s.HTTPStatus != 0 {
-			b.WriteString(" http=" + strconv.Itoa(s.HTTPStatus))
+			w.Count("http", s.HTTPStatus)
 		}
 		if s.TransportKind != TransportFailureNone {
-			b.WriteString(" transport=" + s.TransportKind.String())
+			w.Token("transport", s.TransportKind.String())
 		}
 		if !s.NextAttemptAt.IsZero() {
-			b.WriteString(" next=" + s.NextAttemptAt.UTC().Format(time.RFC3339Nano))
+			w.Field("next", s.NextAttemptAt.UTC().Format(time.RFC3339Nano))
 		}
 	}
-	return b.String()
+	return w.String()
 }
 
 // ContentDelta is an incremental text fragment of provisional response
@@ -253,26 +257,4 @@ func validCallDelta(d RequestedCallDelta, limits codec.Limits) bool {
 		return false
 	}
 	return utf8.ValidString(d.ProviderCallID) && utf8.ValidString(d.Name)
-}
-
-// maxSummaryLabelBytes bounds each free-form label in a Progress summary.
-const maxSummaryLabelBytes = 64
-
-// summaryLabel quotes s with strconv.Quote, which escapes newlines and every
-// other non-printable rune, after cutting it to maxSummaryLabelBytes on a rune
-// boundary. A cut label gains a trailing "..." outside its quotes.
-func summaryLabel(s string) string {
-	cut := len(s) > maxSummaryLabelBytes
-	if cut {
-		n := maxSummaryLabelBytes
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
-		}
-		s = s[:n]
-	}
-	q := strconv.Quote(s)
-	if cut {
-		q += "..."
-	}
-	return q
 }

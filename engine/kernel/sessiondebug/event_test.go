@@ -87,17 +87,21 @@ func TestEventModelProgress(t *testing.T) {
 		want string
 	}{
 		{"content delta", modelexec.Progress{ContentDelta: &modelexec.ContentDelta{ItemIndex: 1, PartIndex: 2, Kind: session.ResponseContentReasoning, Text: "he\nllo"}},
-			`model-progress run=none request=none content-delta item=1 part=2 kind=reasoning bytes=6 text="he\nllo"`},
+			`model-progress content-delta item=1 part=2 kind=reasoning text="he\nllo"`},
+		{"content delta empty", modelexec.Progress{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 0, Kind: session.ResponseContentOutput}},
+			`model-progress content-delta item=0 part=0 kind=output`},
 		{"call delta", modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 3, ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a"`)}},
-			`model-progress run=none request=none call-delta item=3 provider-call-id="c1" name="read" arg-bytes=4 arguments="{\"a\""`},
+			`model-progress call-delta item=3 provider-call-id="c1" name="read" arguments="{\"a\""`},
+		{"call delta empty args", modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 0, ProviderCallID: "c1", Name: "read"}},
+			`model-progress call-delta item=0 provider-call-id="c1" name="read"`},
 		{"usage snapshot", modelexec.Progress{UsageSnapshot: &usage},
-			`model-progress run=none request=none usage-snapshot state=active buckets=1 [in=3]`},
+			`model-progress usage-snapshot state=active [in=3]`},
 		{"status", modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingRetry, Attempt: 1, MaxAttempts: 3,
 			FailureClass: session.InvocationFailureTransport, HTTPStatus: 503, NextAttemptAt: next, Summary: "retry soon"}},
-			`model-progress run=none request=none status phase=waiting-retry attempt=1 max-attempts=3 class=transport http=503 next=2026-01-02T03:04:05.000000006Z summary="retry soon"`},
+			`model-progress status phase=waiting-retry attempt=1 max-attempts=3 class=transport http=503 next=2026-01-02T03:04:05.000000006Z summary="retry soon"`},
 		{"status without summary", modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}},
-			`model-progress run=none request=none status phase=cleared`},
-		{"unset progress", modelexec.Progress{}, `model-progress run=none request=none progress(unset)`},
+			`model-progress status phase=cleared`},
+		{"unset progress", modelexec.Progress{}, `model-progress progress(unset)`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,9 +110,27 @@ func TestEventModelProgress(t *testing.T) {
 			}
 		})
 	}
+	t.Run("call delta truncated includes arg-bytes", func(t *testing.T) {
+		ev := progressEvent(modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{
+			ItemIndex: 1, ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"topic":"kernel-smoke"}`),
+		}})
+		want := `model-progress call-delta item=1 provider-call-id="c1" name="read" arg-bytes=24 arguments="{\"topic\":\""...`
+		if got := (sessiondebug.Renderer{MaxTextBytes: 10}).Event(ev); got != want {
+			t.Errorf("Event = %q; want %q", got, want)
+		}
+	})
 }
 
 func TestEventRunKinds(t *testing.T) {
+	f := newFixture(t)
+	runID, err := session.NewRunID(f.snapshot.SessionID(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqID, err := session.NewModelRequestID(runID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := sessiondebug.Renderer{}
 	boom := errors.New("boom\nbad")
 	tests := []struct {
@@ -116,22 +138,24 @@ func TestEventRunKinds(t *testing.T) {
 		ev   sessionruntime.Event
 		want string
 	}{
-		{"provisional truncated", sessionruntime.Event{Kind: sessionruntime.EventProvisionalTruncated, ProvisionalTruncated: &sessionruntime.ProvisionalTruncatedEvent{}},
-			"provisional-truncated run=none request=none"},
-		{"provisional discarded", sessionruntime.Event{Kind: sessionruntime.EventProvisionalDiscarded, ProvisionalDiscarded: &sessionruntime.ProvisionalDiscardedEvent{}},
-			"provisional-discarded run=none request=none"},
-		{"run stage", sessionruntime.Event{Kind: sessionruntime.EventRunStage, RunStage: &sessionruntime.RunStageEvent{Stage: sessionruntime.RunStageInvoke}},
-			"run-stage run=none request=none stage=invoke"},
-		{"run paused", sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{Stage: sessionruntime.RunStageOutcomeCommit, Err: boom}},
-			`run-paused run=none stage=outcome-commit result-stage=initial model-steps=0 tool-calls=0 err=true error="boom\nbad"`},
+		{"provisional truncated", sessionruntime.Event{Kind: sessionruntime.EventProvisionalTruncated, ProvisionalTruncated: &sessionruntime.ProvisionalTruncatedEvent{RunID: runID, RequestID: reqID}},
+			"provisional-truncated request=run:1:req:2"},
+		{"provisional discarded", sessionruntime.Event{Kind: sessionruntime.EventProvisionalDiscarded, ProvisionalDiscarded: &sessionruntime.ProvisionalDiscardedEvent{RunID: runID, RequestID: reqID}},
+			"provisional-discarded request=run:1:req:2"},
+		{"run stage unset ids", sessionruntime.Event{Kind: sessionruntime.EventRunStage, RunStage: &sessionruntime.RunStageEvent{Stage: sessionruntime.RunStageInvoke}},
+			"run-stage stage=invoke"},
+		{"run stage scoped ids", sessionruntime.Event{Kind: sessionruntime.EventRunStage, RunStage: &sessionruntime.RunStageEvent{RunID: runID, RequestID: reqID, Stage: sessionruntime.RunStageInvoke}},
+			"run-stage stage=invoke request=run:1:req:2"},
+		{"run paused", sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{RunID: runID, Stage: sessionruntime.RunStageOutcomeCommit, Err: boom}},
+			`run-paused stage=outcome-commit result-stage=initial model-steps=0 tool-calls=0 err=true run=run:1 error="boom\nbad"`},
 		{"run paused without error", sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{Stage: sessionruntime.RunStageOutcomeCommit}},
-			`run-paused run=none stage=outcome-commit result-stage=initial model-steps=0 tool-calls=0`},
-		{"run ended", sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{
+			`run-paused stage=outcome-commit result-stage=initial model-steps=0 tool-calls=0`},
+		{"run ended", sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{RunID: runID,
 			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, ModelSteps: 2, ToolCalls: 1}, Err: boom}},
-			`run-ended run=none result-stage=completed model-steps=2 tool-calls=1 err=true error="boom\nbad"`},
+			`run-ended result-stage=completed model-steps=2 tool-calls=1 err=true run=run:1 error="boom\nbad"`},
 		{"run ended without error", sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{
 			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, ModelSteps: 2, ToolCalls: 1}}},
-			`run-ended run=none result-stage=completed model-steps=2 tool-calls=1`},
+			`run-ended result-stage=completed model-steps=2 tool-calls=1`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

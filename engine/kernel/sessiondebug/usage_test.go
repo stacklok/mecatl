@@ -18,14 +18,14 @@ func TestUsageReport(t *testing.T) {
 	}{
 		{"unset", session.UsageReport{}, "state=unset buckets=0"},
 		{"active no buckets", session.UsageReport{State: session.UsageReportActive}, "state=active buckets=0"},
-		{"active unknown bucket", session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{}}}, "state=active buckets=1 []"},
+		{"active unknown bucket", session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{}}}, "state=active []"},
 		{"active one bucket", session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{
 			{SelectedRoute: new("route"), SelectedModel: new("model"), Counters: counters}}},
-			`state=active buckets=1 [route="route" model="model" in=10 out=5 cache-read=1 cache-write=0 reasoning=2]`},
+			`state=active [route="route" model="model" in=10 out=5 cache-read=1 reasoning=2]`},
 		{"active multiple buckets", session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{
 			{SelectedModel: new("a"), Counters: session.UsageCounters{Input: new(int64(1))}},
 			{Counters: session.UsageCounters{Output: new(int64(0))}}}},
-			`state=active buckets=2 [model="a" in=1] [out=0]`},
+			`state=active [model="a" in=1] [out=0]`},
 		{"active more than eight buckets", session.UsageReport{State: session.UsageReportActive, Buckets: nine},
 			"state=active buckets=9 [] [] [] [] [] [] [] [] +1"},
 		{"withdrawn", session.UsageReport{State: session.UsageReportWithdrawn}, "state=withdrawn buckets=0"},

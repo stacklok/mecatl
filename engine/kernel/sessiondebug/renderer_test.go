@@ -17,21 +17,21 @@ func TestRendererMaxTextBytes(t *testing.T) {
 		name string
 		max  int
 		text string
-		want string // expected rendered text
+		want string // expected trailing suffix after kind=output
 	}{
-		{"zero is untruncated", 0, "hello world", `"hello world"`},
-		{"negative is untruncated", -1, "hello world", `"hello world"`},
-		{"very negative is untruncated", -1 << 30, "hello world", `"hello world"`},
-		{"shorter than limit", 20, "hello", `"hello"`},
-		{"exactly the limit", 5, "hello", `"hello"`},
-		{"ascii cut", 5, "hello world", `"hello"...`},
-		{"one byte", 1, "hello", `"h"...`},
-		{"limit counts source bytes not escapes", 2, "a\nbcd", `"a\n"...`},
-		{"rune boundary kept", 3, "日本語", `"日"...`},
-		{"cut inside rune backs up", 4, "日本語", `"日"...`},
-		{"cut inside two-byte rune", 2, "héllo", `"h"...`},
-		{"limit smaller than first rune", 2, "日本語", `""...`},
-		{"empty text", 3, "", `""`},
+		{"zero is untruncated", 0, "hello world", ` text="hello world"`},
+		{"negative is untruncated", -1, "hello world", ` text="hello world"`},
+		{"very negative is untruncated", -1 << 30, "hello world", ` text="hello world"`},
+		{"shorter than limit", 20, "hello", ` text="hello"`},
+		{"exactly the limit", 5, "hello", ` text="hello"`},
+		{"ascii cut", 5, "hello world", ` bytes=11 text="hello"...`},
+		{"one byte", 1, "hello", ` bytes=5 text="h"...`},
+		{"limit counts source bytes not escapes", 2, "a\nbcd", ` bytes=5 text="a\n"...`},
+		{"rune boundary kept", 3, "日本語", ` bytes=9 text="日"...`},
+		{"cut inside rune backs up", 4, "日本語", ` bytes=9 text="日"...`},
+		{"cut inside two-byte rune", 2, "héllo", ` bytes=6 text="h"...`},
+		{"limit smaller than first rune", 2, "日本語", ` bytes=9 text=""...`},
+		{"empty text omitted", 3, "", ``},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,8 +40,9 @@ func TestRendererMaxTextBytes(t *testing.T) {
 			if !utf8.ValidString(got) {
 				t.Fatalf("output is not valid UTF-8: %q", got)
 			}
-			if want := " text=" + tc.want; !strings.HasSuffix(got, want) {
-				t.Errorf("Event = %q; want suffix %q", got, want)
+			want := "model-progress content-delta item=0 part=0 kind=output" + tc.want
+			if got != want {
+				t.Errorf("Event = %q; want %q", got, want)
 			}
 		})
 	}
