@@ -22,30 +22,27 @@ type SessionMutationCapability struct {
 
 // NewSessionMutationCapability constructs the local mutation gate. When leasing
 // is not configured, enabled is false and the gate admits every mutation except
-// those of a session Invalidate denied: graceful drain uses that denial to keep a
-// parked run's persisted handoff in either mode.
+// those of a session whose persisted handoff a shutdown preserves.
 func NewSessionMutationCapability(enabled bool) *SessionMutationCapability {
 	return &SessionMutationCapability{disabled: !enabled, states: make(map[session.SessionID]bool)}
 }
 
-// Grant marks id as owned by this process. Without leasing it lifts a prior
-// denial, because every session is admitted by default.
+// Grant marks id as owned by this process.
 func (c *SessionMutationCapability) Grant(id session.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.disabled {
-		delete(c.states, id)
-		return
+	if !c.disabled {
+		c.states[id] = true
 	}
-	c.states[id] = true
 }
 
-// Invalidate denies new mutations for id after ownership loss or before
-// graceful drain cancels a parked run whose handoff is already persisted.
+// Invalidate denies new mutations for id after ownership loss.
 func (c *SessionMutationCapability) Invalidate(id session.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.states[id] = false
+	if !c.disabled {
+		c.states[id] = false
+	}
 }
 
 // Remove forgets a normally released capability. It is safe only after every
@@ -54,6 +51,17 @@ func (c *SessionMutationCapability) Remove(id session.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.states, id)
+}
+
+// preserveHandoff denies new mutations for id whether or not leasing is
+// configured. Shutdown calls it before cancelling a run whose awaiting snapshot
+// is already persisted, so the engine's cancellation save cannot replace that
+// handoff. Invalidate stays lease-only: it reports ownership loss, which has no
+// meaning without a lease.
+func (c *SessionMutationCapability) preserveHandoff(id session.SessionID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.states[id] = false
 }
 
 // Disable permanently turns the capability into the no-lease pass-through mode.
@@ -82,9 +90,9 @@ func (c *SessionMutationCapability) allows(id session.SessionID) bool {
 
 // allowsLocked requires c.mu. With leasing configured, only an exact live Grant
 // is authority. Creation uses the unwrapped store before an owner can exist;
-// every later write must carry a tracked hold. Without leasing, every session is
-// admitted unless Invalidate denied it. In both modes an explicit false entry
-// keeps its denial during unwind.
+// every later write must carry a tracked hold. Without leasing, the only entries
+// are preserveHandoff denials. In both modes an explicit false entry keeps its
+// denial during unwind.
 func (c *SessionMutationCapability) allowsLocked(id session.SessionID) bool {
 	valid, tracked := c.states[id]
 	if c.disabled {

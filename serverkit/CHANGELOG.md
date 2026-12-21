@@ -10,12 +10,14 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ### Fixed
 
-- **Graceful drain keeps a parked run's handoff without a lease.**
-  `SessionMutationCapability.Invalidate` now denies a session's mutations when
-  no `SessionLease` is configured too. `GracefulDrain` relies on it to stop the
-  engine's cancellation save, so a host whose engine saves through
-  `GuardStore` no longer finds a parked run stored as `cancelled` after a
-  graceful shutdown. Every other session stays admitted without a lease.
+- **Shutdown keeps a parked run's handoff without a lease.** `GracefulDrain`
+  and `Close` now stop the engine's cancellation save for a run whose awaiting
+  snapshot is already persisted, also when no `SessionLease` is configured.
+  Before, a host whose engine saves through `MutationCapability.GuardStore`
+  found that run stored as `cancelled`, and the pending approval could not
+  resume after a restart. `SessionMutationCapability.Invalidate` stays
+  lease-only, and every other session stays admitted without a lease. Not
+  breaking.
 
 ### Changed
 

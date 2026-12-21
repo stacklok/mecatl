@@ -1172,8 +1172,12 @@ type Config struct {
 
 	// MutationCapability is the process-local admission gate shared by Service
 	// and the engine's guarded persistence/recorder adapters. Composition supplies
-	// one instance to both. When nil, Service creates the matching local gate;
-	// no-lease and unsupported-lease paths remain pass-through.
+	// one instance to both: the engine's Deps.Store is GuardStore of this
+	// capability. Shutdown then keeps a parked run's persisted handoff with or
+	// without a lease; an engine that saves to the store directly replaces it with
+	// its cancellation save. When nil, Service creates the matching local gate,
+	// which only the Service's own saves use. Without a lease the gate admits every
+	// mutation except a preserved handoff's.
 	MutationCapability *SessionMutationCapability
 
 	// LeaseOwner is this process's owner-identity string for SessionLease, built
@@ -4296,7 +4300,7 @@ func (s *Service) Close() {
 			continue
 		}
 		if rs.preserveDurable.Load() {
-			s.cfg.MutationCapability.Invalidate(id)
+			s.cfg.MutationCapability.preserveHandoff(id)
 		}
 		if run != nil {
 			run.Cancel()
@@ -4527,7 +4531,7 @@ func (s *Service) GracefulDrain(ctx context.Context) error {
 			// The already-persisted awaiting snapshot is the handoff point. Deny
 			// the engine's terminal cancellation save before cancelling it.
 			if st.preserveDurable.Load() {
-				s.cfg.MutationCapability.Invalidate(id)
+				s.cfg.MutationCapability.preserveHandoff(id)
 			}
 			st.run.Cancel()
 		} else if st.admissionCancel != nil {
