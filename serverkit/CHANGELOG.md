@@ -8,6 +8,17 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Shutdown keeps a parked run's handoff without a lease.** `GracefulDrain`
+  and `Close` now stop the engine's cancellation save for a run whose awaiting
+  snapshot is already persisted, also when no `SessionLease` is configured.
+  Before, a host whose engine saves through `MutationCapability.GuardStore`
+  found that run stored as `cancelled`, and the pending approval could not
+  resume after a restart. `SessionMutationCapability.Invalidate` stays
+  lease-only, and every other session stays admitted without a lease. Not
+  breaking.
+
 ### Changed
 
 - **Module renamed to `github.com/stacklok/mecatl/serverkit`.** It was

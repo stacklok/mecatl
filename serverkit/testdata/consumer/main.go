@@ -218,7 +218,11 @@ type host struct {
 func run(ctx context.Context) error {
 	h := &host{store: memstore.New(), hold: &holdTool{}, reqs: &requests{}, factory: &factoryLog{}}
 
-	// 1. The shared engine, from the engine module alone.
+	// 1. The shared engine, from the engine module alone. Engines save through
+	// the Service's mutation capability, so a shutdown keeps a parked run's
+	// persisted handoff even though this host configures no lease.
+	capability := server.NewSessionMutationCapability(false)
+	engineStore := capability.GuardStore(h.store)
 	catalog := tool.NewCatalog()
 	catalog.MustRegister(h.hold)
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(h.reqs.observe)},
@@ -229,7 +233,7 @@ func run(ctx context.Context) error {
 	)
 	shared := agent.NewEngine(agent.Deps{
 		LLM: llm, Catalog: catalog, Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
-		Model: defaultModel, Store: h.store, Interactive: true, EnableSteer: true,
+		Model: defaultModel, Store: engineStore, Interactive: true, EnableSteer: true,
 	})
 
 	// 3. The per-session engine factory.
@@ -250,7 +254,7 @@ func run(ctx context.Context) error {
 		engine := agent.NewEngine(agent.Deps{
 			LLM: mockllm.New(mockllm.TextTurn("reply from " + model)), Catalog: tool.NewCatalog(),
 			Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
-			Model:  model, Store: h.store, Interactive: true, EnableSteer: true,
+			Model:  model, Store: engineStore, Interactive: true, EnableSteer: true,
 		})
 		return server.SessionEngineResult{
 			Engine: engine, ProviderID: providerID, ModelID: model,
@@ -270,6 +274,7 @@ func run(ctx context.Context) error {
 		DefaultCapabilities:  port.ProviderCapabilities{},
 		DefaultResolvedModel: server.ResolvedModel{ProviderID: providerID, ModelID: defaultModel},
 		SessionEngine:        sessionEngine,
+		MutationCapability:   capability,
 	}
 	svc, err := server.NewService(cfg)
 	if err != nil {

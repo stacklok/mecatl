@@ -56,3 +56,43 @@ func TestMutationCapabilityInvalidateWaitsForAdmittedMutation(t *testing.T) {
 		t.Fatal("invalidation did not proceed after in-memory mutation completed")
 	}
 }
+
+func TestMutationCapabilityPreserveHandoffDeniesInBothModes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		leased bool
+	}{
+		{name: "without a lease"},
+		{name: "with a lease", leased: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parked, other := session.SessionID("parked"), session.SessionID("other")
+			capability := NewSessionMutationCapability(tc.leased)
+			capability.Grant(parked)
+			capability.Grant(other)
+			capability.preserveHandoff(parked)
+			if capability.allows(parked) {
+				t.Fatal("preserved handoff admitted a mutation")
+			}
+			if !capability.allows(other) {
+				t.Fatal("preserving one session denied another")
+			}
+			capability.Remove(parked)
+			if got := capability.allows(parked); got != !tc.leased {
+				t.Fatalf("allows after Remove = %t, want %t", got, !tc.leased)
+			}
+		})
+	}
+}
+
+// Invalidate reports ownership loss, which has no meaning without a lease.
+// Delegation-child liveness calls it on Close in that mode and relies on the
+// children's cancellation saves still landing.
+func TestMutationCapabilityInvalidateIsLeaseOnly(t *testing.T) {
+	id := session.SessionID("child")
+	capability := NewSessionMutationCapability(false)
+	capability.Invalidate(id)
+	if !capability.allows(id) {
+		t.Fatal("Invalidate denied a mutation without a lease")
+	}
+}
