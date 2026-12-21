@@ -143,8 +143,9 @@ func TestBatchValidationAndLifecycleErrors(t *testing.T) {
 
 	// NewBatch argument validation.
 	for name, fn := range map[string]func() (*toolexec.Batch, error){
-		"nil gate": func() (*toolexec.Batch, error) { return toolexec.NewBatch(nil, exec, validIn) },
-		"nil exec": func() (*toolexec.Batch, error) { return toolexec.NewBatch(f.gate, nil, validIn) },
+		"nil gate":       func() (*toolexec.Batch, error) { return toolexec.NewBatch(nil, exec, validIn) },
+		"typed nil gate": func() (*toolexec.Batch, error) { return toolexec.NewBatch((*sessiongate.Gate)(nil), exec, validIn) },
+		"nil exec":       func() (*toolexec.Batch, error) { return toolexec.NewBatch(f.gate, nil, validIn) },
 		"empty calls": func() (*toolexec.Batch, error) {
 			return toolexec.NewBatch(f.gate, exec, toolexec.BatchInput{Limits: commitLimits()})
 		},

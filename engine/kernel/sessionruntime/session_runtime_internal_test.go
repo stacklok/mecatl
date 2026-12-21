@@ -236,6 +236,7 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 				rt:                rt,
 				ctx:               runCtx,
 				cancel:            cancelRun,
+				gate:              rt.gate,
 				acceptedRunID:     runID,
 				acceptedRequestID: reqID,
 				pendingCalls:      calls,
@@ -410,7 +411,7 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 
 		runCtx, cancelRun := context.WithCancel(rt.handle.Context())
 		defer cancelRun()
-		run := &Run{rt: rt, ctx: runCtx, cancel: cancelRun, acceptedRunID: runID, acceptedRequestID: reqID}
+		run := &Run{rt: rt, ctx: runCtx, cancel: cancelRun, gate: rt.gate, acceptedRunID: runID, acceptedRequestID: reqID}
 		wantErr := errors.New("multi unsettled")
 		bRes := toolexec.BatchResult{
 			UnsettledInvoked:   []session.RequestedCallID{calls[0], calls[2]},

@@ -12,6 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
+	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 )
 
 func TestBackoffCeiling(t *testing.T) {
@@ -103,10 +104,86 @@ var zeroDelayRetry = CommitRetryPolicy{
 	Rand:        func() float64 { return 0 },
 }
 
+// fakeAccess is a minimal sessiongate.Access double for isolated unit tests of
+// retryingGate without a full SessionRuntime or storage stack.
+type fakeAccess struct {
+	commitFn func(func(*session.SessionCommit) error) (session.CommitResult, error)
+	retryFn  func() (session.CommitResult, error)
+}
+
+func (*fakeAccess) Snapshot() (session.Snapshot, error) { return session.Snapshot{}, nil }
+func (*fakeAccess) Admit(context.Context) (*sessiongate.Admission, error) {
+	return nil, sessiongate.ErrInvalid
+}
+func (f *fakeAccess) Commit(author func(*session.SessionCommit) error) (session.CommitResult, error) {
+	return f.commitFn(author)
+}
+func (f *fakeAccess) Retry() (session.CommitResult, error) { return f.retryFn() }
+
+// TestRetryingGateKeepsUncertainOnPreAttemptRefusal verifies that when
+// base.Retry returns a pre-attempt refusal (zero Proposal, non-uncertain error
+// such as Shutdown closing the gate between backoff and retry), retryingGate
+// preserves the prior uncertain outcome and frozen proposal, and Retry() itself
+// stays strictly single-attempt.
+func TestRetryingGateKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
+	prop := history.CommitRef{Sequence: 4}
+	var authorCalls, retries int
+	var phases []CommitStatusPhase
+	var cleared bool
+
+	g := &retryingGate{
+		base: &fakeAccess{
+			commitFn: func(author func(*session.SessionCommit) error) (session.CommitResult, error) {
+				authorCalls++
+				if author != nil {
+					_ = author(nil)
+				}
+				return session.CommitResult{Proposal: prop}, session.ErrAcceptanceUnknown
+			},
+			retryFn: func() (session.CommitResult, error) {
+				retries++
+				return session.CommitResult{}, resourcegroup.ErrGroupShuttingDown
+			},
+		},
+		policy:       zeroDelayRetry,
+		clock:        frozenClock{now: time.Unix(1_000_000, 0)},
+		ownerCtx:     context.Background(),
+		drainStop:    make(chan struct{}),
+		shutdownWake: make(chan struct{}),
+		onStatus: func(s CommitStatus) {
+			phases = append(phases, s.Phase)
+		},
+		onNonAcceptedClear: func(err error) {
+			cleared = !errors.Is(err, session.ErrAcceptanceUnknown)
+		},
+	}
+
+	res, err := g.Commit(nil)
+	if authorCalls != 1 || retries != 1 {
+		t.Fatalf("authorCalls = %d, retries = %d; want 1, 1", authorCalls, retries)
+	}
+	if !errors.Is(err, session.ErrAcceptanceUnknown) || res.Proposal != prop {
+		t.Fatalf("Commit() = %+v, %v; want frozen proposal %v with ErrAcceptanceUnknown", res, err, prop)
+	}
+	if len(phases) != 2 || phases[0] != CommitStatusWaitingRetry || phases[1] != CommitStatusRetrying {
+		t.Fatalf("phases = %v; want [waiting-retry retrying]", phases)
+	}
+	if cleared {
+		t.Fatalf("onNonAcceptedClear treated ErrAcceptanceUnknown as non-uncertain")
+	}
+
+	// Direct Retry() delegates strictly once without invoking retry policy.
+	if _, err := g.Retry(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Retry() = %v; want ErrGroupShuttingDown", err)
+	}
+	if retries != 2 {
+		t.Fatalf("retries after direct Retry() = %d; want 2", retries)
+	}
+}
+
 // TestFinishCommitKeepsUncertainOnPreAttemptRefusal verifies that an
-// automatic out-of-band retry refused before any storage attempt (Shutdown
-// closing the gate between backoff and retry) keeps the prior uncertain
-// outcome and its frozen proposal instead of reporting the plain refusal.
+// out-of-band Commit whose retryingGate hits a pre-attempt refusal leaves
+// modeCommit paused with the frozen proposal and clears live commitStatus.
 func TestFinishCommitKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
 	r := liveRuntime(t)
 	r.shutdownWake = make(chan struct{})
@@ -119,15 +196,24 @@ func TestFinishCommitKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
 	r.mu.Unlock()
 	prop := history.CommitRef{Sequence: 4}
 	var retries int
-	r.finishCommit(op,
-		func() (session.CommitResult, error) {
-			return session.CommitResult{Proposal: prop}, session.ErrAcceptanceUnknown
+	dg := &retryingGate{
+		base: &fakeAccess{
+			commitFn: func(func(*session.SessionCommit) error) (session.CommitResult, error) {
+				return session.CommitResult{Proposal: prop}, session.ErrAcceptanceUnknown
+			},
+			retryFn: func() (session.CommitResult, error) {
+				retries++
+				return session.CommitResult{}, resourcegroup.ErrGroupShuttingDown
+			},
 		},
-		func() (session.CommitResult, error) {
-			retries++
-			return session.CommitResult{}, resourcegroup.ErrGroupShuttingDown
-		},
-	)
+		policy:       r.cfg.CommitRetry,
+		clock:        r.cfg.Clock,
+		ownerCtx:     r.handle.Context(),
+		drainStop:    r.drainStop,
+		shutdownWake: r.shutdownWake,
+		onStatus:     r.setOutOfBandCommitStatus,
+	}
+	r.finishCommit(op, func() (session.CommitResult, error) { return dg.Commit(nil) })
 	if retries != 1 {
 		t.Fatalf("retries = %d; want 1", retries)
 	}
@@ -142,30 +228,6 @@ func TestFinishCommitKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
 	}
 }
 
-// TestFinishCloseoutKeepsUncertainOnPreAttemptRefusal verifies the same for a
-// run's closeout retry against a real gate that Shutdown closed.
-func TestFinishCloseoutKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
-	r := frozenRuntime(t, func(cfg *Config) {
-		cfg.Invoker = stubInvoker{}
-		cfg.CommitRetry = zeroDelayRetry
-	})
-	if err := r.gate.Shutdown(context.Background()); err != nil {
-		t.Fatalf("gate.Shutdown() = %v", err)
-	}
-	if _, err := r.gate.Retry(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		t.Fatalf("gate.Retry() after Shutdown = %v; want ErrGroupShuttingDown", err)
-	}
-	run := &Run{}
-	prop := history.CommitRef{Sequence: 9}
-	paused, err := r.finishCloseout(run, session.CommitResult{Proposal: prop}, session.ErrAcceptanceUnknown)
-	if !paused || !errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("finishCloseout() = %v, %v; want paused with ErrAcceptanceUnknown", paused, err)
-	}
-	if run.res.CloseoutCommit.Proposal != prop || run.pausedProposal != prop {
-		t.Fatalf("closeout = %+v, pausedProposal = %v; want frozen proposal %v", run.res.CloseoutCommit, run.pausedProposal, prop)
-	}
-}
-
 // TestFinishCommitClearsStatusOnErrAcceptedApply verifies that when an
 // out-of-band retry exits with session.ErrAcceptedApply (where res.Accepted is
 // true but OnCommit did NOT run), live commitStatus clears and subscribers
@@ -175,11 +237,7 @@ func TestFinishCommitClearsStatusOnErrAcceptedApply(t *testing.T) {
 	r.shutdownWake = make(chan struct{})
 	r.drainStop = make(chan struct{})
 	r.cfg.Clock = frozenClock{now: time.Unix(1_000_000, 0)}
-	r.cfg.CommitRetry = CommitRetryPolicy{
-		BaseBackoff: time.Millisecond,
-		MaxBackoff:  time.Second,
-		Rand:        func() float64 { return 0 }, // zero delay -> immediate frozenClock.Wait return
-	}
+	r.cfg.CommitRetry = zeroDelayRetry
 	_, sub, err := r.Subscribe(SubscribeOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -190,14 +248,23 @@ func TestFinishCommitClearsStatusOnErrAcceptedApply(t *testing.T) {
 	op := r.startCommitLocked()
 	r.mu.Unlock()
 	prop := history.CommitRef{Sequence: 4}
-	r.finishCommit(op,
-		func() (session.CommitResult, error) {
-			return session.CommitResult{Proposal: prop}, session.ErrAcceptanceUnknown
+	dg := &retryingGate{
+		base: &fakeAccess{
+			commitFn: func(func(*session.SessionCommit) error) (session.CommitResult, error) {
+				return session.CommitResult{Proposal: prop}, session.ErrAcceptanceUnknown
+			},
+			retryFn: func() (session.CommitResult, error) {
+				return session.CommitResult{Proposal: prop, Accepted: true, Head: prop, ReloadRequired: true}, session.ErrAcceptedApply
+			},
 		},
-		func() (session.CommitResult, error) {
-			return session.CommitResult{Proposal: prop, Accepted: true, Head: prop, ReloadRequired: true}, session.ErrAcceptedApply
-		},
-	)
+		policy:       r.cfg.CommitRetry,
+		clock:        r.cfg.Clock,
+		ownerCtx:     r.handle.Context(),
+		drainStop:    r.drainStop,
+		shutdownWake: r.shutdownWake,
+		onStatus:     r.setOutOfBandCommitStatus,
+	}
+	r.finishCommit(op, func() (session.CommitResult, error) { return dg.Commit(nil) })
 	if !errors.Is(op.err, session.ErrAcceptedApply) || !op.res.Accepted {
 		t.Fatalf("op = %+v, %v", op.res, op.err)
 	}

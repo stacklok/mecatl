@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
@@ -110,37 +109,22 @@ func (r *SessionRuntime) startCommitLocked() *commitOp {
 	return op
 }
 
-// finishCommit runs submit on the attempt's own goroutine, automatically
-// retrying uncertain outcomes via a non-nil retryFn under Config.CommitRetry
-// while keeping op.running set across backoff; a nil retryFn (manual
-// RetryCommit) keeps submit single-attempt. A retry refused before any storage
-// attempt (Shutdown or ownership loss) keeps the prior uncertain outcome. An
-// unresolved uncertain outcome stays paused in modeCommit; any other returns
-// to idle and is kept for one detached WaitCommit. When automatic retries
-// published status and the commit stops without local acceptance (including
-// ErrAcceptedApply), it clears live commitStatus and publishes
-// CommitStatusCleared.
-func (r *SessionRuntime) finishCommit(op *commitOp, submit, retryFn func() (session.CommitResult, error)) {
+// finishCommit runs submit on the attempt's own goroutine and resolves op: an
+// uncertain outcome stays paused in modeCommit, any other returns to idle and
+// is kept for one detached WaitCommit. When automatic retries published status
+// and the commit stops without local acceptance (including ErrAcceptedApply),
+// it atomically clears live commitStatus and publishes CommitStatusCleared.
+func (r *SessionRuntime) finishCommit(op *commitOp, submit func() (session.CommitResult, error)) {
 	res, err := submit()
-	retry := newCommitRetry(r, CommitSourceOutOfBand, nil, false, history.CommitRef{})
-	for retryFn != nil && retry.waitNext(RunStageInitial, res.Proposal, err) {
-		nextRes, nextErr := retryFn()
-		if nextRes.Proposal == (history.CommitRef{}) && !errors.Is(nextErr, session.ErrAcceptanceUnknown) {
-			break
-		}
-		res, err = nextRes, nextErr
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !res.Accepted || err != nil {
+	if (!res.Accepted || err != nil) && r.commitStatus != nil {
 		r.commitStatus = nil
-		if retry.emitted {
-			r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
-				Source: CommitSourceOutOfBand,
-				Stage:  RunStageInitial,
-				Status: CommitStatus{Phase: CommitStatusCleared},
-			}})
-		}
+		r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
+			Source: CommitSourceOutOfBand,
+			Stage:  RunStageInitial,
+			Status: CommitStatus{Phase: CommitStatusCleared},
+		}})
 	}
 	op.res, op.err, op.running = res, err, false
 	if !errors.Is(err, session.ErrAcceptanceUnknown) {
@@ -235,11 +219,11 @@ func (r *SessionRuntime) Commit(waitCtx context.Context, fn func(*Authoring) err
 	batches := make(chan *session.SessionCommit)
 	replies := make(chan error)
 	go r.finishCommit(op, func() (session.CommitResult, error) {
-		return r.gate.Commit(func(b *session.SessionCommit) error {
+		return r.outOfBandGate().Commit(func(b *session.SessionCommit) error {
 			batches <- b
 			return <-replies
 		})
-	}, r.gate.Retry)
+	})
 	r.mu.Unlock()
 
 	select {
@@ -342,7 +326,7 @@ func (r *SessionRuntime) RetryCommit(waitCtx context.Context) (session.CommitRes
 		return session.CommitResult{}, err
 	}
 	op := r.startCommitLocked()
-	go r.finishCommit(op, r.gate.Retry, nil)
+	go r.finishCommit(op, r.gate.Retry)
 	r.mu.Unlock()
 	return r.awaitCommit(waitCtx, op)
 }

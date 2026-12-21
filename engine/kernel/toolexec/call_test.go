@@ -34,11 +34,12 @@ func TestNewValidation(t *testing.T) {
 	}
 	exec := &executor{}
 	for name, tc := range map[string]struct {
-		gate *sessiongate.Gate
+		gate sessiongate.Access
 		exec toolexec.Executor
 		in   toolexec.StepInput
 	}{
 		"nil gate":               {exec: exec, in: stepInput(call)},
+		"typed nil gate":         {gate: (*sessiongate.Gate)(nil), exec: exec, in: stepInput(call)},
 		"nil executor":           {gate: f.gate, in: stepInput(call)},
 		"zero call":              {gate: f.gate, exec: exec, in: toolexec.StepInput{Limits: commitLimits()}},
 		"invalid limits":         {gate: f.gate, exec: exec, in: toolexec.StepInput{CallID: call}},

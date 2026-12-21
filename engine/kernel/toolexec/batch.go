@@ -138,7 +138,7 @@ func (e siblingExecuteError) Unwrap() error { return e.err }
 // synchronous/worker execution (revisit for hooks/asks #2670 and parkable
 // tools #3292).
 type Batch struct {
-	gate   *sessiongate.Gate
+	gate   sessiongate.Access
 	exec   Executor
 	calls  []batchCall
 	limits codec.Limits
@@ -179,8 +179,8 @@ type Batch struct {
 // NewBatch validates its arguments without I/O. It returns ErrInvalid for a nil
 // gate or executor, invalid in.Limits, an empty in.Calls, any invalid call ID,
 // mismatched RequestIDs, or non-strictly-increasing RequestRelative ordinals.
-func NewBatch(gate *sessiongate.Gate, exec Executor, in BatchInput) (*Batch, error) {
-	if gate == nil || exec == nil || len(in.Calls) == 0 {
+func NewBatch(gate sessiongate.Access, exec Executor, in BatchInput) (*Batch, error) {
+	if isNilGate(gate) || exec == nil || len(in.Calls) == 0 {
 		return nil, ErrInvalid
 	}
 	if _, err := codec.NewBudget(in.Limits); err != nil {

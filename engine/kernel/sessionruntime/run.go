@@ -354,13 +354,9 @@ type Run struct {
 	endReason     session.RunEndedReason
 	primaryErr    error
 	closeoutUsage session.UsageID
-	// suppressStage suppresses one matching duplicate EventRunStage callback
-	// from Interaction.RetryCommit during automatic commit retries.
-	suppressStage RunStage
-	// pausedProposal records the frozen proposal that paused this run so manual
-	// Run.RetryCommit retries that proposal strictly once before resuming
-	// automatic retries on later proposals.
-	pausedProposal history.CommitRef
+	// gate is this run's sessiongate.Access (retryingGate when
+	// Config.CommitRetry is enabled, or raw r.gate otherwise).
+	gate sessiongate.Access
 }
 
 // runStep is one driver goroutine's execution. res and err are written before
@@ -637,6 +633,14 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 		return nil, err
 	}
 	run := &Run{rt: r, input: in}
+	run.ctx, run.cancel = context.WithCancel(r.handle.Context())
+	started := false
+	defer func() {
+		if !started {
+			run.cancel()
+		}
+	}()
+	run.gate = r.runGate(run)
 	it, err := r.newInteraction(run, run.prepare)
 	if err != nil {
 		return nil, err
@@ -647,7 +651,7 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 	if err := r.claimLocked(); err != nil {
 		return nil, err
 	}
-	run.ctx, run.cancel = context.WithCancel(r.handle.Context())
+	started = true
 	r.mode, r.run = modeRun, run
 	r.unobservedCommit = nil
 	r.startStepLocked(run, false)
@@ -657,7 +661,7 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 // newInteraction builds one model turn of run. prepare authors the run start
 // on the first turn and is nil on later turns.
 func (r *SessionRuntime) newInteraction(run *Run, prepare func(*session.SessionCommit) error) (*modelexec.Interaction, error) {
-	return modelexec.New(r.gate, r.cfg.Invoker, modelexec.StepInput{
+	return modelexec.New(run.gate, r.cfg.Invoker, modelexec.StepInput{
 		Prepare:      prepare,
 		Parameters:   run.input.Parameters,
 		Limits:       r.cfg.Session.Policy.PayloadLimits,
@@ -717,20 +721,12 @@ func (r *SessionRuntime) ActiveRun() (*Run, bool) {
 
 // onRunStage is the Interaction's OnStage. StageCompleted is not reported:
 // the outcome commit's stage was already published and the driver next
-// enters RunStageCloseout. During an automatic commit retry, one matching
-// re-entry callback from Interaction.RetryCommit is suppressed so duplicate
-// EventRunStage events do not break EventCommitStatus tail coalescing.
+// enters RunStageCloseout.
 func (r *SessionRuntime) onRunStage(run *Run, s modelexec.Stage) {
 	if s == modelexec.StageCompleted {
 		return
 	}
-	stage := runStage(s)
-	if run.suppressStage == stage && stage != RunStageInitial {
-		run.suppressStage = RunStageInitial
-		return
-	}
-	run.suppressStage = RunStageInitial
-	r.enterRunStage(run, stage)
+	r.enterRunStage(run, runStage(s))
 }
 
 // enterRunStage records and publishes run entering stage.
@@ -850,7 +846,6 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 		run.input, run.it, run.pendingUsage = RunInput{}, nil, nil
 		run.dropBatch()
 		run.pendingCalls, run.closingOut, run.turnRequestCounted = nil, false, false
-		run.suppressStage, run.pausedProposal = RunStageInitial, history.CommitRef{}
 		run.cancel()
 		r.mode, r.run, r.provisional = modeIdle, nil, nil
 		r.publishLocked(Event{Kind: EventRunEnded, RunEnded: &RunEndedEvent{
@@ -867,14 +862,13 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 // resumes the paused commit named by driver state, never by res.Stage.
 func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 	if retry && run.closingOut {
-		run.pausedProposal = history.CommitRef{}
 		r.enterRunStage(run, RunStageCloseout)
 		res, err := r.gate.Retry()
 		return r.afterCloseout(run, res, err)
 	}
 	resumeModel := retry
 	if retry && run.toolBatch != nil {
-		cont, paused, err := r.driveTools(run, true)
+		cont, paused, err := r.driveTools(run)
 		if !cont {
 			return paused, err
 		}
@@ -886,7 +880,7 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 			return paused, err
 		}
 		resumeModel = false
-		if cont, paused, err = r.driveTools(run, false); !cont {
+		if cont, paused, err = r.driveTools(run); !cont {
 			return paused, err
 		}
 	}
@@ -896,32 +890,11 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 // paused, err) results, never continuing.
 func halt(paused bool, err error) (bool, bool, error) { return false, paused, err }
 
-// modelProposal returns the frozen proposal for m's current commit stage.
-func modelProposal(m modelexec.Result) history.CommitRef {
-	if m.Stage == modelexec.StageOutcomeCommit {
-		return m.OutcomeCommit.Proposal
-	}
-	return m.RequestCommit.Proposal
-}
-
-// modelCommitAccepted reports whether m's current commit stage was accepted.
-func modelCommitAccepted(m modelexec.Result) bool {
-	if m.Stage == modelexec.StageOutcomeCommit {
-		return m.OutcomeCommit.Accepted
-	}
-	return m.RequestCommit.Accepted
-}
-
 // driveModel executes the current model turn, or resumes its paused commit.
 // It continues (cont) only when the accepted response requests tool calls
 // the run may execute, leaving them in pendingCalls; otherwise the run
 // stopped or paused with the reported result.
 func (r *SessionRuntime) driveModel(run *Run, retry bool) (cont, paused bool, err error) {
-	var manualP history.CommitRef
-	if retry {
-		manualP = run.pausedProposal
-		run.pausedProposal = history.CommitRef{}
-	}
 	var m modelexec.Result
 	if retry {
 		m, err = run.it.RetryCommit(run.ctx)
@@ -929,24 +902,8 @@ func (r *SessionRuntime) driveModel(run *Run, retry bool) (cont, paused bool, er
 		m, err = run.it.Execute(run.ctx)
 	}
 	run.absorb(m)
-	cr := newCommitRetry(r, CommitSourceRun, run, retry, manualP)
-	for cr.waitNext(runStage(m.Stage), modelProposal(m), err) {
-		prevStage := m.Stage
-		run.suppressStage = runStage(prevStage)
-		nextM, nextErr := run.it.RetryCommit(run.ctx)
-		run.suppressStage = RunStageInitial
-		if nextM.Stage == prevStage && !modelCommitAccepted(nextM) && isPreAttemptOwnershipRefusal(r, nextErr) {
-			break // refused before any attempt: keep the prior uncertain outcome
-		}
-		m, err = nextM, nextErr
-		run.absorb(m)
-	}
 	if errors.Is(err, session.ErrAcceptanceUnknown) {
-		run.pausedProposal = modelProposal(m)
 		return false, true, err
-	}
-	if cr.emitted && err != nil {
-		r.clearCommitStatus()
 	}
 	if lost := r.handle.Context().Err(); lost != nil {
 		// Never write a synthetic ending under lost ownership.
@@ -1031,15 +988,10 @@ func nonNormalEndReason(t session.ResponseTerminalClass) session.RunEndedReason 
 // next model turn. It continues (cont) only once every call settled and the
 // next turn's Interaction is in run.it; otherwise the run stopped or paused
 // with the reported result.
-func (r *SessionRuntime) driveTools(run *Run, manualRetry bool) (cont, paused bool, err error) {
+func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
 	run.res.Stage = RunStageTools
 	r.enterRunStage(run, RunStageTools)
 
-	var manualP history.CommitRef
-	if manualRetry {
-		manualP = run.pausedProposal
-		run.pausedProposal = history.CommitRef{}
-	}
 	var bRes toolexec.BatchResult
 	if run.toolBatch == nil {
 		if cause := run.ctx.Err(); cause != nil {
@@ -1047,7 +999,7 @@ func (r *SessionRuntime) driveTools(run *Run, manualRetry bool) (cont, paused bo
 			run.pendingCalls = nil
 			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, uninvoked))
 		}
-		batch, newErr := toolexec.NewBatch(r.gate, r.toolExecutor(), toolexec.BatchInput{
+		batch, newErr := toolexec.NewBatch(run.gate, r.toolExecutor(), toolexec.BatchInput{
 			Calls:  run.pendingCalls,
 			Limits: r.cfg.Session.Policy.PayloadLimits,
 		})
@@ -1064,35 +1016,16 @@ func (r *SessionRuntime) driveTools(run *Run, manualRetry bool) (cont, paused bo
 		bRes, err = run.toolBatch.RetryCommit(run.ctx)
 	}
 
-	absorbBatch := func() {
-		if bRes.LastCommit != (session.CommitResult{}) {
-			run.res.ToolCommit = bRes.LastCommit
-		}
-		if delta := bRes.Settled - run.batchSettled; delta > 0 {
-			run.res.ToolCalls += delta
-			run.batchSettled = bRes.Settled
-		}
+	if bRes.LastCommit != (session.CommitResult{}) {
+		run.res.ToolCommit = bRes.LastCommit
 	}
-	absorbBatch()
-
-	cr := newCommitRetry(r, CommitSourceRun, run, manualRetry, manualP)
-	for cr.waitNext(RunStageTools, bRes.LastCommit.Proposal, err) {
-		prevProp, prevSettled := bRes.LastCommit.Proposal, bRes.Settled
-		nextBRes, nextErr := run.toolBatch.RetryCommit(run.ctx)
-		if nextBRes.LastCommit.Proposal == prevProp && !nextBRes.LastCommit.Accepted &&
-			nextBRes.Settled == prevSettled && isPreAttemptOwnershipRefusal(r, nextErr) {
-			break // refused before any attempt: keep the prior uncertain outcome
-		}
-		bRes, err = nextBRes, nextErr
-		absorbBatch()
+	if delta := bRes.Settled - run.batchSettled; delta > 0 {
+		run.res.ToolCalls += delta
+		run.batchSettled = bRes.Settled
 	}
 
 	if errors.Is(err, session.ErrAcceptanceUnknown) {
-		run.pausedProposal = bRes.LastCommit.Proposal
 		return false, true, err
-	}
-	if cr.emitted && err != nil {
-		r.clearCommitStatus()
 	}
 	return r.finishToolBatch(run, bRes, err)
 }
@@ -1187,7 +1120,7 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 	if reason == session.RunEndedInterrupted {
 		indeterminate, notInvokedReason = session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
 	}
-	res, err := r.gate.Commit(func(b *session.SessionCommit) error {
+	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
 		i, j := 0, 0
 		for i < len(invoked) || j < len(uninvoked) {
 			if j >= len(uninvoked) || (i < len(invoked) && invoked[i].RequestRelative() < uninvoked[j].RequestRelative()) {
@@ -1210,11 +1143,11 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 	if rejectedForLimits(res, err) {
 		run.endReason = session.RunEndedLimit
 		run.primaryErr = cmp.Or(primary, err)
-		res, err = r.gate.Commit(func(b *session.SessionCommit) error {
+		res, err = run.gate.Commit(func(b *session.SessionCommit) error {
 			return b.AddRunEnded(runID, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true})
 		})
 	}
-	return r.finishCloseout(run, res, err)
+	return r.afterCloseout(run, res, err)
 }
 
 // closeRunBulk commits a bulk ending, which derives indeterminate for invoked
@@ -1226,17 +1159,17 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 // primary is nil).
 func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
-	res, err := r.gate.Commit(func(b *session.SessionCommit) error {
+	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
 		return b.AddRunEnded(runID, session.RunEnded{Reason: reason, BulkToolCloseout: true})
 	})
 	if reason != session.RunEndedLimit && reason != session.RunEndedCaptureFailed && rejectedForLimits(res, err) {
 		run.endReason = session.RunEndedLimit
 		run.primaryErr = cmp.Or(primary, err)
-		res, err = r.gate.Commit(func(b *session.SessionCommit) error {
+		res, err = run.gate.Commit(func(b *session.SessionCommit) error {
 			return b.AddRunEnded(runID, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true})
 		})
 	}
-	return r.finishCloseout(run, res, err)
+	return r.afterCloseout(run, res, err)
 }
 
 // closeCaptureFailed ends a run whose outcome was not capturable. It tries,
@@ -1255,7 +1188,7 @@ func (r *SessionRuntime) closeCaptureFailed(run *Run, m modelexec.Result) (bool,
 	)
 	commit := func(ending session.RunEnded, usage *session.UsageReport) {
 		usageID, usageAdded = session.UsageID{}, false
-		res, err = r.gate.Commit(func(b *session.SessionCommit) error {
+		res, err = run.gate.Commit(func(b *session.SessionCommit) error {
 			if usage != nil {
 				id, usageErr := b.AddUsage(nil, &request, purpose, *usage)
 				if usageErr != nil {
@@ -1279,25 +1212,6 @@ func (r *SessionRuntime) closeCaptureFailed(run *Run, m modelexec.Result) (bool,
 	if usageAdded {
 		run.closeoutUsage = usageID
 	}
-	return r.finishCloseout(run, res, err)
-}
-
-// finishCloseout retries an uncertain closeout batch under Config.CommitRetry
-// using the exact frozen proposal before delegating to afterCloseout. A retry
-// refused before any storage attempt (Shutdown or ownership loss) keeps the
-// prior uncertain outcome.
-func (r *SessionRuntime) finishCloseout(run *Run, res session.CommitResult, err error) (bool, error) {
-	cr := newCommitRetry(r, CommitSourceRun, run, false, history.CommitRef{})
-	for cr.waitNext(RunStageCloseout, res.Proposal, err) {
-		nextRes, nextErr := r.gate.Retry()
-		if nextRes.Proposal == (history.CommitRef{}) && !errors.Is(nextErr, session.ErrAcceptanceUnknown) {
-			break
-		}
-		res, err = nextRes, nextErr
-	}
-	if cr.emitted && err != nil && !errors.Is(err, session.ErrAcceptanceUnknown) {
-		r.clearCommitStatus()
-	}
 	return r.afterCloseout(run, res, err)
 }
 
@@ -1306,7 +1220,6 @@ func (r *SessionRuntime) finishCloseout(run *Run, res session.CommitResult, err 
 func (*SessionRuntime) afterCloseout(run *Run, res session.CommitResult, err error) (bool, error) {
 	run.res.CloseoutCommit = res
 	if errors.Is(err, session.ErrAcceptanceUnknown) {
-		run.pausedProposal = res.Proposal
 		return true, err
 	}
 	if res.Accepted {

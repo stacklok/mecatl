@@ -217,123 +217,245 @@ func (e CommitStatusEvent) clone() CommitStatusEvent {
 	return e
 }
 
-// commitRetry tracks per-proposal retry state across one commit driver loop.
-// Switching to a distinct frozen proposal resets attempt count and recovery
-// budget so each uncertain commit receives its own full policy window. It is
-// owned by the single goroutine driving that loop.
-type commitRetry struct {
-	// rt is the owning runtime supplying policy, clock, and status publication.
-	rt *SessionRuntime
-	// source and run attribute published status; run is nil out of band.
-	source CommitSource
-	run    *Run
-	// runCtx is run's operation context (nil out of band), watched once per
-	// backoff for an early wakeup when it is canceled during the wait.
-	runCtx context.Context
-	// manual is true while the loop resumes a manual RetryCommit of manualP:
-	// that paused proposal is never retried automatically. It clears on the
-	// first distinct proposal, which then retries automatically.
-	manual  bool
-	manualP history.CommitRef
-
-	// proposal is the frozen proposal currently being retried, and attempt its
-	// last completed storage attempt (1 for the initial uncertain one).
-	proposal history.CommitRef
-	attempt  int
-	// deadline is proposal's RecoveryBudget end, or zero when unbounded or not
-	// yet started.
-	deadline time.Time
-	// emitted reports whether this loop published any status for proposal, so
-	// a non-accepted exit must clear it (and, out of band, emit Cleared).
-	emitted bool
-}
-
-// newCommitRetry initializes per-loop retry state. When manual is true,
-// manualP names the paused proposal being manually retried once; only a
-// distinct subsequent proposal may enter automatic retries.
-func newCommitRetry(rt *SessionRuntime, source CommitSource, run *Run, manual bool, manualP history.CommitRef) commitRetry {
-	var runCtx context.Context
-	if run != nil {
-		runCtx = run.ctx
+// outOfBandGate returns the sessiongate.Access used by out-of-band
+// SessionRuntime.Commit. When Config.CommitRetry is disabled it returns the
+// raw gate directly; otherwise it wraps r.gate so Commit retries uncertain
+// outcomes automatically while Retry stays strictly single-attempt.
+func (r *SessionRuntime) outOfBandGate() sessiongate.Access {
+	if !r.cfg.CommitRetry.enabled() {
+		return r.gate
 	}
-	return commitRetry{
-		rt:      rt,
-		source:  source,
-		run:     run,
-		runCtx:  runCtx,
-		manual:  manual,
-		manualP: manualP,
+	return &retryingGate{
+		base:         r.gate,
+		policy:       r.cfg.CommitRetry,
+		clock:        r.cfg.Clock,
+		ownerCtx:     r.handle.Context(),
+		drainStop:    r.drainStop,
+		shutdownWake: r.shutdownWake,
+		onStatus: func(status CommitStatus) {
+			r.setOutOfBandCommitStatus(status)
+		},
 	}
 }
 
-// waitNext decides whether to automatically retry proposal after err under
-// Config.CommitRetry. When it returns true, CommitStatusRetrying has already
-// been published and the caller must immediately perform the next retry
-// attempt. When it returns false, the caller stops retrying and returns err.
-func (c *commitRetry) waitNext(stage RunStage, proposal history.CommitRef, err error) bool {
-	policy := c.rt.cfg.CommitRetry
-	if !policy.enabled() || !retryableCommitError(err) {
-		return false
+// runGate returns the sessiongate.Access owned by one Run launch. When
+// Config.CommitRetry is disabled it returns the raw gate directly; otherwise
+// it wraps r.gate so every run Commit (request, outcome, tool invocation or
+// disposition, and closeout) retries uncertain outcomes automatically while
+// Retry (used by manual Run.RetryCommit) stays strictly single-attempt.
+func (r *SessionRuntime) runGate(run *Run) sessiongate.Access {
+	if !r.cfg.CommitRetry.enabled() {
+		return r.gate
 	}
-	if c.manual {
-		if proposal == c.manualP {
-			return false
+	return &retryingGate{
+		base:         r.gate,
+		policy:       r.cfg.CommitRetry,
+		clock:        r.cfg.Clock,
+		ownerCtx:     r.handle.Context(),
+		drainStop:    r.drainStop,
+		shutdownWake: r.shutdownWake,
+		runCtx:       run.ctx,
+		onStatus: func(status CommitStatus) {
+			r.setRunCommitStatus(run, status)
+		},
+		onNonAcceptedClear: func(err error) {
+			if !errors.Is(err, session.ErrAcceptanceUnknown) {
+				r.clearCommitStatus()
+			}
+		},
+	}
+}
+
+// --- File-private retryingGate decorator and helpers ---
+
+// retryingGate is a self-contained sessiongate.Access decorator that
+// automatically retries transient session.ErrAcceptanceUnknown outcomes from
+// Commit by resubmitting the frozen pending batch through base.Retry under
+// policy and clock, without re-invoking the authoring callback. Snapshot,
+// Admit, and Retry delegate directly to base so manual Retry stays strictly
+// single-attempt.
+//
+// It holds only narrow dependencies (no *SessionRuntime pointer) so it can be
+// reasoned about and unit-tested independently of SessionRuntime internals.
+type retryingGate struct {
+	base   sessiongate.Access
+	policy CommitRetryPolicy
+	clock  resourcegroup.Clock
+	// ownerCtx (lease ownership) and drainStop (expired Shutdown drain) abort
+	// backoff immediately and prevent starting further retry attempts.
+	ownerCtx  context.Context
+	drainStop <-chan struct{}
+	// shutdownWake (Shutdown start) and optional runCtx (Run.Cancel) each wake
+	// an active backoff early at most once on a live -> signaled transition.
+	shutdownWake <-chan struct{}
+	runCtx       context.Context
+	// onStatus publishes WaitingRetry and Retrying updates; optional.
+	onStatus func(CommitStatus)
+	// onNonAcceptedClear is called when Commit emitted status during retries
+	// and exits without local acceptance (including ErrAcceptedApply); optional.
+	onNonAcceptedClear func(err error)
+}
+
+var _ sessiongate.Access = (*retryingGate)(nil)
+
+func (g *retryingGate) Snapshot() (session.Snapshot, error) {
+	return g.base.Snapshot()
+}
+
+func (g *retryingGate) Admit(opCtx context.Context) (*sessiongate.Admission, error) {
+	return g.base.Admit(opCtx)
+}
+
+func (g *retryingGate) Retry() (session.CommitResult, error) {
+	return g.base.Retry()
+}
+
+// Commit invokes base.Commit(author) once and, when policy is enabled and the
+// outcome is a retryable session.ErrAcceptanceUnknown, loops base.Retry() with
+// backoff, wakeups, and status publication until the frozen batch resolves,
+// stops on policy caps or non-transient errors, or aborts on ownership loss or
+// expired Shutdown drain. A pre-attempt ownership/shutdown refusal on base.Retry
+// (zero Proposal, non-ErrAcceptanceUnknown) never overwrites the prior
+// uncertain outcome.
+func (g *retryingGate) Commit(author func(*session.SessionCommit) error) (session.CommitResult, error) {
+	res, err := g.base.Commit(author)
+	if !g.policy.enabled() || !retryableCommitError(err) {
+		return res, err
+	}
+	proposal := res.Proposal
+	attempt := 1
+	var deadline time.Time
+	emitted := false
+	for retryableCommitError(err) {
+		wakeAt, ok := g.nextWakeAt(attempt, &deadline)
+		if !ok {
+			break
 		}
-		c.manual = false
+		nextAttempt := attempt + 1
+		emitted = true
+		g.emitStatus(CommitStatus{
+			Phase:         CommitStatusWaitingRetry,
+			Attempt:       nextAttempt,
+			MaxAttempts:   g.policy.MaxAttempts,
+			NextAttemptAt: wakeAt.UTC().Round(0),
+			Proposal:      proposal,
+		})
+		if g.waitBackoff(wakeAt) {
+			break
+		}
+		attempt = nextAttempt
+		g.emitStatus(CommitStatus{
+			Phase:       CommitStatusRetrying,
+			Attempt:     attempt,
+			MaxAttempts: g.policy.MaxAttempts,
+			Proposal:    proposal,
+		})
+		nextRes, nextErr := g.base.Retry()
+		if nextRes.Proposal == (history.CommitRef{}) && !errors.Is(nextErr, session.ErrAcceptanceUnknown) {
+			// Refused before any storage attempt (Shutdown or ownership loss):
+			// keep the prior uncertain outcome and frozen proposal.
+			break
+		}
+		res, err = nextRes, nextErr
+		if res.Proposal != (history.CommitRef{}) {
+			proposal = res.Proposal
+		}
 	}
-	if proposal != c.proposal || c.attempt == 0 {
-		c.proposal = proposal
-		c.attempt = 1
-		c.deadline = time.Time{}
-		c.emitted = false
+	if emitted && (!res.Accepted || err != nil) && g.onNonAcceptedClear != nil {
+		g.onNonAcceptedClear(err)
 	}
-	if c.rt.commitRetryStopped() {
-		return false
+	return res, err
+}
+
+// nextWakeAt checks stop conditions and policy caps, returning the next wake
+// instant or false when automatic retrying must stop.
+func (g *retryingGate) nextWakeAt(attempt int, deadline *time.Time) (time.Time, bool) {
+	if g.stopped() || (g.policy.MaxAttempts > 0 && attempt >= g.policy.MaxAttempts) {
+		return time.Time{}, false
 	}
-	if policy.MaxAttempts > 0 && c.attempt >= policy.MaxAttempts {
-		return false
+	now := g.clock.Now()
+	if deadline.IsZero() && g.policy.RecoveryBudget > 0 {
+		*deadline = now.Add(g.policy.RecoveryBudget)
 	}
-	now := c.rt.cfg.Clock.Now()
-	if c.deadline.IsZero() && policy.RecoveryBudget > 0 {
-		c.deadline = now.Add(policy.RecoveryBudget)
-	}
-	ceiling := backoffCeiling(policy.BaseBackoff, policy.MaxBackoff, c.attempt)
-	delay := jitter(ceiling, policy.sampleRand())
-	if policy.RecoveryBudget > 0 {
-		remaining := max(c.deadline.Sub(now), 0)
+	ceiling := backoffCeiling(g.policy.BaseBackoff, g.policy.MaxBackoff, attempt)
+	delay := jitter(ceiling, g.policy.sampleRand())
+	if g.policy.RecoveryBudget > 0 {
+		remaining := max(deadline.Sub(now), 0)
 		if remaining == 0 || delay > remaining {
-			return false
+			return time.Time{}, false
 		}
 	}
-	wakeAt := now.Add(delay)
-	nextAttempt := c.attempt + 1
-	c.emitted = true
-	c.rt.setCommitStatus(c.statusEvent(stage, CommitStatus{
-		Phase:         CommitStatusWaitingRetry,
-		Attempt:       nextAttempt,
-		MaxAttempts:   policy.MaxAttempts,
-		NextAttemptAt: wakeAt.UTC().Round(0),
-		Proposal:      proposal,
-	}))
-	if c.rt.waitBackoff(c.runCtx, wakeAt) {
-		return false
-	}
-	c.attempt = nextAttempt
-	c.rt.setCommitStatus(c.statusEvent(stage, CommitStatus{
-		Phase:       CommitStatusRetrying,
-		Attempt:     c.attempt,
-		MaxAttempts: policy.MaxAttempts,
-		Proposal:    proposal,
-	}))
-	return true
+	return now.Add(delay), true
 }
 
-// clearCommitStatus drops live commitStatus without emitting an event (used
-// when a run commit retry exits non-accepted before a later stage or closeout).
-func (r *SessionRuntime) clearCommitStatus() {
-	r.mu.Lock()
-	r.commitStatus = nil
-	r.mu.Unlock()
+func (g *retryingGate) emitStatus(status CommitStatus) {
+	if g.onStatus != nil {
+		g.onStatus(status)
+	}
+}
+
+// stopped reports whether lease ownership ended or Shutdown's drain context
+// expired, so no further retry wait or attempt may start.
+func (g *retryingGate) stopped() bool {
+	if g.ownerCtx != nil && g.ownerCtx.Err() != nil {
+		return true
+	}
+	select {
+	case <-g.drainStop:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitBackoff waits in g.clock's domain until wakeAt and reports whether
+// retrying must stop because group ownership ended or Shutdown's drain expired
+// (drainStop), either before or during the wait. The wait derives from
+// ownerCtx, so ownership loss ends it directly; a watcher ends it on drainStop.
+// A live -> canceled transition on runCtx or a running -> shutting-down
+// transition on shutdownWake during this wait wakes Clock.Wait early once
+// without stopping; if either was already active before waitBackoff began, it
+// is not watched so repeated retries do not busy-loop. The watcher exits before
+// waitBackoff returns.
+func (g *retryingGate) waitBackoff(wakeAt time.Time) (stopped bool) {
+	if g.stopped() {
+		return true
+	}
+	var cancelCh <-chan struct{}
+	if g.runCtx != nil && g.runCtx.Err() == nil {
+		cancelCh = g.runCtx.Done()
+	}
+	var shutdownCh <-chan struct{}
+	if g.shutdownWake != nil {
+		select {
+		case <-g.shutdownWake:
+		default:
+			shutdownCh = g.shutdownWake
+		}
+	}
+
+	parent := g.ownerCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	waitCtx, cancelWait := context.WithCancel(parent)
+	watchStop := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-g.drainStop:
+		case <-cancelCh:
+		case <-shutdownCh:
+		case <-watchStop:
+		}
+		cancelWait()
+	}()
+
+	_ = g.clock.Wait(waitCtx, wakeAt)
+	close(watchStop)
+	<-watchDone
+	return g.stopped()
 }
 
 // retryableCommitError reports whether err is a transient uncertain commit
@@ -347,24 +469,6 @@ func retryableCommitError(err error) bool {
 		!errors.Is(err, codec.ErrLimitExceeded)
 }
 
-// isPreAttemptOwnershipRefusal reports whether err is the refusal a retry
-// returns before any storage attempt because Shutdown closed the gate
-// (resourcegroup.ErrGroupShuttingDown) or lease ownership ended (the
-// ownership context's error). Such a refusal says nothing about the frozen
-// proposal, so it must never overwrite a prior uncertain outcome.
-func isPreAttemptOwnershipRefusal(r *SessionRuntime, err error) bool {
-	if err == nil || errors.Is(err, session.ErrAcceptanceUnknown) {
-		return false
-	}
-	if errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		return true
-	}
-	lost := r.handle.Context().Err()
-	return lost != nil && errors.Is(err, lost)
-}
-
-// --- File-private helpers ---
-
 // sampleRand draws one jitter sample using p.Rand or math/rand/v2.Float64.
 func (p CommitRetryPolicy) sampleRand() float64 {
 	if p.Rand != nil {
@@ -373,89 +477,45 @@ func (p CommitRetryPolicy) sampleRand() float64 {
 	return rand.Float64() //nolint:gosec // Backoff jitter is not security-sensitive.
 }
 
-// statusEvent builds a CommitStatusEvent for c at stage; RunID and RequestID
-// are populated under SessionRuntime.mu by setCommitStatus.
-func (c *commitRetry) statusEvent(stage RunStage, status CommitStatus) CommitStatusEvent {
-	if c.source == CommitSourceOutOfBand {
-		stage = RunStageInitial
-	}
-	return CommitStatusEvent{
-		Source: c.source,
-		Run:    c.run,
-		Stage:  stage,
-		Status: status,
-	}
-}
-
-// setCommitStatus updates live commitStatus and publishes EventCommitStatus.
-func (r *SessionRuntime) setCommitStatus(ev CommitStatusEvent) {
+// setOutOfBandCommitStatus records live commitStatus for an out-of-band Commit
+// and publishes EventCommitStatus to subscribers.
+func (r *SessionRuntime) setOutOfBandCommitStatus(status CommitStatus) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if ev.Source == CommitSourceRun && ev.Run != nil {
-		ev.RunID = ev.Run.acceptedRunID
-		ev.RequestID = ev.Run.acceptedRequestID
+	ev := CommitStatusEvent{
+		Source: CommitSourceOutOfBand,
+		Stage:  RunStageInitial,
+		Status: status,
 	}
 	stored := ev.clone()
 	r.commitStatus = &stored
 	r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &ev})
 }
 
-// commitRetryStopped reports whether lease ownership ended or Shutdown's drain
-// context expired, so no further retry wait or attempt may start.
-func (r *SessionRuntime) commitRetryStopped() bool {
-	if r.handle.Context().Err() != nil {
-		return true
+// setRunCommitStatus records live commitStatus for run at its current stage
+// and publishes EventCommitStatus to subscribers.
+func (r *SessionRuntime) setRunCommitStatus(run *Run, status CommitStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ev := CommitStatusEvent{
+		Source:    CommitSourceRun,
+		Run:       run,
+		RunID:     run.acceptedRunID,
+		RequestID: run.acceptedRequestID,
+		Stage:     run.liveStage,
+		Status:    status,
 	}
-	select {
-	case <-r.drainStop:
-		return true
-	default:
-		return false
-	}
+	stored := ev.clone()
+	r.commitStatus = &stored
+	r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &ev})
 }
 
-// waitBackoff waits in Config.Clock's domain until wakeAt and reports whether
-// retrying must stop because group ownership ended or Shutdown's drain expired
-// (drainStop), either before or during the wait. The wait derives from the
-// ownership context, so ownership loss ends it directly; a watcher ends it on
-// drainStop. A live -> canceled transition on runCtx or a running ->
-// shutting-down transition on shutdownWake during this wait wakes Clock.Wait
-// early once without stopping; if either was already active before
-// waitBackoff began, it is not watched so repeated retries do not busy-loop.
-// The watcher exits before waitBackoff returns.
-func (r *SessionRuntime) waitBackoff(runCtx context.Context, wakeAt time.Time) (stopped bool) {
-	if r.commitRetryStopped() {
-		return true
-	}
-	var cancelCh <-chan struct{}
-	if runCtx != nil && runCtx.Err() == nil {
-		cancelCh = runCtx.Done()
-	}
-	var shutdownCh <-chan struct{}
-	select {
-	case <-r.shutdownWake:
-	default:
-		shutdownCh = r.shutdownWake
-	}
-
-	waitCtx, cancelWait := context.WithCancel(r.handle.Context())
-	watchStop := make(chan struct{})
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		select {
-		case <-r.drainStop:
-		case <-cancelCh:
-		case <-shutdownCh:
-		case <-watchStop:
-		}
-		cancelWait()
-	}()
-
-	_ = r.cfg.Clock.Wait(waitCtx, wakeAt)
-	close(watchStop)
-	<-watchDone
-	return r.commitRetryStopped()
+// clearCommitStatus drops live commitStatus without emitting an event (used
+// when a run commit retry exits non-accepted before a later stage or closeout).
+func (r *SessionRuntime) clearCommitStatus() {
+	r.mu.Lock()
+	r.commitStatus = nil
+	r.mu.Unlock()
 }
 
 // backoffCeiling returns base doubled for each attempt after the first, capped

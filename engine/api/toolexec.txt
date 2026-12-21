@@ -22,8 +22,8 @@ const StageInitial Stage = 0
 const StageInvocationCommit Stage = 2
 const StageInvoke Stage = 4
 const StagePrepare Stage = 1
-func New(gate *sessiongate.Gate, exec Executor, in StepInput) (*Call, error)
-func NewBatch(gate *sessiongate.Gate, exec Executor, in BatchInput) (*Batch, error)
+func New(gate sessiongate.Access, exec Executor, in StepInput) (*Call, error)
+func NewBatch(gate sessiongate.Access, exec Executor, in BatchInput) (*Batch, error)
 type Batch struct{}
 type BatchInput struct{Calls []session.RequestedCallID; Limits codec.Limits}
 type BatchResult struct{Settled int; LastCommit session.CommitResult; ReloadRequired bool; UnsettledInvoked []session.RequestedCallID; UnsettledUninvoked []session.RequestedCallID}
