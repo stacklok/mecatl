@@ -18,7 +18,7 @@ func usageReportFixture() UsageReport {
 	return UsageReport{State: UsageReportActive, Buckets: []UsageBucket{
 		{SelectedRoute: new(" Route "), SelectedModel: new("Model"), Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(9)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}},
 		{SelectedRoute: new(" Route "), Counters: UsageCounters{}},
-	}, Raw: &OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff, 1, 2}}}
+	}}
 }
 
 func TestUsageAuthoringPrefixAndReplacements(t *testing.T) {
@@ -65,7 +65,7 @@ func TestUsageAuthoringPrefixAndReplacements(t *testing.T) {
 	}
 	*report.Buckets[0].Counters.Output = 99
 	*report.Buckets[0].SelectedRoute = "changed"
-	clear(report.Raw.Data)
+	report.Buckets[1] = UsageBucket{SelectedModel: new("changed")}
 	if !pinned.Report().MutableClone().Equal(wantFirst) || captured.RecordCount() != 8 {
 		t.Fatal("caller mutation or later additions changed captured proposal")
 	}
@@ -80,7 +80,7 @@ func TestUsageAuthoringPrefixAndReplacements(t *testing.T) {
 	b = beginBatch(t, s)
 	mustBatch(t, b.EndRun(RunEndedInterrupted))
 	next := batchRun(t, b)
-	late, err := b.AddUsage(nil, &request, "late/first", UsageReport{State: UsageReportActive, Raw: wantFirst.Raw})
+	late, err := b.AddUsage(nil, &request, "late/first", UsageReport{State: UsageReportActive, Buckets: wantFirst.Buckets[1:]})
 	mustBatch(t, err)
 	_, err = b.AddUsage(&run, nil, "late/run", UsageReport{State: UsageReportActive})
 	mustBatch(t, err)
@@ -144,9 +144,11 @@ func TestUsageAuthoringPrefixAndReplacements(t *testing.T) {
 	clone := pinned.MutableClone()
 	*clone.Definition.RequestID = 99
 	*clone.Report.Buckets[0].Counters.Input = 99
-	clear(clone.Report.Raw.Data)
-	raw, _ := pinned.Report().Raw()
-	clear(raw.Data().Copy())
+	*clone.Report.Buckets[0].SelectedModel = "changed"
+	clone.Report.Buckets[1] = UsageBucket{}
+	leaf := pinned.Report().Buckets().At(0).MutableClone()
+	*leaf.Counters.Output = 99
+	*leaf.SelectedRoute = "changed"
 	if !pinned.Report().MutableClone().Equal(wantFirst) {
 		t.Fatal("clone or leaf Copy aliased retained storage")
 	}
@@ -309,7 +311,7 @@ func TestUsageInvalidAuthoringAndAllocation(t *testing.T) {
 	validRequest := requestID(run.sessionID, 1, 1)
 	missingRun := RunID{sessionID: run.sessionID, ordinal: 2}
 	malformed := usageReportFixture()
-	malformed.Raw.Data = make([]byte, s.policy.PayloadLimits.MaxByteStringBytes+1)
+	malformed.Buckets[1].SelectedModel = new(strings.Repeat("m", s.policy.PayloadLimits.MaxStringBytes+1))
 	for _, tc := range []struct {
 		name    string
 		run     *RunID
@@ -552,7 +554,7 @@ func TestUsageSizeBeforeAllocation(t *testing.T) {
 		{ID: 1, Definition: &UsageDefinition{Purpose: strings.Repeat("p", s.policy.PayloadLimits.MaxStringBytes+1)}, Report: UsageReport{State: UsageReportActive}},
 		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: make([]UsageBucket, s.policy.PayloadLimits.MaxArrayElements+1)}},
 		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: new(strings.Repeat("m", s.policy.PayloadLimits.MaxStringBytes+1))}}}},
-		{ID: 1, Report: UsageReport{State: UsageReportActive, Raw: &OpaqueProviderData{Data: make([]byte, s.policy.PayloadLimits.MaxByteStringBytes+1)}}},
+		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{}, {SelectedRoute: new(strings.Repeat("r", s.policy.PayloadLimits.MaxStringBytes+1))}}}},
 	} {
 		if r, err := newUsageRecord(v, s.policy.PayloadLimits); r != nil || !errors.Is(err, codec.ErrLimitExceeded) {
 			t.Fatalf("sizing: %v", err)

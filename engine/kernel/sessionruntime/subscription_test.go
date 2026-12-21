@@ -1010,7 +1010,7 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 	evA := requireEvents(t, a, progress, progress)
 	ca, ua := evA[0].ModelProgress.Progress.CallDelta, evA[1].ModelProgress.Progress.UsageSnapshot
 	ca.Arguments[0], ca.ProviderCallID = 'X', "mutated"
-	*ua.Buckets[0].Counters.Input, *ua.Buckets[0].SelectedModel, ua.Raw.Data[0] = 999, "mutated", 'X'
+	*ua.Buckets[0].Counters.Input, *ua.Buckets[0].SelectedModel, ua.Buckets[0].SelectedRoute = 999, "mutated", nil
 	evB := requireEvents(t, b, progress, progress)
 	if got := evB[0].ModelProgress.Progress; !reflect.DeepEqual(got, wantCall) {
 		t.Fatalf("B CallDelta = %+v", got.CallDelta)

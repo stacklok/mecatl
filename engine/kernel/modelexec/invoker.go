@@ -7,15 +7,19 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// Invoker executes one immutable logical model request, optionally streaming
-// provisional Progress before its canonical terminal result.
+// Invoker executes one logical invocation of an immutable model request,
+// optionally streaming provisional Progress before its canonical terminal
+// result. A resilience decorator wrapping an Invoker may make several
+// provider attempts within that one logical invocation, but only before any
+// ContentDelta or CallDelta is emitted; its Outcome is the final attempt's,
+// and the Interaction still calls Invoke at most once.
 //
 // Provisional: when Invoke returns err != nil, any Outcome and all streamed
 // Progress are discarded and no ModelResponse is persisted, including after a
 // transport or provider abort that streamed partial output. Revisit when
 // partial-response capture on abort (#2664) is designed.
 type Invoker interface {
-	// Invoke executes req once and returns either a canonical Outcome
+	// Invoke executes req as one logical invocation and returns either a canonical Outcome
 	// (with err == nil, carrying exactly one of Response or Failure) or an
 	// unobserved abort/cancellation error (with zero Outcome; if err != nil,
 	// any returned Outcome is ignored). Implementations must not mutate req,
@@ -23,13 +27,19 @@ type Invoker interface {
 	// and must not fabricate InvocationFailure solely from ctx cancellation or
 	// lease loss.
 	//
+	// ctx carries the invocation's ModelRequestID, readable through
+	// RequestIDFromContext as a non-authoritative correlation hint, and must be
+	// propagated unchanged to every attempt.
+	//
 	// emit is never nil when called by an Interaction. It reports display-only
 	// Progress and returns after the update was delivered or dropped; it
 	// copies what it keeps, so the Invoker may reuse the update's backing once
 	// emit returns. Calls should be sequential; concurrent calls are safe but
 	// their relative order is unspecified. Invalid or over-limit updates and
 	// calls after Invoke returns are silently dropped and never fail the
-	// invocation. Progress never substitutes for the Outcome.
+	// invocation. WaitingRetry, Retrying, and WaitingBreaker statuses emitted
+	// after an accepted ContentDelta or CallDelta are also dropped (see
+	// InvocationStatus). Progress never substitutes for the Outcome.
 	Invoke(ctx context.Context, req modelrequest.Request, emit func(Progress)) (Outcome, error)
 }
 

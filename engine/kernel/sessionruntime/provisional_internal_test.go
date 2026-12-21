@@ -34,8 +34,7 @@ func call(item int, id, name, args string) modelexec.Progress {
 func usage(input int64) *session.UsageReport {
 	return &session.UsageReport{
 		State:   session.UsageReportActive,
-		Buckets: []session.UsageBucket{{SelectedModel: new("m"), Counters: session.UsageCounters{Input: new(input)}}},
-		Raw:     &session.OpaqueProviderData{Producer: "test", Format: "usage", Version: 1, Data: []byte("raw")},
+		Buckets: []session.UsageBucket{{SelectedRoute: new("r"), SelectedModel: new("m"), Counters: session.UsageCounters{Input: new(input)}}},
 	}
 }
 
@@ -119,9 +118,10 @@ func TestProvisionalUsageReplacesAndDetaches(t *testing.T) {
 	)
 	// Mutating the caller's reports afterward never reaches the cache.
 	*second.Buckets[0].Counters.Input = 99
-	second.Raw.Data[0] = 'X'
+	*second.Buckets[0].SelectedModel = "mutated"
+	second.Buckets[0].SelectedRoute = nil
 	got := b.snapshot()
-	if got.Usage == nil || *got.Usage.Buckets[0].Counters.Input != 20 || string(got.Usage.Raw.Data) != "raw" {
+	if got.Usage == nil || *got.Usage.Buckets[0].Counters.Input != 20 || *got.Usage.Buckets[0].SelectedModel != "m" || got.Usage.Buckets[0].SelectedRoute == nil {
 		t.Fatalf("usage = %+v, want latest snapshot (20), not summed", got.Usage)
 	}
 	// Snapshots are detached from the cache too.

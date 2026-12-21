@@ -2,6 +2,7 @@ package modelexec
 
 import (
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -88,16 +89,22 @@ func (p InvocationStatusPhase) String() string {
 //     failure's FailureClass, HTTPStatus, and TransportKind when known.
 //   - WaitingUpstream typically omits NextAttemptAt and failure fields.
 //
-// Non-Cleared status updates (such as WaitingUpstream on a mid-stream stall)
-// are legal after ContentDelta or CallDelta emission. Retries themselves remain
-// pre-emission: provisional response items are strictly append-only with no
-// attempt-reset primitive. Consumers treat any ContentDelta, CallDelta, or
-// explicit InvocationStatusCleared as clearing active trouble status;
-// UsageSnapshot does not clear Status.
+// Retries are strictly pre-emission: provisional response items are
+// append-only with no attempt-reset primitive, so a resilience decorator
+// producing these statuses emits WaitingRetry, Retrying, and WaitingBreaker
+// only before the invocation's first ContentDelta or CallDelta, and may emit
+// WaitingUpstream (for a slow first byte or mid-stream stall) and Cleared at
+// any time. Interaction enforces this defensively: once it has accepted a
+// valid ContentDelta or CallDelta, it silently drops later WaitingRetry,
+// Retrying, and WaitingBreaker updates while still delivering WaitingUpstream
+// and Cleared. UsageSnapshot alone does not lock out retry statuses.
+// Consumers treat any ContentDelta, CallDelta, or explicit
+// InvocationStatusCleared as clearing active trouble status; UsageSnapshot does
+// not clear Status.
 //
 // Provisional: the phase vocabulary and metadata fields are shaped for #3289
-// before a kernel resilience Invoker decorator exists; revisit once real retry,
-// circuit-breaker, and stall wrappers exercise it.
+// and the #3386 resilience decorator; revisit once host retry UX (#2668)
+// projects them.
 type InvocationStatus struct {
 	// Phase is required and must be a defined InvocationStatusPhase.
 	Phase InvocationStatusPhase
@@ -129,6 +136,7 @@ type InvocationStatus struct {
 	// Summary is an optional, redacted, display-only valid UTF-8 message
 	// bounded by min(MaxInvocationStatusSummaryBytes, limits.MaxStringBytes,
 	// limits.MaxBytes). It must never contain raw headers or credentials.
+	// Producers and projectors without custom copy may use DefaultSummary.
 	Summary string
 }
 
@@ -154,6 +162,63 @@ func (s InvocationStatus) Equal(other InvocationStatus) bool {
 		s.Summary == other.Summary
 }
 
+// DefaultSummary returns a short, disclosure-safe display summary synthesized
+// solely from s's classified fields: Phase, Attempt, MaxAttempts, FailureClass,
+// HTTPStatus, and TransportKind. Because it renders only closed-vocabulary
+// labels and range-checked numbers, the result is valid ASCII, well below
+// MaxInvocationStatusSummaryBytes, and cannot disclose provider explanations,
+// evidence, headers, credentials, or any pre-existing Summary.
+// InvocationStatusCleared and invalid or unset phases return "".
+func (s InvocationStatus) DefaultSummary() string {
+	var b strings.Builder
+	switch s.Phase {
+	case InvocationStatusWaitingRetry:
+		b.WriteString("Waiting to retry after ")
+		writeStatusCause(&b, s)
+	case InvocationStatusRetrying:
+		b.WriteString("Retrying after ")
+		writeStatusCause(&b, s)
+	case InvocationStatusWaitingBreaker:
+		b.WriteString("Provider circuit breaker is open; waiting")
+	case InvocationStatusWaitingUpstream:
+		b.WriteString("Waiting for the provider to respond")
+	default:
+		return ""
+	}
+	if s.Attempt > 0 {
+		b.WriteString("; attempt ")
+		b.WriteString(strconv.Itoa(s.Attempt))
+		if s.MaxAttempts > 0 {
+			b.WriteString(" of ")
+			b.WriteString(strconv.Itoa(s.MaxAttempts))
+		}
+	}
+	return b.String()
+}
+
+// writeStatusCause describes the preceding failure from its classified fields
+// only, omitting any that are absent or outside their closed vocabularies.
+func writeStatusCause(b *strings.Builder, s InvocationStatus) {
+	if s.FailureClass.Valid() {
+		b.WriteString(string(s.FailureClass))
+		b.WriteString(" failure")
+	} else {
+		b.WriteString("a transient failure")
+	}
+	var details []string
+	if s.HTTPStatus != 0 && validHTTPStatus(s.HTTPStatus) {
+		details = append(details, "HTTP "+strconv.Itoa(s.HTTPStatus))
+	}
+	if s.TransportKind != TransportFailureNone && s.TransportKind.Valid() {
+		details = append(details, s.TransportKind.String())
+	}
+	if len(details) > 0 {
+		b.WriteString(" (")
+		b.WriteString(strings.Join(details, ", "))
+		b.WriteString(")")
+	}
+}
+
 // validInvocationStatus validates one InvocationStatus against per-field rules
 // and per-update limits.
 func validInvocationStatus(s InvocationStatus, limits codec.Limits) bool {
@@ -169,7 +234,7 @@ func validInvocationStatus(s InvocationStatus, limits codec.Limits) bool {
 	if s.FailureClass != "" && !s.FailureClass.Valid() {
 		return false
 	}
-	if s.HTTPStatus != 0 && (s.HTTPStatus < 100 || s.HTTPStatus > 599) {
+	if !validHTTPStatus(s.HTTPStatus) {
 		return false
 	}
 	if !s.TransportKind.Valid() {

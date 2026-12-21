@@ -43,7 +43,10 @@ const (
 // The Invoker is called at most once over the Interaction's lifetime, and
 // only after the request commitment was accepted without reload and final
 // admission was granted. Neither Execute nor RetryCommit retries a commit
-// automatically.
+// automatically. The Invoker's context carries the accepted request identity
+// (see RequestIDFromContext), and its emit callback is an in-flight barrier
+// that also drops retry and breaker statuses once semantic output has been
+// delivered (see InvocationStatus).
 type Interaction struct {
 	gate    *sessiongate.Gate
 	invoker Invoker
@@ -221,16 +224,21 @@ func (it *Interaction) admitAndInvoke(opCtx context.Context) (Result, error) {
 }
 
 // invoke calls the Invoker under adm, releasing adm even if Invoke panics.
+// The Invoker's context is adm's, stamped with it.res.RequestID through
+// WithRequestID so any caller-supplied value is shadowed.
 //
 // emit is an in-flight barrier: emitMu is held across the open check,
 // validation, and OnProgress, and Invoke's return (or panic) closes emit under
 // emitMu before releasing adm. So OnProgress calls are serialized, none
 // overlaps or follows Invoke's return, and late calls from Invoker-owned
-// goroutines are dropped.
+// goroutines are dropped. emitMu also guards emittedSemantic, set by the first
+// valid ContentDelta or CallDelta; afterwards WaitingRetry, Retrying, and
+// WaitingBreaker statuses are dropped because provisional items cannot be
+// reset for another attempt.
 func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 	defer adm.Release()
 	var emitMu sync.Mutex
-	open := true
+	open, emittedSemantic := true, false
 	defer func() {
 		emitMu.Lock()
 		open = false
@@ -242,11 +250,22 @@ func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 		if !open || it.input.Observer.OnProgress == nil {
 			return
 		}
-		if detached, ok := validateAndDetachProgress(p, it.input.Limits); ok {
-			it.input.Observer.OnProgress(detached)
+		detached, ok := validateAndDetachProgress(p, it.input.Limits)
+		if !ok {
+			return
 		}
+		if detached.ContentDelta != nil || detached.CallDelta != nil {
+			emittedSemantic = true
+		}
+		if emittedSemantic && detached.Status != nil {
+			switch detached.Status.Phase {
+			case InvocationStatusWaitingRetry, InvocationStatusRetrying, InvocationStatusWaitingBreaker:
+				return
+			}
+		}
+		it.input.Observer.OnProgress(detached)
 	}
-	return it.invoker.Invoke(adm.Context(), it.res.Request, emit)
+	return it.invoker.Invoke(WithRequestID(adm.Context(), it.res.RequestID), it.res.Request, emit)
 }
 
 // enterStage records s as the current stage and notifies Observer.OnStage.

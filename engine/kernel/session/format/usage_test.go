@@ -18,7 +18,7 @@ func usageFixture() format.Usage {
 		Report: format.UsageReport{State: format.UsageReportActive, Buckets: []format.UsageBucket{
 			{SelectedRoute: new(" Gateway "), SelectedModel: new("Selected/Model"), Counters: format.UsageCounters{Input: new(int64(0)), Output: new(int64(math.MaxInt64)), CacheRead: new(int64(7)), CacheWrite: new(int64(8)), Reasoning: new(int64(9))}},
 			{}, // Unknown bucket, retained in order; no equations or deduplication.
-		}, Raw: &format.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{1, 2, 3}}},
+		}},
 	}
 }
 
@@ -34,7 +34,8 @@ func TestUsageRoundTripAndPresence(t *testing.T) {
 	}
 	*v.Definition.RunID = 99
 	*v.Report.Buckets[0].SelectedRoute = "changed"
-	v.Report.Raw.Data[0] = 99
+	*v.Report.Buckets[0].Counters.Input = 99
+	v.Report.Buckets[1] = format.UsageBucket{SelectedModel: new("changed")}
 	if !got.Equal(usageFixture()) {
 		t.Fatal("decode aliased input")
 	}
@@ -75,7 +76,7 @@ func TestUsageRoundTripAndPresence(t *testing.T) {
 		}
 	}
 	v = usageFixture()
-	v.Report.Buckets = nil // Raw-only first report is valid.
+	v.Report.Buckets = nil // Bucket-less first report is valid unknown usage.
 	if err := v.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +115,11 @@ func TestUsageLocalValidation(t *testing.T) {
 		"withdrawn buckets": func(v *format.Usage) {
 			v.Definition = nil
 			v.Report.State = format.UsageReportWithdrawn
-			v.Report.Raw = nil
 		},
-		"withdrawn raw": func(v *format.Usage) {
+		"withdrawn unknown bucket": func(v *format.Usage) {
 			v.Definition = nil
 			v.Report.State = format.UsageReportWithdrawn
-			v.Report.Buckets = nil
+			v.Report.Buckets = v.Report.Buckets[1:]
 		},
 		"negative input":         func(v *format.Usage) { v.Report.Buckets[0].Counters.Input = new(int64(-1)) },
 		"negative output":        func(v *format.Usage) { v.Report.Buckets[0].Counters.Output = new(int64(-1)) },
@@ -130,7 +130,6 @@ func TestUsageLocalValidation(t *testing.T) {
 		"invalid selected route": func(v *format.Usage) { v.Report.Buckets[0].SelectedRoute = &badUTF8 },
 		"empty selected model":   func(v *format.Usage) { v.Report.Buckets[0].SelectedModel = new("") },
 		"invalid selected model": func(v *format.Usage) { v.Report.Buckets[0].SelectedModel = &badUTF8 },
-		"invalid raw":            func(v *format.Usage) { v.Report.Raw.Version = 0 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := usageFixture()
@@ -177,7 +176,6 @@ func TestUsageCodecBoundsAndMalformed(t *testing.T) {
 	for name, edit := range map[string]func(*codec.Limits){
 		"bytes":       func(l *codec.Limits) { l.MaxBytes = len(wire) - 1 },
 		"string":      func(l *codec.Limits) { l.MaxStringBytes = 3 },
-		"raw":         func(l *codec.Limits) { l.MaxByteStringBytes = 2 },
 		"buckets":     func(l *codec.Limits) { l.MaxArrayElements = 1 },
 		"map":         func(l *codec.Limits) { l.MaxMapPairs = 2 },
 		"depth":       func(l *codec.Limits) { l.MaxDepth = 2 },
@@ -232,8 +230,9 @@ func TestUsageCloneEqualOwnership(t *testing.T) {
 		"cache read":     func(v *format.Usage) { *v.Report.Buckets[0].Counters.CacheRead++ },
 		"cache write":    func(v *format.Usage) { *v.Report.Buckets[0].Counters.CacheWrite++ },
 		"reasoning":      func(v *format.Usage) { *v.Report.Buckets[0].Counters.Reasoning++ },
-		"raw bytes":      func(v *format.Usage) { v.Report.Raw.Data[0]++ },
-		"raw metadata":   func(v *format.Usage) { v.Report.Raw.Producer = "changed" },
+		"bucket count":   func(v *format.Usage) { v.Report.Buckets = v.Report.Buckets[:1] },
+		"bucket clear":   func(v *format.Usage) { v.Report.Buckets[0] = format.UsageBucket{} },
+		"route absent":   func(v *format.Usage) { v.Report.Buckets[0].SelectedRoute = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			v := usageFixture()

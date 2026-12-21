@@ -112,7 +112,8 @@ func TestProgressStreamsDetachedDisplayOnlyUpdates(t *testing.T) {
 		emit(want[5])
 		emit(modelexec.Progress{UsageSnapshot: usage1})
 		*usage1.Buckets[0].Counters.Input = -1
-		usage1.Raw.Data[0] = 'X'
+		*usage1.Buckets[0].SelectedRoute = "mutated"
+		usage1.Buckets[0] = session.UsageBucket{}
 		emit(modelexec.Progress{UsageSnapshot: usage2})
 		usage2.Buckets[0].SelectedModel = new("mutated")
 		return modelexec.Outcome{Response: textResponse("hello"), Usage: new(finalUsage.Clone())}, nil
@@ -172,7 +173,8 @@ func TestProgressClone(t *testing.T) {
 	orig.ContentDelta.Text = "mutated"
 	orig.CallDelta.Arguments[0] = 'X'
 	*orig.UsageSnapshot.Buckets[0].Counters.Input = -1
-	orig.UsageSnapshot.Raw.Data[0] = 'X'
+	*orig.UsageSnapshot.Buckets[0].SelectedModel = "mutated"
+	orig.UsageSnapshot.Buckets[0].SelectedRoute = nil
 	orig.Status.Summary = "mutated"
 	if c.ContentDelta.Text != "x" || string(c.CallDelta.Arguments) != "args" || !c.UsageSnapshot.Equal(wantUsage) || !c.Status.Equal(wantStatus) {
 		t.Fatalf("Clone aliases source: %+v %+v %+v %+v", *c.ContentDelta, *c.CallDelta, *c.UsageSnapshot, *c.Status)
@@ -191,28 +193,28 @@ func TestProgressInvalidUpdatesDropped(t *testing.T) {
 	output := session.ResponseContentOutput
 	overBuckets := usageReport()
 	overBuckets.Buckets = make([]session.UsageBucket, limits.MaxArrayElements+1)
-	overRaw := usageReport()
-	overRaw.Raw.Data = make([]byte, limits.MaxByteStringBytes+1)
+	overLabel := usageReport()
+	overLabel.Buckets[0].SelectedModel = new(long(limits.MaxStringBytes + 1))
 	invalid := map[string]modelexec.Progress{
-		"zero":                      {},
-		"content and call":          {ContentDelta: &modelexec.ContentDelta{Kind: output}, CallDelta: &modelexec.RequestedCallDelta{}},
-		"call and usage":            {CallDelta: &modelexec.RequestedCallDelta{}, UsageSnapshot: usageReport()},
-		"negative item":             content(modelexec.ContentDelta{ItemIndex: -1, Kind: output}),
-		"negative part":             content(modelexec.ContentDelta{PartIndex: -1, Kind: output}),
-		"empty kind":                content(modelexec.ContentDelta{}),
-		"unknown kind":              content(modelexec.ContentDelta{Kind: "summary"}),
-		"invalid UTF-8 text":        content(modelexec.ContentDelta{Kind: output, Text: "\xff"}),
-		"text over limit":           content(modelexec.ContentDelta{Kind: output, Text: long(limits.MaxStringBytes + 1)}),
-		"negative call item":        call(modelexec.RequestedCallDelta{ItemIndex: -1}),
-		"invalid UTF-8 call id":     call(modelexec.RequestedCallDelta{ProviderCallID: "\xc3"}),
-		"invalid UTF-8 name":        call(modelexec.RequestedCallDelta{Name: "\xc3"}),
-		"call id over limit":        call(modelexec.RequestedCallDelta{ProviderCallID: long(limits.MaxStringBytes + 1)}),
-		"name over limit":           call(modelexec.RequestedCallDelta{Name: long(limits.MaxStringBytes + 1)}),
-		"arguments over limit":      call(modelexec.RequestedCallDelta{Arguments: make([]byte, limits.MaxByteStringBytes+1)}),
-		"withdrawn usage":           {UsageSnapshot: &session.UsageReport{State: session.UsageReportWithdrawn}},
-		"stateless usage":           {UsageSnapshot: &session.UsageReport{}},
-		"usage over array limit":    {UsageSnapshot: overBuckets},
-		"usage raw over byte limit": {UsageSnapshot: overRaw},
+		"zero":                          {},
+		"content and call":              {ContentDelta: &modelexec.ContentDelta{Kind: output}, CallDelta: &modelexec.RequestedCallDelta{}},
+		"call and usage":                {CallDelta: &modelexec.RequestedCallDelta{}, UsageSnapshot: usageReport()},
+		"negative item":                 content(modelexec.ContentDelta{ItemIndex: -1, Kind: output}),
+		"negative part":                 content(modelexec.ContentDelta{PartIndex: -1, Kind: output}),
+		"empty kind":                    content(modelexec.ContentDelta{}),
+		"unknown kind":                  content(modelexec.ContentDelta{Kind: "summary"}),
+		"invalid UTF-8 text":            content(modelexec.ContentDelta{Kind: output, Text: "\xff"}),
+		"text over limit":               content(modelexec.ContentDelta{Kind: output, Text: long(limits.MaxStringBytes + 1)}),
+		"negative call item":            call(modelexec.RequestedCallDelta{ItemIndex: -1}),
+		"invalid UTF-8 call id":         call(modelexec.RequestedCallDelta{ProviderCallID: "\xc3"}),
+		"invalid UTF-8 name":            call(modelexec.RequestedCallDelta{Name: "\xc3"}),
+		"call id over limit":            call(modelexec.RequestedCallDelta{ProviderCallID: long(limits.MaxStringBytes + 1)}),
+		"name over limit":               call(modelexec.RequestedCallDelta{Name: long(limits.MaxStringBytes + 1)}),
+		"arguments over limit":          call(modelexec.RequestedCallDelta{Arguments: make([]byte, limits.MaxByteStringBytes+1)}),
+		"withdrawn usage":               {UsageSnapshot: &session.UsageReport{State: session.UsageReportWithdrawn}},
+		"stateless usage":               {UsageSnapshot: &session.UsageReport{}},
+		"usage over array limit":        {UsageSnapshot: overBuckets},
+		"usage label over string limit": {UsageSnapshot: overLabel},
 	}
 	sentinel := modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: output, Text: long(limits.MaxStringBytes)}}
 	for name, p := range invalid {

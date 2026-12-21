@@ -18,6 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	"github.com/stacklok/mecatl/engine/kernel/session"
+	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 )
 
 func newTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
@@ -782,13 +783,17 @@ func TestInvokerLoopbackSSEFailureAndUntrustedTLS(t *testing.T) {
 		if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
 			t.Fatalf("Failure = %+v, want transport", out.Failure)
 		}
+		// Unknown authority is a local trust misconfiguration: permanent and
+		// breaker-neutral.
 		wantMeta := modelexec.FailureMetadata{
-			RetryDisposition:  modelexec.RetryDispositionRetryable,
-			ProviderUnhealthy: true,
-			TransportKind:     modelexec.TransportFailureTLS,
+			RetryDisposition: modelexec.RetryDispositionPermanent,
+			TransportKind:    modelexec.TransportFailureTLS,
 		}
 		if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
 			t.Fatalf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
+		}
+		if out.Failure.Explanation == nil || *out.Failure.Explanation != explanationLocalTLS {
+			t.Fatalf("Explanation = %v, want %q", out.Failure.Explanation, explanationLocalTLS)
 		}
 	})
 }
@@ -868,4 +873,125 @@ func TestInvokerConcurrentInvoke(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func testRequestID(t *testing.T, sessionULID string) session.ModelRequestID {
+	t.Helper()
+	sid, err := sessionid.ParseSessionID(sessionULID)
+	if err != nil {
+		t.Fatalf("ParseSessionID: %v", err)
+	}
+	runID, err := session.NewRunID(sid, 1)
+	if err != nil {
+		t.Fatalf("NewRunID: %v", err)
+	}
+	reqID, err := session.NewModelRequestID(runID, 1)
+	if err != nil {
+		t.Fatalf("NewModelRequestID: %v", err)
+	}
+	return reqID
+}
+
+func completedSSE(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_h\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n"))
+}
+
+func TestInvokerSessionIDHeader(t *testing.T) {
+	reqID := testRequestID(t, "SES1111111111111111111111")
+	wantSID := reqID.RunID().SessionID().String()
+
+	var mu sync.Mutex
+	var got []http.Header
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = append(got, r.Header.Clone())
+		mu.Unlock()
+		completedSSE(w)
+	})
+	newInv := func(extra ...option.RequestOption) *Invoker {
+		return New(
+			WithAPIKey("sk-test"),
+			WithBaseURL(srv.URL+"/v1"),
+			WithHTTPClient(srv.Client()),
+			WithRequestOption(option.WithUnsafeAllowHTTP()),
+			WithRequestOption(extra...),
+		)
+	}
+	invoke := func(t *testing.T, ctx context.Context, inv *Invoker) http.Header {
+		t.Helper()
+		out, err := inv.Invoke(ctx, buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"}), nil)
+		if err != nil || out.Response == nil {
+			t.Fatalf("Invoke = %+v, %v", out, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return got[len(got)-1]
+	}
+
+	t.Run("stamped_from_request_id", func(t *testing.T) {
+		h := invoke(t, modelexec.WithRequestID(context.Background(), reqID), newInv())
+		if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != wantSID {
+			t.Fatalf("%s = %v, want [%s]", sessionIDHeaderName, v, wantSID)
+		}
+	})
+	t.Run("absent_without_request_id", func(t *testing.T) {
+		h := invoke(t, context.Background(), newInv())
+		if v := h.Values(sessionIDHeaderName); len(v) != 0 {
+			t.Fatalf("%s = %v, want absent", sessionIDHeaderName, v)
+		}
+	})
+	t.Run("absent_when_request_id_cleared", func(t *testing.T) {
+		ctx := modelexec.WithRequestID(modelexec.WithRequestID(context.Background(), reqID), session.ModelRequestID{})
+		h := invoke(t, ctx, newInv())
+		if v := h.Values(sessionIDHeaderName); len(v) != 0 {
+			t.Fatalf("%s = %v, want absent", sessionIDHeaderName, v)
+		}
+	})
+	t.Run("overrides_static_extra_header_across_calls", func(t *testing.T) {
+		extra := []option.RequestOption{option.WithHeader(sessionIDHeaderName, "static-forged")}
+		inv := newInv(extra...)
+		other := testRequestID(t, "SES2222222222222222222222")
+		for _, id := range []session.ModelRequestID{reqID, other, reqID} {
+			h := invoke(t, modelexec.WithRequestID(context.Background(), id), inv)
+			want := id.RunID().SessionID().String()
+			if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != want {
+				t.Fatalf("%s = %v, want [%s]", sessionIDHeaderName, v, want)
+			}
+		}
+		// Without a request identity, the static extra option is untouched.
+		h := invoke(t, context.Background(), inv)
+		if v := h.Get(sessionIDHeaderName); v != "static-forged" {
+			t.Fatalf("static header = %q, want static-forged (extra must not be mutated)", v)
+		}
+	})
+}
+
+func TestValidSessionHeaderValue(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{"empty", "", false},
+		{"single", "a", true},
+		{"printable_ascii_with_inner_space", "a b~!", true},
+		{"256_bytes", strings.Repeat("a", 256), true},
+		{"257_bytes", strings.Repeat("a", 257), false},
+		{"leading_space", " a", false},
+		{"trailing_space", "a ", false},
+		{"only_space", " ", false},
+		{"control_char", "a\x1fb", false},
+		{"newline", "a\nb", false},
+		{"del", "a\x7fb", false},
+		{"non_ascii", "a\u00e9b", false},
+		{"tilde_boundary", "~", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validSessionHeaderValue(tc.value); got != tc.want {
+				t.Errorf("validSessionHeaderValue(%q) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
 }

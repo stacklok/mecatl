@@ -632,7 +632,8 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 	resp.Private.Data[0] = 'X'
 	resp.Items = append(resp.Items[:1], resp.Items[2:]...)
 	*usage.Buckets[0].Counters.Input = 999
-	usage.Raw.Data[0] = 'X'
+	*usage.Buckets[0].SelectedModel = "mutated"
+	usage.Buckets[0].SelectedRoute = nil
 	p.store.setHook(nil)
 	res, err := retryWait(t, run)
 	if err != nil || res.EndReason != session.RunEndedLimit || inv.calls.Load() != 1 || res.ModelSteps != 1 || res.ToolCalls != 0 ||
@@ -781,14 +782,13 @@ func TestRunUsageIsBestEffort(t *testing.T) {
 		l.MaxBytes, l.MaxByteStringBytes = 16384, 4096
 		c.Session.Policy.PayloadLimits = l
 	}
-	overCommit := usageReport()
-	overCommit.Raw.Data = bigBytes(2000) // admissible payload, over the commit limit
+	overCommit := labeledUsage(8) // admissible payload, over the commit limit
 	cases := map[string]struct {
 		usage *session.UsageReport
 		tweak func(*sessionruntime.Config)
 	}{
 		"invalid state":      {usage: &session.UsageReport{}},
-		"over payload limit": {usage: &session.UsageReport{State: session.UsageReportActive, Raw: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: bigBytes(5000)}}},
+		"over payload limit": {usage: labeledUsage(17)},
 		"over commit limit":  {usage: overCommit, tweak: wide},
 	}
 	for name, tc := range cases {

@@ -158,6 +158,16 @@ var coreImportRules = []coreImportRule{
 		desc:            "model execution may import codec, history references, passive Session, request construction and its format, and the session gate, never the session runtime, residency, adapters or provider SDKs",
 	},
 	{
+		pkg: modulePrefix + "engine/kernel/modelresilience",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/modelexec":    true,
+			modulePrefix + "engine/kernel/modelrequest": true,
+			modulePrefix + "engine/kernel/session":      true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "model resilience may import model execution, request construction, and passive Session, never residency (resourcegroup, groupstorage), history, the session runtime, adapters or provider SDKs",
+	},
+	{
 		pkg: modulePrefix + "engine/kernel/toolexec",
 		allowedCore: map[string]bool{
 			modulePrefix + "engine/kernel/codec":       true,

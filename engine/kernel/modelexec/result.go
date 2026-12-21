@@ -166,9 +166,11 @@ type Result struct {
 	// while paused for RetryCommit, and for OutcomeResponse or any failed
 	// Interaction.
 	//
+	// Behind a resilience decorator, it is the final attempt's causal metadata,
+	// passed through unchanged.
+	//
 	// Provisional: revisit whether Result keeps FailureMetadata alongside
-	// FailureClass once resilience wrapping (#3289) and host retry UX wire
-	// concrete consumers.
+	// FailureClass once host retry UX (#2668) wires a concrete consumer.
 	FailureMetadata *FailureMetadata
 	// UsageID identifies the accepted usage record, set only at
 	// StageCompleted when the UsageReport was captured with the outcome.

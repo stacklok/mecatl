@@ -513,13 +513,23 @@ func richResponse() *session.ModelResponse {
 	}
 }
 
-// usageReport returns an active report with counters and raw evidence.
+// usageReport returns an active report with selected labels and counters.
 func usageReport() *session.UsageReport {
 	return &session.UsageReport{
 		State:   session.UsageReportActive,
-		Buckets: []session.UsageBucket{{SelectedModel: new("test-model"), Counters: session.UsageCounters{Input: new(int64(10)), Output: new(int64(5))}}},
-		Raw:     &session.OpaqueProviderData{Producer: "test", Format: "usage", Version: 1, Data: []byte("usage-bytes")},
+		Buckets: []session.UsageBucket{{SelectedRoute: new("test-route"), SelectedModel: new("test-model"), Counters: session.UsageCounters{Input: new(int64(10)), Output: new(int64(5))}}},
 	}
+}
+
+// labeledUsage returns a valid active report of n buckets, each carrying
+// 128-byte selected route and model labels, for exercising size limits.
+func labeledUsage(n int) *session.UsageReport {
+	label := string(bigBytes(128))
+	buckets := make([]session.UsageBucket, n)
+	for i := range buckets {
+		buckets[i] = session.UsageBucket{SelectedRoute: new(label), SelectedModel: new(label)}
+	}
+	return &session.UsageReport{State: session.UsageReportActive, Buckets: buckets}
 }
 
 // failure returns a normalized invocation failure.

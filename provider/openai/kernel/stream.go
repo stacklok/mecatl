@@ -673,6 +673,8 @@ func classifyAPIError(apiErr *oai.Error, responseID string, now func() time.Time
 	return newObservedFailure(class, explanation, corrID), &meta
 }
 
+const explanationLocalTLS = "openai-responses TLS trust or hostname verification failed"
+
 // classifyTransportError classifies non-HTTP wire, timeout, decode, and socket errors.
 func classifyTransportError(err error, responseID string) (*session.InvocationFailure, *modelexec.FailureMetadata) {
 	// Check timeouts before *net.OpError so dial/connect/read timeouts classify
@@ -711,6 +713,18 @@ func classifyTransportError(err error, responseID string) (*session.InvocationFa
 		), &modelexec.FailureMetadata{
 			RetryDisposition: modelexec.RetryDispositionUnknown,
 			TransportKind:    modelexec.TransportFailureDecode,
+		}
+	}
+
+	if isLocalTLSMisconfiguration(err) {
+		// Fixed text: x509 error strings embed hostnames and certificate subjects.
+		return newObservedFailure(
+			session.InvocationFailureTransport,
+			explanationLocalTLS,
+			responseID,
+		), &modelexec.FailureMetadata{
+			RetryDisposition: modelexec.RetryDispositionPermanent,
+			TransportKind:    modelexec.TransportFailureTLS,
 		}
 	}
 
@@ -763,11 +777,26 @@ func transportFailureKind(err error) (modelexec.TransportFailureKind, bool) {
 	return modelexec.TransportFailureNone, false
 }
 
-// isTLSError reports TLS handshake and x509 verification errors. All matched
-// errors currently classify as retryable and provider-unhealthy (matching
-// legacy llmresilience) because an unhealthy CDN/LB edge node can transiently
-// serve bad records or stale certificates; revisit in #3289 if local
-// trust-store/hostname misconfigurations should split to permanent.
+// isLocalTLSMisconfiguration reports x509 failures that indicate a local
+// trust-store, CA, or hostname misconfiguration rather than a transient edge
+// fault: they stay permanent and breaker-neutral because retrying cannot fix
+// them and they say nothing about provider health. It must be checked before
+// the generic isTLSError set, since *tls.CertificateVerificationError wraps
+// these x509 errors via Unwrap.
+func isLocalTLSMisconfiguration(err error) bool {
+	var systemRoots x509.SystemRootsError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	return errors.As(err, &systemRoots) ||
+		errors.As(err, &unknownAuthority) ||
+		errors.As(err, &hostname)
+}
+
+// isTLSError reports TLS handshake and x509 verification errors. Local
+// misconfigurations are split off by isLocalTLSMisconfiguration first; the
+// remainder classify as retryable and provider-unhealthy (matching legacy
+// llmresilience) because an unhealthy CDN/LB edge node can transiently serve
+// bad records or stale certificates.
 func isTLSError(err error) bool {
 	var recordHeader tls.RecordHeaderError
 	var certVerify *tls.CertificateVerificationError

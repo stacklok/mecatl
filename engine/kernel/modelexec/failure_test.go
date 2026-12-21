@@ -267,8 +267,7 @@ func TestFailureClassAndMetadataWithUsageAndUsageDrop(t *testing.T) {
 
 	t.Run("survives usage drop on commit limit", func(t *testing.T) {
 		f := newFixture(t)
-		usage := usageReport()
-		usage.Raw.Data = bigBytes(2000) // admissible payload, over the commit limit
+		usage := labeledUsage(8) // admissible payload, over the commit limit
 		meta := &modelexec.FailureMetadata{
 			RetryDisposition:  modelexec.RetryDispositionRetryable,
 			ProviderUnhealthy: true,

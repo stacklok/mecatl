@@ -349,6 +349,19 @@ linters:
           deny:
             - pkg: os
               desc: 'model execution boundary must not access host state'
+        core-kernel-modelresilience:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/modelresilience/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+          deny:
+            - pkg: os
+              desc: 'model resilience decorator must not access host state'
         core-kernel-toolexec:
           list-mode: strict
           files:

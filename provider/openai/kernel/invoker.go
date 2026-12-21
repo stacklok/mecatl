@@ -189,7 +189,16 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		}, nil
 	}
 
-	stream := inv.service.NewStreaming(ctx, params)
+	// Per-request options apply after every service-level option (including
+	// WithRequestOption extras), so the session header overrides any static one.
+	var reqOpts []option.RequestOption
+	if reqID, ok := modelexec.RequestIDFromContext(ctx); ok {
+		if sid := reqID.RunID().SessionID().String(); validSessionHeaderValue(sid) {
+			reqOpts = append(reqOpts, option.WithHeader(sessionIDHeaderName, sid))
+		}
+	}
+
+	stream := inv.service.NewStreaming(ctx, params, reqOpts...)
 	defer func() { _ = stream.Close() }()
 
 	tr := newStreamTranslator(req.Model(), inv.selectedRoute)
@@ -221,6 +230,25 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		}, nil
 	}
 	return tr.finish(), nil
+}
+
+// sessionIDHeaderName carries the Session identity as a non-authoritative
+// routing/correlation hint. It mirrors contracts/sessionaffinity; this module
+// cannot import contracts, so validSessionHeaderValue mirrors ValidValue.
+const sessionIDHeaderName = "X-Mecatl-Session-ID"
+
+// validSessionHeaderValue mirrors contracts/sessionaffinity.ValidValue: 1..256
+// printable ASCII bytes with no leading or trailing space.
+func validSessionHeaderValue(value string) bool {
+	if value == "" || len(value) > 256 || value[0] == ' ' || value[len(value)-1] == ' ' {
+		return false
+	}
+	for i := range len(value) {
+		if value[i] < ' ' || value[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 func defaultHTTPClient() *http.Client {

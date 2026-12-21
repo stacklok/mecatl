@@ -27,7 +27,7 @@ func TestSnapshotUsagesLatestAndPinned(t *testing.T) {
 	proposed := captureCommit(t, b)
 	*original.Buckets[0].Counters.Output = 99
 	*original.Buckets[0].SelectedModel = "changed"
-	clear(original.Raw.Data)
+	original.Buckets[1] = UsageBucket{}
 	submitBatch(t, s, b)
 	old := s.Snapshot()
 	oldJoin := old.Usages()
@@ -175,12 +175,16 @@ func assertUsageEntryIsolated(t testing.TB, entry UsageEntryView) {
 			}
 		}
 	}
-	if raw, ok := entry.Report().Raw(); ok {
-		clear(raw.Data().Copy())
-		clear(report.Raw.Data)
+	if buckets := entry.Report().Buckets(); buckets.Len() != 0 {
+		leaf := buckets.At(0).MutableClone()
+		leaf.SelectedModel = new("changed")
+		if leaf.Counters.Input != nil {
+			*leaf.Counters.Input = 99
+		}
+		report.Buckets[0] = UsageBucket{}
 	}
 	if !entry.Definition().MutableClone().Equal(wantDefinition) || !entry.Report().MutableClone().Equal(wantReport) {
-		t.Fatal("MutableClone or selected leaf Copy mutated joined backing")
+		t.Fatal("MutableClone or selected bucket clone mutated joined backing")
 	}
 }
 
@@ -230,7 +234,6 @@ func usageEntriesFixture(t testing.TB, identities, replacements, sibling int) *S
 	s := toolCallViewSession(t)
 	report := usageReportFixture()
 	report.Buckets[1].SelectedModel = new(string(bytes.Repeat([]byte{'m'}, sibling)))
-	report.Raw.Data = bytes.Repeat([]byte{0xff}, sibling)
 	interactionSubmit(t, s, func(b *SessionCommit) {
 		for range identities {
 			id, err := b.AddUsage(nil, nil, UsagePurposeMain, report)
