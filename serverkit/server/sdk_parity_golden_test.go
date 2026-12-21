@@ -17,7 +17,7 @@ var updateSDKParity = flag.Bool("update", false, "rewrite testdata/sdkparity/*.g
 // testdata/sdkparity; the tests of the same names in internal/serverintegration
 // compare those goldens with the SDK sources in the checkout. A registry change
 // fails here until the golden is rewritten (go test ./server -run SDK -update
-// from session/, or go test ./serverkit/server -run SDK -update from the
+// from serverkit/, or go test ./serverkit/server -run SDK -update from the
 // repository root), and the rewritten golden fails there until the SDK follows.
 
 // sdkParityWireErrorCodes is every error code either transport can carry.
@@ -67,6 +67,6 @@ func assertSDKParityGolden(t *testing.T, name string, want []string) {
 		t.Fatalf("read %s (rewrite it with -update): %v", path, err)
 	}
 	if string(got) != content {
-		t.Fatalf("%s is stale; rewrite it with `go test ./serverkit/server -run SDK -update` from the repository root (or ./server from session/) and update the TypeScript SDK to match:\ngot:\n%s\nwant:\n%s", path, got, content)
+		t.Fatalf("%s is stale; rewrite it with `go test ./serverkit/server -run SDK -update` from the repository root (or ./server from serverkit/) and update the TypeScript SDK to match:\ngot:\n%s\nwant:\n%s", path, got, content)
 	}
 }

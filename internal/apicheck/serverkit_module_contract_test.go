@@ -91,7 +91,7 @@ func TestServerkitModuleReachesNoRootPackage(t *testing.T) {
 		}
 	}
 	if modules == 0 {
-		t.Fatalf("go list -deps -test ./... in session/ listed no package of %s; the guard would pass vacuously", serverkitModule)
+		t.Fatalf("go list -deps -test ./... in serverkit/ listed no package of %s; the guard would pass vacuously", serverkitModule)
 	}
 	if _, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil {
 		t.Fatalf("read serverkit/go.mod: %v", err)
