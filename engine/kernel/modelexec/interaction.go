@@ -43,12 +43,12 @@ const (
 // The Invoker is called at most once over the Interaction's lifetime, and
 // only after the request commitment was accepted without reload and final
 // admission was granted. Neither Execute nor RetryCommit retries a commit
-// automatically. The Invoker's context carries the accepted request identity
-// (see RequestIDFromContext), and its emit callback is an in-flight barrier
-// that also drops retry and breaker statuses once semantic output has been
-// delivered (see InvocationStatus).
+// automatically (an injected sessiongate.Access decorator may). The Invoker's
+// context carries the accepted request identity (see RequestIDFromContext), and
+// its emit callback is an in-flight barrier that also drops retry and breaker
+// statuses once semantic output has been delivered (see InvocationStatus).
 type Interaction struct {
-	gate    *sessiongate.Gate
+	gate    sessiongate.Access
 	invoker Invoker
 	input   StepInput
 
@@ -65,10 +65,19 @@ type Interaction struct {
 	includedUsage    bool
 }
 
+// isNilGate reports whether gate is a nil interface or a typed nil *Gate.
+func isNilGate(gate sessiongate.Access) bool {
+	if gate == nil {
+		return true
+	}
+	g, ok := gate.(*sessiongate.Gate)
+	return ok && g == nil
+}
+
 // New validates its arguments without I/O. It returns ErrInvalid for a nil
 // gate or invoker or invalid input.Limits.
-func New(gate *sessiongate.Gate, invoker Invoker, input StepInput) (*Interaction, error) {
-	if gate == nil || invoker == nil {
+func New(gate sessiongate.Access, invoker Invoker, input StepInput) (*Interaction, error) {
+	if isNilGate(gate) || invoker == nil {
 		return nil, ErrInvalid
 	}
 	if _, err := codec.NewBudget(input.Limits); err != nil {

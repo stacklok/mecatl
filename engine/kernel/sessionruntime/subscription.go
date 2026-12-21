@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
@@ -23,10 +24,11 @@ const (
 
 // SubscribeOptions bounds one Subscription's in-memory queue.
 type SubscribeOptions struct {
-	// Buffer bounds queued events. Unread EventModelProgress deltas in the
-	// contiguous queue tail coalesce in place by item/part/usage/status key
-	// (with unread status slots removed when superseded by a content or call
-	// delta); when Buffer still fills, the subscriber closes with
+	// Buffer bounds queued events. Unread EventModelProgress deltas (by
+	// item/part/usage/status key, with unread status slots removed when
+	// superseded by a content or call delta) and unread EventCommitStatus
+	// updates (by singleton commit-status key) in the contiguous queue tail
+	// coalesce in place; when Buffer still fills, the subscriber closes with
 	// ErrSubscriberLagged. Zero selects 256; negative is invalid.
 	Buffer int
 }
@@ -55,6 +57,10 @@ type SubscribeState struct {
 	// cache, or nil when no unresolved request has active items, usage,
 	// truncation, or trouble status.
 	Provisional *ProvisionalInvocation
+	// CommitStatus is a detached copy of the active automatic storage-commit
+	// retry status (CommitStatusWaitingRetry or CommitStatusRetrying), or nil
+	// when no automatic commit retry is active.
+	CommitStatus *CommitStatusEvent
 }
 
 // EventKind discriminates Event. It is a closed in-memory vocabulary.
@@ -83,6 +89,10 @@ const (
 	EventRunPaused
 	// EventRunEnded reports a run launch terminating.
 	EventRunEnded
+	// EventCommitStatus reports ephemeral automatic storage-commit retry status
+	// (coalesced in place in the unread queue tail and pruned on structural
+	// resolution).
+	EventCommitStatus
 )
 
 // String returns a stable lowercase label, or EventKind(n) for unknown values.
@@ -104,6 +114,8 @@ func (k EventKind) String() string {
 		return "run-paused"
 	case EventRunEnded:
 		return "run-ended"
+	case EventCommitStatus:
+		return "commit-status"
 	}
 	return "EventKind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -155,6 +167,8 @@ type Event struct {
 	RunPaused *RunPausedEvent
 	// RunEnded is set for EventRunEnded.
 	RunEnded *RunEndedEvent
+	// CommitStatus is set for EventCommitStatus.
+	CommitStatus *CommitStatusEvent
 }
 
 // Summary returns one line of bounded diagnostic text: the kind label then the
@@ -163,13 +177,14 @@ type Event struct {
 // "committed payload=missing"). When a request ID is present under the event's
 // run, only request=<id> is emitted because it already carries the run prefix.
 // Committed and Reloaded report commit sequence numbers and record counts, never
-// records; model progress is summarized by modelexec.Progress.Summary; run
-// events report stage, counters, end reason, failure/terminal classes and
-// accepted IDs. Error values are reduced to err=true because their text is
-// unbounded. Delta text, tool arguments, outputs and all other payloads are
-// omitted. The text is diagnostic-only, neither a wire nor a parseable format.
-// Event deliberately has no String method, so fmt never renders its payloads
-// implicitly.
+// records; model progress is summarized by modelexec.Progress.Summary; commit
+// status reports phase, counters, next-attempt instant, proposal sequence,
+// source, and stage; run events report stage, counters, end reason,
+// failure/terminal classes and accepted IDs. Error values are reduced to
+// err=true because their text is unbounded. Delta text, tool arguments, outputs
+// and all other payloads are omitted. The text is diagnostic-only, neither a
+// wire nor a parseable format. Event deliberately has no String method, so fmt
+// never renders its payloads implicitly.
 func (e Event) Summary() string {
 	var w summaryfmt.Writer
 	w.Write(e.Kind.String())
@@ -216,8 +231,35 @@ func (e Event) Summary() string {
 		summarizeRunPausedEvent(&w, e.RunPaused)
 	case EventRunEnded:
 		summarizeRunEndedEvent(&w, e.RunEnded)
+	case EventCommitStatus:
+		summarizeCommitStatusEvent(&w, e.CommitStatus)
 	}
 	return w.String()
+}
+
+func summarizeCommitStatusEvent(w *summaryfmt.Writer, c *CommitStatusEvent) {
+	if c == nil {
+		w.Field("payload", "missing")
+		return
+	}
+	w.Token("phase", c.Status.Phase.String())
+	if c.Status.Attempt != 0 {
+		w.Count("attempt", c.Status.Attempt)
+	}
+	if c.Status.MaxAttempts != 0 {
+		w.Count("max-attempts", c.Status.MaxAttempts)
+	}
+	if !c.Status.NextAttemptAt.IsZero() {
+		w.Field("next", c.Status.NextAttemptAt.UTC().Format(time.RFC3339Nano))
+	}
+	if c.Status.Proposal != (history.CommitRef{}) {
+		w.Field("proposal", commitSequence(c.Status.Proposal.Sequence))
+	}
+	w.Token("source", c.Source.String())
+	if c.Stage != RunStageInitial {
+		w.Token("stage", c.Stage.String())
+	}
+	writeRunRequest(w, c.RunID, c.RequestID)
 }
 
 func summarizeCommittedEvent(w *summaryfmt.Writer, c *CommittedEvent) {
@@ -354,8 +396,25 @@ func (e Event) clone() Event {
 		c := *e.RunEnded
 		c.Result = c.Result.clone()
 		e.RunEnded = &c
+	case e.CommitStatus != nil:
+		c := e.CommitStatus.clone()
+		e.CommitStatus = &c
 	}
 	return e
+}
+
+// prunedBy reports whether e is removed by a structural event with scope.
+func (e Event) prunedBy(scope pruneScope, request session.ModelRequestID) bool {
+	if scope&pruneCommitStatus != 0 && e.Kind == EventCommitStatus {
+		return true
+	}
+	if scope&pruneAllProgress != 0 {
+		return e.progress(request, true)
+	}
+	if scope&pruneRequest != 0 {
+		return e.progress(request, false)
+	}
+	return false
 }
 
 // progress reports whether e is provisional progress for request (any
@@ -490,6 +549,7 @@ const (
 	progressCall
 	progressUsage
 	progressStatus
+	progressCommitStatus
 )
 
 // progressKey identifies one coalescing progress slot within the unread tail.
@@ -560,18 +620,25 @@ func (r *SessionRuntime) Subscribe(opts SubscribeOptions) (SubscribeState, *Subs
 	if r.provisional != nil {
 		st.Provisional = r.provisional.snapshot()
 	}
+	if r.commitStatus != nil {
+		cs := r.commitStatus.clone()
+		st.CommitStatus = &cs
+	}
 	sub := &Subscription{rt: r, buffer: buffer, notify: make(chan struct{}, 1)}
 	r.subs[sub] = struct{}{}
 	return st, sub, nil
 }
 
-// pruneScope selects which queued progress a structural event makes obsolete.
-type pruneScope int
+// pruneScope selects which queued ephemeral events a structural event makes
+// obsolete.
+type pruneScope uint8
 
 const (
-	pruneNone pruneScope = iota
-	pruneRequest
-	pruneAll
+	pruneNone         pruneScope = 0
+	pruneRequest      pruneScope = 1 << iota // prune model progress + truncated for request
+	pruneAllProgress                         // prune all model progress + truncated
+	pruneCommitStatus                        // prune all EventCommitStatus
+	pruneAll          = pruneAllProgress | pruneCommitStatus
 )
 
 // publishLocked enqueues a structural or non-coalescing event to every
@@ -594,6 +661,20 @@ func (r *SessionRuntime) publishProgressLocked(ev Event) {
 	for sub := range r.subs {
 		sub.mu.Lock()
 		remove := sub.enqueueProgressLocked(ev)
+		sub.mu.Unlock()
+		if remove {
+			delete(r.subs, sub)
+		}
+	}
+}
+
+// publishCommitStatusLocked enqueues one EventCommitStatus to every subscriber,
+// coalescing in place into the singleton unread tail slot and dropping any
+// subscriber whose buffer overflows. r.mu must be held.
+func (r *SessionRuntime) publishCommitStatusLocked(ev Event) {
+	for sub := range r.subs {
+		sub.mu.Lock()
+		remove := sub.enqueueCommitStatusLocked(ev)
 		sub.mu.Unlock()
 		if remove {
 			delete(r.subs, sub)
@@ -666,9 +747,9 @@ func (s *Subscription) popLocked() Event {
 	return item.ev
 }
 
-// pruneLocked removes queued progress for request (or all progress) in place,
+// pruneLocked removes queued ephemeral events selected by scope in place,
 // preserving ring order and clearing tail coalescing state.
-func (s *Subscription) pruneLocked(request session.ModelRequestID, all bool) {
+func (s *Subscription) pruneLocked(scope pruneScope, request session.ModelRequestID) {
 	if s.count == 0 {
 		clear(s.tail)
 		return
@@ -678,7 +759,7 @@ func (s *Subscription) pruneLocked(request session.ModelRequestID, all bool) {
 	for i := range s.count {
 		src := (s.head + i) % capQ
 		item := s.queue[src]
-		if item.ev.progress(request, all) {
+		if item.ev.prunedBy(scope, request) {
 			continue
 		}
 		dst := (s.head + kept) % capQ
@@ -842,6 +923,35 @@ func newQueuedProgress(key progressKey, mp *ModelProgressEvent) queuedEvent {
 	return qe
 }
 
+// enqueueCommitStatusLocked coalesces ev into the singleton unread tail slot
+// for EventCommitStatus when present, or pushes a new subscriber-owned slot.
+// On buffer overflow it marks s lagged and returns remove=true.
+func (s *Subscription) enqueueCommitStatusLocked(ev Event) (remove bool) {
+	if s.closed || s.lagged || s.shutdown {
+		return false
+	}
+	key := progressKey{kind: progressCommitStatus}
+	cs := ev.CommitStatus.clone()
+	if idx, ok := s.tail[key]; ok {
+		s.queue[idx].ev = Event{Kind: EventCommitStatus, CommitStatus: &cs}
+		return false
+	}
+	if s.count >= s.buffer {
+		s.markLaggedLocked()
+		return true
+	}
+	idx := s.pushLocked(queuedEvent{
+		ev:  Event{Kind: EventCommitStatus, CommitStatus: &cs},
+		key: key,
+	})
+	if s.tail == nil {
+		s.tail = map[progressKey]int{}
+	}
+	s.tail[key] = idx
+	s.wakeLocked()
+	return false
+}
+
 // enqueueStructuralLocked first prunes progress made obsolete by ev, closes
 // any open progress-coalescing tail, and then queues ev. If ev still does not
 // fit, the subscriber is marked lagged and emptied, and remove reports that the
@@ -851,7 +961,7 @@ func (s *Subscription) enqueueStructuralLocked(ev Event, scope pruneScope, reque
 		return false
 	}
 	if scope != pruneNone {
-		s.pruneLocked(request, scope == pruneAll)
+		s.pruneLocked(scope, request)
 	} else {
 		clear(s.tail)
 	}
@@ -916,8 +1026,9 @@ func (s *Subscription) Next(ctx context.Context) (Event, error) {
 			if err != nil {
 				return Event{}, err
 			}
-			// EventModelProgress slots are already subscriber-owned on enqueue.
-			if ev.Kind == EventModelProgress {
+			// EventModelProgress and EventCommitStatus slots are already
+			// subscriber-owned on enqueue.
+			if ev.Kind == EventModelProgress || ev.Kind == EventCommitStatus {
 				return ev, nil
 			}
 			return ev.clone(), nil

@@ -23,7 +23,10 @@ func TestNewValidation(t *testing.T) {
 	f := newFixture(t)
 	inv := returning(modelexec.Outcome{Response: textResponse("hi")})
 	for name, call := range map[string]func() (*modelexec.Interaction, error){
-		"nil gate":       func() (*modelexec.Interaction, error) { return modelexec.New(nil, inv, stepInput()) },
+		"nil gate": func() (*modelexec.Interaction, error) { return modelexec.New(nil, inv, stepInput()) },
+		"typed nil gate": func() (*modelexec.Interaction, error) {
+			return modelexec.New((*sessiongate.Gate)(nil), inv, stepInput())
+		},
 		"nil invoker":    func() (*modelexec.Interaction, error) { return modelexec.New(f.gate, nil, stepInput()) },
 		"invalid limits": func() (*modelexec.Interaction, error) { return modelexec.New(f.gate, inv, modelexec.StepInput{}) },
 	} {

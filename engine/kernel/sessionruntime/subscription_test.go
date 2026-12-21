@@ -176,6 +176,7 @@ func payloadKind(ev sessionruntime.Event) (sessionruntime.EventKind, int) {
 		sessionruntime.EventRunStage:             ev.RunStage != nil,
 		sessionruntime.EventRunPaused:            ev.RunPaused != nil,
 		sessionruntime.EventRunEnded:             ev.RunEnded != nil,
+		sessionruntime.EventCommitStatus:         ev.CommitStatus != nil,
 	} {
 		if set {
 			k, n = kind, n+1
@@ -284,6 +285,7 @@ func TestEventKindString(t *testing.T) {
 		sessionruntime.EventRunStage:             "run-stage",
 		sessionruntime.EventRunPaused:            "run-paused",
 		sessionruntime.EventRunEnded:             "run-ended",
+		sessionruntime.EventCommitStatus:         "commit-status",
 		sessionruntime.EventKind(42):             "EventKind(42)",
 		sessionruntime.EventKind(-1):             "EventKind(-1)",
 	} {

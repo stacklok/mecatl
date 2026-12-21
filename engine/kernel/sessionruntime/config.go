@@ -22,10 +22,17 @@ type Config struct {
 	Session session.Config
 	// History supplies the explicit resource bounds of the Session's History.
 	History history.Policy
-	// Clock supplies the deterministic time domain for CommitTimeout. Required.
+	// Clock supplies the deterministic time domain for CommitTimeout and
+	// CommitRetry backoff. Required.
 	Clock resourcegroup.Clock
 	// CommitTimeout bounds each storage append attempt. Required (> 0).
 	CommitTimeout time.Duration
+	// CommitRetry optionally configures automatic retry on uncertain storage
+	// commits (session.ErrAcceptanceUnknown) for resident run commits and
+	// out-of-band SessionRuntime.Commit. The zero policy disables automatic
+	// retry (manual pause mode). It does not apply to SessionRuntime.Create or
+	// manual RetryCommit.
+	CommitRetry CommitRetryPolicy
 	// Invoker is optional for Create/Load/Snapshot/Commit and required by
 	// StartRun.
 	// As documented on Load, a resident runtime is returned as is without
@@ -45,12 +52,13 @@ type Config struct {
 	ToolExecutor toolexec.Executor
 }
 
-// Validate checks both policies, the required writer identity, Clock, and
-// CommitTimeout without I/O, clock sampling, ID allocation, or calling injected
-// code. A nil Session.Now is allowed, as in session.Config, and so are a nil
-// Invoker and a nil ToolExecutor. Invalid policies propagate their own errors;
-// a zero Session.InstanceID returns session.ErrInvalidConfig; a nil Clock or
-// non-positive CommitTimeout returns sessiongate.ErrInvalid.
+// Validate checks both policies, the required writer identity, Clock,
+// CommitTimeout, and CommitRetry without I/O, clock sampling, ID allocation, or
+// calling injected code. A nil Session.Now is allowed, as in session.Config,
+// and so are a nil Invoker and a nil ToolExecutor. Invalid policies propagate
+// their own errors; a zero Session.InstanceID returns session.ErrInvalidConfig;
+// a nil Clock, non-positive CommitTimeout, or invalid CommitRetry returns
+// sessiongate.ErrInvalid.
 func (c Config) Validate() error {
 	if err := c.Session.Policy.Validate(); err != nil {
 		return err
@@ -59,6 +67,9 @@ func (c Config) Validate() error {
 		return session.ErrInvalidConfig
 	}
 	if err := c.History.Validate(); err != nil {
+		return err
+	}
+	if err := c.CommitRetry.Validate(); err != nil {
 		return err
 	}
 	return c.gateConfig(nil, nil).Validate()

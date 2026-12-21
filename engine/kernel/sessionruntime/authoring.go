@@ -111,11 +111,21 @@ func (r *SessionRuntime) startCommitLocked() *commitOp {
 
 // finishCommit runs submit on the attempt's own goroutine and resolves op: an
 // uncertain outcome stays paused in modeCommit, any other returns to idle and
-// is kept for one detached WaitCommit.
+// is kept for one detached WaitCommit. When automatic retries published status
+// and the commit stops without local acceptance (including ErrAcceptedApply),
+// it atomically clears live commitStatus and publishes CommitStatusCleared.
 func (r *SessionRuntime) finishCommit(op *commitOp, submit func() (session.CommitResult, error)) {
 	res, err := submit()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if (!res.Accepted || err != nil) && r.commitStatus != nil {
+		r.commitStatus = nil
+		r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
+			Source: CommitSourceOutOfBand,
+			Stage:  RunStageInitial,
+			Status: CommitStatus{Phase: CommitStatusCleared},
+		}})
+	}
 	op.res, op.err, op.running = res, err, false
 	if !errors.Is(err, session.ErrAcceptanceUnknown) {
 		r.mode, r.commit = modeIdle, nil
@@ -158,9 +168,15 @@ func (r *SessionRuntime) observeCommit(op *commitOp) (session.CommitResult, erro
 // frozen batch paused for RetryCommit or WaitCommit.
 //
 // Once authored, the batch is submitted by a runtime goroutine bounded by group
-// ownership and Config.CommitTimeout. If waitCtx ends first, Commit returns a
-// zero result and waitCtx.Err() without canceling the attempt, whose outcome
-// WaitCommit then reports.
+// ownership and Config.CommitTimeout. When Config.CommitRetry is enabled,
+// transient session.ErrAcceptanceUnknown outcomes are automatically retried
+// using the frozen proposal while the commit stays running (so WaitCommit waits
+// for recovery, Commit and RetryCommit return sessiongate.ErrBusy, and Shutdown
+// drains up to drainCtx); if automatic retrying stops unresolved, the frozen
+// batch pauses for manual RetryCommit or WaitCommit and subscribers receive
+// CommitStatusCleared. If waitCtx ends first, Commit returns a zero result and
+// waitCtx.Err() without canceling the attempt, whose outcome WaitCommit then
+// reports.
 //
 // Each accepted commit, including one by RetryCommit, is published to
 // subscriptions as EventCommitted with CommitSourceOutOfBand.
@@ -169,8 +185,9 @@ func (r *SessionRuntime) observeCommit(op *commitOp) (session.CommitResult, erro
 // during a run, another commit, or Reload, and sessiongate.ErrPendingCommit
 // while an earlier commit is paused. Revisit if records must be authored
 // out of band during an active run. An out-of-band commit's pause stays
-// caller-observed through WaitCommit and RetryCommit rather than a
-// subscription event; revisit if subscribers need it.
+// caller-observed through WaitCommit and RetryCommit rather than a dedicated
+// pause subscription event (active automatic retry trouble and its clearance
+// are surfaced via EventCommitStatus); revisit if subscribers need a pause event.
 //
 // It returns resourcegroup.ErrInvalid for a nil or zero receiver, nil waitCtx,
 // or nil fn, resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership
@@ -202,7 +219,7 @@ func (r *SessionRuntime) Commit(waitCtx context.Context, fn func(*Authoring) err
 	batches := make(chan *session.SessionCommit)
 	replies := make(chan error)
 	go r.finishCommit(op, func() (session.CommitResult, error) {
-		return r.gate.Commit(func(b *session.SessionCommit) error {
+		return r.outOfBandGate().Commit(func(b *session.SessionCommit) error {
 			batches <- b
 			return <-replies
 		})
@@ -278,13 +295,15 @@ func (r *SessionRuntime) WaitCommit(waitCtx context.Context) (session.CommitResu
 	return session.CommitResult{}, sessiongate.ErrNoPendingCommit
 }
 
-// RetryCommit resubmits a paused out-of-band batch once, without
+// RetryCommit resubmits a paused out-of-band batch strictly once (never
+// automatically retrying even when Config.CommitRetry is enabled), without
 // re-authoring, and waits like Commit: canceling waitCtx never cancels the
 // attempt. It returns sessiongate.ErrBusy during a run or while the commit's
-// attempt is running, and sessiongate.ErrNoPendingCommit when idle; a run's
-// paused batch is never resumed here. It also fails on a nil or zero receiver
-// or nil waitCtx (resourcegroup.ErrInvalid), Shutdown, ownership loss, and an
-// already-ended waitCtx.
+// attempt is running (including during automatic commit-retry backoff), and
+// sessiongate.ErrNoPendingCommit when idle; a run's paused batch is never
+// resumed here. It also fails on a nil or zero receiver or nil waitCtx
+// (resourcegroup.ErrInvalid), Shutdown, ownership loss, and an already-ended
+// waitCtx.
 func (r *SessionRuntime) RetryCommit(waitCtx context.Context) (session.CommitResult, error) {
 	if !r.valid() || waitCtx == nil {
 		return session.CommitResult{}, resourcegroup.ErrInvalid

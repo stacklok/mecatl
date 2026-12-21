@@ -1,3 +1,7 @@
+    ifacemethod func (Access).Admit(opCtx context.Context) (*Admission, error)
+    ifacemethod func (Access).Commit(author func(*session.SessionCommit) error) (session.CommitResult, error)
+    ifacemethod func (Access).Retry() (session.CommitResult, error)
+    ifacemethod func (Access).Snapshot() (session.Snapshot, error)
     method func (*Admission).Context() context.Context
     method func (*Admission).Release()
     method func (*Gate).Admit(opCtx context.Context) (*Admission, error)
@@ -8,6 +12,7 @@
     method func (*Gate).Snapshot() (session.Snapshot, error)
     method func (Config).Validate() error
 func New(handle *resourcegroup.Handle, sess *session.Session, cfg Config) (*Gate, error)
+type Access interface{Admit(opCtx context.Context) (*Admission, error); Commit(author func(*session.SessionCommit) error) (session.CommitResult, error); Retry() (session.CommitResult, error); Snapshot() (session.Snapshot, error)}
 type Admission struct{}
 type Config struct{Clock resourcegroup.Clock; CommitTimeout time.Duration; Reload func(context.Context) (*session.Session, error); OnCommit func(prev session.Snapshot, next session.Snapshot, res session.CommitResult)}
 type Gate struct{}

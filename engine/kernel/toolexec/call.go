@@ -34,9 +34,10 @@ const (
 // run's latest accepted response with no accepted invocation or disposition.
 // Executor.Execute is called at most once, only after the ToolInvocation was
 // accepted without reload and final admission was granted. Neither Execute
-// nor RetryCommit retries a commit automatically.
+// nor RetryCommit retries a commit automatically (an injected
+// sessiongate.Access decorator may).
 type Call struct {
-	gate          *sessiongate.Gate
+	gate          sessiongate.Access
 	exec          Executor
 	callID        session.RequestedCallID
 	prerequisites []uint64
@@ -54,11 +55,20 @@ type Call struct {
 	primaryErr error
 }
 
+// isNilGate reports whether gate is a nil interface or a typed nil *Gate.
+func isNilGate(gate sessiongate.Access) bool {
+	if gate == nil {
+		return true
+	}
+	g, ok := gate.(*sessiongate.Gate)
+	return ok && g == nil
+}
+
 // New validates its arguments without I/O. It returns ErrInvalid for a nil
 // gate or executor, an invalid in.CallID, invalid in.Limits, or invalid
 // in.Prerequisites.
-func New(gate *sessiongate.Gate, exec Executor, in StepInput) (*Call, error) {
-	if gate == nil || exec == nil || in.CallID.Validate() != nil {
+func New(gate sessiongate.Access, exec Executor, in StepInput) (*Call, error) {
+	if isNilGate(gate) || exec == nil || in.CallID.Validate() != nil {
 		return nil, ErrInvalid
 	}
 	if _, err := codec.NewBudget(in.Limits); err != nil {
@@ -322,7 +332,7 @@ func (c *Call) admitAndExecute(opCtx context.Context) (Result, error) {
 // acceptedInvocation returns the Session-owned accepted ToolInvocation for
 // callID, scanning only the commits in (prevHead, commitHead]. A gate that
 // shut down or lost ownership reports that error, as Admit would.
-func acceptedInvocation(gate *sessiongate.Gate, callID session.RequestedCallID, prevHead, commitHead history.CommitRef) (session.ToolInvocationView, error) {
+func acceptedInvocation(gate sessiongate.Access, callID session.RequestedCallID, prevHead, commitHead history.CommitRef) (session.ToolInvocationView, error) {
 	snap, err := gate.Snapshot()
 	if err != nil {
 		return session.ToolInvocationView{}, err

@@ -18,6 +18,8 @@ import (
 //     or arguments, and omitting byte counts unless MaxTextBytes truncates the
 //     payload), so a stream stays one line per update;
 //   - EventRunPaused and EventRunEnded append their error text, if any;
+//   - EventCommitStatus shortens its trailing run/request ID to session-relative
+//     form;
 //   - every other kind, a zero Event, a missing payload and an unknown Kind
 //     render as their header line alone.
 //
@@ -25,19 +27,7 @@ import (
 func (r Renderer) Event(ev sessionruntime.Event) string {
 	switch ev.Kind {
 	case sessionruntime.EventCommitted:
-		var l lines
-		l.write(ev.Summary())
-		if c := ev.Committed; c != nil {
-			records, err := c.Snapshot.RecordsBetween(c.PrevHead, c.Snapshot.Head())
-			if err != nil {
-				l.add(1, "records: <unreadable: ", r.quote(err.Error()), ">")
-				return l.String()
-			}
-			for rv := range records {
-				l.add(0, indent(r.Record(rv)))
-			}
-		}
-		return l.String()
+		return r.committed(ev)
 	case sessionruntime.EventModelProgress:
 		if ev.ModelProgress == nil {
 			return ev.Summary()
@@ -86,9 +76,32 @@ func (r Renderer) Event(ev sessionruntime.Event) string {
 			s += " error=" + r.quote(ev.RunEnded.Err.Error())
 		}
 		return s
+	case sessionruntime.EventCommitStatus:
+		if ev.CommitStatus == nil {
+			return ev.Summary()
+		}
+		return shortenTrailingRunRequest(ev.Summary(), ev.CommitStatus.RunID, ev.CommitStatus.RequestID)
 	default:
 		return ev.Summary()
 	}
+}
+
+// committed renders one EventCommitted: its summary plus every record of the
+// commit, or one error line if the range is unreadable.
+func (r Renderer) committed(ev sessionruntime.Event) string {
+	var l lines
+	l.write(ev.Summary())
+	if c := ev.Committed; c != nil {
+		records, err := c.Snapshot.RecordsBetween(c.PrevHead, c.Snapshot.Head())
+		if err != nil {
+			l.add(1, "records: <unreadable: ", r.quote(err.Error()), ">")
+			return l.String()
+		}
+		for rv := range records {
+			l.add(0, indent(r.Record(rv)))
+		}
+	}
+	return l.String()
 }
 
 // modelProgress renders one EventModelProgress as one compact line with
@@ -163,6 +176,27 @@ func shortenTrailingRunID(summary string, runID session.RunID) string {
 	}
 	if prefix, ok := strings.CutSuffix(summary, " run="+full); ok {
 		return prefix + " run=" + shortScopedID(full)
+	}
+	return summary
+}
+
+// shortenTrailingRunRequest replaces the trailing run/request suffix emitted by
+// Event.Summary with session-relative IDs matching writeShortRunRequest.
+func shortenTrailingRunRequest(summary string, runID session.RunID, reqID session.ModelRequestID) string {
+	var full, short summaryfmt.Writer
+	if req := reqID.String(); req != "" {
+		if run := runID.String(); run != "" && !runID.Equal(reqID.RunID()) {
+			full.Field("run", run)
+		}
+		full.Field("request", req)
+	} else if run := runID.String(); run != "" {
+		full.Field("run", run)
+	}
+	writeShortRunRequest(&short, runID, reqID)
+	if suffix := full.String(); suffix != "" {
+		if prefix, ok := strings.CutSuffix(summary, suffix); ok {
+			return prefix + short.String()
+		}
 	}
 	return summary
 }
