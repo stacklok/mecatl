@@ -368,7 +368,7 @@ jobs:
           --branch "$BRANCH" --metadata "$RUNNER_TEMP/prepared/metadata.json"
 
   summary:
-    needs: [preflight, agentdef, identitybroker, engine, contracts, driver, ssefilter, adaptersupport, oidc, anthropic, openai, openaichat, adapters, session, reconcile, adoption-pr]
+    needs: [preflight, agentdef, identitybroker, engine, contracts, driver, ssefilter, adaptersupport, oidc, anthropic, openai, openaichat, adapters, serverkit, reconcile, adoption-pr]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

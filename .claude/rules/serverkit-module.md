@@ -1,7 +1,7 @@
 ---
 matlatl: orphan-intentional
 paths:
-  - "session/**"
+  - "serverkit/**"
 ---
 # Serverkit module
 

@@ -62,7 +62,7 @@ on:
       - internal/adapter/mcpauthority/**
       - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
-      - session/**
+      - serverkit/**
       - agentdef/**
       - authn/oidc/**
       - mcp/oauthlogin/**
@@ -108,7 +108,7 @@ on:
       - internal/adapter/mcpauthority/**
       - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
-      - session/**
+      - serverkit/**
       - agentdef/**
       - authn/oidc/**
       - mcp/oauthlogin/**
