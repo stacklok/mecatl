@@ -535288,6 +535288,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797819706466,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3976e9c65a25202a858b46dbb66e350a98540ac7",
+          "message": "feat(kernel): tighten adapter ergonomics, summaries, and sessiondebug (#3376) (#3395)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-20T18:28:01-08:00",
+          "tree_id": "a978d39c8deb46f9c3bdc79d4178fad4089e4b38",
+          "url": "https://github.com/stacklok/mecatl/commit/3976e9c65a25202a858b46dbb66e350a98540ac7"
+        },
+        "date": 1797820844038,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12897,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -695610,6 +695649,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797820838867,
+  "lastUpdate": 1797820844989,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
