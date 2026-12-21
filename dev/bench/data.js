@@ -483660,6 +483660,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797875861394,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba6c93e62f39ebe21b0ba19c95ed3e88b2a646f2",
+          "message": "feat(kernel): own uncertain storage-commit retry loop in SessionRuntime (#3290) (#3399)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-21T13:30:18-08:00",
+          "tree_id": "48cdabc3fb4a9750680c09155a7af362cedc8693",
+          "url": "https://github.com/stacklok/mecatl/commit/ba6c93e62f39ebe21b0ba19c95ed3e88b2a646f2"
+        },
+        "date": 1797889345989,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -696598,6 +696632,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797889339411,
+  "lastUpdate": 1797889346879,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
