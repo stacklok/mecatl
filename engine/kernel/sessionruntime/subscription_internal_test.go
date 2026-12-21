@@ -210,6 +210,77 @@ func TestSubscriptionRingBufferWrapGrowthAndPrune(t *testing.T) {
 	})
 }
 
+func TestSubscriptionCommitStatusCoalescingAndPruning(t *testing.T) {
+	t.Run("100+ updates coalesce into one unread slot in Buffer 2", func(t *testing.T) {
+		r, sub := ownershipLost(2)
+		r.mu.Lock()
+		r.publishLocked(Event{Kind: EventRunStage, RunStage: &RunStageEvent{Stage: RunStageRequestCommit}}, pruneNone, session.ModelRequestID{})
+		for i := 2; i <= 120; i++ {
+			r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
+				Source: CommitSourceRun, Stage: RunStageRequestCommit,
+				Status: CommitStatus{Phase: CommitStatusWaitingRetry, Attempt: i, Proposal: history.CommitRef{Sequence: 3}},
+			}})
+			r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
+				Source: CommitSourceRun, Stage: RunStageRequestCommit,
+				Status: CommitStatus{Phase: CommitStatusRetrying, Attempt: i, Proposal: history.CommitRef{Sequence: 3}},
+			}})
+		}
+		r.mu.Unlock()
+		if _, ok := r.subs[sub]; !ok {
+			t.Fatal("coalescing lagged subscriber")
+		}
+		ev1, err := sub.Next(context.Background())
+		if err != nil || ev1.Kind != EventRunStage {
+			t.Fatalf("first Next() = %+v, %v; want EventRunStage", ev1, err)
+		}
+		ev2, err := sub.Next(context.Background())
+		if err != nil || ev2.Kind != EventCommitStatus || ev2.CommitStatus.Status.Phase != CommitStatusRetrying || ev2.CommitStatus.Status.Attempt != 120 {
+			t.Fatalf("second Next() = %+v, %v; want coalesced attempt 120 Retrying", ev2, err)
+		}
+	})
+
+	t.Run("pruneCommitStatus prunes commit status while keeping model progress", func(t *testing.T) {
+		r, sub := ownershipLost(3)
+		r.mu.Lock()
+		r.publishProgressLocked(Event{Kind: EventModelProgress, ModelProgress: &ModelProgressEvent{Progress: output(0, 0, "keep")}})
+		r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
+			Source: CommitSourceRun, Stage: RunStageOutcomeCommit,
+			Status: CommitStatus{Phase: CommitStatusWaitingRetry, Attempt: 2},
+		}})
+		// EventRunPaused prunes EventCommitStatus only, preserving unread model progress.
+		r.publishLocked(Event{Kind: EventRunPaused, RunPaused: &RunPausedEvent{Stage: RunStageOutcomeCommit}}, pruneCommitStatus, session.ModelRequestID{})
+		r.mu.Unlock()
+		ev1, err := sub.Next(context.Background())
+		if err != nil || ev1.Kind != EventModelProgress || ev1.ModelProgress.Progress.ContentDelta.Text != "keep" {
+			t.Fatalf("first Next() = %+v, %v; want preserved model progress", ev1, err)
+		}
+		ev2, err := sub.Next(context.Background())
+		if err != nil || ev2.Kind != EventRunPaused {
+			t.Fatalf("second Next() = %+v, %v; want EventRunPaused (commit status pruned)", ev2, err)
+		}
+	})
+
+	t.Run("EventCommitted prunes unread commit status without lagging Buffer 2", func(t *testing.T) {
+		r, sub := ownershipLost(2)
+		r.mu.Lock()
+		r.publishLocked(Event{Kind: EventRunStage, RunStage: &RunStageEvent{Stage: RunStageRequestCommit}}, pruneNone, session.ModelRequestID{})
+		r.publishCommitStatusLocked(Event{Kind: EventCommitStatus, CommitStatus: &CommitStatusEvent{
+			Source: CommitSourceRun, Stage: RunStageRequestCommit,
+			Status: CommitStatus{Phase: CommitStatusRetrying, Attempt: 2},
+		}})
+		r.publishLocked(Event{Kind: EventCommitted, Committed: &CommittedEvent{}}, pruneCommitStatus, session.ModelRequestID{})
+		r.mu.Unlock()
+		ev1, err := sub.Next(context.Background())
+		if err != nil || ev1.Kind != EventRunStage {
+			t.Fatalf("first Next() = %+v, %v; want EventRunStage", ev1, err)
+		}
+		ev2, err := sub.Next(context.Background())
+		if err != nil || ev2.Kind != EventCommitted {
+			t.Fatalf("second Next() = %+v, %v; want EventCommitted", ev2, err)
+		}
+	})
+}
+
 func TestSubscriptionDrainsBeforeOwnershipError(t *testing.T) {
 	r, sub := ownershipLost(4)
 	r.mu.Lock()
@@ -351,6 +422,42 @@ func (s stubInvoker) Invoke(context.Context, modelrequest.Request, func(modelexe
 
 func TestRunClearsDriverStateOnDone(t *testing.T) {
 	ctx := context.Background()
+	rt := frozenRuntime(t, func(cfg *Config) {
+		// An invalid Outcome with active Usage populates run.pendingUsage before
+		// closeCaptureFailed and driveStep transition run to RunStateDone.
+		cfg.Invoker = stubInvoker{outcome: modelexec.Outcome{Usage: usage(7)}}
+	})
+	if _, err := rt.Commit(ctx, func(a *Authoring) error {
+		return a.ReplaceModelBinding(session.ModelBinding{Route: "r", API: "a", Model: "m"})
+	}); err != nil {
+		t.Fatalf("Commit() = %v", err)
+	}
+	run, err := rt.StartRun(RunInput{
+		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
+	})
+	if err != nil {
+		t.Fatalf("StartRun() = %v", err)
+	}
+	res, err := run.Wait(ctx)
+	if !errors.Is(err, modelexec.ErrCaptureFailed) || res.EndReason != session.RunEndedCaptureFailed {
+		t.Fatalf("Wait() = %+v, %v", res, err)
+	}
+	rt.mu.Lock()
+	in, it, pending := run.input, run.it, run.pendingUsage
+	rt.mu.Unlock()
+	if in.UserInput != nil || in.EffectiveInput != nil || it != nil || pending != nil {
+		t.Fatalf("driver state retained after RunStateDone: input=%+v it=%v usage=%v", in, it, pending)
+	}
+	if got := run.Status(); got.State != RunStateDone || got.Result.EndReason != session.RunEndedCaptureFailed {
+		t.Fatalf("Status() = %+v", got)
+	}
+}
+
+// frozenRuntime creates a real SessionRuntime on in-memory storage under a
+// frozenClock, applying tweak to its Config before Create.
+func frozenRuntime(t *testing.T, tweak func(*Config)) *SessionRuntime {
+	t.Helper()
+	ctx := context.Background()
 	clock := frozenClock{now: time.Unix(1_000_000, 0)}
 	store := mem.New(clock.Now)
 	m, err := resourcegroup.NewManager(resourcegroup.ManagerConfig{
@@ -391,38 +498,13 @@ func TestRunClearsDriverStateOnDone(t *testing.T) {
 		},
 		Clock:         clock,
 		CommitTimeout: time.Second,
-		// An invalid Outcome with active Usage populates run.pendingUsage before
-		// closeCaptureFailed and driveStep transition run to RunStateDone.
-		Invoker: stubInvoker{outcome: modelexec.Outcome{Usage: usage(7)}},
 	}
+	tweak(&cfg)
 	rt, _, err := Create(ctx, g, cfg)
 	if err != nil {
 		t.Fatalf("Create() = %v", err)
 	}
-	if _, err := rt.Commit(ctx, func(a *Authoring) error {
-		return a.ReplaceModelBinding(session.ModelBinding{Route: "r", API: "a", Model: "m"})
-	}); err != nil {
-		t.Fatalf("Commit() = %v", err)
-	}
-	run, err := rt.StartRun(RunInput{
-		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
-	})
-	if err != nil {
-		t.Fatalf("StartRun() = %v", err)
-	}
-	res, err := run.Wait(ctx)
-	if !errors.Is(err, modelexec.ErrCaptureFailed) || res.EndReason != session.RunEndedCaptureFailed {
-		t.Fatalf("Wait() = %+v, %v", res, err)
-	}
-	rt.mu.Lock()
-	in, it, pending := run.input, run.it, run.pendingUsage
-	rt.mu.Unlock()
-	if in.UserInput != nil || in.EffectiveInput != nil || it != nil || pending != nil {
-		t.Fatalf("driver state retained after RunStateDone: input=%+v it=%v usage=%v", in, it, pending)
-	}
-	if got := run.Status(); got.State != RunStateDone || got.Result.EndReason != session.RunEndedCaptureFailed {
-		t.Fatalf("Status() = %+v", got)
-	}
+	return rt
 }
 
 func TestSubscriptionStatusCoalescingAndCausalOrder(t *testing.T) {

@@ -46,13 +46,35 @@
 // run. A Run is scoped to its own launch: Wait and Status observe it,
 // RetryCommit resubmits a batch whose acceptance is unknown without
 // re-authoring, re-preparing, or re-invoking, and Cancel stops it without
-// releasing the lease. Canceling a caller's wait never cancels work. Reload explicitly reconstructs accepted state after a commit
-// reported ReloadRequired; it never runs automatically and grants no
-// invocation authority. Shutdown cancels the active run, lets it record its
-// interruption while the lease is still held, and bounds unresolved work by
-// its drain context. Observation, cancellation, and Shutdown signaling never
-// wait on in-flight storage appends, and outcomes collected while storage waits
-// remain transient until their commits are accepted.
+// releasing the lease. Canceling a caller's wait never cancels work. Reload
+// explicitly reconstructs accepted state after a commit reported
+// ReloadRequired; it never runs automatically and grants no invocation
+// authority. Shutdown cancels the active run, lets it record its interruption
+// while the lease is still held, and bounds unresolved work by its drain
+// context. Observation, cancellation, and Shutdown signaling never wait on
+// in-flight storage appends, and outcomes collected while storage waits remain
+// transient until their commits are accepted.
+//
+// # Commit retry
+//
+// An uncertain storage commit (session.ErrAcceptanceUnknown) pauses for
+// explicit RetryCommit by default. Config.CommitRetry, an optional
+// CommitRetryPolicy, instead retries it automatically with capped exponential
+// backoff and full jitter on Config.Clock, optionally bounded by MaxAttempts
+// and RecoveryBudget. Automatic retries cover resident run commits (request,
+// outcome, tool, and closeout) and out-of-band Commit; Create and manual
+// RetryCommit stay strictly single-attempt. Each retry resubmits the existing
+// frozen proposal, never re-authoring, re-preparing, or re-invoking, and
+// backend corruption or limit errors are not retried. While retrying, the run
+// or commit stays running, so WaitCommit waits and Commit and RetryCommit
+// return sessiongate.ErrBusy. When automatic retrying stops unresolved, the
+// commit pauses as without a policy.
+//
+// Run.Cancel and the start of Shutdown each wake an active backoff early at
+// most once, so the driver can record its interruption without sleeping
+// further; neither interrupts an in-flight storage append. If Shutdown's drain
+// context expires, or the lease is lost, the backoff aborts immediately and no
+// further attempt starts.
 //
 // # Subscriptions
 //
@@ -82,6 +104,15 @@
 // clear ordering never inverts), obsolete progress is pruned when its request
 // resolves, and any buffer overflow closes only that subscriber with
 // ErrSubscriberLagged. Publishers never block on subscribers.
+//
+// EventCommitStatus reports ephemeral automatic commit-retry status
+// (CommitStatus: waiting-retry with the next attempt time, or retrying). It is
+// never persisted and grants no retry authority. Unread updates in a
+// Subscription's queue tail coalesce into one slot; SubscribeState.CommitStatus
+// and RunStatus.CommitStatus carry the active status, and are nil when none is
+// active. EventCommitted, EventReloaded, EventRunPaused, and EventRunEnded
+// prune unread EventCommitStatus slots, and an out-of-band commit that stops
+// without acceptance publishes CommitStatusCleared.
 //
 // # Provisional scope
 //

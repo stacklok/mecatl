@@ -69,12 +69,15 @@ bounded output and optional scrubbed `Diagnostic`, and disposition capture.
 
 [`sessionruntime`](sessionruntime/doc.go) is the live Session owner on
 `resourcegroup`: `Create`, `Load`, non-blocking `Snapshot`, idle-only
-out-of-band `Commit`/`WaitCommit`/`RetryCommit`, non-blocking `StartRun` driving
+out-of-band `Commit`/`WaitCommit`/`RetryCommit`, optional `Config.CommitRetry`
+automatic retry of uncertain commits (single-attempt `Create` and manual
+`RetryCommit`), non-blocking `StartRun` driving
 multi-turn `model → tool → model` runs (executing response tool phases via
 `toolexec.Batch` with optional `ToolExecutor` and `MaxModelSteps`, `ActiveRun`,
 and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
 `Subscribe` event streams with atomic snapshot and bounded in-RAM
 `ProvisionalInvocation` handoff plus unread progress coalescing and lag handling,
+ephemeral `EventCommitStatus` retry status,
 explicit `Reload`, and ordered `Shutdown` that drains an interrupted run's
 closeout and any admitted tool workers before closing subscriptions and the
 gate. Recovery of runs the runtime does not drive remains deferred (`#2665`).

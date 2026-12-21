@@ -156,6 +156,22 @@ func TestEventRunKinds(t *testing.T) {
 		{"run ended without error", sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{
 			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, ModelSteps: 2, ToolCalls: 1}}},
 			`run-ended result-stage=completed model-steps=2 tool-calls=1`},
+		{"commit status run request", sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+			Source: sessionruntime.CommitSourceRun, RunID: runID, RequestID: reqID, Stage: sessionruntime.RunStageOutcomeCommit,
+			Status: sessionruntime.CommitStatus{
+				Phase: sessionruntime.CommitStatusWaitingRetry, Attempt: 2, MaxAttempts: 4,
+				NextAttemptAt: time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC),
+				Proposal:      history.CommitRef{Sequence: 7},
+			},
+		}}, `commit-status phase=waiting-retry attempt=2 max-attempts=4 next=2026-01-02T03:04:05.000000006Z proposal=7 source=run stage=outcome-commit request=run:1:req:2`},
+		{"commit status run only", sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+			Source: sessionruntime.CommitSourceRun, RunID: runID, Stage: sessionruntime.RunStageCloseout,
+			Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusRetrying, Attempt: 3, Proposal: history.CommitRef{Sequence: 11}},
+		}}, `commit-status phase=retrying attempt=3 proposal=11 source=run stage=closeout run=run:1`},
+		{"commit status out-of-band cleared", sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+			Source: sessionruntime.CommitSourceOutOfBand,
+			Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusCleared},
+		}}, `commit-status phase=cleared source=out-of-band`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,11 +182,11 @@ func TestEventRunKinds(t *testing.T) {
 	}
 }
 
-// TestEventAllKindsHandleMissingAndUnknown covers all eight kinds with a nil
+// TestEventAllKindsHandleMissingAndUnknown covers all nine kinds with a nil
 // payload, the zero Event and an unknown kind.
 func TestEventAllKindsHandleMissingAndUnknown(t *testing.T) {
 	r := sessiondebug.Renderer{}
-	for k := sessionruntime.EventCommitted; k <= sessionruntime.EventRunEnded; k++ {
+	for k := sessionruntime.EventCommitted; k <= sessionruntime.EventCommitStatus; k++ {
 		ev := sessionruntime.Event{Kind: k}
 		if got, want := r.Event(ev), k.String()+" payload=missing"; got != want {
 			t.Errorf("Event(%v, nil payload) = %q; want %q", k, got, want)

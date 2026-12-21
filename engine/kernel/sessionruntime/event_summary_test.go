@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
@@ -54,8 +56,8 @@ func TestEventSummaryZeroAndUnknown(t *testing.T) {
 		"missing payload": {sessionruntime.Event{Kind: sessionruntime.EventRunEnded}, "run-ended payload=missing"},
 		"mismatched payload": {sessionruntime.Event{Kind: sessionruntime.EventReloaded,
 			RunStage: &sessionruntime.RunStageEvent{Stage: sessionruntime.RunStageTools}}, "reloaded payload=missing"},
-		"unknown kind with payload": {sessionruntime.Event{Kind: 9, ModelProgress: &sessionruntime.ModelProgressEvent{
-			Progress: modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Text: evDelta}}}}, "EventKind(9)"},
+		"unknown kind with payload": {sessionruntime.Event{Kind: 99, ModelProgress: &sessionruntime.ModelProgressEvent{
+			Progress: modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Text: evDelta}}}}, "EventKind(99)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := tc.ev.Summary()
@@ -70,7 +72,7 @@ func TestEventSummaryZeroAndUnknown(t *testing.T) {
 func TestEventSummaryNilPayloadEveryKind(t *testing.T) {
 	for _, kind := range []sessionruntime.EventKind{sessionruntime.EventCommitted, sessionruntime.EventReloaded, sessionruntime.EventModelProgress,
 		sessionruntime.EventProvisionalTruncated, sessionruntime.EventProvisionalDiscarded, sessionruntime.EventRunStage,
-		sessionruntime.EventRunPaused, sessionruntime.EventRunEnded} {
+		sessionruntime.EventRunPaused, sessionruntime.EventRunEnded, sessionruntime.EventCommitStatus} {
 		t.Run(kind.String(), func(t *testing.T) {
 			if got, want := (sessionruntime.Event{Kind: kind}).Summary(), kind.String()+" payload=missing"; got != want {
 				t.Fatalf("Summary = %q; want %q", got, want)
@@ -210,10 +212,22 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		"model-progress content-delta item=0 part=0 kind=output bytes="+fmt.Sprint(len(evDelta))+" request="+req1)
 	check(sessionruntime.Event{Kind: sessionruntime.EventCommitted, Committed: &sessionruntime.CommittedEvent{Source: sessionruntime.CommitSource(5), ReloadRequired: true}},
 		"committed seq=none->none source=CommitSource(5) records=0 reload-required=true")
+	check(sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+		Source: sessionruntime.CommitSourceRun, RunID: runID, RequestID: reqID, Stage: sessionruntime.RunStageOutcomeCommit,
+		Status: sessionruntime.CommitStatus{
+			Phase: sessionruntime.CommitStatusWaitingRetry, Attempt: 2, MaxAttempts: 5,
+			NextAttemptAt: time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC),
+			Proposal:      history.CommitRef{Sequence: 9},
+		},
+	}}, "commit-status phase=waiting-retry attempt=2 max-attempts=5 next=2026-01-02T03:04:05.000000006Z proposal=9 source=run stage=outcome-commit request="+req1)
+	check(sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+		Source: sessionruntime.CommitSourceOutOfBand,
+		Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusCleared},
+	}}, "commit-status phase=cleared source=out-of-band")
 
 	for _, kind := range []sessionruntime.EventKind{sessionruntime.EventCommitted, sessionruntime.EventReloaded, sessionruntime.EventModelProgress,
 		sessionruntime.EventProvisionalTruncated, sessionruntime.EventProvisionalDiscarded, sessionruntime.EventRunStage,
-		sessionruntime.EventRunPaused, sessionruntime.EventRunEnded} {
+		sessionruntime.EventRunPaused, sessionruntime.EventRunEnded, sessionruntime.EventCommitStatus} {
 		if !seen[kind] {
 			t.Errorf("EventKind %v not covered", kind)
 		}
