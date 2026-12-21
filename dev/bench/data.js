@@ -534891,6 +534891,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797812444049,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d18d34e6bf2512ffcbbce5993443cd1ecbbc5c5f",
+          "message": "docs(agent): clarify read-only worktree visibility in tool specs (#3396)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-21T02:09:21Z",
+          "tree_id": "ae2f0117c45ef5e2eea962c3340b9575cf6658ae",
+          "url": "https://github.com/stacklok/mecatl/commit/d18d34e6bf2512ffcbbce5993443cd1ecbbc5c5f"
+        },
+        "date": 1797819706466,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13183,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -695099,6 +695138,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797819701559,
+  "lastUpdate": 1797819707415,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
