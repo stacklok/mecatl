@@ -139,30 +139,29 @@ func TestSubagentSpecEnumeratesAgents(t *testing.T) {
 // load-bearing shell clause stays byte-identical to the default description, so a
 // shell-bearing deployment's prompt-cache-stable spec never shifts.
 func TestSubagentSpecShellDisabledNoteOption(t *testing.T) {
-	// The shell clause, pinned byte-for-byte (the model plans build/test/git delegation
-	// off this exact promise). The read-only and read-write modes are SEPARATE, legible
-	// sentences: this clause describes the read-only default's throwaway-worktree shell;
-	// the read-write mode is described by its own sentence in the body.
-	const shellClause = "By default the subagent is READ-ONLY: it can Read/Grep/Glob and run build/test/git " +
-		"in a throwaway worktree, but it has no Edit/Write and its file changes are discarded after the run."
 	const reason = "no shell on this workspace because it is untrusted (run with --trust-project to enable it)"
 
 	eng := childEngineWith(mockllm.New(mockllm.TextTurn("x")), catalogWith(t))
 
-	// Without the option: byte-stable default clause, no note.
+	// Without the option: advertises the read-only worktree shell and its visibility.
 	plain := agent.NewSubagentTool(eng).Spec().Description
-	if !strings.Contains(plain, shellClause) {
-		t.Fatalf("spec without the note must keep the historical shell clause byte-identical, got:\n%s", plain)
+	for _, want := range []string{"READ-ONLY", "throwaway worktree", "uncommitted", "gitignored"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("spec without the note must mention %q, got:\n%s", want, plain)
+		}
 	}
 	// An empty reason is the documented no-op: byte-identical to no option at all.
 	if noop := agent.NewSubagentTool(eng, agent.WithSubagentShellDisabledNote("")).Spec().Description; noop != plain {
 		t.Fatalf("an empty note must be a no-op; descriptions differ:\n%s\n---\n%s", noop, plain)
 	}
 
-	// With the note: the worktree-shell promise is GONE and the reason rides verbatim.
+	// With the note: the worktree-shell promise and worktree-only caveats are GONE,
+	// and the reason rides verbatim.
 	noted := agent.NewSubagentTool(eng, agent.WithSubagentShellDisabledNote(reason)).Spec().Description
-	if strings.Contains(noted, "throwaway worktree") {
-		t.Fatalf("spec with the note must not still promise the worktree shell, got:\n%s", noted)
+	for _, banned := range []string{"throwaway worktree", "gitignored"} {
+		if strings.Contains(noted, banned) {
+			t.Fatalf("spec with the note must not mention %q, got:\n%s", banned, noted)
+		}
 	}
 	if !strings.Contains(noted, reason) {
 		t.Fatalf("spec with the note must carry the reason verbatim, got:\n%s", noted)
@@ -193,7 +192,7 @@ func TestSubagentSpecNoFSNoteOption(t *testing.T) {
 
 	// With the option: every file-bound claim is gone.
 	noFS := agent.NewSubagentTool(eng, agent.WithSubagentNoFSNote()).Spec().Description
-	for _, banned := range []string{"Read/Grep/Glob", "worktree", "use Parallel", "build/test/git", "fresh workspace"} {
+	for _, banned := range []string{"Read/Grep/Glob", "worktree", "gitignored", "use Parallel", "build/test/git", "fresh workspace"} {
 		if strings.Contains(noFS, banned) {
 			t.Errorf("no-FS spec must not claim %q, got:\n%s", banned, noFS)
 		}

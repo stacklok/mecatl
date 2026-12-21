@@ -286,10 +286,11 @@ func (*TeamTool) Spec() tool.ToolSpec {
 			"every other member's role as a worker briefing: its specialty, where to look, and an " +
 			"instruction to RecordFinding each conclusion as it works and message the lead when " +
 			"done — findings are how the lead builds the consolidated report.\n\n" +
-			"Members are READ-ONLY by default: they inspect, build, and test in an isolated " +
-			"throwaway git worktree with a full shell, but CANNOT edit files. Set mutating: true " +
-			"only for a member that must write code (it runs in a self-contained copied " +
-			"workspace). Neither tier is merged back.\n\n" +
+			"Members are READ-ONLY by default: they inspect, build, and test in a throwaway git " +
+			"worktree with a full shell (sees uncommitted tracked changes and non-ignored " +
+			"untracked files; gitignored files are absent, so inline them in `goal` or `role`), " +
+			"but CANNOT edit files. Set mutating: true only for a member that must write code " +
+			"(it runs in a self-contained copied workspace). Neither tier is merged back.\n\n" +
 			"The returned report is the team's deliverable — USE IT as the result; do NOT redo " +
 			"the team's work. For one member's full detail, call InspectMember with the returned " +
 			"team id.",
