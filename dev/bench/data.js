@@ -482586,6 +482586,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797812436813,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d18d34e6bf2512ffcbbce5993443cd1ecbbc5c5f",
+          "message": "docs(agent): clarify read-only worktree visibility in tool specs (#3396)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-21T02:09:21Z",
+          "tree_id": "ae2f0117c45ef5e2eea962c3340b9575cf6658ae",
+          "url": "https://github.com/stacklok/mecatl/commit/d18d34e6bf2512ffcbbce5993443cd1ecbbc5c5f"
+        },
+        "date": 1797819700605,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -695065,6 +695099,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797819695550,
+  "lastUpdate": 1797819701559,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
