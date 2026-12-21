@@ -535685,6 +535685,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797820844038,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0dcc8e62437f8797c19df9d94c8010ed83ea6376",
+          "message": "refactor: rename the session module to serverkit (#3401)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T18:44:09+01:00",
+          "tree_id": "56b80b7c2f4d372d50207533cacb4db2c0e48232",
+          "url": "https://github.com/stacklok/mecatl/commit/0dcc8e62437f8797c19df9d94c8010ed83ea6376"
+        },
+        "date": 1797875868402,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13181,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -696121,6 +696160,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797875862369,
+  "lastUpdate": 1797875869398,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
