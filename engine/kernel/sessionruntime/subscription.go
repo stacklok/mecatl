@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/stacklok/mecatl/engine/kernel/history"
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -154,6 +155,172 @@ type Event struct {
 	RunPaused *RunPausedEvent
 	// RunEnded is set for EventRunEnded.
 	RunEnded *RunEndedEvent
+}
+
+// Summary returns one line of bounded diagnostic text: the kind label then the
+// action/branch metadata followed by any non-zero scoped IDs on the right (or
+// "payload=missing" when the payload Kind selects is nil; the zero Event reads
+// "committed payload=missing"). When a request ID is present under the event's
+// run, only request=<id> is emitted because it already carries the run prefix.
+// Committed and Reloaded report commit sequence numbers and record counts, never
+// records; model progress is summarized by modelexec.Progress.Summary; run
+// events report stage, counters, end reason, failure/terminal classes and
+// accepted IDs. Error values are reduced to err=true because their text is
+// unbounded. Delta text, tool arguments, outputs and all other payloads are
+// omitted. The text is diagnostic-only, neither a wire nor a parseable format.
+// Event deliberately has no String method, so fmt never renders its payloads
+// implicitly.
+func (e Event) Summary() string {
+	var w summaryfmt.Writer
+	w.Write(e.Kind.String())
+	switch e.Kind {
+	case EventCommitted:
+		summarizeCommittedEvent(&w, e.Committed)
+	case EventReloaded:
+		if e.Reloaded == nil {
+			w.Field("payload", "missing")
+			break
+		}
+		w.Field("head", commitSequence(e.Reloaded.Snapshot.Head().Sequence))
+		w.Count("records", e.Reloaded.Snapshot.RecordCount())
+	case EventModelProgress:
+		if e.ModelProgress == nil {
+			w.Field("payload", "missing")
+			break
+		}
+		m := e.ModelProgress
+		w.Byte(' ')
+		w.Write(m.Progress.Summary())
+		writeRunRequest(&w, m.RunID, m.RequestID)
+	case EventProvisionalTruncated:
+		if e.ProvisionalTruncated == nil {
+			w.Field("payload", "missing")
+			break
+		}
+		writeRunRequest(&w, e.ProvisionalTruncated.RunID, e.ProvisionalTruncated.RequestID)
+	case EventProvisionalDiscarded:
+		if e.ProvisionalDiscarded == nil {
+			w.Field("payload", "missing")
+			break
+		}
+		writeRunRequest(&w, e.ProvisionalDiscarded.RunID, e.ProvisionalDiscarded.RequestID)
+	case EventRunStage:
+		if e.RunStage == nil {
+			w.Field("payload", "missing")
+			break
+		}
+		r := e.RunStage
+		w.Token("stage", r.Stage.String())
+		writeRunRequest(&w, r.RunID, r.RequestID)
+	case EventRunPaused:
+		summarizeRunPausedEvent(&w, e.RunPaused)
+	case EventRunEnded:
+		summarizeRunEndedEvent(&w, e.RunEnded)
+	}
+	return w.String()
+}
+
+func summarizeCommittedEvent(w *summaryfmt.Writer, c *CommittedEvent) {
+	if c == nil {
+		w.Field("payload", "missing")
+		return
+	}
+	w.Field("seq", commitSequence(c.PrevHead.Sequence)+"->"+commitSequence(c.Snapshot.Head().Sequence))
+	w.Token("source", c.Source.String())
+	if records, err := c.Snapshot.RecordsBetween(c.PrevHead, c.Snapshot.Head()); err == nil {
+		n := 0
+		for range records {
+			n++
+		}
+		noun := "records"
+		if n == 1 {
+			noun = "record"
+		}
+		w.Write(" +")
+		w.Write(strconv.Itoa(n))
+		w.Byte(' ')
+		w.Write(noun)
+		w.Write(" (total=")
+		w.Write(strconv.Itoa(c.Snapshot.RecordCount()))
+		w.Byte(')')
+	} else {
+		w.Count("records", c.Snapshot.RecordCount())
+	}
+	if c.ReloadRequired {
+		w.Field("reload-required", "true")
+	}
+}
+
+// writeRunRequest appends non-zero run/request IDs, omitting run when request
+// already carries the same run prefix.
+func writeRunRequest(w *summaryfmt.Writer, runID session.RunID, reqID session.ModelRequestID) {
+	if req := reqID.String(); req != "" {
+		if run := runID.String(); run != "" && !runID.Equal(reqID.RunID()) {
+			w.Field("run", run)
+		}
+		w.Field("request", req)
+		return
+	}
+	if run := runID.String(); run != "" {
+		w.Field("run", run)
+	}
+}
+
+func summarizeRunPausedEvent(w *summaryfmt.Writer, r *RunPausedEvent) {
+	if r == nil {
+		w.Field("payload", "missing")
+		return
+	}
+	w.Token("stage", r.Stage.String())
+	summarizeRunResult(w, r.Result)
+	if r.Err != nil {
+		w.Field("err", "true")
+	}
+	if run := r.RunID.String(); run != "" {
+		w.Field("run", run)
+	}
+}
+
+func summarizeRunEndedEvent(w *summaryfmt.Writer, r *RunEndedEvent) {
+	if r == nil {
+		w.Field("payload", "missing")
+		return
+	}
+	summarizeRunResult(w, r.Result)
+	if r.Err != nil {
+		w.Field("err", "true")
+	}
+	if run := r.RunID.String(); run != "" {
+		w.Field("run", run)
+	}
+}
+
+// summarizeRunResult appends r's stage, counters, closed-vocabulary classes and
+// reload flag. Request contents, commit results and error text are omitted.
+func summarizeRunResult(w *summaryfmt.Writer, r RunResult) {
+	w.Token("result-stage", r.Stage.String())
+	w.Count("model-steps", r.ModelSteps)
+	w.Count("tool-calls", r.ToolCalls)
+	if r.EndReason != "" {
+		w.Token("end-reason", string(r.EndReason))
+	}
+	if r.ResponseTerminal != "" {
+		w.Token("terminal", string(r.ResponseTerminal))
+	}
+	if r.FailureClass != "" {
+		w.Token("failure-class", string(r.FailureClass))
+	}
+	if r.ReloadRequired {
+		w.Field("reload-required", "true")
+	}
+}
+
+// commitSequence renders a commit sequence, with "none" for the zero reference.
+func commitSequence(n int64) string {
+	if n == 0 {
+		return "none"
+	}
+	return strconv.FormatInt(n, 10)
 }
 
 // clone copies e's payload and detaches its mutable fields, so subscribers

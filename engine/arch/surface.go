@@ -32,6 +32,7 @@ var CorePackages = []string{
 	modulePrefix + "engine/kernel/modelresilience",
 	modulePrefix + "engine/kernel/toolexec",
 	modulePrefix + "engine/kernel/sessionruntime",
+	modulePrefix + "engine/kernel/sessiondebug",
 	modulePrefix + "engine/session",
 	modulePrefix + "engine/governance",
 	modulePrefix + "engine/learning",

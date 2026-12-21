@@ -591,10 +591,7 @@ func mapUsage(resp responses.Response, model, selectedRoute string) *session.Usa
 		r := strings.Clone(selectedRoute)
 		bucket.SelectedRoute = &r
 	}
-	return &session.UsageReport{
-		State:   session.UsageReportActive,
-		Buckets: []session.UsageBucket{bucket},
-	}
+	return modelexec.NewActiveUsageReport(bucket)
 }
 
 // providerErrorFields carries private, disclosure-sensitive error metadata

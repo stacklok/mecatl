@@ -32,7 +32,7 @@ func TestRichConstructorsBudgetBeforeConversion(t *testing.T) {
 	nestedInstructions := RootInstructions{Blocks: []InstructionBlock{{Key: "harness/core", Parts: []ContentPart{{Text: new(oversizeText)}}}}}
 	oversizePrefix := UserInstructions{Blocks: blocks}
 	nestedPrefix := UserInstructions(nestedInstructions)
-	oversizeCallID := ModelResponse{Items: []ResponseItem{{Call: &RequestedCall{ProviderCallID: oversizeText}}}}
+	oversizeCallID := ModelResponse{Items: []ResponseItem{{Call: &RequestedCall{Name: "tool", ProviderCallID: oversizeText}}}}
 	nestedCatalog := ToolCatalog{Tools: []ToolDefinition{{Name: "tool", ArgumentSchema: settings}}}
 	nestedEffective := EffectiveInput{Inputs: []InputItem{{Inline: &AttributedInput{Parts: parts}}}}
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
@@ -117,7 +117,7 @@ func TestNewRecordMaterializationAndGeneratedLimitsAgree(t *testing.T) {
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
 	request := identifiedRequest{ID: requestID, ModelRequest: ModelRequest{Source: &SourceHead{Sequence: 1, CID: contentid.Sum([]byte("source"))}, Recipe: ConstructionRecipe{Algorithm: "a", Version: 1, Parameters: []byte{0xff}, Check: []byte{0}}, RetryOf: new(requestID.RunRelative())}}
 	usage := sessionformat.Usage{ID: 1, Definition: &UsageDefinition{Purpose: UsagePurposeMain}, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedRoute: new(" route "), SelectedModel: new("model"), Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(3))}}, {}}}}
-	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: content}}, {Call: &RequestedCall{Name: "", Arguments: []byte{0xff}}}}, Evidence: &ObservedEvidence{Correlation: new("")}, Private: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{0xff}}}
+	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: content}}, {Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}}}, Evidence: &ObservedEvidence{Correlation: new("")}, Private: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{0xff}}}
 	failure := InvocationFailure{Class: InvocationFailureTransport, Evidence: response.Evidence, Explanation: new("")}
 	ending := RunEnded{Reason: RunEndedCaptureFailed, Capture: &CaptureFailureEvidence{RequestID: requestID.RunRelative(), Evidence: response.Evidence}}
 	storedRequest := request.ModelRequest

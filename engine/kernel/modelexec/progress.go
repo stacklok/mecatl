@@ -2,9 +2,12 @@ package modelexec
 
 import (
 	"bytes"
+	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
+	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
@@ -64,6 +67,82 @@ func (p Progress) Clone() Progress {
 	return p
 }
 
+// Summary returns one line of bounded diagnostic text naming p's branch and its
+// metadata only: item/part indices, response content kind, byte counts, quoted
+// provider call ID and tool name (each cut to 64 bytes), a usage report summary
+// (see session.SummarizeUsageReport), or a status's structured fields (phase,
+// attempt, max, class, HTTP status, transport kind and next-attempt time). It
+// never includes ContentDelta.Text, RequestedCallDelta.Arguments, or
+// InvocationStatus.Summary (Invoker-supplied display text, so not trusted as
+// metadata; use InvocationStatus.DefaultSummary for classified-field prose).
+// Zero p summarizes as "progress(unset)" and a multi-branch p as
+// "progress(invalid ...)". The text is diagnostic-only, neither a wire nor a
+// parseable format. Progress deliberately has no String method, so fmt never
+// renders its payloads implicitly.
+func (p Progress) Summary() string {
+	branches := p.branchCount()
+	var w summaryfmt.Writer
+	switch {
+	case branches == 0:
+		return "progress(unset)"
+	case branches > 1:
+		return "progress(invalid branches=" + strconv.Itoa(branches) + ")"
+	case p.ContentDelta != nil:
+		d := p.ContentDelta
+		w.Write("content-delta")
+		w.Count("item", d.ItemIndex)
+		w.Count("part", d.PartIndex)
+		switch d.Kind {
+		case session.ResponseContentOutput, session.ResponseContentReasoning, session.ResponseContentRefusal:
+			w.Field("kind", string(d.Kind))
+		default:
+			w.Label("kind", string(d.Kind))
+		}
+		w.Count("bytes", len(d.Text))
+	case p.CallDelta != nil:
+		d := p.CallDelta
+		w.Write("call-delta")
+		w.Count("item", d.ItemIndex)
+		if d.ProviderCallID != "" {
+			w.Label("provider-call-id", d.ProviderCallID)
+		}
+		if d.Name != "" {
+			w.Label("name", d.Name)
+		}
+		w.Count("arg-bytes", len(d.Arguments))
+	case p.UsageSnapshot != nil:
+		w.Write("usage-snapshot ")
+		w.Write(session.SummarizeUsageReport(*p.UsageSnapshot))
+	default:
+		s := p.Status
+		w.Write("status")
+		w.Token("phase", s.Phase.String())
+		if s.Attempt != 0 {
+			w.Count("attempt", s.Attempt)
+		}
+		if s.MaxAttempts != 0 {
+			w.Count("max-attempts", s.MaxAttempts)
+		}
+		if s.FailureClass != "" {
+			if s.FailureClass.Valid() {
+				w.Field("class", string(s.FailureClass))
+			} else {
+				w.Label("class", string(s.FailureClass))
+			}
+		}
+		if s.HTTPStatus != 0 {
+			w.Count("http", s.HTTPStatus)
+		}
+		if s.TransportKind != TransportFailureNone {
+			w.Token("transport", s.TransportKind.String())
+		}
+		if !s.NextAttemptAt.IsZero() {
+			w.Field("next", s.NextAttemptAt.UTC().Format(time.RFC3339Nano))
+		}
+	}
+	return w.String()
+}
+
 // ContentDelta is an incremental text fragment of provisional response
 // content.
 type ContentDelta struct {
@@ -115,19 +194,24 @@ type Observer struct {
 	OnProgress func(Progress)
 }
 
+// branchCount returns how many union branches of p are set.
+func (p Progress) branchCount() int {
+	n := 0
+	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
+}
+
 // validateAndDetachProgress checks one Progress update against limits and
 // returns a detached copy, or false if the update must be dropped. Bounds
 // apply per update; cumulative assembly budgets belong to the consumer.
 // Non-zero Status.NextAttemptAt values are normalized to UTC with any
 // monotonic clock reading stripped.
 func validateAndDetachProgress(p Progress, limits codec.Limits) (Progress, bool) {
-	branches := 0
-	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
-		if set {
-			branches++
-		}
-	}
-	if branches != 1 {
+	if p.branchCount() != 1 {
 		return Progress{}, false
 	}
 	var ok bool

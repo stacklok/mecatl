@@ -26,6 +26,9 @@ func TestSumAndVerify(t *testing.T) {
 			data := []byte(tt.data)
 			before := bytes.Clone(data)
 			v := contentid.Sum(data)
+			if v.IsZero() {
+				t.Fatal("Sum returned zero CID")
+			}
 			if v.String() != tt.text || fmt.Sprint(v) != tt.text {
 				t.Fatalf("Sum = %s; want %s", v, tt.text)
 			}
@@ -51,7 +54,7 @@ func TestSumAndVerify(t *testing.T) {
 			}
 		})
 	}
-	if (contentid.CID{}).String() != "" || (contentid.CID{}).Binary() != ([36]byte{}) || contentid.Sum(nil) != contentid.Sum([]byte{}) {
+	if !(contentid.CID{}).IsZero() || (contentid.CID{}).String() != "" || (contentid.CID{}).Binary() != ([36]byte{}) || contentid.Sum(nil) != contentid.Sum([]byte{}) {
 		t.Fatal("unset or empty input behavior")
 	}
 }
@@ -97,7 +100,7 @@ func TestBinaryProfileAndOwnership(t *testing.T) {
 	// An all-zero digest is valid, and distinct from the unset CID.
 	binary := append([]byte{1, 0x71, 0x12, 32}, make([]byte, 32)...)
 	v, err := contentid.ParseBinary(binary)
-	if err != nil || v == (contentid.CID{}) {
+	if err != nil || v == (contentid.CID{}) || v.IsZero() {
 		t.Fatal(v, err)
 	}
 	owned := v.Binary()

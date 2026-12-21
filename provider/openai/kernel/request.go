@@ -10,35 +10,15 @@ import (
 
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
-	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
-
-// Outcome-specific placeholders used only when a replayed ToolResult carries no
-// text parts (empty text would be rejected by strict Responses upstreams).
-const (
-	emptyToolOutputSuccess       = "(tool returned no output)"
-	emptyToolOutputReturnedError = "(tool returned an error with no output)"
-	emptyToolOutputNotInvoked    = "(tool was not invoked)"
-	emptyToolOutputIndeterminate = "(tool outcome is unknown; side effects may have occurred)"
-)
-
-type contentPartList interface {
-	Len() int
-	At(int) modelrequest.ContentPartView
-}
-
-type contentBlockList interface {
-	Len() int
-	At(int) modelrequest.ContentBlockView
-}
 
 // buildParams validates req against this adapter's supported contract and
 // translates it into stateless OpenAI Responses request parameters. Any
 // validation rejection returns a sanitized InvocationFailureLocal so Invoke can
 // fail closed before performing network I/O.
 func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *session.InvocationFailure) {
-	if req.CID() == (modelrequest.Request{}).CID() {
+	if req.IsZero() {
 		return responses.ResponseNewParams{}, localFailure("openai-responses request is unset")
 	}
 	if req.API() != API {
@@ -120,7 +100,7 @@ func buildInstructions(req modelrequest.Request) (string, *session.InvocationFai
 	user := req.UserInstructions()
 	blocks := make([]string, 0, root.Len()+user.Len())
 
-	for _, list := range []contentBlockList{root, user} {
+	for _, list := range []modelrequest.ContentBlockList{root, user} {
 		for i := range list.Len() {
 			text, fail := extractTextParts(list.At(i).Parts())
 			if fail != nil {
@@ -186,7 +166,7 @@ func buildInput(req modelrequest.Request) (responses.ResponseInputParam, *sessio
 			if tr.ProviderCallID() == "" {
 				return nil, localFailure("openai-responses replayed tool result missing provider call ID")
 			}
-			text, fail := renderToolOutput(tr.Parts(), tr.Outcome())
+			text, fail := renderToolOutput(tr.Parts())
 			if fail != nil {
 				return nil, fail
 			}
@@ -238,18 +218,20 @@ func buildAssistantItems(a modelrequest.AssistantMessageView) (responses.Respons
 	return out, nil
 }
 
-func renderToolOutput(parts contentPartList, outcome modelrequestformat.ToolOutcome) (string, *session.InvocationFailure) {
+// renderToolOutput fails closed on empty output: modelrequest guarantees
+// non-empty ToolResult parts, so an empty rendering means a corrupt view.
+func renderToolOutput(parts modelrequest.ContentPartList) (string, *session.InvocationFailure) {
 	text, fail := extractTextParts(parts)
 	if fail != nil {
 		return "", fail
 	}
 	if text == "" {
-		text = toolOutputPlaceholder(outcome)
+		return "", localFailure("openai-responses replayed tool result has no text output")
 	}
 	return text, nil
 }
 
-func extractTextParts(parts contentPartList) (string, *session.InvocationFailure) {
+func extractTextParts(parts modelrequest.ContentPartList) (string, *session.InvocationFailure) {
 	n := parts.Len()
 	if n == 0 {
 		return "", nil
@@ -268,19 +250,6 @@ func extractTextParts(parts contentPartList) (string, *session.InvocationFailure
 		b.WriteString(text)
 	}
 	return b.String(), nil
-}
-
-func toolOutputPlaceholder(outcome modelrequestformat.ToolOutcome) string {
-	switch outcome {
-	case modelrequestformat.ToolOutcomeReturnedError:
-		return emptyToolOutputReturnedError
-	case modelrequestformat.ToolOutcomeNotInvoked:
-		return emptyToolOutputNotInvoked
-	case modelrequestformat.ToolOutcomeIndeterminate:
-		return emptyToolOutputIndeterminate
-	default:
-		return emptyToolOutputSuccess
-	}
 }
 
 func localFailure(explanation string) *session.InvocationFailure {

@@ -22,7 +22,7 @@ func TestInteractionResponsePayloadPolicyBoundaries(t *testing.T) {
 					id := s.state.view.lifecycle.pending
 					response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(string(make([]byte, 120))), Evidence: &ObservedEvidence{Detail: new(""), Correlation: new("")}, Private: &OpaqueProviderData{Producer: "p", Format: "private", Version: 1, Data: make([]byte, 128)}, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/x", Source: MediaSourceInline, InlineData: make([]byte, 128)}}}}}}}
 					for range 8 {
-						response.Items = append(response.Items, ResponseItem{Call: &RequestedCall{Arguments: []byte{0xff}}})
+						response.Items = append(response.Items, ResponseItem{Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}})
 					}
 					stored := response
 					stored.RunID, stored.RequestID = id.runID.ordinal, id.requestOrdinal

@@ -81,6 +81,11 @@ gate. Recovery of runs the runtime does not drive remains deferred (`#2665`).
 The [two-kind example](sessionruntime/example_test.go) demonstrates coexisting
 resource kinds in one Group without registration.
 
+[`sessiondebug`](sessiondebug/doc.go) renders records, snapshots, and
+`sessionruntime` events as opt-in, payload-bearing transcripts for tests and
+operator-authorized inspection; the metadata-only `Summary` methods remain the
+default diagnostic text.
+
 Each layer's `format` package owns mutable persistence DTOs, generated codecs,
 and payload-local validation. Aggregates own cross-record legality; valid encoding
 alone proves neither lifecycle legality nor storage acceptance.

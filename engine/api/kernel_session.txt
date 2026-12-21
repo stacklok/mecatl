@@ -22,7 +22,7 @@
     method func (*SessionCommit).View() (CommitView, error)
     method func (AttributedInputView).Actor() format.Actor
     method func (AttributedInputView).MutableClone() format.AttributedInput
-    method func (AttributedInputView).Parts() views.SliceView[format.ContentPart, ContentPartView]
+    method func (AttributedInputView).Parts() ContentPartList
     method func (AttributedInputView).Purpose() format.PromptPurpose
     method func (AttributedInputView).Source() ContentSourceView
     method func (CaptureFailureEvidenceView).Evidence() (ObservedEvidenceView, bool)
@@ -49,7 +49,7 @@
     method func (ContentSourceView).WorkspaceFile() (WorkspaceFileSourceView, bool)
     method func (CreatedView).MutableClone() format.Created
     method func (CreatedView).SessionID() id.SessionID
-    method func (EffectiveInputView).Inputs() views.SliceView[format.InputItem, InputItemView]
+    method func (EffectiveInputView).Inputs() InputItemList
     method func (EffectiveInputView).MutableClone() format.EffectiveInput
     method func (EffectiveInputView).RunID() RunID
     method func (InputItemView).Inline() (AttributedInputView, bool)
@@ -57,7 +57,7 @@
     method func (InputItemView).UserInputID() (UserInputID, bool)
     method func (InstructionBlockView).Key() string
     method func (InstructionBlockView).MutableClone() format.InstructionBlock
-    method func (InstructionBlockView).Parts() views.SliceView[format.ContentPart, ContentPartView]
+    method func (InstructionBlockView).Parts() ContentPartList
     method func (InstructionBlockView).Source() ContentSourceView
     method func (InvocationFailureView).Class() format.InvocationFailureClass
     method func (InvocationFailureView).Evidence() (ObservedEvidenceView, bool)
@@ -85,6 +85,7 @@
     method func (ModelRequestID).Equal(other ModelRequestID) bool
     method func (ModelRequestID).RunID() RunID
     method func (ModelRequestID).RunRelative() uint64
+    method func (ModelRequestID).String() string
     method func (ModelRequestID).Validate() error
     method func (ModelRequestView).ID() ModelRequestID
     method func (ModelRequestView).MutableClone() format.ModelRequest
@@ -95,7 +96,7 @@
     method func (ModelResponseView).CallCount() int
     method func (ModelResponseView).Calls() iter.Seq[RequestedCallView]
     method func (ModelResponseView).Evidence() (ObservedEvidenceView, bool)
-    method func (ModelResponseView).Items() views.SliceView[format.ResponseItem, ResponseItemView]
+    method func (ModelResponseView).Items() ResponseItemList
     method func (ModelResponseView).MutableClone() format.ModelResponse
     method func (ModelResponseView).Private() (OpaqueProviderDataView, bool)
     method func (ModelResponseView).ProviderStopReason() (string, bool)
@@ -126,6 +127,7 @@
     method func (RecordView).RootInstructions() (RootInstructionsView, bool)
     method func (RecordView).RunEnded() (RunEndedView, bool)
     method func (RecordView).RunStarted() (RunStartedView, bool)
+    method func (RecordView).Summary() string
     method func (RecordView).Timestamp() (time.Time, bool)
     method func (RecordView).ToolCatalog() (ToolCatalogView, bool)
     method func (RecordView).ToolDisposition() (ToolDispositionView, bool)
@@ -140,6 +142,7 @@
     method func (RequestedCallID).Equal(other RequestedCallID) bool
     method func (RequestedCallID).RequestID() ModelRequestID
     method func (RequestedCallID).RequestRelative() uint64
+    method func (RequestedCallID).String() string
     method func (RequestedCallID).Validate() error
     method func (RequestedCallView).Arguments() views.Bytes
     method func (RequestedCallView).ID() RequestedCallID
@@ -148,11 +151,11 @@
     method func (RequestedCallView).ProviderCallID() string
     method func (ResponseContentView).Kind() format.ResponseContentKind
     method func (ResponseContentView).MutableClone() format.ResponseContent
-    method func (ResponseContentView).Parts() views.SliceView[format.ContentPart, ContentPartView]
+    method func (ResponseContentView).Parts() ContentPartList
     method func (ResponseItemView).Call() (RequestedCallDataView, bool)
     method func (ResponseItemView).Content() (ResponseContentView, bool)
     method func (ResponseItemView).MutableClone() format.ResponseItem
-    method func (RootInstructionsView).Blocks() views.SliceView[format.InstructionBlock, InstructionBlockView]
+    method func (RootInstructionsView).Blocks() InstructionBlockList
     method func (RootInstructionsView).MutableClone() format.RootInstructions
     method func (RootInstructionsView).SessionID() id.SessionID
     method func (RunEndedView).BulkToolCloseout() bool
@@ -164,6 +167,7 @@
     method func (RunID).Equal(other RunID) bool
     method func (RunID).SessionID() id.SessionID
     method func (RunID).SessionRelative() uint64
+    method func (RunID).String() string
     method func (RunID).Validate() error
     method func (RunStartedView).ID() RunID
     method func (RunStartedView).MutableClone() format.RunStarted
@@ -206,7 +210,7 @@
     method func (ToolCallsView).Len() int
     method func (ToolCatalogView).MutableClone() format.ToolCatalog
     method func (ToolCatalogView).SessionID() id.SessionID
-    method func (ToolCatalogView).Tools() views.SliceView[format.ToolDefinition, ToolDefinitionView]
+    method func (ToolCatalogView).Tools() ToolDefinitionList
     method func (ToolDefinitionView).ArgumentSchema() views.Bytes
     method func (ToolDefinitionView).Description() string
     method func (ToolDefinitionView).MutableClone() format.ToolDefinition
@@ -228,7 +232,7 @@
     method func (ToolInvocationView).CallID() RequestedCallID
     method func (ToolInvocationView).MutableClone() format.ToolInvocation
     method func (ToolInvocationView).Name() string
-    method func (ToolInvocationView).Prerequisites() views.SliceView[uint64, RequestedCallID]
+    method func (ToolInvocationView).Prerequisites() RequestedCallIDList
     method func (ToolNotInvokedView).MutableClone() format.ToolNotInvoked
     method func (ToolNotInvokedView).Reason() format.ToolNotInvokedReason
     method func (ToolOutputPartView).Content() (ContentPartView, bool)
@@ -238,7 +242,7 @@
     method func (ToolOutputPartView).ResourceLink() (ToolResourceView, bool)
     method func (ToolOutputView).Capture() format.ToolCaptureState
     method func (ToolOutputView).MutableClone() format.ToolOutput
-    method func (ToolOutputView).Parts() views.SliceView[format.ToolOutputPart, ToolOutputPartView]
+    method func (ToolOutputView).Parts() ToolOutputPartList
     method func (ToolResourceView).MIMEType() (string, bool)
     method func (ToolResourceView).MutableClone() format.ToolResource
     method func (ToolResourceView).Name() (string, bool)
@@ -274,10 +278,12 @@
     method func (UsageID).Equal(other UsageID) bool
     method func (UsageID).SessionID() id.SessionID
     method func (UsageID).SessionRelative() uint64
+    method func (UsageID).String() string
     method func (UsageID).Validate() error
-    method func (UsageReportView).Buckets() views.SliceView[format.UsageBucket, UsageBucketView]
+    method func (UsageReportView).Buckets() UsageBucketList
     method func (UsageReportView).MutableClone() format.UsageReport
     method func (UsageReportView).State() format.UsageReportState
+    method func (UsageReportView).Summary() string
     method func (UsageView).Definition() (UsageDefinitionView, bool)
     method func (UsageView).ID() UsageID
     method func (UsageView).MutableClone() format.Usage
@@ -285,11 +291,12 @@
     method func (UserInputID).Equal(other UserInputID) bool
     method func (UserInputID).RunID() RunID
     method func (UserInputID).RunRelative() uint64
+    method func (UserInputID).String() string
     method func (UserInputID).Validate() error
     method func (UserInputView).ID() UserInputID
     method func (UserInputView).MutableClone() format.UserInput
-    method func (UserInputView).Parts() views.SliceView[format.ContentPart, ContentPartView]
-    method func (UserInstructionsView).Blocks() views.SliceView[format.InstructionBlock, InstructionBlockView]
+    method func (UserInputView).Parts() ContentPartList
+    method func (UserInstructionsView).Blocks() InstructionBlockList
     method func (UserInstructionsView).MutableClone() format.UserInstructions
     method func (UserInstructionsView).SessionID() id.SessionID
     method func (WorkspaceFileSourceView).MutableClone() format.WorkspaceFileSource
@@ -362,6 +369,7 @@ func NewSessionID() SessionID
 func NewUsageID(sessionID id.SessionID, component uint64) (UsageID, error)
 func NewUserInputID(runID RunID, component uint64) (UserInputID, error)
 func ParseSessionID(s string) (SessionID, error)
+func SummarizeUsageReport(r UsageReport) string
 type Actor = format.Actor
 type AttributedInput = format.AttributedInput
 type AttributedInputView struct{}
@@ -374,6 +382,7 @@ type Config struct{Policy Policy; InstanceID uint64; Now func() time.Time}
 type ConstructionRecipe = format.ConstructionRecipe
 type ConstructionRecipeView struct{}
 type ContentPart = format.ContentPart
+type ContentPartList = views.SliceView[format.ContentPart, ContentPartView]
 type ContentPartView struct{}
 type ContentSource = format.ContentSource
 type ContentSourceView struct{}
@@ -382,8 +391,10 @@ type CreatedView struct{}
 type EffectiveInput = format.EffectiveInput
 type EffectiveInputView struct{}
 type InputItem = format.InputItem
+type InputItemList = views.SliceView[format.InputItem, InputItemView]
 type InputItemView struct{}
 type InstructionBlock = format.InstructionBlock
+type InstructionBlockList = views.SliceView[format.InstructionBlock, InstructionBlockView]
 type InstructionBlockView struct{}
 type InvocationFailure = format.InvocationFailure
 type InvocationFailureClass = format.InvocationFailureClass
@@ -411,11 +422,13 @@ type RecordView struct{}
 type RequestedCall = format.RequestedCall
 type RequestedCallDataView struct{}
 type RequestedCallID struct{}
+type RequestedCallIDList = views.SliceView[uint64, RequestedCallID]
 type RequestedCallView struct{}
 type ResponseContent = format.ResponseContent
 type ResponseContentKind = format.ResponseContentKind
 type ResponseContentView struct{}
 type ResponseItem = format.ResponseItem
+type ResponseItemList = views.SliceView[format.ResponseItem, ResponseItemView]
 type ResponseItemView struct{}
 type ResponseTerminalClass = format.ResponseTerminalClass
 type RootInstructions = format.RootInstructions
@@ -439,6 +452,7 @@ type ToolCaptureState = format.ToolCaptureState
 type ToolCatalog = format.ToolCatalog
 type ToolCatalogView struct{}
 type ToolDefinition = format.ToolDefinition
+type ToolDefinitionList = views.SliceView[format.ToolDefinition, ToolDefinitionView]
 type ToolDefinitionView struct{}
 type ToolDisposition = format.ToolDisposition
 type ToolDispositionView struct{}
@@ -454,6 +468,7 @@ type ToolNotInvokedReason = format.ToolNotInvokedReason
 type ToolNotInvokedView struct{}
 type ToolOutput = format.ToolOutput
 type ToolOutputPart = format.ToolOutputPart
+type ToolOutputPartList = views.SliceView[format.ToolOutputPart, ToolOutputPartView]
 type ToolOutputPartView struct{}
 type ToolOutputView struct{}
 type ToolResource = format.ToolResource
@@ -464,6 +479,7 @@ type ToolReturnedView struct{}
 type ToolSettlement struct{}
 type ToolSettlementCategory uint8
 type UsageBucket = format.UsageBucket
+type UsageBucketList = views.SliceView[format.UsageBucket, UsageBucketView]
 type UsageBucketView struct{}
 type UsageCounters = format.UsageCounters
 type UsageCountersView struct{}

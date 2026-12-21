@@ -147,10 +147,15 @@ Mechanical methods return the following concrete types:
 | `[]byte` | `views.Bytes` |
 | Required by-value struct | Selected context-free child view |
 | Pointer to selected struct | `(ChildView, bool)` |
-| Slice of selected by-value structs | `views.SliceView[DTO, ChildView]` |
+| Slice of selected by-value structs | `<Base>List`, an alias of `views.SliceView[DTO, ChildView]` |
 | String-keyed map of safe scalars | `views.MapView[Key, Scalar, Scalar]` |
 | String-keyed map of pointers to selected context-free DTOs | `views.MapView[Key, *DTO, ChildView]` |
 | `value.Value` / `value.Map` | `value.View` / `value.MapView` |
+
+`<Base>` is the child view name without a trailing `View`, so `ContentPartView`
+yields `ContentPartList`. The generated file declares each alias once, in name
+order, however many getters return it. Generation fails if two child views map to
+one alias name or a handwritten declaration already uses it.
 
 Map getters retain the original map and adapt present entries lazily, in
 unspecified order. Missing lookups never invoke the adapter. Pointer-valued DTO

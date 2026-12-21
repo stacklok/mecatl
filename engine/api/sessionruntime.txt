@@ -24,6 +24,7 @@
     method func (*Subscription).Next(ctx context.Context) (Event, error)
     method func (CommitSource).String() string
     method func (Config).Validate() error
+    method func (Event).Summary() string
     method func (EventKind).String() string
     method func (ProvisionalInvocation).Clone() ProvisionalInvocation
     method func (RunStage).String() string

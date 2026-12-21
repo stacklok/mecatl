@@ -16,6 +16,9 @@ type Request struct {
 	cid   contentid.CID
 }
 
+// IsZero reports whether v is an unset zero Request.
+func (v Request) IsZero() bool { return v.value == nil }
+
 // CID returns canonical request-byte identity, or unset for a zero Request.
 func (v Request) CID() contentid.CID { return v.cid }
 

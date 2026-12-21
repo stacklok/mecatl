@@ -70,6 +70,17 @@ type Outcome struct {
 	// history and must be nil when Response != nil.
 	FailureMetadata *FailureMetadata
 	// Usage is an optional active usage report correlated to the request. Nil
-	// records no usage.
+	// records no usage. A non-active (withdrawn or unset) report is never
+	// committed; Result.UsageErr reports codec.ErrInvalidData. See
+	// NewActiveUsageReport.
 	Usage *session.UsageReport
+}
+
+// NewActiveUsageReport returns an active usage report over buckets, for
+// Outcome.Usage. It is valid with zero buckets, which records present-empty
+// unknown usage. The report shares the buckets backing array, as
+// session.UsageReport assignment does: the caller must not mutate buckets
+// after handing the report off, or must pass a clone if it reuses them.
+func NewActiveUsageReport(buckets ...session.UsageBucket) *session.UsageReport {
+	return &session.UsageReport{State: session.UsageReportActive, Buckets: buckets}
 }

@@ -3,6 +3,7 @@ package kernel
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/openai/openai-go/v4/shared"
@@ -469,12 +470,14 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 	}
 
 	cases := []struct {
-		name string
-		req  func(t *testing.T) modelrequest.Request
+		name        string
+		req         func(t *testing.T) modelrequest.Request
+		explanation string // required Explanation substring; empty means any
 	}{
 		{
-			name: "zero_request",
-			req:  func(*testing.T) modelrequest.Request { return modelrequest.Request{} },
+			name:        "zero_request",
+			req:         func(*testing.T) modelrequest.Request { return modelrequest.Request{} },
+			explanation: "unset",
 		},
 		{
 			name: "api_mismatch",
@@ -623,34 +626,18 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 			req := tc.req(t)
 			_, fail := buildParams(req)
 			assertLocalFailure(t, fail)
+			if tc.explanation != "" && !strings.Contains(*fail.Explanation, tc.explanation) {
+				t.Errorf("Explanation = %q, want substring %q", *fail.Explanation, tc.explanation)
+			}
 		})
 	}
 }
 
-type emptyPartList struct{}
-
-func (emptyPartList) Len() int { return 0 }
-
-func (emptyPartList) At(int) modelrequest.ContentPartView { panic("emptyPartList.At") }
-
-func TestBuildParamsToolOutputPlaceholders(t *testing.T) {
-	cases := []struct {
-		outcome modelrequestformat.ToolOutcome
-		want    string
-	}{
-		{modelrequestformat.ToolOutcomeReturnedSuccess, emptyToolOutputSuccess},
-		{modelrequestformat.ToolOutcomeReturnedError, emptyToolOutputReturnedError},
-		{modelrequestformat.ToolOutcomeNotInvoked, emptyToolOutputNotInvoked},
-		{modelrequestformat.ToolOutcomeIndeterminate, emptyToolOutputIndeterminate},
-	}
-	for _, tc := range cases {
-		got, fail := renderToolOutput(emptyPartList{}, tc.outcome)
-		if fail != nil {
-			t.Fatalf("renderToolOutput(%q) unexpected failure: %+v", tc.outcome, fail)
-		}
-		if got != tc.want || got == "" {
-			t.Errorf("renderToolOutput(empty, %q) = %q, want %q", tc.outcome, got, tc.want)
-		}
+func TestRenderToolOutputEmptyFailsClosed(t *testing.T) {
+	got, fail := renderToolOutput(modelrequest.ContentPartList{})
+	assertLocalFailure(t, fail)
+	if got != "" {
+		t.Errorf("renderToolOutput(empty) = %q, want no invented text", got)
 	}
 }
 

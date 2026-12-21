@@ -222,6 +222,7 @@ linters:
             - github.com/stacklok/mecatl/engine/kernel/session/format$
             - github.com/stacklok/mecatl/engine/kernel/views$
             - github.com/stacklok/mecatl/engine/kernel/value$
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
           deny:
             - pkg: os
               desc: 'kernel session values must not access host state'
@@ -342,6 +343,7 @@ linters:
             - $gostd
             - github.com/stacklok/mecatl/engine/kernel/codec$
             - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
             - github.com/stacklok/mecatl/engine/kernel/session$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
@@ -394,9 +396,33 @@ linters:
             - github.com/stacklok/mecatl/engine/kernel/session/id$
             - github.com/stacklok/mecatl/engine/kernel/resourcegroup$
             - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
           deny:
             - pkg: os
               desc: 'session runtime must not access host state'
+        core-kernel-sessiondebug:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/sessiondebug/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
+          deny:
+            - pkg: os
+              desc: 'opt-in transcript renderer must not access host state'
+        core-kernel-internal-summaryfmt:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/internal/summaryfmt/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+          deny:
+            - pkg: os
+              desc: 'internal summary formatting helper must not access host state'
         core-domain-leaf:
           list-mode: strict
           files:

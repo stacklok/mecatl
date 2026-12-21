@@ -206,6 +206,31 @@ func TestUsageAddFailureKeepsOutcome(t *testing.T) {
 	}
 }
 
+// A withdrawn or unset report is never an Outcome.Usage: the success path
+// rejects it before AddUsage, as captureFailed does.
+func TestWithdrawnUsageKeepsOutcome(t *testing.T) {
+	for name, state := range map[string]session.UsageReportState{
+		"withdrawn": session.UsageReportWithdrawn,
+		"unset":     "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			resp := textResponse("kept")
+			want := resp.Clone()
+			inv := returning(modelexec.Outcome{Response: resp, Usage: &session.UsageReport{State: state}})
+			res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
+			if err != nil || res.Stage != modelexec.StageCompleted || !errors.Is(res.UsageErr, codec.ErrInvalidData) || res.UsageID != (session.UsageID{}) || inv.calls != 1 {
+				t.Fatalf("Execute() = %+v, %v", res, err)
+			}
+			s := f.loaded(t)
+			requireResponse(t, s, res.RequestID, want)
+			if countRecords(s).usages != 0 || f.backend.appends.Load() != 2 {
+				t.Fatalf("usages = %d, appends = %d", countRecords(s).usages, f.backend.appends.Load())
+			}
+		})
+	}
+}
+
 func TestUsageCommitLimitFallsBackBeforeAppend(t *testing.T) {
 	f := newFixture(t)
 	resp := textResponse("kept")

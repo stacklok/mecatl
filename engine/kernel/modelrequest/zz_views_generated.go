@@ -8,7 +8,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 00ba1e6f038fea6af7809a0de5cfeda56a2e4cfb3dc9a8e6c669a4f2b53dfcec.
+// Selected view layouts, source policy and documentation fingerprint: 19ac9b2259232d0ca7016184bcbd63b8c85263459b14785c82f4edd1269f90e2.
 // Backing contract for AssistantItemView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -125,9 +125,9 @@ func (v AssistantMessageView) MutableClone() dtogenType0.AssistantMessage {
 // multiple empty IDs are allowed.
 //
 // Items preserves output/refusal/call order. Nil and empty are equivalent.
-func (v AssistantMessageView) Items() dtogenViews.SliceView[dtogenType0.AssistantItem, AssistantItemView] {
+func (v AssistantMessageView) Items() AssistantItemList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.AssistantItem, AssistantItemView]{}
+		return AssistantItemList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Items, dtogenViewAssistantItemView)
 }
@@ -190,9 +190,9 @@ func (v ContentBlockView) MutableClone() dtogenType0.ContentBlock {
 // Assignment shares parts and their storage; Clone detaches them.
 //
 // Parts preserves content order and duplicates. Nil and empty are equivalent.
-func (v ContentBlockView) Parts() dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView] {
+func (v ContentBlockView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -885,9 +885,9 @@ func (v Request) Settings() ModelSettingsView {
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
 // RootInstructions preserves prepared root block order and boundaries.
-func (v Request) RootInstructions() dtogenViews.SliceView[dtogenType0.ContentBlock, ContentBlockView] {
+func (v Request) RootInstructions() ContentBlockList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentBlock, ContentBlockView]{}
+		return ContentBlockList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.RootInstructions, dtogenViewContentBlockView)
 }
@@ -905,9 +905,9 @@ func (v Request) RootInstructions() dtogenViews.SliceView[dtogenType0.ContentBlo
 //
 // UserInstructions preserves independently prepared standing user-guidance blocks
 // in order.
-func (v Request) UserInstructions() dtogenViews.SliceView[dtogenType0.ContentBlock, ContentBlockView] {
+func (v Request) UserInstructions() ContentBlockList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentBlock, ContentBlockView]{}
+		return ContentBlockList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.UserInstructions, dtogenViewContentBlockView)
 }
@@ -924,9 +924,9 @@ func (v Request) UserInstructions() dtogenViews.SliceView[dtogenType0.ContentBlo
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
 // Tools preserves advertised order and requires unique exact names.
-func (v Request) Tools() dtogenViews.SliceView[dtogenType1.ToolDefinition, ToolDefinitionView] {
+func (v Request) Tools() ToolDefinitionList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType1.ToolDefinition, ToolDefinitionView]{}
+		return ToolDefinitionList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Tools, dtogenViewToolDefinitionView)
 }
@@ -946,9 +946,9 @@ func (v Request) Tools() dtogenViews.SliceView[dtogenType1.ToolDefinition, ToolD
 // exactly one result, in requested-call order before the next user/assistant
 // message, paired positionally with matching ProviderCallID (including empty
 // IDs). Nonempty provider IDs may be reused by different assistant responses.
-func (v Request) Conversation() dtogenViews.SliceView[dtogenType0.ConversationItem, ConversationItemView] {
+func (v Request) Conversation() ConversationItemList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ConversationItem, ConversationItemView]{}
+		return ConversationItemList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Conversation, dtogenViewConversationItemView)
 }
@@ -957,8 +957,8 @@ func (v Request) Conversation() dtogenViews.SliceView[dtogenType0.ConversationIt
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolCall retains an original requested call, not its effective invocation.
-// Assignment shares Arguments; Clone detaches them. Zero is valid empty call
-// data.
+// Name must be nonempty, matching the persisted RequestedCall contract. Assignment
+// shares Arguments; Clone detaches them.
 // dtogenViewToolCallView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewToolCallView(value *dtogenType0.ToolCall) ToolCallView {
 	return ToolCallView{value: value}
@@ -987,8 +987,8 @@ func (v ToolCallView) MutableClone() dtogenType0.ToolCall {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolCall retains an original requested call, not its effective invocation.
-// Assignment shares Arguments; Clone detaches them. Zero is valid empty call
-// data.
+// Name must be nonempty, matching the persisted RequestedCall contract. Assignment
+// shares Arguments; Clone detaches them.
 //
 // ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
 // providers without call IDs); nonempty IDs must be unique within their
@@ -1008,10 +1008,10 @@ func (v ToolCallView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolCall retains an original requested call, not its effective invocation.
-// Assignment shares Arguments; Clone detaches them. Zero is valid empty call
-// data.
+// Name must be nonempty, matching the persisted RequestedCall contract. Assignment
+// shares Arguments; Clone detaches them.
 //
-// Name is exact UTF-8 and may be empty or unavailable.
+// Name is required nonempty exact UTF-8; it may be unavailable to the session.
 func (v ToolCallView) Name() string {
 	if v.value == nil {
 		return *new(string)
@@ -1026,8 +1026,8 @@ func (v ToolCallView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolCall retains an original requested call, not its effective invocation.
-// Assignment shares Arguments; Clone detaches them. Zero is valid empty call
-// data.
+// Name must be nonempty, matching the persisted RequestedCall contract. Assignment
+// shares Arguments; Clone detaches them.
 //
 // Arguments is opaque, including malformed/non-JSON bytes. Nil and empty are
 // equivalent. Validation must not parse, repair, or substitute these bytes.
@@ -1190,11 +1190,13 @@ func (v ToolResultView) Outcome() dtogenType0.ToolOutcome {
 // ToolResult is one logical result in requested-call order. RequestV1 checks
 // response-local positional correlation; assignment shares parts and Clone detaches them.
 //
-// Parts preserves prepared notices and retained output order. Nil and empty
-// are equivalent. No diagnostics or execution evidence are embedded here.
-func (v ToolResultView) Parts() dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView] {
+// Parts preserves prepared notices and retained output order. It must be
+// non-empty and contain at least one media part or non-empty text part, so every
+// outcome (including no-output ones) carries model-visible content; nil and
+// empty are invalid. No diagnostics or execution evidence are embedded here.
+func (v ToolResultView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -1233,9 +1235,24 @@ func (v UserMessageView) MutableClone() dtogenType0.UserMessage {
 // Zero is valid empty content; assignment shares parts and Clone detaches them.
 //
 // Parts preserves content order and duplicates. Nil and empty are equivalent.
-func (v UserMessageView) Parts() dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView] {
+func (v UserMessageView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
+
+// AssistantItemList is an immutable slice view over AssistantItemView elements.
+type AssistantItemList = dtogenViews.SliceView[dtogenType0.AssistantItem, AssistantItemView]
+
+// ContentBlockList is an immutable slice view over ContentBlockView elements.
+type ContentBlockList = dtogenViews.SliceView[dtogenType0.ContentBlock, ContentBlockView]
+
+// ContentPartList is an immutable slice view over ContentPartView elements.
+type ContentPartList = dtogenViews.SliceView[dtogenType1.ContentPart, ContentPartView]
+
+// ConversationItemList is an immutable slice view over ConversationItemView elements.
+type ConversationItemList = dtogenViews.SliceView[dtogenType0.ConversationItem, ConversationItemView]
+
+// ToolDefinitionList is an immutable slice view over ToolDefinitionView elements.
+type ToolDefinitionList = dtogenViews.SliceView[dtogenType1.ToolDefinition, ToolDefinitionView]

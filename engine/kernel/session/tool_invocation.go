@@ -56,12 +56,15 @@ func (v ToolInvocationView) CallID() RequestedCallID {
 	return RequestedCallID{requestID: requestID(v.scope, v.value.RunID, v.value.RequestID), ordinal: v.value.CallID}
 }
 
+// RequestedCallIDList is an immutable slice view over RequestedCallID elements.
+type RequestedCallIDList = views.SliceView[uint64, RequestedCallID]
+
 // Prerequisites borrows the ordered components and adapts full same-response
 // identities in O(1) per element. Zero is empty. The retained adapter captures
 // request scope, may allocate when escaping, and never copies argument payloads.
-func (v ToolInvocationView) Prerequisites() views.SliceView[uint64, RequestedCallID] {
+func (v ToolInvocationView) Prerequisites() RequestedCallIDList {
 	if v.value == nil {
-		return views.SliceView[uint64, RequestedCallID]{}
+		return RequestedCallIDList{}
 	}
 	request := v.CallID().RequestID()
 	return views.BorrowSliceView(v.value.Prerequisites, func(component *uint64) RequestedCallID {

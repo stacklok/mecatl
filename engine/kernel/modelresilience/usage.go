@@ -42,5 +42,5 @@ func (u *usageAccumulator) attach(out *modelexec.Outcome, includeOut bool) {
 	if includeOut {
 		u.add(out.Usage)
 	}
-	out.Usage = &session.UsageReport{State: session.UsageReportActive, Buckets: u.buckets}
+	out.Usage = modelexec.NewActiveUsageReport(u.buckets...)
 }

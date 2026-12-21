@@ -6,7 +6,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
-	"github.com/stacklok/mecatl/engine/kernel/views"
 )
 
 // project materializes owned request content from the selected immutable views.
@@ -31,7 +30,7 @@ func (s *chronologicalSelection) project() (format.RequestV1, error) {
 }
 
 // projectParts copies nonempty content and optionally frames an inline contribution.
-func projectParts(v views.SliceView[sessionformat.ContentPart, session.ContentPartView], frame string) []sessionformat.ContentPart {
+func projectParts(v session.ContentPartList, frame string) []sessionformat.ContentPart {
 	var out []sessionformat.ContentPart
 	for i := 0; i < v.Len(); i++ {
 		part := v.At(i)
@@ -76,7 +75,7 @@ func textPart(text string) sessionformat.ContentPart {
 	return sessionformat.ContentPart{Text: &text}
 }
 
-func projectBlocks(v views.SliceView[sessionformat.InstructionBlock, session.InstructionBlockView]) []format.ContentBlock {
+func projectBlocks(v session.InstructionBlockList) []format.ContentBlock {
 	var out []format.ContentBlock
 	for i := 0; i < v.Len(); i++ {
 		if parts := projectParts(v.At(i).Parts(), ""); len(parts) != 0 {

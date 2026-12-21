@@ -21,13 +21,13 @@ func request() format.RequestV1 { return format.RequestV1{API: "a", Model: "m"} 
 func callResponse(ids ...string) format.ConversationItem {
 	a := &format.AssistantMessage{}
 	for _, id := range ids {
-		a.Items = append(a.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: id, Arguments: []byte{0xff, '{', 'x'}}})
+		a.Items = append(a.Items, format.AssistantItem{Call: &format.ToolCall{Name: "tool", ProviderCallID: id, Arguments: []byte{0xff, '{', 'x'}}})
 	}
 	return format.ConversationItem{Assistant: a}
 }
 
 func result(id string) format.ConversationItem {
-	return format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: id, Outcome: format.ToolOutcomeReturnedSuccess}}
+	return format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: id, Outcome: format.ToolOutcomeReturnedSuccess, Parts: []sessionformat.ContentPart{{Text: new("out")}}}}
 }
 
 func TestRequestCanonical(t *testing.T) {
@@ -87,7 +87,6 @@ func TestRequestNestedEmptyCollections(t *testing.T) {
 	empty.Conversation[0].User.Parts = []sessionformat.ContentPart{}
 	empty.Conversation[1].Assistant.Items = []format.AssistantItem{}
 	empty.Conversation[2].Assistant.Items[0].Call.Arguments = []byte{}
-	empty.Conversation[3].ToolResult.Parts = []sessionformat.ContentPart{}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +125,7 @@ func TestRequestProviderIDsAndOpaqueArguments(t *testing.T) {
 		if err != nil || !decoded.Equal(v) {
 			t.Fatalf("roundtrip: %v", err)
 		}
-		if got := decoded.Conversation[0].Assistant.Items[0].Call; got.ProviderCallID != "" || got.Name != "" || !bytes.Equal(got.Arguments, []byte{0xff, '{', 'x'}) {
+		if got := decoded.Conversation[0].Assistant.Items[0].Call; got.ProviderCallID != "" || got.Name != "tool" || !bytes.Equal(got.Arguments, []byte{0xff, '{', 'x'}) {
 			t.Fatal("rewrote opaque call")
 		}
 	}
