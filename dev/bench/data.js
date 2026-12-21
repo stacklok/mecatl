@@ -534494,6 +534494,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797732507638,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4a004c164998abf8aeaffb8833be8f172f879bcc",
+          "message": "feat(kernel): add resilience Invoker decorator for retry, breaker, and slow-upstream status (#3386) (#3391)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-21T00:06:56Z",
+          "tree_id": "f84e019b83836e3f2cf69b01fcc8bc65773d25b4",
+          "url": "https://github.com/stacklok/mecatl/commit/4a004c164998abf8aeaffb8833be8f172f879bcc"
+        },
+        "date": 1797812444049,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13201.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12912,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -694588,6 +694627,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797812437744,
+  "lastUpdate": 1797812445002,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
