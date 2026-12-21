@@ -483302,6 +483302,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797820838138,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0dcc8e62437f8797c19df9d94c8010ed83ea6376",
+          "message": "refactor: rename the session module to serverkit (#3401)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T18:44:09+01:00",
+          "tree_id": "56b80b7c2f4d372d50207533cacb4db2c0e48232",
+          "url": "https://github.com/stacklok/mecatl/commit/0dcc8e62437f8797c19df9d94c8010ed83ea6376"
+        },
+        "date": 1797875861394,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -696087,6 +696121,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797875855795,
+  "lastUpdate": 1797875862369,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
