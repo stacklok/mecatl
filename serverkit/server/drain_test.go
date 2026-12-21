@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -800,5 +801,80 @@ func TestDrainTimeoutRetainsLeaseForTTLTakeover(t *testing.T) {
 	svc.Close()
 	if lease.releaseCount() != 0 {
 		t.Fatalf("timed-out drain explicitly released lease %d times, want 0", lease.releaseCount())
+	}
+}
+
+// TestDrainPreservesAwaitingWhenEngineSavesThroughCapability: an engine that
+// saves through the shared capability (the composition internal/app uses) must
+// not overwrite a parked run's persisted handoff with its cancellation save,
+// whether or not the deployment configures a session lease.
+func TestDrainPreservesAwaitingWhenEngineSavesThroughCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lease port.SessionLease
+	}{
+		{name: "without a lease"},
+		{name: "with a lease", lease: &fakeLease{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := memstore.New()
+			capability := server.NewSessionMutationCapability(tc.lease != nil)
+			cat := tool.NewCatalog()
+			var ran atomic.Int64
+			cat.MustRegister(&writeAskTool{ran: &ran})
+			eng := agent.NewEngine(agent.Deps{
+				LLM:     mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("drain-call", "Write", json.RawMessage(`{}`)))),
+				Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test-model",
+				Store: capability.GuardStore(store),
+			})
+			svc, err := server.NewService(server.Config{
+				Engine: eng, Store: store, MutationCapability: capability,
+				SessionLease: tc.lease, LeaseOwner: "drain-owner", LeaseTTL: time.Hour, LeaseRenewInterval: time.Hour,
+				PlacementProvider: testPlacementProvider{Root: "/ws"}, PlacementScope: "test", SharedEngineRoot: "/ws",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer svc.Close()
+			sess, err := svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := svc.StartRun(context.Background(), sess.ID, "park")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parked := make(chan string, 1)
+			joined := make(chan struct{})
+			go func() {
+				defer close(joined)
+				for ev := range run.Events() {
+					if ev.Type == session.EvPermissionAsk && ev.Ask != nil {
+						svc.Persist(context.Background(), sess.ID)
+						parked <- ev.Ask.AskID
+					}
+				}
+				svc.FinishRun(sess.ID, run)
+			}()
+			askID := <-parked
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := svc.GracefulDrain(ctx); err != nil {
+				t.Fatalf("GracefulDrain: %v", err)
+			}
+			<-joined
+			got, err := store.Load(context.Background(), sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotAsk, pending := got.PendingAsk()
+			if got.State != session.StateAwaiting || !pending || gotAsk.AskID != askID {
+				t.Fatalf("durable resume point changed: state=%q pending=%t ask=%q, want awaiting on %q", got.State, pending, gotAsk.AskID, askID)
+			}
+			if ran.Load() != 0 {
+				t.Fatalf("Write executed %d time(s), want 0 while parked", ran.Load())
+			}
+		})
 	}
 }

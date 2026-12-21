@@ -56,3 +56,24 @@ func TestMutationCapabilityInvalidateWaitsForAdmittedMutation(t *testing.T) {
 		t.Fatal("invalidation did not proceed after in-memory mutation completed")
 	}
 }
+
+func TestMutationCapabilityWithoutLeaseDeniesOnlyInvalidatedSessions(t *testing.T) {
+	parked, other := session.SessionID("parked"), session.SessionID("other")
+	capability := NewSessionMutationCapability(false)
+	capability.Invalidate(parked)
+	if capability.allows(parked) {
+		t.Fatal("invalidated session admitted without a lease")
+	}
+	if !capability.allows(other) {
+		t.Fatal("untouched session denied without a lease")
+	}
+	capability.Remove(parked)
+	if !capability.allows(parked) {
+		t.Fatal("removed session still denied without a lease")
+	}
+	capability.Invalidate(parked)
+	capability.Grant(parked)
+	if !capability.allows(parked) {
+		t.Fatal("granted session still denied without a lease")
+	}
+}

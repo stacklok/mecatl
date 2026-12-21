@@ -21,27 +21,31 @@ type SessionMutationCapability struct {
 }
 
 // NewSessionMutationCapability constructs the local mutation gate. When leasing
-// is not configured, enabled is false and the gate is a byte-identical pass-through.
+// is not configured, enabled is false and the gate admits every mutation except
+// those of a session Invalidate denied: graceful drain uses that denial to keep a
+// parked run's persisted handoff in either mode.
 func NewSessionMutationCapability(enabled bool) *SessionMutationCapability {
 	return &SessionMutationCapability{disabled: !enabled, states: make(map[session.SessionID]bool)}
 }
 
-// Grant marks id as owned by this process.
+// Grant marks id as owned by this process. Without leasing it lifts a prior
+// denial, because every session is admitted by default.
 func (c *SessionMutationCapability) Grant(id session.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.disabled {
-		c.states[id] = true
+	if c.disabled {
+		delete(c.states, id)
+		return
 	}
+	c.states[id] = true
 }
 
-// Invalidate denies new mutations for id after ownership loss.
+// Invalidate denies new mutations for id after ownership loss or before
+// graceful drain cancels a parked run whose handoff is already persisted.
 func (c *SessionMutationCapability) Invalidate(id session.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.disabled {
-		c.states[id] = false
-	}
+	c.states[id] = false
 }
 
 // Remove forgets a normally released capability. It is safe only after every
@@ -49,9 +53,7 @@ func (c *SessionMutationCapability) Invalidate(id session.SessionID) {
 func (c *SessionMutationCapability) Remove(id session.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.disabled {
-		delete(c.states, id)
-	}
+	delete(c.states, id)
 }
 
 // Disable permanently turns the capability into the no-lease pass-through mode.
@@ -66,8 +68,7 @@ func (c *SessionMutationCapability) Disable() {
 func (c *SessionMutationCapability) withMutation(id session.SessionID, mutate func() error) (bool, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	valid, tracked := c.states[id]
-	if !c.disabled && (!tracked || !valid) {
+	if !c.allowsLocked(id) {
 		return false, nil
 	}
 	return true, mutate()
@@ -76,11 +77,20 @@ func (c *SessionMutationCapability) withMutation(id session.SessionID, mutate fu
 func (c *SessionMutationCapability) allows(id session.SessionID) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	return c.allowsLocked(id)
+}
+
+// allowsLocked requires c.mu. With leasing configured, only an exact live Grant
+// is authority. Creation uses the unwrapped store before an owner can exist;
+// every later write must carry a tracked hold. Without leasing, every session is
+// admitted unless Invalidate denied it. In both modes an explicit false entry
+// keeps its denial during unwind.
+func (c *SessionMutationCapability) allowsLocked(id session.SessionID) bool {
 	valid, tracked := c.states[id]
-	// With leasing configured, only an exact live Grant is authority. Creation
-	// uses the unwrapped store before an owner can exist; every later write must
-	// carry a tracked hold. Explicit false entries retain denial during unwind.
-	return c.disabled || tracked && valid
+	if c.disabled {
+		return !tracked || valid
+	}
+	return tracked && valid
 }
 
 // GuardStore gates engine-owned snapshot saves at operation admission. Loads are

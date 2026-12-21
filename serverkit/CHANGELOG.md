@@ -8,6 +8,15 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Graceful drain keeps a parked run's handoff without a lease.**
+  `SessionMutationCapability.Invalidate` now denies a session's mutations when
+  no `SessionLease` is configured too. `GracefulDrain` relies on it to stop the
+  engine's cancellation save, so a host whose engine saves through
+  `GuardStore` no longer finds a parked run stored as `cancelled` after a
+  graceful shutdown. Every other session stays admitted without a lease.
+
 ### Changed
 
 - **Module renamed to `github.com/stacklok/mecatl/serverkit`.** It was
