@@ -482944,6 +482944,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797819700605,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3976e9c65a25202a858b46dbb66e350a98540ac7",
+          "message": "feat(kernel): tighten adapter ergonomics, summaries, and sessiondebug (#3376) (#3395)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-20T18:28:01-08:00",
+          "tree_id": "a978d39c8deb46f9c3bdc79d4178fad4089e4b38",
+          "url": "https://github.com/stacklok/mecatl/commit/3976e9c65a25202a858b46dbb66e350a98540ac7"
+        },
+        "date": 1797820838138,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -695576,6 +695610,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797820833020,
+  "lastUpdate": 1797820838867,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
