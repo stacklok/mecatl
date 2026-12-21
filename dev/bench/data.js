@@ -484018,6 +484018,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797889345989,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "84be00ad868881af161e7dc46a35847f9043b8b8",
+          "message": "fix(serverkit): keep a parked run's handoff on shutdown without a lease (#3409)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T23:05:43+01:00",
+          "tree_id": "504cb693ccd2960dd22526cbbddc9cd5a3c731ca",
+          "url": "https://github.com/stacklok/mecatl/commit/84be00ad868881af161e7dc46a35847f9043b8b8"
+        },
+        "date": 1797891562080,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -697109,6 +697143,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797891556030,
+  "lastUpdate": 1797891563018,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
