@@ -536082,6 +536082,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797875868402,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba6c93e62f39ebe21b0ba19c95ed3e88b2a646f2",
+          "message": "feat(kernel): own uncertain storage-commit retry loop in SessionRuntime (#3290) (#3399)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-21T13:30:18-08:00",
+          "tree_id": "48cdabc3fb4a9750680c09155a7af362cedc8693",
+          "url": "https://github.com/stacklok/mecatl/commit/ba6c93e62f39ebe21b0ba19c95ed3e88b2a646f2"
+        },
+        "date": 1797889353836,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -696632,6 +696671,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797889346879,
+  "lastUpdate": 1797889354825,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
