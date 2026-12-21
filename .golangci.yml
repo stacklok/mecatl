@@ -397,6 +397,18 @@ linters:
           deny:
             - pkg: os
               desc: 'session runtime must not access host state'
+        core-kernel-sessiondebug:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/sessiondebug/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
+          deny:
+            - pkg: os
+              desc: 'opt-in transcript renderer must not access host state'
         core-domain-leaf:
           list-mode: strict
           files:

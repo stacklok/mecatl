@@ -28,7 +28,7 @@ func TestConstructToolNotInvokedNotices(t *testing.T) {
 	} {
 		t.Run(string(tc.reason), func(t *testing.T) {
 			f := newConstructionFixture(t)
-			response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "provider"}}}, nil)
+			response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "provider"}}}, nil)
 			requireConstruction(t, f.b.AddToolDisposition(response.CallAt(0).ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: tc.reason}, Diagnostic: new("private MUST NOT RENDER")}))
 			result := f.build(format.ParametersV1{}).Request().MutableClone().Conversation[1].ToolResult
 			if result.Outcome != format.ToolOutcomeNotInvoked || len(result.Parts) != 1 || *result.Parts[0].Text != tc.notice {
@@ -51,7 +51,7 @@ func TestConstructToolOutcomeCaptureNotices(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("%s/%s/%s", outcome, capture, content), func(t *testing.T) {
 					f := newConstructionFixture(t)
-					response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "provider"}}}, nil)
+					response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "provider"}}}, nil)
 					call := response.CallAt(0).ID()
 					requireConstruction(t, f.b.AddToolInvocation(call, session.ToolInvocation{Name: "effective"}))
 					f.submit()
@@ -109,7 +109,7 @@ func TestConstructToolOutcomeCaptureNotices(t *testing.T) {
 
 func TestConstructToolResourcesAndTypedMedia(t *testing.T) {
 	f := newConstructionFixture(t)
-	response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "provider"}}}, nil)
+	response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "provider"}}}, nil)
 	call := response.CallAt(0).ID()
 	requireConstruction(t, f.b.AddToolInvocation(call, session.ToolInvocation{Name: "effective"}))
 	f.submit()
@@ -149,7 +149,7 @@ func TestConstructToolResourcesAndTypedMedia(t *testing.T) {
 
 func TestConstructBulkCloseoutExplicitDispositionWins(t *testing.T) {
 	f := newConstructionFixture(t)
-	response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "explicit"}}, {Call: &session.RequestedCall{ProviderCallID: "invoked"}}, {Call: &session.RequestedCall{ProviderCallID: "not invoked"}}}, nil)
+	response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "explicit"}}, {Call: &session.RequestedCall{Name: "tool", ProviderCallID: "invoked"}}, {Call: &session.RequestedCall{Name: "tool", ProviderCallID: "not invoked"}}}, nil)
 	requireConstruction(t, f.b.AddToolInvocation(response.CallAt(1).ID(), session.ToolInvocation{Name: "effective"}))
 	requireConstruction(t, f.b.AddToolDisposition(response.CallAt(0).ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUserDenied}}))
 	requireConstruction(t, f.b.AddRunEnded(f.run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true, Explanation: new("private closeout")}))
@@ -185,7 +185,7 @@ func TestConstructBulkCloseoutAnyNonCompletedReason(t *testing.T) {
 	for _, reason := range []session.RunEndedReason{session.RunEndedError, session.RunEndedRefusal, session.RunEndedInterrupted} {
 		t.Run(string(reason), func(t *testing.T) {
 			f := newConstructionFixture(t)
-			f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "one"}}, {Call: &session.RequestedCall{ProviderCallID: "two"}}}, nil)
+			f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "one"}}, {Call: &session.RequestedCall{Name: "tool", ProviderCallID: "two"}}}, nil)
 			requireConstruction(t, f.b.AddRunEnded(f.run, session.RunEnded{Reason: reason, BulkToolCloseout: true}))
 			var err error
 			f.run, err = f.b.StartRun()
@@ -272,7 +272,7 @@ func TestConstructLimitsAgreeWithFinalCodecValidation(t *testing.T) {
 	f := newConstructionFixture(t)
 	requireConstruction(t, f.b.ReplaceRootInstructions(f.run.SessionID(), session.RootInstructions{Blocks: []session.InstructionBlock{instruction("root")}}))
 	requireConstruction(t, f.b.AddEffectiveInput(f.run, session.EffectiveInput{Inputs: []session.InputItem{inline(session.PromptInstructions, "selected")}}))
-	response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "original", Arguments: []byte{0xff, 0, '{'}}}}, &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{1, 2}})
+	response := f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "original", Arguments: []byte{0xff, 0, '{'}}}}, &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{1, 2}})
 	requireConstruction(t, f.b.AddToolInvocation(response.CallAt(0).ID(), session.ToolInvocation{Name: "effective"}))
 	f.submit()
 	requireConstruction(t, f.b.AddToolDisposition(response.CallAt(0).ID(), session.ToolDisposition{Returned: &session.ToolReturned{Status: session.ToolReturnSuccess, Output: session.ToolOutput{Capture: session.ToolCaptureComplete, Parts: []session.ToolOutputPart{{ResourceLink: &session.ToolResource{URI: "urn:resource", Name: new("quoted\nname")}}, {Content: &session.ContentPart{Media: &session.Media{Kind: session.MediaKindImage, Source: session.MediaSourceInline, MIMEType: "image/png", InlineData: []byte{1, 2, 3}}}}}}}}))

@@ -91,7 +91,7 @@ func TestSharedPayloadCodecBoundsPrecedeParentValidation(t *testing.T) {
 	media := &Media{Kind: MediaKindImage, Source: MediaSourceInline, MIMEType: "x", InlineData: make([]byte, 5)}
 	part := ContentPart{Text: new(""), Media: media}
 	content := ResponseContent{Kind: "unknown", Parts: []ContentPart{{Media: media}}}
-	item := ResponseItem{Call: &RequestedCall{Arguments: make([]byte, 5)}, Content: &ResponseContent{Kind: ResponseContentOutput}}
+	item := ResponseItem{Call: &RequestedCall{Name: "tool", Arguments: make([]byte, 5)}, Content: &ResponseContent{Kind: ResponseContentOutput}}
 	usage := UsageReport{State: "invalid", Buckets: []UsageBucket{{SelectedModel: new(string(make([]byte, 129)))}}}
 	for _, tc := range []struct {
 		name   string

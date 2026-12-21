@@ -19,6 +19,8 @@ type emitter struct {
 	s       *schema
 	b       strings.Builder
 	imports map[string]string
+	// sliceLists maps generated slice-of-views alias names to their instantiation.
+	sliceLists map[string]sliceList
 }
 
 func emit(s *schema) ([]byte, error) {

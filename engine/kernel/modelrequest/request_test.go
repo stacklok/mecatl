@@ -27,7 +27,7 @@ func requestFixture() format.RequestV1 {
 		Tools: []sessionformat.ToolDefinition{{Name: "tool", Description: "desc", ArgumentSchema: []byte("true")}},
 		Conversation: []format.ConversationItem{
 			{User: &format.UserMessage{Parts: block.Clone().Parts}},
-			{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{{Output: new(block.Clone())}, {Call: &format.ToolCall{ProviderCallID: "original", Arguments: []byte{0xff, '{'}}}, {Refusal: new(block.Clone())}}, Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{7, 8, 9}}}},
+			{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{{Output: new(block.Clone())}, {Call: &format.ToolCall{Name: "tool", ProviderCallID: "original", Arguments: []byte{0xff, '{'}}}, {Refusal: new(block.Clone())}}, Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{7, 8, 9}}}},
 			{ToolResult: &format.ToolResult{ProviderCallID: "original", Outcome: format.ToolOutcomeIndeterminate, Parts: block.Clone().Parts}},
 		},
 	}
@@ -42,6 +42,9 @@ func TestFinalizationOwnershipAndIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := built.Request()
+	if request.IsZero() {
+		t.Fatal("constructed request reported IsZero")
+	}
 	encoded, err := codec.Encode(before, testLimits())
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +170,7 @@ func TestRequestNestedViews(t *testing.T) {
 	}
 	checkParts(refusal.Parts())
 	call, ok := assistant.Items().At(1).Call()
-	if !ok || call.ProviderCallID() != "original" || call.Name() != "" {
+	if !ok || call.ProviderCallID() != "original" || call.Name() != "tool" {
 		t.Fatal("call")
 	}
 	args := call.Arguments().Copy()
@@ -203,7 +206,7 @@ func TestRequestNestedViews(t *testing.T) {
 
 func TestRequestZeroViews(t *testing.T) {
 	var request Request
-	if request.CID() != (contentid.CID{}) || request.API() != "" || request.Model() != "" || !reflect.DeepEqual(request.MutableClone(), format.RequestV1{}) {
+	if !request.IsZero() || request.CID() != (contentid.CID{}) || request.API() != "" || request.Model() != "" || !reflect.DeepEqual(request.MutableClone(), format.RequestV1{}) {
 		t.Fatal("zero request")
 	}
 	if request.RootInstructions().Len() != 0 || request.UserInstructions().Len() != 0 || request.Tools().Len() != 0 || request.Conversation().Len() != 0 {

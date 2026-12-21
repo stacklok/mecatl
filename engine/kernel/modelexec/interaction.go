@@ -356,6 +356,13 @@ func (it *Interaction) commitOutcome(out Outcome, meta *FailureMetadata, withUsa
 			it.failureMetadata = meta
 		}
 		if withUsage && out.Usage != nil {
+			// Outcome.Usage must be active. AddUsage (session/format.Usage.Validate)
+			// enforces that too; this early check fails fast with
+			// codec.ErrInvalidData without calling AddUsage, matching captureFailed.
+			if out.Usage.State != session.UsageReportActive {
+				it.res.UsageErr = codec.ErrInvalidData
+				return nil
+			}
 			id, usageErr := b.AddUsage(nil, &reqID, it.input.UsagePurpose, *out.Usage)
 			if usageErr != nil {
 				it.res.UsageErr = usageErr

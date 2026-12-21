@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/engine/kernel/session"
+	"github.com/stacklok/mecatl/engine/kernel/sessiondebug"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
 )
 
@@ -349,163 +349,9 @@ func TestLiveSmoke(t *testing.T) {
 		time.Since(start).Round(time.Millisecond), coldSnap.RecordCount(), len(reqIDs))
 }
 
+// logLiveEvent logs ev as a payload-bearing transcript prefixed with the
+// elapsed time; the renderer itself is deterministic and carries no timestamps.
 func logLiveEvent(t *testing.T, start time.Time, ev sessionruntime.Event) {
 	t.Helper()
-	elapsed := time.Since(start).Round(time.Millisecond)
-	switch ev.Kind {
-	case sessionruntime.EventRunStage:
-		if ev.RunStage != nil {
-			t.Logf("+[%s] stage: %s", elapsed, ev.RunStage.Stage)
-		}
-	case sessionruntime.EventModelProgress:
-		logModelProgressEvent(t, elapsed, ev.ModelProgress)
-	case sessionruntime.EventCommitted:
-		if ev.Committed == nil {
-			return
-		}
-		recs, err := ev.Committed.Snapshot.RecordsBetween(ev.Committed.PrevHead, ev.Committed.Snapshot.Head())
-		if err != nil {
-			t.Logf("+[%s] committed (%s): RecordsBetween error: %v", elapsed, ev.Committed.Source, err)
-			return
-		}
-		for rv := range recs {
-			logCommittedRecord(t, elapsed, rv)
-		}
-	case sessionruntime.EventRunEnded:
-		if ev.RunEnded != nil {
-			t.Logf("+[%s] run-ended: steps=%d tools=%d err=%v", elapsed, ev.RunEnded.Result.ModelSteps, ev.RunEnded.Result.ToolCalls, ev.RunEnded.Err)
-		}
-	default:
-		t.Logf("+[%s] event: %s", elapsed, ev.Kind)
-	}
-}
-
-func logModelProgressEvent(t *testing.T, elapsed time.Duration, mp *sessionruntime.ModelProgressEvent) {
-	t.Helper()
-	if mp == nil {
-		return
-	}
-	p := mp.Progress
-	switch {
-	case p.ContentDelta != nil:
-		d := p.ContentDelta
-		t.Logf("+[%s] stream [item=%d part=%d %s]: %q", elapsed, d.ItemIndex, d.PartIndex, d.Kind, d.Text)
-	case p.CallDelta != nil:
-		d := p.CallDelta
-		t.Logf("+[%s] stream [item=%d call]: id=%q name=%q args=%q", elapsed, d.ItemIndex, d.ProviderCallID, d.Name, string(d.Arguments))
-	case p.UsageSnapshot != nil:
-		t.Logf("+[%s] stream [usage]: %s", elapsed, formatUsageReport(*p.UsageSnapshot))
-	case p.Status != nil:
-		s := p.Status
-		next := "-"
-		if !s.NextAttemptAt.IsZero() {
-			next = s.NextAttemptAt.Format(time.RFC3339)
-		}
-		t.Logf("+[%s] stream [status]: phase=%s attempt=%d/%d class=%s http=%d transport=%s next=%s summary=%q",
-			elapsed, s.Phase, s.Attempt, s.MaxAttempts, s.FailureClass, s.HTTPStatus, s.TransportKind, next, s.Summary)
-	}
-}
-
-func logCommittedRecord(t *testing.T, elapsed time.Duration, rv session.RecordView) {
-	t.Helper()
-	if ui, ok := rv.UserInput(); ok {
-		var parts []string
-		for i := range ui.Parts().Len() {
-			if txt, ok := ui.Parts().At(i).Text(); ok {
-				parts = append(parts, txt)
-			}
-		}
-		t.Logf("+[%s] commit UserInput: %q", elapsed, strings.Join(parts, ""))
-	} else if _, ok := rv.RunStarted(); ok {
-		t.Logf("+[%s] commit RunStarted", elapsed)
-	} else if mr, ok := rv.ModelRequest(); ok {
-		t.Logf("+[%s] commit ModelRequest: id=%v", elapsed, mr.ID())
-	} else if resp, ok := rv.ModelResponse(); ok {
-		logModelResponseRecord(t, elapsed, resp)
-	} else if fail, ok := rv.InvocationFailure(); ok {
-		expl, _ := fail.Explanation()
-		t.Logf("+[%s] commit InvocationFailure: class=%s explanation=%q", elapsed, fail.Class(), expl)
-	} else if inv, ok := rv.ToolInvocation(); ok {
-		t.Logf("+[%s] commit ToolInvocation: name=%q", elapsed, inv.Name())
-	} else if disp, ok := rv.ToolDisposition(); ok {
-		logToolDispositionRecord(t, elapsed, disp)
-	} else if u, ok := rv.Usage(); ok {
-		t.Logf("+[%s] commit Usage: %s", elapsed, formatUsageReport(u.Report().MutableClone()))
-	} else if re, ok := rv.RunEnded(); ok {
-		t.Logf("+[%s] commit RunEnded: reason=%s", elapsed, re.Reason())
-	} else {
-		t.Logf("+[%s] commit %s", elapsed, rv.Kind())
-	}
-}
-
-func logModelResponseRecord(t *testing.T, elapsed time.Duration, resp session.ModelResponseView) {
-	t.Helper()
-	stop, _ := resp.ProviderStopReason()
-	t.Logf("+[%s] commit ModelResponse: terminal=%s stop=%q items=%d", elapsed, resp.Terminal(), stop, resp.Items().Len())
-	for i := range resp.Items().Len() {
-		item := resp.Items().At(i)
-		if content, ok := item.Content(); ok {
-			var parts []string
-			for j := range content.Parts().Len() {
-				if txt, ok := content.Parts().At(j).Text(); ok {
-					parts = append(parts, txt)
-				}
-			}
-			t.Logf("+[%s]   item[%d] %s: %q", elapsed, i, content.Kind(), strings.Join(parts, ""))
-		} else if call, ok := item.Call(); ok {
-			t.Logf("+[%s]   item[%d] call: id=%q name=%q args=%s", elapsed, i, call.ProviderCallID(), call.Name(), string(call.Arguments().Copy()))
-		}
-	}
-}
-
-func logToolDispositionRecord(t *testing.T, elapsed time.Duration, disp session.ToolDispositionView) {
-	t.Helper()
-	if ret, ok := disp.Returned(); ok {
-		var parts []string
-		for i := range ret.Output().Parts().Len() {
-			if cp, ok := ret.Output().Parts().At(i).Content(); ok {
-				if txt, ok := cp.Text(); ok {
-					parts = append(parts, txt)
-				}
-			}
-		}
-		t.Logf("+[%s] commit ToolDisposition: returned(%s) output=%q", elapsed, ret.Status(), strings.Join(parts, ""))
-	} else if _, ok := disp.NotInvoked(); ok {
-		t.Logf("+[%s] commit ToolDisposition: not-invoked", elapsed)
-	} else if _, ok := disp.Indeterminate(); ok {
-		t.Logf("+[%s] commit ToolDisposition: indeterminate", elapsed)
-	}
-}
-
-func formatUsageReport(r session.UsageReport) string {
-	if len(r.Buckets) == 0 {
-		return "empty"
-	}
-	parts := make([]string, 0, len(r.Buckets))
-	for _, b := range r.Buckets {
-		var fields []string
-		if b.SelectedRoute != nil {
-			fields = append(fields, "route="+*b.SelectedRoute)
-		}
-		if b.SelectedModel != nil {
-			fields = append(fields, "model="+*b.SelectedModel)
-		}
-		if b.Counters.Input != nil {
-			fields = append(fields, fmt.Sprintf("in=%d", *b.Counters.Input))
-		}
-		if b.Counters.Output != nil {
-			fields = append(fields, fmt.Sprintf("out=%d", *b.Counters.Output))
-		}
-		if b.Counters.CacheRead != nil {
-			fields = append(fields, fmt.Sprintf("cache_read=%d", *b.Counters.CacheRead))
-		}
-		if b.Counters.CacheWrite != nil {
-			fields = append(fields, fmt.Sprintf("cache_write=%d", *b.Counters.CacheWrite))
-		}
-		if b.Counters.Reasoning != nil {
-			fields = append(fields, fmt.Sprintf("reasoning=%d", *b.Counters.Reasoning))
-		}
-		parts = append(parts, strings.Join(fields, " "))
-	}
-	return strings.Join(parts, "; ")
+	t.Logf("[%5.1fs] %s", time.Since(start).Seconds(), sessiondebug.Renderer{}.Event(ev))
 }

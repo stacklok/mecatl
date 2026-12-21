@@ -9,7 +9,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
-	"github.com/stacklok/mecatl/engine/kernel/views"
 )
 
 // ErrIncompatiblePrivateReplay reports that retained history contains a
@@ -135,17 +134,17 @@ func selectChronological(source Source, parameters format.ParametersV1) (chronol
 // Conversation inside <supplemental-instructions> rather than mutating the top
 // RootInstructions/UserInstructions fields, preserving prompt-cache prefix
 // stability across turns.
-func (s *chronologicalSelection) inputParts(v session.InputItemView) (views.SliceView[sessionformat.ContentPart, session.ContentPartView], string, error) {
+func (s *chronologicalSelection) inputParts(v session.InputItemView) (session.ContentPartList, string, error) {
 	if id, ok := v.UserInputID(); ok {
 		input, found := s.inputs[id]
 		if !found {
-			return views.SliceView[sessionformat.ContentPart, session.ContentPartView]{}, "", errors.New("selected input is missing")
+			return session.ContentPartList{}, "", errors.New("selected input is missing")
 		}
 		return input.Parts(), "", nil
 	}
 	inline, ok := v.Inline()
 	if !ok {
-		return views.SliceView[sessionformat.ContentPart, session.ContentPartView]{}, "", errors.New("selected input has no content branch")
+		return session.ContentPartList{}, "", errors.New("selected input has no content branch")
 	}
 	if inline.Purpose() == sessionformat.PromptInstructions {
 		return inline.Parts(), "supplemental-instructions", nil

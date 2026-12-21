@@ -92,7 +92,7 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 	expectedUsage := usage.Clone()
 	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Evidence: &ObservedEvidence{Detail: new(""), Correlation: new("opaque")}, Private: &OpaqueProviderData{Producer: "p", Format: "unknown", Version: 19, Data: []byte{0xff, 0, 1}}, Items: []ResponseItem{
 		{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Text: new("  exact\n")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/unknown", Source: MediaSourceInline, InlineData: []byte{0xff, 0}}}}}},
-		{Call: &RequestedCall{Name: "", Arguments: []byte{}}},
+		{Call: &RequestedCall{Name: "tool", Arguments: []byte{}}},
 		{Content: &ResponseContent{Kind: ResponseContentReasoning}},
 		{Call: &RequestedCall{Name: "unknown", Arguments: []byte{0xff, 0, '{'}}},
 		{Content: &ResponseContent{Kind: ResponseContentRefusal, Parts: []ContentPart{}}},

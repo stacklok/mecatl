@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: a5e9b5712270ff4d67afe57f385e53041f4765cecc16764bbcf76c255826e32f.
+// Selected view layouts, source policy and documentation fingerprint: 45c44fb50b3b61c99d2107bb0d5c147b8842263d1c151931d4f83781eba284ec.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -50,9 +50,9 @@ func (v AttributedInputView) MutableClone() dtogenType0.AttributedInput {
 //
 // Parts preserves exact contribution order, including duplicates. Nil and empty
 // are equivalent valid empty contributions; codec traversal validates children.
-func (v AttributedInputView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v AttributedInputView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -545,9 +545,9 @@ func (v InstructionBlockView) Key() string {
 //
 // Parts preserves exact instruction order, including duplicates. Nil and empty
 // are equivalent valid empty contributions; codec traversal validates children.
-func (v InstructionBlockView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v InstructionBlockView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -1158,9 +1158,9 @@ func (v ModelResponseView) ProviderStopReason() (string, bool) {
 // Items preserve complete response order, including content/call interleaving.
 // Nil and empty are equivalent empty responses; codec traversal validates items
 // and rejects duplicate nonempty RequestedCall.ProviderCallIDs within this response.
-func (v ModelResponseView) Items() dtogenViews.SliceView[dtogenType0.ResponseItem, ResponseItemView] {
+func (v ModelResponseView) Items() ResponseItemList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ResponseItem, ResponseItemView]{}
+		return ResponseItemList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Items, dtogenViewResponseItemView)
 }
@@ -1541,9 +1541,9 @@ func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -1575,9 +1575,9 @@ func (v RequestedCallDataView) MutableClone() dtogenType0.RequestedCall {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -1600,14 +1600,15 @@ func (v RequestedCallDataView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
 //
-// Name is UTF-8 adapter output. It may be empty or unknown to the session.
+// Name is required nonempty UTF-8 adapter output. It may be unknown to the
+// session.
 func (v RequestedCallDataView) Name() string {
 	if v.value == nil {
 		return *new(string)
@@ -1622,9 +1623,9 @@ func (v RequestedCallDataView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -1642,9 +1643,9 @@ func (v RequestedCallDataView) Arguments() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -1671,9 +1672,9 @@ func (v RequestedCallView) MutableClone() dtogenType0.RequestedCall {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -1696,14 +1697,15 @@ func (v RequestedCallView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
 //
-// Name is UTF-8 adapter output. It may be empty or unknown to the session.
+// Name is required nonempty UTF-8 adapter output. It may be unknown to the
+// session.
 func (v RequestedCallView) Name() string {
 	if v.value == nil {
 		return *new(string)
@@ -1718,9 +1720,9 @@ func (v RequestedCallView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -1793,9 +1795,9 @@ func (v ResponseContentView) Kind() dtogenType0.ResponseContentKind {
 //
 // Parts are ordered content parts for Kind. Nil and empty are equivalent empty
 // content; codec traversal validates each part.
-func (v ResponseContentView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v ResponseContentView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -1903,9 +1905,9 @@ func (v RootInstructionsView) MutableClone() dtogenType0.RootInstructions {
 // patch API. Nil and empty explicitly clear root instructions.
 // Codec traversal validates children; Session identity is omitted here and
 // restored from the root history envelope at the domain conversion boundary.
-func (v RootInstructionsView) Blocks() dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView] {
+func (v RootInstructionsView) Blocks() InstructionBlockList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView]{}
+		return InstructionBlockList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Blocks, dtogenViewInstructionBlockView)
 }
@@ -2105,9 +2107,9 @@ func (v ToolCatalogView) MutableClone() dtogenType0.ToolCatalog {
 // Tools preserves advertised order. Names must be unique within this replacement
 // (checked locally); codec traversal validates each definition. Nil and empty
 // explicitly replace the catalog with no tools, without granting execution rights.
-func (v ToolCatalogView) Tools() dtogenViews.SliceView[dtogenType0.ToolDefinition, ToolDefinitionView] {
+func (v ToolCatalogView) Tools() ToolDefinitionList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ToolDefinition, ToolDefinitionView]{}
+		return ToolDefinitionList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Tools, dtogenViewToolDefinitionView)
 }
@@ -2772,9 +2774,9 @@ func (v ToolOutputView) Capture() dtogenType0.ToolCaptureState {
 // Parts retains canonical order, boundaries and duplicates, at most 4096 whole
 // parts. Nil and empty are equivalent; omitted capture requires empty parts.
 // Truncated capture may retain zero or a non-prefix subset in canonical order.
-func (v ToolOutputView) Parts() dtogenViews.SliceView[dtogenType0.ToolOutputPart, ToolOutputPartView] {
+func (v ToolOutputView) Parts() ToolOutputPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ToolOutputPart, ToolOutputPartView]{}
+		return ToolOutputPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewToolOutputPartView)
 }
@@ -3294,9 +3296,9 @@ func (v UsageReportView) State() dtogenType0.UsageReportState {
 // Buckets are producer-ordered, asserted mutually disjoint consumption. Nil
 // and empty are equivalent no normalized measurements; no summing, merging,
 // deduplication or overlap proof is performed within or across usage IDs.
-func (v UsageReportView) Buckets() dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView] {
+func (v UsageReportView) Buckets() UsageBucketList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView]{}
+		return UsageBucketList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Buckets, dtogenViewUsageBucketView)
 }
@@ -3389,9 +3391,9 @@ func (v UserInputView) MutableClone() dtogenType0.UserInput {
 //
 // Parts preserves exact submission order, including duplicates. Nil and empty
 // are equivalent valid empty submissions; codec traversal validates children.
-func (v UserInputView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v UserInputView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -3444,9 +3446,9 @@ func (v UserInstructionsView) MutableClone() dtogenType0.UserInstructions {
 // patch API. Nil and empty explicitly clear the instructions.
 // Child keys and provenance are required even for empty blocks and grant no
 // authority.
-func (v UserInstructionsView) Blocks() dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView] {
+func (v UserInstructionsView) Blocks() InstructionBlockList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView]{}
+		return InstructionBlockList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Blocks, dtogenViewInstructionBlockView)
 }
@@ -3493,3 +3495,21 @@ func (v WorkspaceFileSourceView) Path() string {
 	}
 	return v.value.Path
 }
+
+// ContentPartList is an immutable slice view over ContentPartView elements.
+type ContentPartList = dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]
+
+// InstructionBlockList is an immutable slice view over InstructionBlockView elements.
+type InstructionBlockList = dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView]
+
+// ResponseItemList is an immutable slice view over ResponseItemView elements.
+type ResponseItemList = dtogenViews.SliceView[dtogenType0.ResponseItem, ResponseItemView]
+
+// ToolDefinitionList is an immutable slice view over ToolDefinitionView elements.
+type ToolDefinitionList = dtogenViews.SliceView[dtogenType0.ToolDefinition, ToolDefinitionView]
+
+// ToolOutputPartList is an immutable slice view over ToolOutputPartView elements.
+type ToolOutputPartList = dtogenViews.SliceView[dtogenType0.ToolOutputPart, ToolOutputPartView]
+
+// UsageBucketList is an immutable slice view over UsageBucketView elements.
+type UsageBucketList = dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView]

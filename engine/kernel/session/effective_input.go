@@ -52,13 +52,16 @@ func (v EffectiveInputView) RunID() RunID {
 	return RunID{sessionID: v.scope, ordinal: v.value.RunID}
 }
 
+// InputItemList is an immutable slice view over InputItemView elements.
+type InputItemList = views.SliceView[sessionformat.InputItem, InputItemView]
+
 // Inputs returns ordered immutable items, preserving duplicates; zero is empty.
 // The collection and derived items retain accepted or proposed backing. Its adapter captures
 // only the enclosing run identity; escaping the collection may allocate a closure.
 // Construction and indexed navigation take O(1) time without copying payloads.
-func (v EffectiveInputView) Inputs() views.SliceView[sessionformat.InputItem, InputItemView] {
+func (v EffectiveInputView) Inputs() InputItemList {
 	if v.value == nil {
-		return views.SliceView[sessionformat.InputItem, InputItemView]{}
+		return InputItemList{}
 	}
 	run := v.RunID()
 	return views.BorrowSliceView(v.value.Inputs, func(item *sessionformat.InputItem) InputItemView {

@@ -2,6 +2,9 @@ package modelexec
 
 import (
 	"bytes"
+	"strconv"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
@@ -64,6 +67,78 @@ func (p Progress) Clone() Progress {
 	return p
 }
 
+// Summary returns one line of bounded diagnostic text naming p's branch and its
+// metadata only: item/part indices, response content kind, byte counts, quoted
+// provider call ID and tool name (each cut to 64 bytes), a usage report summary
+// (see session.SummarizeUsageReport), or a status's structured fields (phase,
+// attempt, max, class, HTTP status, transport kind and next-attempt time). It
+// never includes ContentDelta.Text, RequestedCallDelta.Arguments, or
+// InvocationStatus.Summary (Invoker-supplied display text, so not trusted as
+// metadata; use InvocationStatus.DefaultSummary for classified-field prose).
+// Zero p summarizes as "progress(unset)" and a multi-branch p as
+// "progress(invalid ...)". The text is diagnostic-only, neither a wire nor a
+// parseable format. Progress deliberately has no String method, so fmt never
+// renders its payloads implicitly.
+func (p Progress) Summary() string {
+	branches := p.branchCount()
+	var b strings.Builder
+	switch {
+	case branches == 0:
+		return "progress(unset)"
+	case branches > 1:
+		return "progress(invalid branches=" + strconv.Itoa(branches) + ")"
+	case p.ContentDelta != nil:
+		d := p.ContentDelta
+		b.WriteString("content-delta item=" + strconv.Itoa(d.ItemIndex) + " part=" + strconv.Itoa(d.PartIndex))
+		kind := string(d.Kind)
+		switch d.Kind {
+		case session.ResponseContentOutput, session.ResponseContentReasoning, session.ResponseContentRefusal:
+		default:
+			kind = summaryLabel(kind)
+		}
+		b.WriteString(" kind=" + kind)
+		b.WriteString(" bytes=" + strconv.Itoa(len(d.Text)))
+	case p.CallDelta != nil:
+		d := p.CallDelta
+		b.WriteString("call-delta item=" + strconv.Itoa(d.ItemIndex))
+		if d.ProviderCallID != "" {
+			b.WriteString(" provider-call-id=" + summaryLabel(d.ProviderCallID))
+		}
+		if d.Name != "" {
+			b.WriteString(" name=" + summaryLabel(d.Name))
+		}
+		b.WriteString(" arg-bytes=" + strconv.Itoa(len(d.Arguments)))
+	case p.UsageSnapshot != nil:
+		b.WriteString("usage-snapshot " + session.SummarizeUsageReport(*p.UsageSnapshot))
+	default:
+		s := p.Status
+		b.WriteString("status phase=" + s.Phase.String())
+		if s.Attempt != 0 {
+			b.WriteString(" attempt=" + strconv.Itoa(s.Attempt))
+		}
+		if s.MaxAttempts != 0 {
+			b.WriteString(" max-attempts=" + strconv.Itoa(s.MaxAttempts))
+		}
+		if s.FailureClass != "" {
+			class := string(s.FailureClass)
+			if !s.FailureClass.Valid() {
+				class = summaryLabel(class)
+			}
+			b.WriteString(" class=" + class)
+		}
+		if s.HTTPStatus != 0 {
+			b.WriteString(" http=" + strconv.Itoa(s.HTTPStatus))
+		}
+		if s.TransportKind != TransportFailureNone {
+			b.WriteString(" transport=" + s.TransportKind.String())
+		}
+		if !s.NextAttemptAt.IsZero() {
+			b.WriteString(" next=" + s.NextAttemptAt.UTC().Format(time.RFC3339Nano))
+		}
+	}
+	return b.String()
+}
+
 // ContentDelta is an incremental text fragment of provisional response
 // content.
 type ContentDelta struct {
@@ -115,19 +190,24 @@ type Observer struct {
 	OnProgress func(Progress)
 }
 
+// branchCount returns how many union branches of p are set.
+func (p Progress) branchCount() int {
+	n := 0
+	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
+}
+
 // validateAndDetachProgress checks one Progress update against limits and
 // returns a detached copy, or false if the update must be dropped. Bounds
 // apply per update; cumulative assembly budgets belong to the consumer.
 // Non-zero Status.NextAttemptAt values are normalized to UTC with any
 // monotonic clock reading stripped.
 func validateAndDetachProgress(p Progress, limits codec.Limits) (Progress, bool) {
-	branches := 0
-	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
-		if set {
-			branches++
-		}
-	}
-	if branches != 1 {
+	if p.branchCount() != 1 {
 		return Progress{}, false
 	}
 	var ok bool
@@ -173,4 +253,26 @@ func validCallDelta(d RequestedCallDelta, limits codec.Limits) bool {
 		return false
 	}
 	return utf8.ValidString(d.ProviderCallID) && utf8.ValidString(d.Name)
+}
+
+// maxSummaryLabelBytes bounds each free-form label in a Progress summary.
+const maxSummaryLabelBytes = 64
+
+// summaryLabel quotes s with strconv.Quote, which escapes newlines and every
+// other non-printable rune, after cutting it to maxSummaryLabelBytes on a rune
+// boundary. A cut label gains a trailing "..." outside its quotes.
+func summaryLabel(s string) string {
+	cut := len(s) > maxSummaryLabelBytes
+	if cut {
+		n := maxSummaryLabelBytes
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n]
+	}
+	q := strconv.Quote(s)
+	if cut {
+		q += "..."
+	}
+	return q
 }

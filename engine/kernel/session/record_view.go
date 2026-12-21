@@ -67,6 +67,97 @@ func (v RecordView) MutableClone() format.Record {
 	return v.record.value.Clone()
 }
 
+// Summary returns one line of bounded diagnostic text: the kind without its
+// "session." prefix followed by "key=value" metadata. It is metadata-only: scoped
+// IDs, closed-vocabulary reasons/classes/statuses, counts, tool names, model
+// binding labels and usage counters. It never includes user, model, reasoning or
+// instruction text, tool arguments or outputs, media, opaque provider data, or
+// free-form explanations, diagnostics and evidence. Free-form labels are quoted
+// and cut to 64 bytes and name lists to eight entries. A zero view summarizes as
+// "record(unset)". The text is neither a wire nor a parseable format. RecordView
+// deliberately has no String method, so fmt never renders its payloads implicitly.
+func (v RecordView) Summary() string {
+	if v.record == nil {
+		return "record(unset)"
+	}
+	var w summaryWriter
+	switch v.record.value.Kind {
+	case sessionformat.KindCreated:
+		created, _ := v.Created()
+		w.write("created")
+		w.field("session", created.SessionID().String())
+	case sessionformat.KindUserInput:
+		input, _ := v.UserInput()
+		w.write("user-input")
+		w.field("id", input.ID().String())
+		w.count("parts", input.Parts().Len())
+	case sessionformat.KindRunStarted:
+		started, _ := v.RunStarted()
+		w.write("run-started")
+		w.field("id", started.ID().String())
+	case sessionformat.KindRunEnded:
+		ended, _ := v.RunEnded()
+		summarizeRunEnded(&w, ended)
+	case sessionformat.KindModelRequest:
+		request, _ := v.ModelRequest()
+		summarizeModelRequest(&w, request)
+	case sessionformat.KindModelResponse:
+		response, _ := v.ModelResponse()
+		summarizeModelResponse(&w, response)
+	case sessionformat.KindToolInvocation:
+		invocation, _ := v.ToolInvocation()
+		w.write("tool-invocation")
+		w.field("call", invocation.CallID().String())
+		w.label("name", invocation.Name())
+		w.count("prerequisites", invocation.Prerequisites().Len())
+	case sessionformat.KindToolDisposition:
+		disposition, _ := v.ToolDisposition()
+		summarizeToolDisposition(&w, disposition)
+	case sessionformat.KindUsage:
+		usage, _ := v.Usage()
+		summarizeUsage(&w, usage)
+	case sessionformat.KindInvocationFailure:
+		failure, _ := v.InvocationFailure()
+		w.write("invocation-failure")
+		w.field("request", failure.RequestID().String())
+		w.field("class", string(failure.Class()))
+	case sessionformat.KindUserInstructions:
+		instructions, _ := v.UserInstructions()
+		w.write("user-instructions")
+		w.field("session", instructions.SessionID().String())
+		w.count("blocks", instructions.Blocks().Len())
+	case sessionformat.KindRootInstructions:
+		instructions, _ := v.RootInstructions()
+		w.write("root-instructions")
+		w.field("session", instructions.SessionID().String())
+		w.count("blocks", instructions.Blocks().Len())
+	case sessionformat.KindToolCatalog:
+		catalog, _ := v.ToolCatalog()
+		w.write("tool-catalog")
+		w.field("session", catalog.SessionID().String())
+		tools := catalog.Tools()
+		w.count("tools", tools.Len())
+		w.names("names", tools.Len(), func(i int) string { return tools.At(i).Name() })
+	case sessionformat.KindModelBinding:
+		binding, _ := v.ModelBinding()
+		w.write("model-binding")
+		w.field("session", binding.SessionID().String())
+		w.label("route", binding.Route())
+		w.label("api", binding.API())
+		w.label("model", binding.Model())
+	case sessionformat.KindEffectiveInput:
+		effective, _ := v.EffectiveInput()
+		w.write("effective-input")
+		w.field("run", effective.RunID().String())
+		w.count("inputs", effective.Inputs().Len())
+	default:
+		w.write("record(unknown")
+		w.label("kind", v.record.value.Kind)
+		w.writeByte(')')
+	}
+	return w.String()
+}
+
 // Created returns the scoped creation fact only for the creation kind.
 func (v RecordView) Created() (CreatedView, bool) {
 	if v.Kind() != sessionformat.KindCreated {
@@ -188,4 +279,92 @@ func (v RecordView) EffectiveInput() (EffectiveInputView, bool) {
 		return EffectiveInputView{}, false
 	}
 	return EffectiveInputView{scope: v.scope, value: &v.record.effective}, true
+}
+
+func summarizeRunEnded(w *summaryWriter, ended RunEndedView) {
+	w.write("run-ended")
+	w.field("run", ended.RunID().String())
+	w.field("reason", string(ended.Reason()))
+	if ended.BulkToolCloseout() {
+		w.field("bulk-tool-closeout", "true")
+	}
+	if capture, ok := ended.Capture(); ok {
+		w.field("capture-request", capture.RequestID().String())
+	}
+}
+
+func summarizeModelRequest(w *summaryWriter, request ModelRequestView) {
+	w.write("model-request")
+	w.field("id", request.ID().String())
+	if retry, ok := request.RetryOf(); ok {
+		w.field("retry-of", retry.String())
+	}
+}
+
+func summarizeUsage(w *summaryWriter, usage UsageView) {
+	w.write("usage")
+	w.field("id", usage.ID().String())
+	if def, ok := usage.Definition(); ok {
+		w.label("purpose", def.Purpose())
+		if run, ok := def.RunID(); ok {
+			w.field("run", run.String())
+		}
+		if request, ok := def.RequestID(); ok {
+			w.field("request", request.String())
+		}
+	}
+	w.writeByte(' ')
+	w.write(usage.Report().Summary())
+}
+
+// summarizeModelResponse writes response metadata: terminal class, quoted
+// provider stop reason, item/part/call counts and requested tool names. Content
+// text, call arguments, evidence and opaque provider data are never read.
+func summarizeModelResponse(w *summaryWriter, response ModelResponseView) {
+	w.write("model-response")
+	w.field("request", response.RequestID().String())
+	w.field("terminal", string(response.Terminal()))
+	if reason, ok := response.ProviderStopReason(); ok {
+		w.label("stop-reason", reason)
+	}
+	items := response.Items()
+	parts := 0
+	for _, item := range items.All() {
+		if content, ok := item.Content(); ok {
+			parts += content.Parts().Len()
+		}
+	}
+	w.count("items", items.Len())
+	w.count("parts", parts)
+	calls := response.CallCount()
+	w.count("calls", calls)
+	if calls > 0 {
+		w.names("tools", calls, func(i int) string { return response.CallAt(i).Name() })
+	}
+}
+
+// summarizeToolDisposition writes the outcome branch with its closed-vocabulary
+// status or reason and output part count. Output parts and the free-form
+// diagnostic are never read.
+func summarizeToolDisposition(w *summaryWriter, disposition ToolDispositionView) {
+	w.write("tool-disposition")
+	w.field("call", disposition.CallID().String())
+	switch {
+	case disposition.value.Returned != nil:
+		returned, _ := disposition.Returned()
+		w.field("outcome", "returned")
+		w.field("status", string(returned.Status()))
+		w.field("capture", string(returned.Output().Capture()))
+		w.count("parts", returned.Output().Parts().Len())
+	case disposition.value.NotInvoked != nil:
+		notInvoked, _ := disposition.NotInvoked()
+		w.field("outcome", "not-invoked")
+		w.field("reason", string(notInvoked.Reason()))
+	case disposition.value.Indeterminate != nil:
+		indeterminate, _ := disposition.Indeterminate()
+		w.field("outcome", "indeterminate")
+		w.field("reason", string(indeterminate.Reason()))
+		w.field("capture", string(indeterminate.Output().Capture()))
+		w.count("parts", indeterminate.Output().Parts().Len())
+	}
 }

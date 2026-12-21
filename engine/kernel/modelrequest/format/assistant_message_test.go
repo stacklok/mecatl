@@ -18,7 +18,7 @@ func TestAssistantItemUnion(t *testing.T) {
 			v.Refusal = &format.ContentBlock{}
 		}
 		if mask&4 != 0 {
-			v.Call = &format.ToolCall{}
+			v.Call = &format.ToolCall{Name: "tool"}
 		}
 		valid := mask == 1 || mask == 2 || mask == 4
 		wire, err := codec.Encode(v, limits())
@@ -44,10 +44,10 @@ func TestAssistantItemUnion(t *testing.T) {
 func TestAssistantMessageProviderCallIDUniqueness(t *testing.T) {
 	valid := format.AssistantMessage{
 		Items: []format.AssistantItem{
-			{Call: &format.ToolCall{ProviderCallID: ""}},
-			{Call: &format.ToolCall{ProviderCallID: "id-a"}},
-			{Call: &format.ToolCall{ProviderCallID: ""}},
-			{Call: &format.ToolCall{ProviderCallID: "id-b"}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "id-a"}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "id-b"}},
 		},
 	}
 	if err := valid.Validate(); err != nil {
@@ -64,8 +64,8 @@ func TestAssistantMessageProviderCallIDUniqueness(t *testing.T) {
 
 	dup := format.AssistantMessage{
 		Items: []format.AssistantItem{
-			{Call: &format.ToolCall{ProviderCallID: "dup"}},
-			{Call: &format.ToolCall{ProviderCallID: "dup"}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "dup"}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "dup"}},
 		},
 	}
 	if err := dup.Validate(); err == nil {
@@ -76,5 +76,28 @@ func TestAssistantMessageProviderCallIDUniqueness(t *testing.T) {
 	}
 	if _, err := codec.Decode[format.AssistantMessage](dup.AppendCBOR(nil), limits()); !errors.Is(err, codec.ErrInvalidData) {
 		t.Fatalf("decode duplicate: %v", err)
+	}
+}
+
+func TestToolCallNameRequired(t *testing.T) {
+	empty := format.ToolCall{ProviderCallID: "id", Arguments: []byte("{")}
+	if err := empty.Validate(); err == nil {
+		t.Fatal("Validate accepted empty name")
+	}
+	item := format.AssistantItem{Call: &empty}
+	if wire, err := codec.Encode(item, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
+		t.Fatalf("encode empty name: %v", err)
+	}
+	if _, err := codec.Decode[format.AssistantItem](item.AppendCBOR(nil), limits()); !errors.Is(err, codec.ErrInvalidData) {
+		t.Fatalf("decode empty name: %v", err)
+	}
+	for _, call := range []format.ToolCall{
+		{Name: "tool"},
+		{Name: "tool", Arguments: []byte{}},
+		{Name: "tool", Arguments: []byte("not JSON \xff")},
+	} {
+		if err := call.Validate(); err != nil {
+			t.Fatalf("empty provider ID or opaque arguments rejected: %v", err)
+		}
 	}
 }

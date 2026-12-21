@@ -486,7 +486,7 @@ func TestInteractionEmptyOpaqueProviderDataPresenceAcrossSubmitAndLoad(t *testin
 			id := addInteractionRequest(t, s, run, nil, nil)
 			b = beginBatch(t, s)
 			mustBatch(t, b.AddModelResponse(id, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: &session.OpaqueProviderData{Producer: "private", Format: "envelope", Version: 4, Data: input}, Items: []session.ResponseItem{
-				{Call: &session.RequestedCall{Arguments: input}},
+				{Call: &session.RequestedCall{Name: "tool", Arguments: input}},
 				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: input}}}}},
 			}}))
 			submitBatch(t, s, b)
@@ -615,7 +615,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	response := session.ModelResponse{Terminal: session.ResponseTerminalError, ProviderStopReason: new("unknown/provider/reason"),
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("")}, {Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: []byte{0xff, 0}}}}}},
-			{Call: &session.RequestedCall{Name: "", Arguments: []byte("not JSON")}},
+			{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("not JSON")}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal}},
 			{Call: &session.RequestedCall{Name: "unknown", Arguments: []byte{}}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{}}},
@@ -648,7 +648,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	}
 	items := collectView(view.Items())
 	calls := slices.Collect(view.Calls())
-	if len(items) != 5 || len(calls) != 2 || calls[0].ID().RequestID() != second || calls[0].ID() == calls[1].ID() || calls[1].ID().RequestID() != second || calls[0].Name() != "" || string(calls[0].Arguments().Copy()) != "not JSON" {
+	if len(items) != 5 || len(calls) != 2 || calls[0].ID().RequestID() != second || calls[0].ID() == calls[1].ID() || calls[1].ID().RequestID() != second || calls[0].Name() != "tool" || string(calls[0].Arguments().Copy()) != "not JSON" {
 		t.Fatal("canonical call ordinals or bytes")
 	}
 	if view.CallAt(1) != calls[1] {

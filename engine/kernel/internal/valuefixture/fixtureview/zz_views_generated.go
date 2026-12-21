@@ -77,9 +77,9 @@ func (v ChildView) Data() dtogenViews.Bytes {
 // element is required, while nil means an empty slice.
 //
 // Children contains ordered required nested leaf DTOs.
-func (v ChildView) Children() dtogenViews.SliceView[dtogenType0.Leaf, LeafView] {
+func (v ChildView) Children() LeafList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.Leaf, LeafView]{}
+		return LeafList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Children, dtogenViewLeafView)
 }
@@ -258,3 +258,6 @@ func (v LeafView) Data() dtogenViews.Bytes {
 	}
 	return dtogenViews.BorrowBytes(v.value.Data)
 }
+
+// LeafList is an immutable slice view over LeafView elements.
+type LeafList = dtogenViews.SliceView[dtogenType0.Leaf, LeafView]

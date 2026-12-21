@@ -1,0 +1,5 @@
+    method func (Renderer).Event(ev sessionruntime.Event) string
+    method func (Renderer).Record(rv session.RecordView) string
+    method func (Renderer).Snapshot(snap session.Snapshot) string
+    method func (Renderer).UsageReport(u session.UsageReport) string
+type Renderer struct{MaxTextBytes int}

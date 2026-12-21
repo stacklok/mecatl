@@ -1,6 +1,9 @@
 package session
 
-import "errors"
+import (
+	"errors"
+	"strconv"
+)
 
 // ModelRequestID identifies one engine-visible invocation within a run. It is
 // comparable and has no mutable storage. Zero is invalid. Allocation and inspection
@@ -47,6 +50,17 @@ func (v ModelRequestID) Validate() error {
 // Equal reports whether two run-scoped requests are identical.
 func (v ModelRequestID) Equal(other ModelRequestID) bool { return v == other }
 
+// String returns "<session>:run:<n>:req:<m>" for diagnostics and logs, or ""
+// for a zero or invalid ModelRequestID. The text is neither a wire or
+// persistence format nor parseable back into an ID, and it implies no
+// allocation, membership, or authority.
+func (v ModelRequestID) String() string {
+	if v.Validate() != nil {
+		return ""
+	}
+	return v.runID.String() + ":req:" + strconv.FormatUint(v.requestOrdinal, 10)
+}
+
 // RequestedCallID identifies one requested-call occurrence in a model response.
 // It is comparable, contains no mutable storage, and has an invalid zero value.
 // Obtain IDs by inspecting a response's requested calls.
@@ -89,3 +103,14 @@ func (v RequestedCallID) Validate() error {
 
 // Equal reports whether two requested-call occurrences are identical.
 func (v RequestedCallID) Equal(other RequestedCallID) bool { return v == other }
+
+// String returns "<session>:run:<n>:req:<m>:call:<k>" for diagnostics and
+// logs, or "" for a zero or invalid RequestedCallID. The text is neither a wire
+// or persistence format nor parseable back into an ID, and it implies no
+// allocation, membership, or authority.
+func (v RequestedCallID) String() string {
+	if v.Validate() != nil {
+		return ""
+	}
+	return v.requestID.String() + ":call:" + strconv.FormatUint(v.ordinal, 10)
+}

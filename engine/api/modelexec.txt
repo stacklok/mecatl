@@ -10,6 +10,7 @@
     method func (InvocationStatusPhase).Valid() bool
     method func (OutcomeKind).String() string
     method func (Progress).Clone() Progress
+    method func (Progress).Summary() string
     method func (RetryDisposition).String() string
     method func (RetryDisposition).Valid() bool
     method func (Stage).String() string
@@ -42,6 +43,7 @@ const TransportFailureNone TransportFailureKind = 0
 const TransportFailureTLS TransportFailureKind = 3
 const TransportFailureUnexpectedEOF TransportFailureKind = 5
 func New(gate *sessiongate.Gate, invoker Invoker, input StepInput) (*Interaction, error)
+func NewActiveUsageReport(buckets ...session.UsageBucket) *session.UsageReport
 func RequestIDFromContext(ctx context.Context) (session.ModelRequestID, bool)
 func WithRequestID(ctx context.Context, id session.ModelRequestID) context.Context
 type ContentDelta struct{ItemIndex int; PartIndex int; Kind session.ResponseContentKind; Text string}

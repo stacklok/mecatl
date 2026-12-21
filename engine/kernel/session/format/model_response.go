@@ -42,9 +42,9 @@ const (
 )
 
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: empty
-// provider IDs, empty names and invalid or empty JSON are valid retained
-// observations, while duplicate nonempty ProviderCallIDs within one
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
 // ModelResponse are rejected as malformed provider output. Arguments may be nil
 // or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
 // detaches them.
@@ -57,15 +57,20 @@ type RequestedCall struct {
 	// are rejected as malformed provider output, while cross-response reuse remains
 	// valid. It is independent of the kernel requested-call occurrence identity.
 	ProviderCallID string `cbor:"i"`
-	// Name is UTF-8 adapter output. It may be empty or unknown to the session.
+	// Name is required nonempty UTF-8 adapter output. It may be unknown to the
+	// session.
 	Name string `cbor:"n"`
 	// Arguments are opaque adapter output and are not required to be JSON. Nil and
 	// empty are equivalent empty bytes; validation does not interpret them.
 	Arguments []byte `cbor:"a"`
 }
 
-// Validate checks UTF-8 identifiers only, not presence or uniqueness.
+// Validate checks UTF-8 identifiers and a nonempty Name, not ProviderCallID
+// presence or uniqueness.
 func (v RequestedCall) Validate() error {
+	if len(v.Name) == 0 {
+		return errors.New("call name must be nonempty")
+	}
 	if !utf8.ValidString(v.ProviderCallID) || !utf8.ValidString(v.Name) {
 		return errors.New("call identifiers must be UTF-8")
 	}

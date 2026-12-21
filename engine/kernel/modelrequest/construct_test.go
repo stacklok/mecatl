@@ -218,7 +218,7 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	f.submit()
 	requireConstruction(t, f.b.AddModelResponse(originID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
 		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("", "output")}},
-		{Call: &session.RequestedCall{ProviderCallID: "provider/一", Name: "", Arguments: []byte{0xff, '{', 0}}},
+		{Call: &session.RequestedCall{ProviderCallID: "provider/一", Name: "tool", Arguments: []byte{0xff, '{', 0}}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("private reasoning")}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: textParts("refusal")}},
 		{Call: &session.RequestedCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
@@ -250,7 +250,7 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	want.UserInstructions = nil
 	want.Conversation = append(want.Conversation,
 		format.ConversationItem{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
-			{Output: &format.ContentBlock{Parts: textParts("output")}}, {Call: &format.ToolCall{ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}}, {Refusal: &format.ContentBlock{Parts: textParts("refusal")}}, {Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
+			{Output: &format.ContentBlock{Parts: textParts("output")}}, {Call: &format.ToolCall{Name: "tool", ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}}, {Refusal: &format.ContentBlock{Parts: textParts("refusal")}}, {Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
 		}, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 3, Data: privateData}}},
 		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/一", Outcome: format.ToolOutcomeReturnedError, Parts: textParts("Tool returned an error.Tool output is incomplete. {\"x\": 1} \n")}},
 		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/two", Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},
@@ -429,7 +429,7 @@ func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T)
 			f := newConstructionFixture(t)
 			var items []session.ResponseItem
 			for _, id := range tc.ids {
-				items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "", Arguments: []byte{0xff, '{'}}})
+				items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "tool", Arguments: []byte{0xff, '{'}}})
 			}
 			response := f.response(items, nil)
 			for call := range response.Calls() {
@@ -437,7 +437,7 @@ func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T)
 			}
 			built := f.build(format.ParametersV1{})
 			got := built.Request().MutableClone()
-			if !bytes.Equal(got.Conversation[0].Assistant.Items[0].Call.Arguments, []byte{0xff, '{'}) || got.Conversation[0].Assistant.Items[0].Call.Name != "" {
+			if !bytes.Equal(got.Conversation[0].Assistant.Items[0].Call.Arguments, []byte{0xff, '{'}) || got.Conversation[0].Assistant.Items[0].Call.Name != "tool" {
 				t.Fatal("opaque call was normalized")
 			}
 			for i, wantID := range tc.ids {
@@ -457,7 +457,7 @@ func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T)
 				t.Fatal("reconstructed pairing CID mismatch")
 			}
 			// Cross-response reuse (both nonempty and empty IDs) remains valid.
-			requireConstruction(t, f.b.AddModelResponse(target, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: tc.ids[0]}}}}))
+			requireConstruction(t, f.b.AddModelResponse(target, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: tc.ids[0]}}}}))
 			f.submit()
 			v := f.s.Snapshot()
 			lastResp, _ := v.RecordAt(v.RecordCount() - 1).ModelResponse()

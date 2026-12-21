@@ -196,6 +196,14 @@ var coreImportRules = []coreImportRule{
 		desc: "session runtime may import codec, history, passive Session, request construction and its format, the session gate, model and tool execution, generic residency and identity leaves, never adapters, provider SDKs or legacy aggregate",
 	},
 	{
+		pkg: modulePrefix + "engine/kernel/sessiondebug",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/session":        true,
+			modulePrefix + "engine/kernel/sessionruntime": true,
+		},
+		desc: "opt-in session transcript renderer may import only passive Session and the session runtime event vocabulary; no other kernel package's allowlist admits it, so core paths cannot render payloads implicitly",
+	},
+	{
 		pkg: modulePrefix + "engine/kernel/history/format",
 		allowedCore: map[string]bool{
 			modulePrefix + "engine/kernel/contentid": true,

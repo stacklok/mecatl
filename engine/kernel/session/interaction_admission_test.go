@@ -60,7 +60,7 @@ func interactionFixture(t testing.TB, stage string) *Session {
 		if stage == "responded" || stage == "calls" {
 			response := ModelResponse{Terminal: ResponseTerminalError}
 			if stage == "calls" {
-				response.Items = []ResponseItem{{Call: &RequestedCall{Name: "", Arguments: []byte("not JSON")}}}
+				response.Items = []ResponseItem{{Call: &RequestedCall{Name: "tool", Arguments: []byte("not JSON")}}}
 			}
 			interactionSubmit(t, s, func(b *SessionCommit) { interactionCheck(t, b.AddModelResponse(req.ID, response)) })
 		}
@@ -436,7 +436,7 @@ func TestInteractionOverflowAndMaterializationAgreement(t *testing.T) {
 	req.RetryOf = new(previous.RunRelative())
 	records := []*materializedRecord{
 		interactionRecord(t)(makeRequestRecord(req, s.policy.PayloadLimits)),
-		interactionRecord(t)(newModelResponseRecord(ModelResponse{Terminal: ResponseTerminalNormal, Items: []ResponseItem{{Call: &RequestedCall{}}}}, previous, s.policy.PayloadLimits)),
+		interactionRecord(t)(newModelResponseRecord(ModelResponse{Terminal: ResponseTerminalNormal, Items: []ResponseItem{{Call: &RequestedCall{Name: "tool"}}}}, previous, s.policy.PayloadLimits)),
 		interactionRecord(t)(newInvocationFailureRecord(InvocationFailure{Class: InvocationFailureTimeout}, previous, s.policy.PayloadLimits)),
 		interactionRecord(t)(newRunEndedRecord(RunEnded{Reason: RunEndedCaptureFailed, Capture: &CaptureFailureEvidence{RequestID: *req.RetryOf}}, req.ID.runID, s.policy.PayloadLimits)),
 	}

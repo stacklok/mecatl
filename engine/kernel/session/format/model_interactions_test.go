@@ -107,7 +107,7 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 
 func TestModelResponseCodecPreservesEmpty(t *testing.T) {
 	empty := ""
-	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "", Arguments: []byte("invalid JSON")}}}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}
+	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "tool", Arguments: []byte("invalid JSON")}}}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -257,10 +257,10 @@ func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
 		RequestID: 1,
 		Terminal:  format.ResponseTerminalNormal,
 		Items: []format.ResponseItem{
-			{Call: &format.RequestedCall{ProviderCallID: ""}},
-			{Call: &format.RequestedCall{ProviderCallID: "id-a"}},
-			{Call: &format.RequestedCall{ProviderCallID: ""}},
-			{Call: &format.RequestedCall{ProviderCallID: "id-b"}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "id-a"}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "id-b"}},
 		},
 	}
 	if err := valid.Validate(); err != nil {
@@ -280,9 +280,9 @@ func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
 		RequestID: 1,
 		Terminal:  format.ResponseTerminalNormal,
 		Items: []format.ResponseItem{
-			{Call: &format.RequestedCall{ProviderCallID: "dup"}},
-			{Call: &format.RequestedCall{ProviderCallID: ""}},
-			{Call: &format.RequestedCall{ProviderCallID: "dup"}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "dup"}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "dup"}},
 		},
 	}
 	if err := dup.Validate(); err == nil {
@@ -307,3 +307,26 @@ func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestRequestedCallNameRequired(t *testing.T) {
+	empty := format.RequestedCall{ProviderCallID: "id", Arguments: []byte("{")}
+	if err := empty.Validate(); err == nil {
+		t.Fatal("Validate accepted empty name")
+	}
+	response := format.ModelResponse{RunID: 1, RequestID: 1, Terminal: format.ResponseTerminalNormal, Items: []format.ResponseItem{{Call: &empty}}}
+	if wire, err := codec.Encode(response, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
+		t.Fatalf("encode empty name: %v", err)
+	}
+	if _, err := codec.Decode[format.ModelResponse](response.AppendCBOR(nil), limits()); !errors.Is(err, codec.ErrInvalidData) {
+		t.Fatalf("decode empty name: %v", err)
+	}
+	for _, call := range []format.RequestedCall{
+		{Name: "tool"},
+		{Name: "tool", Arguments: []byte{}},
+		{Name: "tool", Arguments: []byte("not JSON \xff")},
+	} {
+		if err := call.Validate(); err != nil {
+			t.Fatalf("empty provider ID or opaque arguments rejected: %v", err)
+		}
+	}
+}

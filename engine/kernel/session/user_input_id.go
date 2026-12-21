@@ -1,6 +1,9 @@
 package session
 
-import "errors"
+import (
+	"errors"
+	"strconv"
+)
 
 // UserInputID identifies a user-input occurrence within one run, not its content.
 // It is comparable, contains no mutable storage, and has an invalid zero value.
@@ -51,3 +54,14 @@ func (v UserInputID) Validate() error {
 
 // Equal reports whether both run-scoped occurrences are identical.
 func (v UserInputID) Equal(other UserInputID) bool { return v == other }
+
+// String returns "<session>:run:<n>:input:<k>" for diagnostics and logs, or ""
+// for a zero or invalid UserInputID. The text is neither a wire or persistence
+// format nor parseable back into an ID, and it implies no allocation,
+// membership, or authority.
+func (v UserInputID) String() string {
+	if v.Validate() != nil {
+		return ""
+	}
+	return v.runID.String() + ":input:" + strconv.FormatUint(v.ordinal, 10)
+}
