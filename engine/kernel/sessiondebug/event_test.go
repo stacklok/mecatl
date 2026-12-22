@@ -2,6 +2,7 @@ package sessiondebug_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,34 @@ func TestEventCommittedExpandsNewRecords(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestEventCommittedRecoverySource(t *testing.T) {
+	f := newFixture(t)
+	r := sessiondebug.Renderer{}
+	last := len(f.heads) - 1
+	// The last two commits hold a tool disposition, usage records and the run end.
+	prev := f.heads[last-2]
+	ev := sessionruntime.Event{Kind: sessionruntime.EventCommitted, Committed: &sessionruntime.CommittedEvent{
+		PrevHead: prev, Snapshot: f.snapshot, Source: sessionruntime.CommitSourceRecovery}}
+	wantHeader := fmt.Sprintf("committed seq=%d->%d source=recovery +4 records (total=%d)", prev.Sequence, f.heads[last].Sequence, f.snapshot.RecordCount())
+	got := r.Event(ev)
+	header, body, _ := strings.Cut(got, "\n")
+	if header != wantHeader {
+		t.Errorf("header = %q; want %q", header, wantHeader)
+	}
+	want := wantHeader
+	for i := f.snapshot.RecordCount() - 4; i < f.snapshot.RecordCount(); i++ {
+		want += "\n  " + strings.ReplaceAll(r.Record(f.snapshot.RecordAt(i)), "\n", "\n  ")
+	}
+	if got != want {
+		t.Errorf("Event = %q\nwant %q", got, want)
+	}
+	for _, sub := range []string{"\n  tool-disposition ", "\n  run-ended run=", "\n    explanation: \"" + sentEnding + `"`} {
+		if !strings.Contains("\n"+body, sub) {
+			t.Errorf("Event body missing %q in %q", sub, body)
+		}
+	}
 }
 
 func TestEventCommittedUnreadableRange(t *testing.T) {
@@ -172,6 +201,10 @@ func TestEventRunKinds(t *testing.T) {
 			Source: sessionruntime.CommitSourceOutOfBand,
 			Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusCleared},
 		}}, `commit-status phase=cleared source=out-of-band`},
+		{"commit status recovery", sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+			Source: sessionruntime.CommitSourceRecovery, RunID: runID, Stage: sessionruntime.RunStageInitial,
+			Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusRetrying, Attempt: 1, Proposal: history.CommitRef{Sequence: 5}},
+		}}, `commit-status phase=retrying attempt=1 proposal=5 source=recovery run=run:1`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

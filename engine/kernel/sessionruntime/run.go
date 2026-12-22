@@ -735,8 +735,8 @@ func (unavailableToolExecutor) Execute(context.Context, toolexec.ExecuteInput) (
 
 // ActiveRun returns the run this runtime currently owns, driving or paused.
 // It returns false when idle, after Shutdown or lease loss, on a nil or zero
-// receiver, and for an active run in accepted history that this runtime does
-// not drive (#2665).
+// receiver, and for a foreign active run already present in accepted history
+// that this runtime does not drive (close it out with CloseInterruptedRun).
 func (r *SessionRuntime) ActiveRun() (*Run, bool) {
 	if !r.valid() {
 		return nil, false
@@ -1130,11 +1130,38 @@ func (r *SessionRuntime) closeUnsettledToolBatch(run *Run, bRes toolexec.BatchRe
 	return halt(r.closeRun(run, session.RunEndedError, err, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
 }
 
+// --- Package-internal closeout helpers (shared with recovery.go) ---
+
 // rejectedForLimits reports a batch rejected for limits before any storage
 // append, so falling back to a smaller batch never re-authors an attempted one.
 func rejectedForLimits(res session.CommitResult, err error) bool {
 	return err != nil && !errors.Is(err, session.ErrAcceptanceUnknown) && res.Proposal == (history.CommitRef{}) && errors.Is(err, codec.ErrLimitExceeded)
 }
+
+// unsettledToolDisposition returns the honest ToolDisposition for one unsettled
+// tool call closed out under reason: invoked calls become indeterminate with
+// omitted output, and uninvoked calls become not-invoked. RunEndedCancelled
+// selects the cancelled reasons, RunEndedInterrupted selects
+// ToolIndeterminateExecutorLost and ToolNotInvokedInterrupted, and any other
+// reason selects the Other reasons.
+func unsettledToolDisposition(reason session.RunEndedReason, invoked bool) session.ToolDisposition {
+	indeterminate, notInvoked := session.ToolIndeterminateOther, session.ToolNotInvokedOther
+	switch reason {
+	case session.RunEndedCancelled:
+		indeterminate, notInvoked = session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
+	case session.RunEndedInterrupted:
+		indeterminate, notInvoked = session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted
+	}
+	if invoked {
+		return session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
+			Reason: indeterminate,
+			Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
+		}}
+	}
+	return session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: notInvoked}}
+}
+
+// --- File-private closeout helpers ---
 
 // beginCloseout transitions run into its closeout phase, recording the
 // driver-owned state that survives a paused closeout for RetryCommit, and
@@ -1184,26 +1211,16 @@ func runCancelOutcome(run *Run) (session.RunEndedReason, error) {
 // and the fallback runs).
 func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
-	indeterminate, notInvokedReason := session.ToolIndeterminateOther, session.ToolNotInvokedOther
-	switch reason {
-	case session.RunEndedCancelled:
-		indeterminate, notInvokedReason = session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
-	case session.RunEndedInterrupted:
-		indeterminate, notInvokedReason = session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted
-	}
 	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
 		i, j := 0, 0
 		for i < len(invoked) || j < len(uninvoked) {
 			if j >= len(uninvoked) || (i < len(invoked) && invoked[i].RequestRelative() < uninvoked[j].RequestRelative()) {
-				if err := b.AddToolDisposition(invoked[i], session.ToolDisposition{Indeterminate: &session.ToolIndeterminate{
-					Reason: indeterminate,
-					Output: session.ToolOutput{Capture: session.ToolCaptureOmitted},
-				}}); err != nil {
+				if err := b.AddToolDisposition(invoked[i], unsettledToolDisposition(reason, true)); err != nil {
 					return err
 				}
 				i++
 			} else {
-				if err := b.AddToolDisposition(uninvoked[j], session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: notInvokedReason}}); err != nil {
+				if err := b.AddToolDisposition(uninvoked[j], unsettledToolDisposition(reason, false)); err != nil {
 					return err
 				}
 				j++

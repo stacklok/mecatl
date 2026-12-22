@@ -116,8 +116,8 @@ func TestReloadRevealsForeignActiveRun(t *testing.T) {
 	if err := p.rt.Reload(context.Background()); err != nil {
 		t.Fatalf("Reload() = %v", err)
 	}
-	// Accepted history now holds a run this runtime stopped driving; its
-	// recovery is deferred (#2665).
+	// Accepted history now holds a run this runtime stopped driving; Reload
+	// stays passive and leaves it for an explicit CloseInterruptedRun.
 	requireForeignRun(t, p.rt, res.RunID)
 	if inv.calls.Load() != 0 {
 		t.Fatal("reload invoked the model")

@@ -140,6 +140,18 @@ func (g *Gate) ShuttingDown() bool {
 	return g.closed
 }
 
+// ReloadRequired reports whether g requires an explicit Reload before further
+// writes or admissions. It remains true until a successful Reload clears it. A
+// nil or zero receiver returns false.
+func (g *Gate) ReloadRequired() bool {
+	if !g.valid() {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reloadRequired
+}
+
 // Commit authors one batch and submits it synchronously on the caller's
 // goroutine. author runs with the freshly begun batch and must not retain it;
 // it may Discard it to abandon the commit. Commit fails before authoring on

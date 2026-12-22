@@ -474,6 +474,9 @@ func TestReload(t *testing.T) {
 			if err := f.gate.Reload(ctx); !errors.Is(err, tc.want) {
 				t.Fatalf("%s: Reload() = %v; want %v", tc.name, err, tc.want)
 			}
+			if !f.gate.ReloadRequired() {
+				t.Fatalf("%s: ReloadRequired() = false after failed Reload", tc.name)
+			}
 			if _, err := f.gate.Commit(f.instructions("x")); !errors.Is(err, session.ErrReloadRequired) {
 				t.Fatalf("%s: Commit() = %v", tc.name, err)
 			}
@@ -487,8 +490,19 @@ func TestReload(t *testing.T) {
 		}
 	})
 	t.Run("after conflict", func(t *testing.T) {
+		var nilGate *sessiongate.Gate
+		var zeroGate sessiongate.Gate
+		if nilGate.ReloadRequired() || zeroGate.ReloadRequired() {
+			t.Fatal("nil or zero Gate reported ReloadRequired() == true")
+		}
 		f := newFixture(t)
+		if f.gate.ReloadRequired() {
+			t.Fatal("fresh Gate reported ReloadRequired() == true")
+		}
 		f.requireReload(t)
+		if !f.gate.ReloadRequired() {
+			t.Fatal("Gate after conflict reported ReloadRequired() == false")
+		}
 		if _, err := f.gate.Admit(ctx); !errors.Is(err, session.ErrReloadRequired) {
 			t.Fatalf("Admit() = %v", err)
 		}
@@ -496,6 +510,9 @@ func TestReload(t *testing.T) {
 			t.Fatalf("stale Snapshot() head = %v", snap.Head())
 		}
 		f.reload = func(ctx context.Context) (*session.Session, error) {
+			if !f.gate.ReloadRequired() {
+				t.Error("ReloadRequired() = false during Reload")
+			}
 			if err := f.gate.Reload(ctx); !errors.Is(err, sessiongate.ErrBusy) {
 				t.Errorf("nested Reload() = %v", err)
 			}
@@ -509,6 +526,9 @@ func TestReload(t *testing.T) {
 		}
 		if err := f.gate.Reload(ctx); err != nil {
 			t.Fatalf("Reload() = %v", err)
+		}
+		if f.gate.ReloadRequired() {
+			t.Fatal("Gate after Reload reported ReloadRequired() == true")
 		}
 		if snap, _ := f.gate.Snapshot(); snap.Head().Sequence != 2 {
 			t.Fatalf("reloaded Snapshot() head = %v", snap.Head())

@@ -299,6 +299,7 @@ func TestCommitSourceString(t *testing.T) {
 	for s, want := range map[sessionruntime.CommitSource]string{
 		sessionruntime.CommitSourceOutOfBand: "out-of-band",
 		sessionruntime.CommitSourceRun:       "run",
+		sessionruntime.CommitSourceRecovery:  "recovery",
 		sessionruntime.CommitSource(7):       "CommitSource(7)",
 	} {
 		if got := s.String(); got != want {
