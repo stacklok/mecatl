@@ -485808,6 +485808,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797952484739,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "298025bee0e4ca6d5d81f5d3676665024f61941d",
+          "message": "feat(kernel): split user cancelled from host interrupted endings (#3411) (#3419)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T09:54:20-08:00",
+          "tree_id": "c9036d259524570c0c6f9c5127f4afe246aaa091",
+          "url": "https://github.com/stacklok/mecatl/commit/298025bee0e4ca6d5d81f5d3676665024f61941d"
+        },
+        "date": 1797962801750,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -699664,6 +699698,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797962795163,
+  "lastUpdate": 1797962803117,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
