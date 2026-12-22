@@ -487240,6 +487240,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797980168399,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "53fb820a7c70a91e0da0c3cd01f88ac8aeb6dede",
+          "message": "test(kernel/sessionruntime): fix WaitCommit scheduling race in commit retry tests (#3428) (#3429)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T22:55:33Z",
+          "tree_id": "40b777b6125690a5450732050574ed5759fb7dd3",
+          "url": "https://github.com/stacklok/mecatl/commit/53fb820a7c70a91e0da0c3cd01f88ac8aeb6dede"
+        },
+        "date": 1797980977097,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -701708,6 +701742,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797980970053,
+  "lastUpdate": 1797980977940,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
