@@ -486524,6 +486524,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797968237052,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "33bbda3008ea9e27a7cc1662634fa037b65c28cf",
+          "message": "fix(server): retry unowned engine reclaim on lost slot race (#3423)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T11:54:45-08:00",
+          "tree_id": "dbead9b56783a3910d381b9a4c6c65da02c9a41f",
+          "url": "https://github.com/stacklok/mecatl/commit/33bbda3008ea9e27a7cc1662634fa037b65c28cf"
+        },
+        "date": 1797970018542,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -700686,6 +700720,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797970011919,
+  "lastUpdate": 1797970019621,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
