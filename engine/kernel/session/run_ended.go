@@ -9,9 +9,9 @@ import (
 
 // RunEndedReason is a closed owner-selected terminal run category, encoded as a
 // UTF-8 string of at most 32 bytes. Empty and unknown values are rejected.
-// The taxonomy is provisional: revisit the combined interruption category only
-// if usage establishes a useful distinction between cancellation and interruption.
-// No reason proves remote cancellation or absence of processing or spend.
+// User cancellation (RunEndedCancelled) and host or crash interruption
+// (RunEndedInterrupted) are distinct categories. No reason proves remote
+// cancellation or absence of processing or spend.
 type RunEndedReason = sessionformat.RunEndedReason
 
 const (
@@ -23,8 +23,12 @@ const (
 	RunEndedLimit RunEndedReason = sessionformat.RunEndedLimit
 	// RunEndedRefusal records termination because the model declined to answer.
 	RunEndedRefusal RunEndedReason = sessionformat.RunEndedRefusal
-	// RunEndedInterrupted records explicit cancellation or execution interruption.
-	// It does not assert remote cancellation or absence of processing or spend.
+	// RunEndedCancelled records explicit user-initiated run cancellation. It does
+	// not assert remote cancellation or absence of processing or spend.
+	RunEndedCancelled RunEndedReason = sessionformat.RunEndedCancelled
+	// RunEndedInterrupted records host or crash interruption, or provider-reported
+	// cancellation without a local user cancel. It does not assert remote
+	// cancellation or absence of processing or spend.
 	RunEndedInterrupted RunEndedReason = sessionformat.RunEndedInterrupted
 	// RunEndedCaptureFailed records inability to retain an admissible model response
 	// or tool outcome, including a single oversized result. Truncation or omission

@@ -86,8 +86,11 @@ type Executor interface {
 	// Prepare turns the accepted requested call into either effective
 	// invocation intent, committed as ToolInvocation, or a known
 	// pre-invocation NotInvoked disposition. It must not perform external
-	// tool side effects or mutate input backing. ctx is the Call or Batch
-	// operation context. An error with a live ctx settles the call as
+	// tool side effects or mutate input backing. ctx is the Call or Batch wave
+	// operation context: use ctx.Err() for standard cancellation checks, and
+	// context.Cause(ctx) (via errors.Is) when distinguishing the caller's
+	// domain cause (such as ErrCancelled) from host interruption or a sibling
+	// failure. An error with a live ctx settles the call as
 	// ToolNotInvokedInfrastructureFailed; an error after ctx ends commits
 	// nothing.
 	//
@@ -101,7 +104,12 @@ type Executor interface {
 	// Execute runs the accepted effective invocation at most once after final
 	// execution admission succeeds. ctx is the gate Admission context, ended
 	// on operation cancellation, gate Shutdown, or lease loss, and released as
-	// soon as Execute returns. Returned output must be strictly released
+	// soon as Execute returns. Pass ctx to standard I/O and SDK calls
+	// (ctx.Err() reports context.Canceled or context.DeadlineExceeded), and
+	// inspect context.Cause(ctx) with errors.Is when teardown differs by
+	// reason: ErrCancelled marks explicit user cancellation, whereas any other
+	// cause (such as host shutdown, lease loss, or a sibling failure) is not
+	// user cancellation. Returned output must be strictly released
 	// output bounded against in.Limits; implementations own truncation
 	// (ToolCaptureTruncated) or omission. Diagnostic, if set, is retained in
 	// durable session history and must already be scrubbed and approved for

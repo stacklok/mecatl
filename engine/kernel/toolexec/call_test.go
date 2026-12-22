@@ -483,7 +483,7 @@ func TestExecuteError(t *testing.T) {
 			t.Fatal("re-entered execution")
 		}
 	})
-	t.Run("cancellation settles cancelled", func(t *testing.T) {
+	t.Run("unmarked cancellation settles executor lost", func(t *testing.T) {
 		f := newFixture(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		exec := &executor{execute: func(ctx context.Context, _ toolexec.ExecuteInput) (toolexec.Outcome, error) {
@@ -495,7 +495,7 @@ func TestExecuteError(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || res.Stage != toolexec.StageCompleted || !res.Invoked || res.DispositionKind != toolexec.DispositionIndeterminate {
 			t.Fatalf("Execute() = %+v, %v", res, err)
 		}
-		requireDisposition(t, f.both(t), f.calls[0], indeterminate(session.ToolIndeterminateCancelled))
+		requireDisposition(t, f.both(t), f.calls[0], indeterminate(session.ToolIndeterminateExecutorLost))
 	})
 }
 
@@ -538,7 +538,46 @@ func TestAdmissionCanceledAfterInvocationCommit(t *testing.T) {
 	if want := []toolexec.Stage{toolexec.StagePrepare, toolexec.StageInvocationCommit, toolexec.StageAdmission, toolexec.StageDispositionCommit, toolexec.StageCompleted}; !slices.Equal(seen, want) {
 		t.Fatalf("stages = %v", seen)
 	}
-	requireDisposition(t, f.both(t), f.calls[0], notInvoked(session.ToolNotInvokedCancelled))
+	requireDisposition(t, f.both(t), f.calls[0], notInvoked(session.ToolNotInvokedInterrupted))
+}
+
+func TestCallCancelCauseSelectsReason(t *testing.T) {
+	for _, cc := range cancelCauses() {
+		t.Run(cc.name, func(t *testing.T) {
+			t.Run("refused admission", func(t *testing.T) {
+				f := newFixture(t)
+				ctx, cancel := context.WithCancelCause(context.Background())
+				defer cancel(nil)
+				f.backend.setHook(afterAppend(func() { cancel(cc.cause) }))
+				exec := &executor{}
+				res, err := newCall(t, f, exec, stepInput(f.calls[0])).Execute(ctx)
+				requireCanceledErr(t, err)
+				if res.Invoked || exec.executes != 0 || res.DispositionKind != toolexec.DispositionNotInvoked {
+					t.Fatalf("Execute() = %+v", res)
+				}
+				requireDisposition(t, f.both(t), f.calls[0], notInvoked(cc.notInvoked))
+			})
+			t.Run("execute error", func(t *testing.T) {
+				f := newFixture(t)
+				ctx, cancel := context.WithCancelCause(context.Background())
+				defer cancel(nil)
+				var seen error
+				exec := &executor{execute: func(ctx context.Context, _ toolexec.ExecuteInput) (toolexec.Outcome, error) {
+					cancel(cc.cause)
+					<-ctx.Done()
+					seen = context.Cause(ctx)
+					return toolexec.Outcome{}, ctx.Err()
+				}}
+				res, err := newCall(t, f, exec, stepInput(f.calls[0])).Execute(ctx)
+				requireCanceledErr(t, err)
+				if !res.Invoked || res.DispositionKind != toolexec.DispositionIndeterminate {
+					t.Fatalf("Execute() = %+v", res)
+				}
+				cc.requireCause(t, seen)
+				requireDisposition(t, f.both(t), f.calls[0], indeterminate(cc.indeterminate))
+			})
+		})
+	}
 }
 
 func TestInvocationCommitUnknownRetry(t *testing.T) {

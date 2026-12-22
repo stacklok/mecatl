@@ -14,7 +14,7 @@ import (
 )
 
 func TestToolOrdinaryEndAfterFinalDispositions(t *testing.T) {
-	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedInterrupted, RunEndedLimit, RunEndedRefusal, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedCancelled, RunEndedInterrupted, RunEndedLimit, RunEndedRefusal, RunEndedCaptureFailed} {
 		t.Run(string(reason), func(t *testing.T) {
 			s, calls := toolAdmissionFixture(t)
 			interactionSubmit(t, s, func(b *SessionCommit) {
@@ -37,7 +37,7 @@ func TestToolOrdinaryEndAfterFinalDispositions(t *testing.T) {
 }
 
 func TestToolBulkCloseoutCandidateFactsAndSuccessor(t *testing.T) {
-	for _, reason := range []RunEndedReason{RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedInterrupted, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedCancelled, RunEndedInterrupted, RunEndedCaptureFailed} {
 		for _, successor := range []bool{false, true} {
 			for _, path := range []string{"builder", "preflight", "apply", "load"} {
 				t.Run(fmt.Sprintf("%s/successor=%t/%s", reason, successor, path), func(t *testing.T) {
@@ -172,7 +172,7 @@ func TestToolBulkPreservesEveryExplicitDisposition(t *testing.T) {
 }
 
 func TestRunEndingExactEscapePolicy(t *testing.T) {
-	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedInterrupted, RunEndedLimit, RunEndedRefusal, RunEndedCaptureFailed} {
+	for _, reason := range []RunEndedReason{RunEndedCompleted, RunEndedError, RunEndedCancelled, RunEndedInterrupted, RunEndedLimit, RunEndedRefusal, RunEndedCaptureFailed} {
 		for _, bulk := range []bool{false, true} {
 			for _, mode := range []string{"minimal", "detail", "empty detail", "mixed"} {
 				for _, tight := range []bool{false, true} {

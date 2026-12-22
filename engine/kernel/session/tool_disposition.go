@@ -20,7 +20,8 @@ const (
 // ToolReturned retains observed terminal output; Clone detaches mutable storage.
 type ToolReturned = sessionformat.ToolReturned
 
-// ToolNotInvokedReason is the closed known non-invocation vocabulary.
+// ToolNotInvokedReason is the closed known non-invocation vocabulary. Explicit
+// user cancellation and host or executor interruption are distinct reasons.
 type ToolNotInvokedReason = sessionformat.ToolNotInvokedReason
 
 const (
@@ -35,8 +36,11 @@ const (
 	ToolNotInvokedPolicyRejected = sessionformat.ToolNotInvokedPolicyRejected
 	// ToolNotInvokedPreparationFailed reports failed preparation.
 	ToolNotInvokedPreparationFailed = sessionformat.ToolNotInvokedPreparationFailed
-	// ToolNotInvokedCancelled reports cancellation before invocation.
+	// ToolNotInvokedCancelled reports explicit user cancellation before invocation.
 	ToolNotInvokedCancelled = sessionformat.ToolNotInvokedCancelled
+	// ToolNotInvokedInterrupted reports host or executor interruption before
+	// invocation, distinct from explicit user cancellation.
+	ToolNotInvokedInterrupted = sessionformat.ToolNotInvokedInterrupted
 	// ToolNotInvokedOther reports another known non-invocation reason.
 	ToolNotInvokedOther = sessionformat.ToolNotInvokedOther
 )
@@ -52,9 +56,13 @@ const (
 	ToolIndeterminateTransport = sessionformat.ToolIndeterminateTransport
 	// ToolIndeterminateTimeout reports timeout uncertainty.
 	ToolIndeterminateTimeout = sessionformat.ToolIndeterminateTimeout
-	// ToolIndeterminateExecutorLost reports loss of the executor.
+	// ToolIndeterminateExecutorLost reports loss of the executor or host,
+	// shutdown, or crash interruption of an invoked call (the invoked
+	// counterpart of ToolNotInvokedInterrupted).
 	ToolIndeterminateExecutorLost = sessionformat.ToolIndeterminateExecutorLost
-	// ToolIndeterminateCancelled reports cancellation with uncertain outcome.
+	// ToolIndeterminateCancelled reports explicit user cancellation of an
+	// invoked call with uncertain outcome, distinct from host interruption
+	// (ToolIndeterminateExecutorLost).
 	ToolIndeterminateCancelled = sessionformat.ToolIndeterminateCancelled
 	// ToolIndeterminateOther reports another uncertainty reason.
 	ToolIndeterminateOther = sessionformat.ToolIndeterminateOther

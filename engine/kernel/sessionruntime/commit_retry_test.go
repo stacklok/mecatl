@@ -1285,20 +1285,20 @@ func TestCommitRetryRunCancelDuringBackoff(t *testing.T) {
 		p.h.commitClock.Advance(firstDelay)
 
 		out := receive(t, done)
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted {
-			t.Fatalf("run = %+v, %v; want RunEndedInterrupted + Canceled", out.res, out.err)
+		if !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled {
+			t.Fatalf("run = %+v, %v; want RunEndedCancelled + Canceled", out.res, out.err)
 		}
 		if inv.calls.Load() != 0 {
 			t.Fatalf("Invoker called %d times; want 0", inv.calls.Load())
 		}
 	})
 
-	t.Run("OutcomeCommit cancel wakes early once, does not busy-loop, and closes out interrupted", func(t *testing.T) {
+	t.Run("OutcomeCommit cancel wakes early once, does not busy-loop, and closes out cancelled", func(t *testing.T) {
 		inv := returning(modelexec.Outcome{Response: textResponse("ok")})
 		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.CommitRetry = policy })
 		// 1=req ok, 2=out fail -> backoff 10s -> Cancel wakes early -> 3=out STILL
 		// fails -> backoff 20s (NO busy-loop!) -> advance 20s -> 4=out ok ->
-		// 5=closeout(RunEndedInterrupted) ok.
+		// 5=closeout(RunEndedCancelled) ok.
 		p.store.setHook(failNthAppends(failAppend, 2, 3))
 		baseLog := len(p.store.appendLog())
 
@@ -1319,8 +1319,8 @@ func TestCommitRetryRunCancelDuringBackoff(t *testing.T) {
 		p.h.commitClock.Advance(secondDelay)
 
 		out := receive(t, done)
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted {
-			t.Fatalf("run = %+v, %v; want RunEndedInterrupted + Canceled", out.res, out.err)
+		if !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled {
+			t.Fatalf("run = %+v, %v; want RunEndedCancelled + Canceled", out.res, out.err)
 		}
 		if !out.res.OutcomeCommit.Accepted {
 			t.Fatalf("OutcomeCommit = %+v; want accepted frozen outcome", out.res.OutcomeCommit)
@@ -1334,51 +1334,79 @@ func TestCommitRetryRunCancelDuringBackoff(t *testing.T) {
 		}
 	})
 
-	t.Run("parallel tool commit cancel cancels running sibling worker immediately", func(t *testing.T) {
-		r1Started := make(chan struct{})
-		r1Canceled := make(chan struct{})
-		exec := newClassifyingToolExec(func(toolexec.ClassifyInput) toolexec.Concurrency {
-			return toolexec.ConcurrencyParallelRead
-		})
-		exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
-			if in.Invocation.Name() == "read1" {
-				close(r1Started)
-				<-ctx.Done()
-				close(r1Canceled)
-				return toolexec.Outcome{}, ctx.Err()
+	for _, signal := range []string{"cancel", "shutdown"} {
+		t.Run("parallel tool commit "+signal+" cancels running sibling worker immediately", func(t *testing.T) {
+			r1Started := make(chan struct{})
+			r1Canceled := make(chan struct{})
+			var r1Cause error
+			exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
+				if in.Call.Name() == "write3" {
+					return toolexec.ConcurrencySerial
+				}
+				return toolexec.ConcurrencyParallelRead
+			})
+			exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+				if in.Invocation.Name() == "read1" {
+					close(r1Started)
+					<-ctx.Done()
+					r1Cause = context.Cause(ctx)
+					close(r1Canceled)
+					return toolexec.Outcome{}, r1Cause
+				}
+				return textOutcome(session.ToolReturnSuccess, "ok"), nil
 			}
-			return textOutcome(session.ToolReturnSuccess, "ok"), nil
-		}
-		inv, _ := turns(callsResponse(
-			requested("c1", "read1", `{}`),
-			requested("c2", "read2", `{}`),
-		), textResponse("never"))
-		p := newPrepared(t, inv, func(c *sessionruntime.Config) {
-			c.CommitRetry = policy
-			c.ToolExecutor = exec
+			inv, _ := turns(callsResponse(
+				requested("c1", "read1", `{}`),
+				requested("c2", "read2", `{}`),
+				requested("c3", "write3", `{}`),
+			), textResponse("never"))
+			p := newPrepared(t, inv, func(c *sessionruntime.Config) {
+				c.CommitRetry = policy
+				c.ToolExecutor = exec
+			})
+			// 1=req1 ok, 2=out1 ok, 3=read1 inv ok (launches worker!), 4=read2 inv fail!
+			p.store.setHook(failNthAppends(failAppend, 4))
+
+			run := startRun(t, p.rt, userRun("signal-tool-"+signal))
+			done := waitAsync(context.Background(), run)
+
+			receive(t, r1Started)
+			p.h.commitClock.WaitForDeadline(t, p.h.commitClock.Now().Add(firstDelay))
+
+			// Signal while read2's invocation commit is backing off:
+			// 1) read1 worker's ctx cancels immediately with the signal's cause,
+			// 2) read2's backoff wakes early once and commits,
+			// 3) run closes out without needing clock advance, settling read1,
+			//    read2 (admit refused), and write3 (never started) with matching
+			//    cancelled or interrupted dispositions.
+			shutdown := signal == "shutdown"
+			wantReason, wantIndeterminate, wantNotInvoked, wantErr := session.RunEndedCancelled, session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled, cancelledErr
+			shutDone := make(chan error, 1)
+			if shutdown {
+				wantReason, wantIndeterminate, wantNotInvoked, wantErr = session.RunEndedInterrupted, session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted, shutdownErr
+				go func() { shutDone <- p.rt.Shutdown(context.Background()) }()
+			} else if err := run.Cancel(); err != nil {
+				t.Fatalf("Cancel() = %v", err)
+			}
+			receive(t, r1Canceled)
+			out := receive(t, done)
+			if !wantErr(out.err) || out.res.EndReason != wantReason {
+				t.Fatalf("run = %+v, %v; want %s", out.res, out.err, wantReason)
+			}
+			if shutdown {
+				if err := receive(t, shutDone); err != nil {
+					t.Fatalf("Shutdown() = %v; want nil", err)
+				}
+			}
+			requireSignalCause(t, r1Cause, shutdown)
+			loaded := p.loaded(t, p.sid)
+			calls := requestedCalls(loaded)[0]
+			requireDisposition(t, loaded, calls[0], indeterminateDisposition(wantIndeterminate))
+			requireDisposition(t, loaded, calls[1], notInvokedDisposition(wantNotInvoked))
+			requireDisposition(t, loaded, calls[2], notInvokedDisposition(wantNotInvoked))
+			requireEnded(t, loaded, out.res.RunID, wantReason)
 		})
-		// 1=req1 ok, 2=out1 ok, 3=read1 inv ok (launches worker!), 4=read2 inv fail!
-		p.store.setHook(failNthAppends(failAppend, 4))
-
-		run := startRun(t, p.rt, userRun("cancel-tool"))
-		done := waitAsync(context.Background(), run)
-
-		receive(t, r1Started)
-		p.h.commitClock.WaitForDeadline(t, p.h.commitClock.Now().Add(firstDelay))
-
-		// Cancel while read2's invocation commit is backing off:
-		// 1) read1 worker's ctx cancels immediately,
-		// 2) read2's backoff wakes early once and commits,
-		// 3) run closes out RunEndedInterrupted without needing clock advance!
-		if err := run.Cancel(); err != nil {
-			t.Fatalf("Cancel() = %v", err)
-		}
-		receive(t, r1Canceled)
-		out := receive(t, done)
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted {
-			t.Fatalf("run = %+v, %v; want RunEndedInterrupted + Canceled", out.res, out.err)
-		}
-	})
+	}
 
 	t.Run("Closeout cancel wakes early once and resolves frozen batch without re-authoring", func(t *testing.T) {
 		p := newPrepared(t, returning(modelexec.Outcome{Response: textResponse("ok")}), func(c *sessionruntime.Config) {
@@ -1444,9 +1472,10 @@ func TestCommitRetryRunShutdownGracefulAndForced(t *testing.T) {
 			t.Fatalf("Shutdown() = %v; want nil", err)
 		}
 		out := receive(t, done)
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted {
-			t.Fatalf("run = %+v, %v; want RunEndedInterrupted + Canceled", out.res, out.err)
+		if !shutdownErr(out.err) || out.res.EndReason != session.RunEndedInterrupted {
+			t.Fatalf("run = %+v, %v; want RunEndedInterrupted + Canceled + ErrGroupShuttingDown", out.res, out.err)
 		}
+		requireEnded(t, p.loaded(t, p.sid), out.res.RunID, session.RunEndedInterrupted)
 	})
 
 	t.Run("forced Shutdown aborts run commit backoff immediately", func(t *testing.T) {

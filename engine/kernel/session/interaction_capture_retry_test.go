@@ -12,7 +12,7 @@ import (
 )
 
 func TestModelInteractionUncertainMinimalEndingRetriesExactReason(t *testing.T) {
-	for _, reason := range []session.RunEndedReason{session.RunEndedCompleted, session.RunEndedError, session.RunEndedLimit, session.RunEndedRefusal, session.RunEndedInterrupted, session.RunEndedCaptureFailed} {
+	for _, reason := range []session.RunEndedReason{session.RunEndedCompleted, session.RunEndedError, session.RunEndedLimit, session.RunEndedRefusal, session.RunEndedCancelled, session.RunEndedInterrupted, session.RunEndedCaptureFailed} {
 		for _, accepted := range []bool{false, true} {
 			t.Run(string(reason)+map[bool]string{false: "/before acceptance", true: "/lost acknowledgement"}[accepted], func(t *testing.T) {
 				backend := &batchBackend{Backend: mem.NewUnfenced()}

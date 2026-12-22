@@ -408,7 +408,7 @@ func TestRunConcurrentWaitersObserveOneOutcome(t *testing.T) {
 	requireRunDone(t, p.rt, run)
 }
 
-func TestRunCancelWhileRequestPausedInterruptsWithoutInvocation(t *testing.T) {
+func TestRunCancelWhileRequestPausedCancelsWithoutInvocation(t *testing.T) {
 	inv := returning(modelexec.Outcome{Response: textResponse("unused")})
 	p := newPrepared(t, inv, nil)
 	p.store.setHook(failAppend)
@@ -423,11 +423,11 @@ func TestRunCancelWhileRequestPausedInterruptsWithoutInvocation(t *testing.T) {
 	}
 	p.store.setHook(nil)
 	res, err := retryWait(t, run)
-	if !errors.Is(err, context.Canceled) || res.Invoked || inv.calls.Load() != 0 || !res.RequestCommit.Accepted ||
-		res.EndReason != session.RunEndedInterrupted || res.Stage != sessionruntime.RunStageCompleted {
+	if !cancelledErr(err) || res.Invoked || inv.calls.Load() != 0 || !res.RequestCommit.Accepted ||
+		res.EndReason != session.RunEndedCancelled || res.Stage != sessionruntime.RunStageCompleted {
 		t.Fatalf("retried run = %+v, %v", res, err)
 	}
-	requireEnded(t, p.loaded(t, p.sid), res.RunID, session.RunEndedInterrupted)
+	requireEnded(t, p.loaded(t, p.sid), res.RunID, session.RunEndedCancelled)
 	requireRunDone(t, p.rt, run)
 	// Cancel never released the Group lease: a later run invokes normally
 	// under a fresh operation context, and the ended run's Cancel cannot
@@ -444,30 +444,58 @@ func TestRunCancelWhileRequestPausedInterruptsWithoutInvocation(t *testing.T) {
 	}
 }
 
-func TestRunCancelDuringInvoke(t *testing.T) {
-	b := newBarrier(t)
-	inv := &invoker{fn: func(ctx context.Context, _ modelrequest.Request) (modelexec.Outcome, error) {
-		close(b.entered)
-		<-ctx.Done()
-		return modelexec.Outcome{}, ctx.Err()
-	}}
-	p := newPrepared(t, inv, nil)
-	run := startRun(t, p.rt, userRun("hello"))
-	done := waitAsync(context.Background(), run)
-	b.await(t)
-	if err := run.Cancel(); err != nil {
-		t.Fatal(err)
+// TestRunSignalDuringInvoke covers Run.Cancel and Shutdown while the Invoker
+// runs. The Invoker observes each signal's distinct cause and returns it, so
+// a Shutdown cause matching ErrGroupShuttingDown must not be mistaken for a
+// closed gate: the run still records its closeout.
+func TestRunSignalDuringInvoke(t *testing.T) {
+	for name, tc := range map[string]struct {
+		shutdown bool
+		reason   session.RunEndedReason
+		wantErr  func(error) bool
+	}{
+		"cancel":   {reason: session.RunEndedCancelled, wantErr: cancelledErr},
+		"shutdown": {shutdown: true, reason: session.RunEndedInterrupted, wantErr: shutdownErr},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBarrier(t)
+			causes := make(chan error, 1)
+			inv := &invoker{fn: func(ctx context.Context, _ modelrequest.Request) (modelexec.Outcome, error) {
+				close(b.entered)
+				<-ctx.Done()
+				causes <- context.Cause(ctx)
+				return modelexec.Outcome{}, context.Cause(ctx)
+			}}
+			p := newPrepared(t, inv, nil)
+			run := startRun(t, p.rt, userRun("hello"))
+			done := waitAsync(context.Background(), run)
+			b.await(t)
+			shutDone := make(chan error, 1)
+			if tc.shutdown {
+				go func() { shutDone <- p.rt.Shutdown(context.Background()) }()
+			} else if err := run.Cancel(); err != nil {
+				t.Fatal(err)
+			}
+			out := receive(t, done)
+			if !tc.wantErr(out.err) || out.res.EndReason != tc.reason || out.res.Stage != sessionruntime.RunStageCompleted ||
+				!out.res.Invoked || out.res.OutcomeKind != modelexec.OutcomeNone {
+				t.Fatalf("Wait() = %+v, %v", out.res, out.err)
+			}
+			requireSignalCause(t, receive(t, causes), tc.shutdown)
+			s := p.loaded(t, p.sid)
+			requireEnded(t, s, out.res.RunID, tc.reason)
+			if c := countRecords(s); c.responses != 0 || c.failures != 0 || c.usages != 0 {
+				t.Fatalf("fabricated outcome: %+v", c)
+			}
+			if tc.shutdown {
+				if err := receive(t, shutDone); err != nil {
+					t.Fatalf("Shutdown() = %v", err)
+				}
+				return
+			}
+			mustIdle(t, p.rt)
+		})
 	}
-	out := receive(t, done)
-	if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted || !out.res.Invoked || out.res.OutcomeKind != modelexec.OutcomeNone {
-		t.Fatalf("Wait() = %+v, %v", out.res, out.err)
-	}
-	s := p.loaded(t, p.sid)
-	requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
-	if c := countRecords(s); c.responses != 0 || c.failures != 0 || c.usages != 0 {
-		t.Fatalf("fabricated outcome: %+v", c)
-	}
-	mustIdle(t, p.rt)
 }
 
 func TestRunInvokeErrorEndsRunAsError(t *testing.T) {
@@ -493,7 +521,7 @@ func TestRunInvokeErrorEndsRunAsError(t *testing.T) {
 	}
 }
 
-func TestRunCancelDuringOutcomeCommitInterrupts(t *testing.T) {
+func TestRunCancelDuringOutcomeCommitCancels(t *testing.T) {
 	for name, tc := range map[string]struct {
 		resp  func() *session.ModelResponse
 		calls int
@@ -519,11 +547,11 @@ func TestRunCancelDuringOutcomeCommitInterrupts(t *testing.T) {
 			}}
 			p = newPrepared(t, inv, nil)
 			res, err := runWait(p.rt, userRun("hello"))
-			if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || !res.OutcomeCommit.Accepted || len(res.RequestedCalls) != tc.calls {
+			if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || !res.OutcomeCommit.Accepted || len(res.RequestedCalls) != tc.calls {
 				t.Fatalf("run = %+v, %v", res, err)
 			}
 			s := p.loaded(t, p.sid)
-			requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
+			requireEnded(t, s, res.RunID, session.RunEndedCancelled)
 			// Cancellation, not unavailability, is the honest reason.
 			requireNotInvoked(t, s, res.RequestedCalls, session.ToolNotInvokedCancelled)
 			mustIdle(t, p.rt)

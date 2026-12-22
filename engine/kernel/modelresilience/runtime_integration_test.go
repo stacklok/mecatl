@@ -765,15 +765,15 @@ func TestRuntimeSessionsShareBreaker(t *testing.T) {
 }
 
 func TestRuntimeCancelDuringWaits(t *testing.T) {
-	// requireInterrupted cancels run and checks it ended interrupted with no
+	// requireCancelled cancels run and checks it ended cancelled with no
 	// outcome for the aborted invocation.
-	requireInterrupted := func(t *testing.T, rt *sessionruntime.SessionRuntime, run *sessionruntime.Run) {
+	requireCancelled := func(t *testing.T, rt *sessionruntime.SessionRuntime, run *sessionruntime.Run) {
 		t.Helper()
 		if err := run.Cancel(); err != nil {
 			t.Fatalf("Cancel() = %v", err)
 		}
 		res, err := wait(t, run)
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted {
+		if !errors.Is(err, context.Canceled) || errors.Is(err, resourcegroup.ErrGroupShuttingDown) || res.EndReason != session.RunEndedCancelled {
 			t.Fatalf("canceled run = %+v, %v", res, err)
 		}
 		if c, _ := countRecords(t, rt); c.responses != 0 || c.failures != 0 {
@@ -803,7 +803,7 @@ func TestRuntimeCancelDuringWaits(t *testing.T) {
 		failedAt := e.clock.Now()
 		inner.finish(t, out)
 		e.clock.waitForDeadline(t, failedAt.Add(2*time.Second))
-		requireInterrupted(t, rt, run)
+		requireCancelled(t, rt, run)
 		if n := inner.calls.Load(); n != 1 {
 			t.Fatalf("inner calls = %d, want 1", n)
 		}
@@ -818,7 +818,7 @@ func TestRuntimeCancelDuringWaits(t *testing.T) {
 		rt := e.runtime(t, wrap(t, inner, modelresilience.Config{Clock: e.clock, MaxAttempts: 3, RecoveryBudget: 10 * time.Second, Breaker: breaker}))
 		run := startRun(t, rt)
 		e.clock.waitForDeadline(t, reopenAt)
-		requireInterrupted(t, rt, run)
+		requireCancelled(t, rt, run)
 		if n := inner.calls.Load(); n != 0 {
 			t.Fatalf("inner calls = %d, want 0", n)
 		}
@@ -836,7 +836,7 @@ func TestRuntimeCancelDuringWaits(t *testing.T) {
 		rt := e.runtime(t, wrap(t, inner, modelresilience.Config{Clock: e.clock, MaxAttempts: 3, Breaker: breaker}))
 		run := startRun(t, rt)
 		inner.awaitInvoke(t) // holding the single probe
-		requireInterrupted(t, rt, run)
+		requireCancelled(t, rt, run)
 		// The canceled probe was released neutrally, so another session probes
 		// at once instead of failing fast on an active probe.
 		requireBreakerAdmits(t, e, breaker)

@@ -25,7 +25,29 @@ var (
 	// ErrCallComplete reports Execute on a Call or Batch that already started
 	// or reached a terminal state.
 	ErrCallComplete = errors.New("tool call already complete")
+	// ErrCancelled is a caller-supplied context.WithCancelCause cause marking
+	// an operation-context cancellation as explicit user cancellation rather
+	// than host or executor interruption. When context.Cause of the operation
+	// context matches it (errors.Is, so it may be wrapped or joined), a
+	// cancellation-refused admission settles session.ToolNotInvokedCancelled
+	// and an Execute error settles session.ToolIndeterminateCancelled; any
+	// other operation-context cancellation (including plain context.Canceled or
+	// context.DeadlineExceeded) fails closed to
+	// session.ToolNotInvokedInterrupted and
+	// session.ToolIndeterminateExecutorLost. This package never returns
+	// ErrCancelled: Call and Batch still return the operation context's Err (or
+	// the gate's refusal error) as documented.
+	ErrCancelled = errors.New("tool execution cancelled")
 )
+
+// cancelDispositionReasons maps an operation-context cancellation cause to
+// the Indeterminate and NotInvoked reasons recorded for calls it stopped.
+func cancelDispositionReasons(cause error) (session.ToolIndeterminateReason, session.ToolNotInvokedReason) {
+	if errors.Is(cause, ErrCancelled) {
+		return session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
+	}
+	return session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted
+}
 
 // Stage is the closed in-memory vocabulary of Call progress. A Result's Stage
 // names the last phase reached; with a non-nil error it is where the Call

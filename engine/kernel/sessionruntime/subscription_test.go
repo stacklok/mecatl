@@ -689,7 +689,7 @@ func TestProvisionalDiscardedOnProvenNonPersistence(t *testing.T) {
 					t.Fatalf("Cancel() = %v", err)
 				}
 			},
-			events: seq(runStart, runDiscard), reason: session.RunEndedInterrupted, err: context.Canceled,
+			events: seq(runStart, runDiscard), reason: session.RunEndedCancelled, err: context.Canceled,
 		},
 		"invoke error": {
 			stop: func(t *testing.T, sc *scripted, _ *sessionruntime.Run) {
@@ -722,7 +722,7 @@ func TestProvisionalDiscardedOnProvenNonPersistence(t *testing.T) {
 			}
 			tc.stop(t, sc, run)
 			res, err := run.Wait(context.Background())
-			if !errors.Is(err, tc.err) || res.EndReason != tc.reason {
+			if !errors.Is(err, tc.err) || (tc.reason == session.RunEndedCancelled && errors.Is(err, resourcegroup.ErrGroupShuttingDown)) || res.EndReason != tc.reason {
 				t.Fatalf("run = %+v, %v", res, err)
 			}
 			evs := requireEvents(t, sub, tc.events...)
@@ -731,7 +731,7 @@ func TestProvisionalDiscardedOnProvenNonPersistence(t *testing.T) {
 					t.Fatalf("ProvisionalDiscarded = %+v", d)
 				}
 			}
-			if e := evs[len(evs)-1].RunEnded; e.Result.EndReason != tc.reason || !errors.Is(e.Err, tc.err) || e.RunID != res.RunID {
+			if e := evs[len(evs)-1].RunEnded; e.Result.EndReason != tc.reason || !errors.Is(e.Err, tc.err) || (tc.reason == session.RunEndedCancelled && errors.Is(e.Err, resourcegroup.ErrGroupShuttingDown)) || e.RunID != res.RunID {
 				t.Fatalf("RunEnded = %+v", e)
 			}
 			requireNoEvent(t, sub)
@@ -786,7 +786,7 @@ func TestStalledSubscriberNeverBlocks(t *testing.T) {
 	if err := within(t, canceled.Cancel); err != nil {
 		t.Fatalf("Cancel() = %v", err)
 	}
-	if out := wait(canceled); !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted {
+	if out := wait(canceled); !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled {
 		t.Fatalf("canceled run = %+v, %v", out.res, out.err)
 	}
 	if err := within(t, func() error { return p.rt.Shutdown(context.Background()) }); err != nil {
@@ -1146,7 +1146,7 @@ func TestShutdownDrainsSubscriptions(t *testing.T) {
 	shut := make(chan error, 1)
 	go func() { shut <- p.rt.Shutdown(context.Background()) }()
 	res, err := run.Wait(context.Background())
-	if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted {
+	if !shutdownErr(err) || res.EndReason != session.RunEndedInterrupted {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	if err := receive(t, shut); err != nil {
@@ -1157,7 +1157,7 @@ func TestShutdownDrainsSubscriptions(t *testing.T) {
 	}
 	// Queued drain events are delivered before the shutdown error.
 	evs := requireEvents(t, sub, seq(runStart, runDiscard)...)
-	if e := evs[len(evs)-1].RunEnded; e.Result.EndReason != session.RunEndedInterrupted || !errors.Is(e.Err, context.Canceled) {
+	if e := evs[len(evs)-1].RunEnded; e.Result.EndReason != session.RunEndedInterrupted || !shutdownErr(e.Err) {
 		t.Fatalf("RunEnded = %+v", e)
 	}
 	final := requireChain(t, st.Snapshot.Head(), evs)

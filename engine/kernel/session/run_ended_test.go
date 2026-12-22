@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
@@ -27,6 +28,35 @@ func TestRunEnded(t *testing.T) {
 	r, err = newRunEndedRecord(RunEnded{}, RunID{}, testLimits())
 	if !errors.Is(err, codec.ErrInvalidData) || r != nil {
 		t.Fatalf("zero interruption record: %v", err)
+	}
+}
+
+func TestRunEndedCancelledAndInterruptedAreDistinct(t *testing.T) {
+	if RunEndedCancelled == RunEndedInterrupted || RunEndedCancelled != "cancelled" || RunEndedInterrupted != "interrupted" {
+		t.Fatal("cancelled and interrupted labels must be distinct stable strings")
+	}
+	for _, reason := range []RunEndedReason{RunEndedCancelled, RunEndedInterrupted} {
+		for _, bulk := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/bulk=%t", reason, bulk), func(t *testing.T) {
+				v := RunEnded{RunID: 1, Reason: reason, BulkToolCloseout: bulk}
+				if err := v.Validate(); err != nil {
+					t.Fatal(err)
+				}
+				r, err := newRunEndedRecord(RunEnded{Reason: reason, BulkToolCloseout: bulk}, allocatedRun(t, testSessionID(t), 1), testLimits())
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := codec.Decode[sessionformat.RunEnded](r.format().Payload, testLimits())
+				if err != nil || !got.Equal(v) {
+					t.Fatalf("roundtrip: %v", err)
+				}
+			})
+		}
+	}
+	for _, reason := range []RunEndedReason{"", "canceled", "Cancelled"} {
+		if _, err := newRunEndedRecord(RunEnded{Reason: reason}, allocatedRun(t, testSessionID(t), 1), testLimits()); !errors.Is(err, codec.ErrInvalidData) {
+			t.Fatalf("reason %q: %v", reason, err)
+		}
 	}
 }
 

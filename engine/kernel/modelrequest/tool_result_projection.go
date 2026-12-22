@@ -81,6 +81,8 @@ func notInvokedNotice(reason sessionformat.ToolNotInvokedReason) string {
 		return "Tool was not invoked because of an infrastructure failure"
 	case sessionformat.ToolNotInvokedCancelled:
 		return "Tool invocation was cancelled before execution"
+	case sessionformat.ToolNotInvokedInterrupted:
+		return "Tool invocation was interrupted before execution"
 	default:
 		return "Tool was not invoked"
 	}

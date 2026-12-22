@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 45c44fb50b3b61c99d2107bb0d5c147b8842263d1c151931d4f83781eba284ec.
+// Selected view layouts, source policy and documentation fingerprint: 0472a29d4c3a0bb0462d937a82c6caa881f1f5b8f03ad9204541e1d36d562af5.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -1953,8 +1953,8 @@ func (v RunEndedView) MutableClone() dtogenType0.RunEnded {
 // Reason is required and uses the closed RunEnded vocabulary; empty and
 // unknown labels are rejected. Labels must be valid UTF-8, at most
 // MaxRunEndedReasonBytes bytes. Earlier experimental numeric codes reject.
-// The taxonomy is provisional: revisit the combined interruption category
-// only if usage establishes a useful cancellation/interruption distinction.
+// RunEndedCancelled records explicit user cancellation; RunEndedInterrupted
+// records host, crash, or provider-initiated interruption.
 func (v RunEndedView) Reason() dtogenType0.RunEndedReason {
 	if v.value == nil {
 		return *new(dtogenType0.RunEndedReason)

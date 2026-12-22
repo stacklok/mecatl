@@ -104,6 +104,24 @@ func TestInteractionEveryMinimalEndingReservation(t *testing.T) {
 	}
 }
 
+// TestInteractionOnlyLimitAndCaptureFailedAreMinimalEndings pins that user
+// cancellation and host interruption never receive the emergency soft-limit
+// bypass or reservation, and that every closed label fits the reserved shape.
+func TestInteractionOnlyLimitAndCaptureFailedAreMinimalEndings(t *testing.T) {
+	s, _ := internalFixture(t)
+	run := RunID{sessionID: s.Snapshot().SessionID(), ordinal: math.MaxUint64}
+	largest := interactionRecord(t)(newRunEndedRecord(RunEnded{Reason: RunEndedCaptureFailed, BulkToolCloseout: true}, run, s.policy.PayloadLimits))
+	for _, reason := range []RunEndedReason{RunEndedError, RunEndedRefusal, RunEndedCancelled, RunEndedInterrupted, RunEndedLimit, RunEndedCaptureFailed} {
+		r := interactionRecord(t)(newRunEndedRecord(RunEnded{Reason: reason, BulkToolCloseout: true}, run, s.policy.PayloadLimits))
+		if len(r.value.Payload) > len(largest.value.Payload) {
+			t.Fatalf("%s exceeds reserved minimal shape", reason)
+		}
+		if want := reason == RunEndedLimit || reason == RunEndedCaptureFailed; r.minimalEnding() != want {
+			t.Fatalf("%s minimalEnding = %t, want %t", reason, !want, want)
+		}
+	}
+}
+
 func TestInteractionMinimalEndingExactHardBounds(t *testing.T) {
 	for _, reason := range []RunEndedReason{RunEndedLimit, RunEndedCaptureFailed} {
 		for _, dimension := range []string{"records", "bytes", "work"} {

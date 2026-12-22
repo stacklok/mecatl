@@ -1372,7 +1372,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Snapshot: %v", err)
 		}
-		assertLastRunOutcome(t, snap, session.RunEndedInterrupted)
+		assertLastRunOutcome(t, snap, session.RunEndedCancelled)
 	})
 }
 

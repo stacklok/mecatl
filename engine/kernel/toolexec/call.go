@@ -118,11 +118,14 @@ func (c *Call) pause(err error) (Result, error) {
 // Once a disposition is chosen it is committed: a live-context Prepare error
 // settles ToolNotInvokedInfrastructureFailed, a valid invocation rejected for
 // limits before append settles ToolNotInvokedPreparationFailed, a
-// cancellation-caused admission refusal settles ToolNotInvokedCancelled, and
-// an Execute error settles ToolIndeterminate with omitted output. After that
-// disposition is accepted, Execute returns the causing Prepare, opCtx, or
-// Executor error, or nil for the Executor's own disposition. Any other
-// admission refusal is returned as is without writing.
+// cancellation-caused admission refusal settles ToolNotInvokedInterrupted, and
+// an Execute error settles ToolIndeterminate with omitted output (reason
+// ToolIndeterminateExecutorLost after opCtx ends). An opCtx whose cause
+// matches ErrCancelled records ToolNotInvokedCancelled and
+// ToolIndeterminateCancelled instead. After that disposition is accepted,
+// Execute returns the causing Prepare, opCtx, or Executor error, or nil for
+// the Executor's own disposition. Any other admission refusal is returned as
+// is without writing.
 //
 // A commit error matching session.ErrAcceptanceUnknown pauses the Call for
 // RetryCommit. An accepted commit that leaves the gate reload-required returns
@@ -310,7 +313,8 @@ func (c *Call) admitAndExecute(opCtx context.Context) (Result, error) {
 			// Execute never ran. If ownership was actually lost or the gate
 			// shut down, the gate refuses this commit before authoring.
 			c.primaryErr = ctxErr
-			return c.commitDisposition(notInvoked(session.ToolNotInvokedCancelled))
+			_, reason := cancelDispositionReasons(context.Cause(opCtx))
+			return c.commitDisposition(notInvoked(reason))
 		}
 		return c.finish(admitErr)
 	}
@@ -319,7 +323,8 @@ func (c *Call) admitAndExecute(opCtx context.Context) (Result, error) {
 		reason := session.ToolIndeterminateOther
 		c.primaryErr = execErr
 		if ctxErr := opCtx.Err(); ctxErr != nil {
-			reason, c.primaryErr = session.ToolIndeterminateCancelled, ctxErr
+			reason, _ = cancelDispositionReasons(context.Cause(opCtx))
+			c.primaryErr = ctxErr
 		}
 		return c.commitDisposition(indeterminate(reason))
 	}

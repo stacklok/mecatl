@@ -9,6 +9,7 @@
     method func (*Gate).Reload(ctx context.Context) error
     method func (*Gate).Retry() (session.CommitResult, error)
     method func (*Gate).Shutdown(drainCtx context.Context) error
+    method func (*Gate).ShuttingDown() bool
     method func (*Gate).Snapshot() (session.Snapshot, error)
     method func (Config).Validate() error
 func New(handle *resourcegroup.Handle, sess *session.Session, cfg Config) (*Gate, error)

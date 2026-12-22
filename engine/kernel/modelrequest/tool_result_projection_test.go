@@ -24,6 +24,7 @@ func TestConstructToolNotInvokedNotices(t *testing.T) {
 		{session.ToolNotInvokedPreparationFailed, "Tool invocation could not be prepared"},
 		{session.ToolNotInvokedInfrastructureFailed, "Tool was not invoked because of an infrastructure failure"},
 		{session.ToolNotInvokedCancelled, "Tool invocation was cancelled before execution"},
+		{session.ToolNotInvokedInterrupted, "Tool invocation was interrupted before execution"},
 		{session.ToolNotInvokedOther, "Tool was not invoked"},
 	} {
 		t.Run(string(tc.reason), func(t *testing.T) {
@@ -156,7 +157,8 @@ func TestConstructBulkCloseoutExplicitDispositionWins(t *testing.T) {
 	var err error
 	f.run, err = f.b.StartRun()
 	requireConstruction(t, err)
-	got := f.build(format.ParametersV1{}).Request().MutableClone().Conversation
+	built := f.build(format.ParametersV1{})
+	got := built.Request().MutableClone().Conversation
 	for i, want := range []struct {
 		outcome format.ToolOutcome
 		notice  string
@@ -173,8 +175,10 @@ func TestConstructBulkCloseoutExplicitDispositionWins(t *testing.T) {
 	f.submit()
 	loaded, err := session.Load(t.Context(), f.h, f.run.SessionID(), testConfigFor(f.policy))
 	requireConstruction(t, err)
-	if _, err := Construct(loaded.Snapshot(), format.ParametersV1{}, testLimits()); err != nil {
-		t.Fatal(err)
+	replayed, err := Construct(loaded.Snapshot(), format.ParametersV1{}, testLimits())
+	requireConstruction(t, err)
+	if replayed.Request().CID() != built.Request().CID() {
+		t.Fatalf("replayed CID = %s, want %s", replayed.Request().CID(), built.Request().CID())
 	}
 	requireConstruction(t, f.b.Discard())
 }
@@ -182,7 +186,7 @@ func TestConstructBulkCloseoutExplicitDispositionWins(t *testing.T) {
 // TestConstructBulkCloseoutAnyNonCompletedReason proves replay projection keys on
 // the bulk-closeout fact, not on a Limit/CaptureFailed reason.
 func TestConstructBulkCloseoutAnyNonCompletedReason(t *testing.T) {
-	for _, reason := range []session.RunEndedReason{session.RunEndedError, session.RunEndedRefusal, session.RunEndedInterrupted} {
+	for _, reason := range []session.RunEndedReason{session.RunEndedError, session.RunEndedRefusal, session.RunEndedCancelled, session.RunEndedInterrupted} {
 		t.Run(string(reason), func(t *testing.T) {
 			f := newConstructionFixture(t)
 			f.response([]session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "one"}}, {Call: &session.RequestedCall{Name: "tool", ProviderCallID: "two"}}}, nil)
@@ -190,7 +194,8 @@ func TestConstructBulkCloseoutAnyNonCompletedReason(t *testing.T) {
 			var err error
 			f.run, err = f.b.StartRun()
 			requireConstruction(t, err)
-			got := f.build(format.ParametersV1{}).Request().MutableClone().Conversation
+			built := f.build(format.ParametersV1{})
+			got := built.Request().MutableClone().Conversation
 			for i := 1; i <= 2; i++ {
 				result := got[i].ToolResult
 				if result == nil || result.Outcome != format.ToolOutcomeNotInvoked || len(result.Parts) != 1 || *result.Parts[0].Text != "Tool was not invoked" {
@@ -200,8 +205,10 @@ func TestConstructBulkCloseoutAnyNonCompletedReason(t *testing.T) {
 			f.submit()
 			loaded, err := session.Load(t.Context(), f.h, f.run.SessionID(), testConfigFor(f.policy))
 			requireConstruction(t, err)
-			if _, err := Construct(loaded.Snapshot(), format.ParametersV1{}, testLimits()); err != nil {
-				t.Fatal(err)
+			replayed, err := Construct(loaded.Snapshot(), format.ParametersV1{}, testLimits())
+			requireConstruction(t, err)
+			if replayed.Request().CID() != built.Request().CID() {
+				t.Fatalf("replayed CID = %s, want %s", replayed.Request().CID(), built.Request().CID())
 			}
 			requireConstruction(t, f.b.Discard())
 		})

@@ -509,59 +509,80 @@ func TestToolConcurrentErrorsCaptureFailedAndReload(t *testing.T) {
 }
 
 func TestToolConcurrentCancelRunningAndWhilePaused(t *testing.T) {
-	t.Run("cancel while running", func(t *testing.T) {
-		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
-		inv, log := turns(callsResponse(
-			requested("c1", "read", `{}`),
-			requested("c2", "read", `{}`),
-			requested("c3", "write", `{}`),
-		))
-		exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
-			if in.Call.Name() == "read" {
-				return toolexec.ConcurrencyParallelRead
+	// A mixed wave: R1 returns cleanly, R2 is in flight, and serial M3 never
+	// starts. The signal decides every reason, never mixing cancelled and
+	// interrupted dispositions. R2 returns its context's cause, which under
+	// Shutdown matches ErrGroupShuttingDown and must not skip the closeout.
+	for _, signal := range []string{"cancel", "shutdown"} {
+		t.Run(signal+" while running", func(t *testing.T) {
+			r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
+			var r2Cause error
+			inv, log := turns(callsResponse(
+				requested("c1", "read", `{}`),
+				requested("c2", "read", `{}`),
+				requested("c3", "write", `{}`),
+			))
+			exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
+				if in.Call.Name() == "read" {
+					return toolexec.ConcurrencyParallelRead
+				}
+				return toolexec.ConcurrencySerial
+			})
+			exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+				switch in.Invocation.CallID().RequestRelative() {
+				case 1:
+					close(r1Entered)
+					<-r2Entered
+					<-ctx.Done()
+					return textOutcome(session.ToolReturnSuccess, "r1-clean"), nil
+				case 2:
+					close(r2Entered)
+					<-r1Entered
+					<-ctx.Done()
+					r2Cause = context.Cause(ctx)
+					return toolexec.Outcome{}, r2Cause
+				default:
+					return toolexec.Outcome{}, errors.New("M3 must not run")
+				}
 			}
-			return toolexec.ConcurrencySerial
-		})
-		exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
-			switch in.Invocation.CallID().RequestRelative() {
-			case 1:
-				close(r1Entered)
-				<-r2Entered
-				<-ctx.Done()
-				return textOutcome(session.ToolReturnSuccess, "r1-clean"), nil
-			case 2:
-				close(r2Entered)
-				<-r1Entered
-				<-ctx.Done()
-				return toolexec.Outcome{}, ctx.Err()
-			default:
-				return toolexec.Outcome{}, errors.New("M3 must not run")
-			}
-		}
 
-		p := newToolRuntime(t, inv, exec)
-		run, err := p.rt.StartRun(userRun("cancel"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitSignal(t, r1Entered, "R1 entry")
-		waitSignal(t, r2Entered, "R2 entry")
-		if err := run.Cancel(); err != nil {
-			t.Fatalf("run.Cancel() = %v", err)
-		}
-		res, err := run.Wait(context.Background())
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || res.ToolCalls != 2 {
-			t.Fatalf("Run.Wait() = %+v, %v", res, err)
-		}
-		if len(log.all()) != 1 {
-			t.Fatalf("model turns = %d, want 1", len(log.all()))
-		}
-		loaded := p.loaded(t, p.sid)
-		calls := requestedCalls(loaded)[0]
-		requireDisposition(t, loaded, calls[0], textOutcome(session.ToolReturnSuccess, "r1-clean"))
-		requireDisposition(t, loaded, calls[1], indeterminateDisposition(session.ToolIndeterminateCancelled))
-		requireDisposition(t, loaded, calls[2], notInvokedDisposition(session.ToolNotInvokedCancelled))
-	})
+			p := newToolRuntime(t, inv, exec)
+			run, err := p.rt.StartRun(userRun("cancel"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitSignal(t, r1Entered, "R1 entry")
+			waitSignal(t, r2Entered, "R2 entry")
+			shutdown := signal == "shutdown"
+			reason, indeterminate, notInvoked, wantErr := session.RunEndedCancelled, session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled, cancelledErr
+			shut := make(chan error, 1)
+			if shutdown {
+				reason, indeterminate, notInvoked, wantErr = session.RunEndedInterrupted, session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted, shutdownErr
+				go func() { shut <- p.rt.Shutdown(context.Background()) }()
+			} else if err := run.Cancel(); err != nil {
+				t.Fatalf("run.Cancel() = %v", err)
+			}
+			res, err := run.Wait(context.Background())
+			if !wantErr(err) || res.EndReason != reason || res.Stage != sessionruntime.RunStageCompleted || res.ToolCalls != 2 {
+				t.Fatalf("Run.Wait() = %+v, %v", res, err)
+			}
+			requireSignalCause(t, r2Cause, shutdown)
+			if len(log.all()) != 1 {
+				t.Fatalf("model turns = %d, want 1", len(log.all()))
+			}
+			loaded := p.loaded(t, p.sid)
+			calls := requestedCalls(loaded)[0]
+			requireDisposition(t, loaded, calls[0], textOutcome(session.ToolReturnSuccess, "r1-clean"))
+			requireDisposition(t, loaded, calls[1], indeterminateDisposition(indeterminate))
+			requireDisposition(t, loaded, calls[2], notInvokedDisposition(notInvoked))
+			requireEnded(t, loaded, res.RunID, reason)
+			if shutdown {
+				if err := receive(t, shut); err != nil {
+					t.Fatalf("Shutdown() = %v", err)
+				}
+			}
+		})
+	}
 
 	t.Run("cancel while paused immediately signals running sibling", func(t *testing.T) {
 		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
@@ -599,7 +620,9 @@ func TestToolConcurrentCancelRunningAndWhilePaused(t *testing.T) {
 		}
 
 		// Cancel while paused MUST immediately cancel R2's Admission.Context().
-		run.Cancel()
+		if err := run.Cancel(); err != nil {
+			t.Fatalf("Cancel() = %v", err)
+		}
 		waitSignal(t, r2Canceled, "R2 cancellation while run is paused")
 
 		p.store.setHook(nil)
@@ -607,9 +630,14 @@ func TestToolConcurrentCancelRunningAndWhilePaused(t *testing.T) {
 			t.Fatalf("RetryCommit() = %v", err)
 		}
 		res, err := run.Wait(context.Background())
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || res.ToolCalls != 2 {
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.ToolCalls != 2 {
 			t.Fatalf("Wait() after RetryCommit = %+v, %v", res, err)
 		}
+		loaded := p.loaded(t, p.sid)
+		calls := requestedCalls(loaded)[0]
+		requireDisposition(t, loaded, calls[0], textOutcome(session.ToolReturnSuccess, "r1"))
+		requireDisposition(t, loaded, calls[1], indeterminateDisposition(session.ToolIndeterminateCancelled))
+		requireEnded(t, loaded, res.RunID, session.RunEndedCancelled)
 	})
 }
 

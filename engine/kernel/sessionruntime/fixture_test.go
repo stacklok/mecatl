@@ -19,6 +19,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
+	"github.com/stacklok/mecatl/engine/kernel/toolexec"
 )
 
 var errStorage = errors.New("injected storage failure")
@@ -540,6 +541,31 @@ func requireEnded(t *testing.T, s session.Snapshot, run session.RunID, reason se
 		t.Fatalf("active = %v, ending = %v %q; want %v %q", s.ActiveRun(), end.RunID(), end.Reason(), run, reason)
 	}
 	return end
+}
+
+// cancelledErr reports whether err is a Run.Cancel ending's error:
+// context.Canceled, never resourcegroup.ErrGroupShuttingDown.
+func cancelledErr(err error) bool {
+	return errors.Is(err, context.Canceled) && !errors.Is(err, resourcegroup.ErrGroupShuttingDown)
+}
+
+// shutdownErr reports whether err is a Shutdown closeout's error, matching
+// both context.Canceled and resourcegroup.ErrGroupShuttingDown.
+func shutdownErr(err error) bool {
+	return errors.Is(err, context.Canceled) && errors.Is(err, resourcegroup.ErrGroupShuttingDown)
+}
+
+// requireSignalCause checks the context.Cause an Invoker or Executor observed:
+// Shutdown's matches resourcegroup.ErrGroupShuttingDown (not context.Canceled
+// or toolexec.ErrCancelled); Run.Cancel's matches context.Canceled and
+// toolexec.ErrCancelled (not resourcegroup.ErrGroupShuttingDown).
+func requireSignalCause(t *testing.T, cause error, shutdown bool) {
+	t.Helper()
+	shutting, cancelled := errors.Is(cause, resourcegroup.ErrGroupShuttingDown), errors.Is(cause, toolexec.ErrCancelled)
+	if shutdown && (!shutting || cancelled || errors.Is(cause, context.Canceled)) ||
+		!shutdown && (!errors.Is(cause, context.Canceled) || !cancelled || shutting) {
+		t.Fatalf("context.Cause = %v; shutdown=%t", cause, shutdown)
+	}
 }
 
 // mustIdle proves the runtime is idle by committing an empty-effect batch.

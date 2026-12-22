@@ -182,10 +182,10 @@ func TestStorageWaitControlPlaneStaysResponsive(t *testing.T) {
 		append int32
 		end    session.RunEndedReason
 	}{
-		"request commit":   {appendRequest1, session.RunEndedInterrupted},
-		"outcome commit":   {appendOutcome1, session.RunEndedInterrupted},
-		"tool invocation":  {appendInvocation, session.RunEndedInterrupted},
-		"tool disposition": {appendDisposition, session.RunEndedInterrupted},
+		"request commit":   {appendRequest1, session.RunEndedCancelled},
+		"outcome commit":   {appendOutcome1, session.RunEndedCancelled},
+		"tool invocation":  {appendInvocation, session.RunEndedCancelled},
+		"tool disposition": {appendDisposition, session.RunEndedCancelled},
 		// The closeout was authored before Cancel, so it keeps its reason.
 		"closeout": {appendCloseout, session.RunEndedCompleted},
 	} {
@@ -275,6 +275,7 @@ func TestStorageWaitCancellationSignalsRunningWorker(t *testing.T) {
 		for _, signal := range []string{"cancel", "shutdown"} {
 			t.Run(hold+"/"+signal, func(t *testing.T) {
 				r1Entered, r2Entered, sawCancel := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				var cause error
 				inv, _ := turns(callsResponse(requested("c1", "read", `{"n":1}`), requested("c2", "read", `{"n":2}`)))
 				exec := readExec(func(ctx context.Context, rel uint64) (toolexec.Outcome, error) {
 					switch rel {
@@ -288,8 +289,11 @@ func TestStorageWaitCancellationSignalsRunningWorker(t *testing.T) {
 						close(r2Entered)
 					}
 					<-ctx.Done()
+					// Returning the cause guards against mistaking Shutdown's
+					// ErrGroupShuttingDown-matching cause for a closed gate.
+					cause = context.Cause(ctx)
 					close(sawCancel)
-					return toolexec.Outcome{}, ctx.Err()
+					return toolexec.Outcome{}, cause
 				})
 				p := newToolRuntime(t, inv, exec)
 				n, running := int32(4), r1Entered // R2's invocation
@@ -328,25 +332,31 @@ func TestStorageWaitCancellationSignalsRunningWorker(t *testing.T) {
 						t.Fatalf("Shutdown() = %v", err)
 					}
 				}
-				if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 1 {
+				shutdown := signal == "shutdown"
+				reason, indeterminate, notInvoked, wantErr := session.RunEndedCancelled, session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled, cancelledErr
+				if shutdown {
+					reason, indeterminate, notInvoked, wantErr = session.RunEndedInterrupted, session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted, shutdownErr
+				}
+				if !wantErr(out.err) || out.res.EndReason != reason || out.res.Stage != sessionruntime.RunStageCompleted || inv.calls.Load() != 1 {
 					t.Fatalf("run = %+v, %v", out.res, out.err)
 				}
+				requireSignalCause(t, cause, shutdown)
 				s := p.loaded(t, p.sid)
 				calls := requestedCalls(s)[0]
 				if hold == "invocation" {
 					// The canceled running call is indeterminate, never not
 					// invoked; the held call's accepted invocation loses final
-					// admission.
-					requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateCancelled))
+					// admission. Both reasons follow the signal, never mixed.
+					requireDisposition(t, s, calls[0], indeterminateDisposition(indeterminate))
 					if _, ok := invocationOf(s, calls[1]); !ok || exec.executesFor(calls[1]) != 0 {
 						t.Fatalf("R2 invocation accepted = %v, executes = %d", ok, exec.executesFor(calls[1]))
 					}
-					requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
+					requireDisposition(t, s, calls[1], notInvokedDisposition(notInvoked))
 				} else {
 					requireDisposition(t, s, calls[0], textOutcome(session.ToolReturnSuccess, "r1"))
-					requireDisposition(t, s, calls[1], indeterminateDisposition(session.ToolIndeterminateCancelled))
+					requireDisposition(t, s, calls[1], indeterminateDisposition(indeterminate))
 				}
-				requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
+				requireEnded(t, s, out.res.RunID, reason)
 			})
 		}
 	}
@@ -550,7 +560,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 		promptly(t, "Cancel", func() { _ = run.Cancel() })
 		b.open()
 		out := receive(t, waitAsync(context.Background(), run))
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted ||
+		if !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled ||
 			!out.res.RequestCommit.Accepted || inv.calls.Load() != 0 {
 			t.Fatalf("run = %+v, %v (invokes %d)", out.res, out.err, inv.calls.Load())
 		}
@@ -558,7 +568,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 		if c := countRecords(s); c.requests != 1 || c.responses != 0 {
 			t.Fatalf("records = %+v", c)
 		}
-		requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, out.res.RunID, session.RunEndedCancelled)
 	})
 
 	t.Run("model response", func(t *testing.T) {
@@ -571,7 +581,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 		promptly(t, "Cancel", func() { _ = run.Cancel() })
 		b.open()
 		out := receive(t, waitAsync(context.Background(), run))
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted || !out.res.OutcomeCommit.Accepted ||
+		if !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled || !out.res.OutcomeCommit.Accepted ||
 			inv.calls.Load() != 1 || exec.prepares.Load() != 0 || exec.executes.Load() != 0 {
 			t.Fatalf("run = %+v, %v (prepares %d, executes %d)", out.res, out.err, exec.prepares.Load(), exec.executes.Load())
 		}
@@ -582,7 +592,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 			t.Fatalf("requested calls = %v", calls)
 		}
 		requireNotInvoked(t, s, calls, session.ToolNotInvokedCancelled)
-		requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, out.res.RunID, session.RunEndedCancelled)
 	})
 
 	t.Run("tool invocation after sibling returned", func(t *testing.T) {
@@ -608,7 +618,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 		b.open()
 
 		out := receive(t, waitAsync(context.Background(), run))
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted {
+		if !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled {
 			t.Fatalf("run = %+v, %v", out.res, out.err)
 		}
 		s := p.loaded(t, p.sid)
@@ -619,7 +629,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 			t.Fatalf("R2 invocation accepted = %v, executes = %d", ok, exec.executesFor(calls[1]))
 		}
 		requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
-		requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, out.res.RunID, session.RunEndedCancelled)
 	})
 }
 
@@ -746,7 +756,7 @@ func TestStorageWaitSiblingFailureStopsHeldInvocation(t *testing.T) {
 				t.Fatalf("run = %+v, %v; want primary errExecute", out.res, out.err)
 			}
 			requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateOther))
-			requireDisposition(t, s, calls[1], indeterminateDisposition(session.ToolIndeterminateCancelled))
+			requireDisposition(t, s, calls[1], indeterminateDisposition(session.ToolIndeterminateOther))
 			requireDisposition(t, s, calls[2], notInvokedDisposition(session.ToolNotInvokedOther))
 			requireEnded(t, s, out.res.RunID, session.RunEndedError)
 		})
