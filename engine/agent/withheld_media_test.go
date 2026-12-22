@@ -125,6 +125,13 @@ func TestContentRejectionWithholdsToolResultMedia(t *testing.T) {
 	if rec.count() != 3 {
 		t.Fatalf("requests = %d, want 3", rec.count())
 	}
+	kept := false
+	for _, m := range sess.Conversation.Messages {
+		kept = kept || m.MediaWithheld && m.ToolResult != nil && len(m.ToolResult.Parts) == 1
+	}
+	if !kept {
+		t.Fatal("saved conversation lost the tool-result image or its withheld mark")
+	}
 	for _, m := range rec.get(2).Messages {
 		if m.ToolResult == nil || m.ToolResult.CallID != "shot" {
 			continue

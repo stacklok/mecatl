@@ -330,7 +330,8 @@ func retryableStatus(code int) bool {
 
 // ContentRejected implements port.ContentRejectionError.
 func (e *openaichatStreamError) ContentRejected() bool {
-	return contentRejectedStatus(e.status) && !isContextOverflowMessage(e.msg)
+	return contentRejectedStatus(e.status) && !isContextOverflowMessage(e.msg) &&
+		e.metadata.providerCode != "context_length_exceeded"
 }
 
 func contentRejectedStatus(code int) bool {

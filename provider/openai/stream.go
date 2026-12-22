@@ -384,6 +384,15 @@ func (e *httpMetadataError) RetryNotBefore() (time.Time, bool) {
 	return e.metadata.retryNotBefore, e.metadata.hasRetryAfter
 }
 
+// ContentRejected implements port.ContentRejectionError. A refused encrypted
+// reasoning replay is also a 400, but the media isn't its cause.
+func (e *httpMetadataError) ContentRejected() bool {
+	var apiErr *oai.Error
+	return errors.As(e.err, &apiErr) && contentRejectedStatus(apiErr.StatusCode) &&
+		!isContextOverflowMessage(apiErr.Message) && !isContextOverflowMessage(apiErr.Code) &&
+		apiErr.Code != "context_length_exceeded" && !isInvalidEncryptedContent(apiErr)
+}
+
 // providerErrorText renders only harness/standard-library text. Raw messages
 // remain private classification inputs, never display fragments.
 func providerErrorText(status int, message string) string {
@@ -486,7 +495,7 @@ func (e *responseStreamError) StatusCode() int {
 
 // RetryDisposition implements session.RetryDispositionError.
 func (e *responseStreamError) RetryDisposition() session.RetryDisposition {
-	if e.paramOverflow || isContextOverflowMessage(e.msg) || isContextOverflowMessage(e.metadata.providerCode) || e.status != 0 && !retryableStatus(e.status) {
+	if e.paramOverflow || isContextOverflowMessage(e.msg) || isContextOverflowMessage(e.metadata.providerCode) || e.status != 0 && !retryableStatus(e.status) || isImageErrorCode(e.metadata.providerCode) {
 		return session.RetryDispositionPermanent
 	}
 	if retryableStatus(e.status) {
@@ -497,7 +506,7 @@ func (e *responseStreamError) RetryDisposition() session.RetryDisposition {
 
 // ContentRejected implements port.ContentRejectionError.
 func (e *responseStreamError) ContentRejected() bool {
-	return contentRejectedStatus(e.status) && !e.contextOverflow()
+	return isImageErrorCode(e.metadata.providerCode) && !e.contextOverflow()
 }
 
 func (e *responseStreamError) contextOverflow() bool {
@@ -506,6 +515,29 @@ func (e *responseStreamError) contextOverflow() bool {
 
 func contentRejectedStatus(code int) bool {
 	return code == 400 || code == 413 || code == 415 || code == 422
+}
+
+// isImageErrorCode reports whether an in-band error code rejects an input image.
+func isImageErrorCode(code string) bool {
+	switch responses.ResponseErrorCode(code) {
+	case responses.ResponseErrorCodeInvalidImage,
+		responses.ResponseErrorCodeInvalidImageFormat,
+		responses.ResponseErrorCodeInvalidBase64Image,
+		responses.ResponseErrorCodeInvalidImageURL,
+		responses.ResponseErrorCodeImageTooLarge,
+		responses.ResponseErrorCodeImageTooSmall,
+		responses.ResponseErrorCodeImageParseError,
+		responses.ResponseErrorCodeImageContentPolicyViolation,
+		responses.ResponseErrorCodeInvalidImageMode,
+		responses.ResponseErrorCodeImageFileTooLarge,
+		responses.ResponseErrorCodeUnsupportedImageMediaType,
+		responses.ResponseErrorCodeEmptyImageFile,
+		responses.ResponseErrorCodeFailedToDownloadImage,
+		responses.ResponseErrorCodeImageFileNotFound:
+		return true
+	default:
+		return false
+	}
 }
 
 var retryAfterHorizon = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)

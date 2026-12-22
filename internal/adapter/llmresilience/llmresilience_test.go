@@ -2410,3 +2410,28 @@ func TestContentRejectionSurvivesWrapper(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAIHTTPRejectionSurvivesWrapper(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"image input is not supported"}}`)
+	}))
+	defer srv.Close()
+	inner := openaiadapter.New(
+		openaiadapter.WithAPIKey("test-key"),
+		openaiadapter.WithBaseURL(srv.URL+"/v1"),
+		openaiadapter.WithRequestOption(option.WithMaxRetries(0), option.WithUnsafeAllowHTTP()),
+	)
+	seq, err := Wrap(inner, tinyBackoffCfg(3)).Stream(context.Background(), port.LLMRequest{Model: "test", Messages: []session.Message{session.NewUserMessage("hi")}})
+	if err == nil {
+		_, err = drain(t, seq)
+	}
+	var rejection port.ContentRejectionError
+	if !errors.As(err, &rejection) || !rejection.ContentRejected() {
+		t.Fatalf("err = %v, want a content rejection", err)
+	}
+	if got := dispositionOf(err); got != session.RetryDispositionPermanent {
+		t.Fatalf("disposition = %v, want permanent", got)
+	}
+}

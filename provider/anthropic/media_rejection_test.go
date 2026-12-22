@@ -2,33 +2,51 @@ package anthropic
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 )
 
-func TestStreamErrorContentRejected(t *testing.T) {
+func TestHTTPErrorContentRejected(t *testing.T) {
 	for _, tt := range []struct {
-		msg    string
-		status int
-		want   bool
+		name, msg string
+		status    int
+		want      bool
 	}{
-		{"stream error: bad request", 400, true},
-		{"stream error: payload too large", 413, true},
-		{"stream error: unsupported media type", 415, true},
-		{"stream error: unprocessable entity", 422, true},
-		{"stream error: unauthorized", 401, false},
-		{"stream error: forbidden", 403, false},
-		{"stream error: not found", 404, false},
-		{"stream error: too many requests", 429, false},
-		{"stream error: internal error", 500, false},
-		{"stream error: maximum context length exceeded", 400, false},
+		{"bad request", "image input is not supported", 400, true},
+		{"payload too large", "too large", 413, true},
+		{"unsupported media type", "unsupported", 415, true},
+		{"unprocessable entity", "unprocessable", 422, true},
+		{"unauthorized", "no", 401, false},
+		{"forbidden", "no", 403, false},
+		{"not found", "no", 404, false},
+		{"too many requests", "slow down", 429, false},
+		{"internal error", "oops", 500, false},
+		{"overflow message", "maximum context length exceeded", 400, false},
 	} {
-		e := &anthropicStreamError{msg: tt.msg, status: tt.status}
-		if got := e.ContentRejected(); got != tt.want {
-			t.Errorf("ContentRejected() = %v for msg=%q status=%d, want %v", got, tt.msg, tt.status, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				fmt.Fprintf(w, `{"type":"error","error":{"type":"invalid_request_error","message":%q}}`, tt.msg)
+			}))
+			defer srv.Close()
+			err := displayStreamError(t, New(WithAPIKey("synthetic"), WithBaseURL(srv.URL), WithRequestOption(option.WithMaxRetries(0))))
+			var meta interface{ ProviderHTTPStatus() int }
+			if !errors.As(err, &meta) || meta.ProviderHTTPStatus() != tt.status {
+				t.Fatalf("err = %v, want HTTP status %d", err, tt.status)
+			}
+			var rejection interface{ ContentRejected() bool }
+			if got := errors.As(err, &rejection) && rejection.ContentRejected(); got != tt.want {
+				t.Errorf("ContentRejected() = %v, want %v (err %v)", got, tt.want, err)
+			}
+		})
 	}
 }
 
