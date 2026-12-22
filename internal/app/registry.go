@@ -1186,6 +1186,16 @@ func newAnthropicEntryFor(cfg Config, id, key, baseURL string, meta *liveMetaSto
 			// uniform TTL across every marker the adapter emits. INSIDE the closure
 			// so every per-session/heal re-mint carries both.
 			anthropic.WithConversationCaching(!cfg.PromptCacheDisabled),
+			// The adapter recovers from a changed prompt prefix by dropping the
+			// model's earlier reasoning. Report it: the recovery hides the change
+			// that caused it.
+			anthropic.WithPrefixMismatchNotice(func(ctx context.Context) {
+				args := []any{"provider", id}
+				if sessionID, ok := port.SessionIDFromContext(ctx); ok {
+					args = append(args, "session", string(sessionID))
+				}
+				cfg.diag().Log(ctx, port.LevelWarn, "prompt prefix changed; dropping earlier thinking blocks for this session", args...)
+			}),
 		}
 		if key != "" {
 			opts = append([]anthropic.Option{anthropic.WithAPIKey(key)}, opts...)

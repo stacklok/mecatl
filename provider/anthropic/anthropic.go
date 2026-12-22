@@ -99,6 +99,10 @@ type Provider struct {
 	// Mapped per-request via cacheTTLFor; an unrecognised token degrades to ""
 	// fail-soft, mirroring outputConfigEffortFor's omit-on-unknown arm.
 	cacheTTL string
+	// mismatched holds the conversations whose thinking blocks failed Anthropic's
+	// prefix check, so later turns ask the API to drop the invalid blocks (openStream).
+	mismatched           conversationSet
+	prefixMismatchNotice func(ctx context.Context)
 }
 
 // Option configures a Provider.
@@ -116,6 +120,7 @@ type config struct {
 	extra                      []option.RequestOption
 	disableConversationCaching bool
 	cacheTTL                   string
+	prefixMismatchNotice       func(ctx context.Context)
 }
 
 // WithAPIKey sets the API key used to authenticate requests (the x-api-key
@@ -263,6 +268,8 @@ func New(opts ...Option) *Provider {
 		caps:                c.caps,
 		conversationCaching: !c.disableConversationCaching,
 		cacheTTL:            c.cacheTTL,
+
+		prefixMismatchNotice: c.prefixMismatchNotice,
 	}
 }
 
@@ -353,8 +360,7 @@ func (p *Provider) Stream(ctx context.Context, req port.LLMRequest) (iter.Seq2[p
 		return nil, err
 	}
 
-	reqOpts := sessionHeaderOptions(ctx)
-	stream := p.client.NewStreaming(ctx, params, reqOpts...)
+	stream := p.openStream(ctx, params, sessionHeaderOptions(ctx))
 
 	return func(yield func(port.Chunk, error) bool) {
 		defer func() { _ = stream.Close() }()
