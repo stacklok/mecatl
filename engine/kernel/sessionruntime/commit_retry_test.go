@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,6 +169,53 @@ func commitAsync(rt *sessionruntime.SessionRuntime, text string) <-chan struct {
 	return ch
 }
 
+// doneNotifyContext is a non-canceling context.Context that closes entered on
+// its first Done call. WaitCommit evaluates waitCtx.Done() only inside
+// awaitCommit after locking r.mu and capturing the running commitOp, so waiting
+// on entered deterministically synchronizes attachment to that attempt.
+type doneNotifyContext struct {
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (*doneNotifyContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (*doneNotifyContext) Err() error                  { return nil }
+func (*doneNotifyContext) Value(any) any               { return nil }
+func (c *doneNotifyContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return nil
+}
+
+// waitCommitAsync starts WaitCommit on a goroutine and waits until it has
+// attached to the currently running commit attempt before returning its result
+// channel.
+func waitCommitAsync(t *testing.T, rt *sessionruntime.SessionRuntime) <-chan struct {
+	res session.CommitResult
+	err error
+} {
+	t.Helper()
+	ctx := &doneNotifyContext{entered: make(chan struct{})}
+	ch := make(chan struct {
+		res session.CommitResult
+		err error
+	}, 1)
+	go func() {
+		res, err := rt.WaitCommit(ctx)
+		ch <- struct {
+			res session.CommitResult
+			err error
+		}{res, err}
+	}()
+	select {
+	case <-ctx.entered:
+	case out := <-ch:
+		t.Fatalf("WaitCommit returned before attaching = %+v, %v", out.res, out.err)
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for WaitCommit to attach")
+	}
+	return ch
+}
+
 // requireCommitStatusEvent reads the next event from sub and verifies it is
 // EventCommitStatus with the expected phase and attempt.
 func requireCommitStatusEvent(t *testing.T, sub *sessionruntime.Subscription, phase sessionruntime.CommitStatusPhase, attempt int) *sessionruntime.CommitStatusEvent {
@@ -268,17 +316,7 @@ func TestCommitRetryOutOfBandBackoffAndBusy(t *testing.T) {
 			if _, err := p.rt.RetryCommit(context.Background()); !errors.Is(err, sessiongate.ErrBusy) {
 				t.Fatalf("RetryCommit during backoff = %v; want ErrBusy", err)
 			}
-			waitDone := make(chan struct {
-				res session.CommitResult
-				err error
-			}, 1)
-			go func() {
-				res, err := p.rt.WaitCommit(context.Background())
-				waitDone <- struct {
-					res session.CommitResult
-					err error
-				}{res, err}
-			}()
+			waitDone := waitCommitAsync(t, p.rt)
 
 			// Advance to attempt 2 (+50ms) -> fails -> waits +100ms for attempt 3.
 			// Retrying(2) and WaitingRetry(3) coalesce in the unread tail into WaitingRetry(3).
@@ -367,17 +405,7 @@ func TestCommitRetryOutOfBandCanceledWaiter(t *testing.T) {
 		t.Fatalf("Commit() after waitCtx cancel = %v; want context.Canceled", err)
 	}
 
-	waitDone := make(chan struct {
-		res session.CommitResult
-		err error
-	}, 1)
-	go func() {
-		res, err := p.rt.WaitCommit(context.Background())
-		waitDone <- struct {
-			res session.CommitResult
-			err error
-		}{res, err}
-	}()
+	waitDone := waitCommitAsync(t, p.rt)
 	p.h.commitClock.Advance(50 * time.Millisecond)
 	out := receive(t, waitDone)
 	if out.err != nil || !out.res.Accepted {
