@@ -37,7 +37,11 @@ type Config struct {
 	// StartRun.
 	// As documented on Load, a resident runtime is returned as is without
 	// replacing its configured Invoker. Invoke runs on the runtime's driver
-	// goroutine; panics are not recovered and crash the process.
+	// goroutine; panics are not recovered and crash the process. On
+	// cancellation, ctx.Err() is context.Canceled; inspect context.Cause(ctx)
+	// with errors.Is to distinguish Run.Cancel (toolexec.ErrCancelled) from
+	// Shutdown (resourcegroup.ErrGroupShuttingDown) or lease loss (plain
+	// context.Canceled).
 	Invoker modelexec.Invoker
 	// ToolExecutor optionally classifies, prepares, and executes the tool calls
 	// a run's model responses request through toolexec.Batch. As with Invoker,
@@ -46,9 +50,12 @@ type Config struct {
 	// goroutines while ConcurrencySerial calls run as serial barriers. Classify
 	// and Prepare run on the runtime's driver goroutine and Execute may run on
 	// worker goroutines for concurrent read waves; panics are not recovered and
-	// crash the process. When nil, each requested call is settled as
-	// session.ToolNotInvokedUnavailable and the run continues to its next model
-	// turn.
+	// crash the process. On cancellation, ctx.Err() is context.Canceled;
+	// inspect context.Cause(ctx) with errors.Is to distinguish Run.Cancel
+	// (toolexec.ErrCancelled) from Shutdown (resourcegroup.ErrGroupShuttingDown)
+	// or lease loss (plain context.Canceled). When nil, each requested call is
+	// settled as session.ToolNotInvokedUnavailable and the run continues to its
+	// next model turn.
 	ToolExecutor toolexec.Executor
 }
 

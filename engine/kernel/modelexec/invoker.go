@@ -27,9 +27,14 @@ type Invoker interface {
 	// and must not fabricate InvocationFailure solely from ctx cancellation or
 	// lease loss.
 	//
-	// ctx carries the invocation's ModelRequestID, readable through
-	// RequestIDFromContext as a non-authoritative correlation hint, and must be
-	// propagated unchanged to every attempt.
+	// ctx is the gate Admission context, ended on operation cancellation, gate
+	// Shutdown, or lease loss. Pass ctx to provider/HTTP calls (ctx.Err()
+	// carries the standard context error) and inspect context.Cause(ctx) with
+	// errors.Is when teardown differs by domain reason (for example user
+	// cancellation vs. host shutdown or lease loss). ctx also carries the
+	// invocation's ModelRequestID, readable through RequestIDFromContext as a
+	// non-authoritative correlation hint, and must be propagated unchanged to
+	// every attempt.
 	//
 	// emit is never nil when called by an Interaction. It reports display-only
 	// Progress and returns after the update was delivered or dropped; it

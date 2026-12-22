@@ -318,8 +318,9 @@ func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
 // of opCtx is linked additively to the active wave context for the duration of
 // this call without replacing Execute's sticky opCtx: if opCtx is already
 // canceled on entry or cancels while RetryCommit is active, that cancellation
-// stays sticky for the rest of the Batch (including across further pauses),
-// whereas canceling opCtx after RetryCommit returns has no effect.
+// (and its context.Cause) stays sticky for the rest of the Batch (including
+// across further pauses), whereas canceling opCtx after RetryCommit returns
+// has no effect.
 //
 // It returns sessiongate.ErrNoPendingCommit when not paused. A retry refused
 // with sessiongate.ErrBusy, or another session.ErrAcceptanceUnknown, stays
