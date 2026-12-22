@@ -672,6 +672,53 @@ func bigText(n int) string {
 	return string(b)
 }
 
+// cancelCause is one operation-context cancellation cause and the reasons
+// toolexec must record for calls it stops.
+type cancelCause struct {
+	name          string
+	cause         error // passed to the CancelCauseFunc; nil means context.Canceled
+	notInvoked    session.ToolNotInvokedReason
+	indeterminate session.ToolIndeterminateReason
+}
+
+var errOtherCause = errors.New("other cancel cause")
+
+func cancelCauses() []cancelCause {
+	cancelled := func(name string, cause error) cancelCause {
+		return cancelCause{name, cause, session.ToolNotInvokedCancelled, session.ToolIndeterminateCancelled}
+	}
+	interrupted := func(name string, cause error) cancelCause {
+		return cancelCause{name, cause, session.ToolNotInvokedInterrupted, session.ToolIndeterminateExecutorLost}
+	}
+	return []cancelCause{
+		interrupted("plain", nil),
+		interrupted("deadline", context.DeadlineExceeded),
+		interrupted("custom cause", errOtherCause),
+		cancelled("cancelled", toolexec.ErrCancelled),
+		cancelled("joined cancelled", errors.Join(errOtherCause, toolexec.ErrCancelled)),
+	}
+}
+
+// requireCause checks that got is the cause c cancels with.
+func (c cancelCause) requireCause(t *testing.T, got error) {
+	t.Helper()
+	want := c.cause
+	if want == nil {
+		want = context.Canceled
+	}
+	if got != want {
+		t.Fatalf("context cause = %v, want %v", got, want)
+	}
+}
+
+// requireCanceledErr checks that a driver returned opCtx's Err, never the cause.
+func requireCanceledErr(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) || errors.Is(err, toolexec.ErrCancelled) || errors.Is(err, errOtherCause) {
+		t.Fatalf("err = %v, want context.Canceled only", err)
+	}
+}
+
 func canceledContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

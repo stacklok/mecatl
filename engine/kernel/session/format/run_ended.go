@@ -6,7 +6,9 @@ import (
 )
 
 // RunEndedReason is a closed owner-selected terminal category, at most 32 bytes.
-// No reason proves remote cancellation or absence of processing or spend.
+// User cancellation (RunEndedCancelled) and host or crash interruption
+// (RunEndedInterrupted) are distinct categories. No reason proves remote
+// cancellation or absence of processing or spend.
 type RunEndedReason string
 
 // RunEnded.Reason values form a closed vocabulary; empty and unknown labels are
@@ -20,8 +22,13 @@ const (
 	RunEndedLimit RunEndedReason = "limit"
 	// RunEndedRefusal encodes termination because the model declined to answer.
 	RunEndedRefusal RunEndedReason = "refusal"
-	// RunEndedInterrupted encodes explicit cancellation or execution interruption.
-	// It does not prove remote cancellation or absence of processing or spend.
+	// RunEndedCancelled encodes explicit user-initiated run cancellation. It does
+	// not prove remote cancellation or absence of processing or spend.
+	RunEndedCancelled RunEndedReason = "cancelled"
+	// RunEndedInterrupted encodes host or crash interruption, or provider-reported
+	// cancellation without a local user cancel. It is distinct from
+	// RunEndedCancelled and does not prove remote cancellation or absence of
+	// processing or spend.
 	RunEndedInterrupted RunEndedReason = "interrupted"
 	// RunEndedCaptureFailed encodes inability to retain an admissible model response
 	// or tool outcome, including a single oversized result. Truncation or omission
@@ -86,8 +93,8 @@ type RunEnded struct {
 	// Reason is required and uses the closed RunEnded vocabulary; empty and
 	// unknown labels are rejected. Labels must be valid UTF-8, at most
 	// MaxRunEndedReasonBytes bytes. Earlier experimental numeric codes reject.
-	// The taxonomy is provisional: revisit the combined interruption category
-	// only if usage establishes a useful cancellation/interruption distinction.
+	// RunEndedCancelled records explicit user cancellation; RunEndedInterrupted
+	// records host, crash, or provider-initiated interruption.
 	Reason RunEndedReason `cbor:"e"`
 	// BulkToolCloseout is optional and defaults to false when omitted. False is
 	// omitted on encoding and means ordinary termination; aggregate admission
@@ -124,7 +131,7 @@ func (v RunEnded) validateLocal() error {
 		return errors.New("run ending reason must be UTF-8 and at most 32 bytes")
 	}
 	switch v.Reason {
-	case RunEndedCompleted, RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedInterrupted, RunEndedCaptureFailed:
+	case RunEndedCompleted, RunEndedError, RunEndedLimit, RunEndedRefusal, RunEndedCancelled, RunEndedInterrupted, RunEndedCaptureFailed:
 	default:
 		return errors.New("unknown run ending reason")
 	}

@@ -144,17 +144,64 @@ func TestTerminalResponseLocalCancelWins(t *testing.T) {
 	p := newToolRuntime(t, inv, exec)
 	p.store.setHook(onAppends(map[int32]appendHook{appendOutcome1: afterAppend(cancelActive(t, p))}))
 	res, err := runWait(p.rt, userRun("hello"))
-	if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted ||
+	if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled ||
 		res.ResponseTerminal != session.ResponseTerminalRefusal || res.ToolCalls != 0 || exec.prepares.Load() != 0 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	s := p.loaded(t, p.sid)
-	if end := requireEnded(t, s, res.RunID, session.RunEndedInterrupted); end.BulkToolCloseout() {
+	if end := requireEnded(t, s, res.RunID, session.RunEndedCancelled); end.BulkToolCloseout() {
 		t.Fatal("cancellation closeout is bulk, want explicit dispositions")
 	}
 	requireNotInvoked(t, s, res.RequestedCalls, session.ToolNotInvokedCancelled)
 	if len(res.RequestedCalls) != 2 {
 		t.Fatalf("requested calls = %d", len(res.RequestedCalls))
+	}
+}
+
+// TestTerminalCancelledResponseLocalSignal pins how a provider-reported
+// cancelled response combines with a local signal raised during Invoke: the
+// local signal decides the ending (without it, TestTerminalResponseMatrix
+// expects RunEndedInterrupted with a nil error and a bulk closeout).
+func TestTerminalCancelledResponseLocalSignal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		shutdown   bool
+		reason     session.RunEndedReason
+		notInvoked session.ToolNotInvokedReason
+		wantErr    func(error) bool
+	}{
+		"cancel":   {reason: session.RunEndedCancelled, notInvoked: session.ToolNotInvokedCancelled, wantErr: cancelledErr},
+		"shutdown": {shutdown: true, reason: session.RunEndedInterrupted, notInvoked: session.ToolNotInvokedInterrupted, wantErr: shutdownErr},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var p *prepared
+			shut := make(chan error, 1)
+			inv := &invoker{fn: func(ctx context.Context, _ modelrequest.Request) (modelexec.Outcome, error) {
+				if tc.shutdown {
+					go func() { shut <- p.rt.Shutdown(context.Background()) }()
+				} else {
+					cancelActive(t, p)()
+				}
+				<-ctx.Done()
+				return modelexec.Outcome{Response: terminalResponse(session.ResponseTerminalCancelled, 2)}, nil
+			}}
+			exec := &toolExec{}
+			p = newToolRuntime(t, inv, exec)
+			res, err := runWait(p.rt, userRun("hello"))
+			if !tc.wantErr(err) || res.EndReason != tc.reason || res.Stage != sessionruntime.RunStageCompleted ||
+				res.ResponseTerminal != session.ResponseTerminalCancelled || len(res.RequestedCalls) != 2 || exec.prepares.Load() != 0 {
+				t.Fatalf("run = %+v, %v", res, err)
+			}
+			s := p.loaded(t, p.sid)
+			if end := requireEnded(t, s, res.RunID, tc.reason); end.BulkToolCloseout() {
+				t.Fatal("local signal closeout is bulk, want explicit dispositions")
+			}
+			requireNotInvoked(t, s, res.RequestedCalls, tc.notInvoked)
+			if tc.shutdown {
+				if err := receive(t, shut); err != nil {
+					t.Fatalf("Shutdown() = %v", err)
+				}
+			}
+		})
 	}
 }
 

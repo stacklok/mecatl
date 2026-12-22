@@ -231,6 +231,31 @@ func TestToolOutputZeroAndEmptyViews(t *testing.T) {
 	}
 }
 
+func TestToolDispositionNotInvokedReasonVocabulary(t *testing.T) {
+	call := RequestedCallID{requestID: requestID(testSessionID(t), 7, 9), ordinal: 3}
+	for _, reason := range []ToolNotInvokedReason{ToolNotInvokedUserDenied, ToolNotInvokedUnavailable, ToolNotInvokedInfrastructureFailed, ToolNotInvokedPolicyRejected, ToolNotInvokedPreparationFailed, ToolNotInvokedCancelled, ToolNotInvokedInterrupted, ToolNotInvokedOther} {
+		t.Run(string(reason), func(t *testing.T) {
+			r, err := newToolDispositionRecord(ToolDisposition{NotInvoked: &ToolNotInvoked{Reason: reason}}, call, testLimits())
+			interactionCheck(t, err)
+			view, ok := RecordView{scope: testSessionID(t), record: r}.ToolDisposition()
+			if !ok {
+				t.Fatal("missing disposition view")
+			}
+			if branch, ok := view.NotInvoked(); !ok || branch.Reason() != reason {
+				t.Fatalf("reason %q did not survive materialization", reason)
+			}
+		})
+	}
+	if ToolNotInvokedCancelled == ToolNotInvokedInterrupted {
+		t.Fatal("cancelled and interrupted must be distinct")
+	}
+	for _, reason := range []ToolNotInvokedReason{"", "unknown", "Interrupted"} {
+		if _, err := newToolDispositionRecord(ToolDisposition{NotInvoked: &ToolNotInvoked{Reason: reason}}, call, testLimits()); !errors.Is(err, codec.ErrInvalidData) {
+			t.Fatalf("reason %q: %v", reason, err)
+		}
+	}
+}
+
 func TestToolDispositionMaterializationBounds(t *testing.T) {
 	call := RequestedCallID{requestID: requestID(testSessionID(t), 1, 1), ordinal: 1}
 	for _, tc := range []struct {

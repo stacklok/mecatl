@@ -2,7 +2,6 @@ package sessionruntime_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -168,7 +167,7 @@ func TestProvisionalStatusCancelDiscardAndCommitPruning(t *testing.T) {
 			t.Fatalf("Cancel() = %v", err)
 		}
 		res, err := run.Wait(context.Background())
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted {
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		// Unread status was pruned by EventProvisionalDiscarded.
@@ -194,7 +193,7 @@ func TestProvisionalStatusCancelDiscardAndCommitPruning(t *testing.T) {
 			t.Fatalf("Cancel() = %v", err)
 		}
 		res, err := run.Wait(context.Background())
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted {
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		requireEvents(t, live, stage(sessionruntime.RunStageCloseout), committed, ended)

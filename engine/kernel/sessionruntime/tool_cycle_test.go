@@ -814,7 +814,7 @@ func TestToolCycleCancelWinningAdmissionPreventsExecute(t *testing.T) {
 	// Cancel after the invocation is appended, before final admission.
 	p.store.setHook(onAppends(map[int32]appendHook{appendInvocation: afterAppend(cancelActive(t, p))}))
 	res, err := runWait(p.rt, userRun("hello"))
-	if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || res.ToolCalls != 1 || inv.calls.Load() != 1 {
+	if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.ToolCalls != 1 || inv.calls.Load() != 1 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	if exec.prepares.Load() != 1 || exec.executes.Load() != 0 {
@@ -828,7 +828,7 @@ func TestToolCycleCancelWinningAdmissionPreventsExecute(t *testing.T) {
 	requireDisposition(t, s, calls[0], notInvokedDisposition(session.ToolNotInvokedCancelled))
 	requireUninvoked(t, s, calls[1])
 	requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
-	requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
+	requireEnded(t, s, res.RunID, session.RunEndedCancelled)
 	mustIdle(t, p.rt)
 }
 
@@ -908,12 +908,12 @@ func TestToolCycleCancellation(t *testing.T) {
 		p := newToolRuntime(t, inv, exec)
 		p.store.setHook(onAppends(map[int32]appendHook{appendOutcome1: afterAppend(cancelActive(t, p))}))
 		res, err := runWait(p.rt, userRun("hello"))
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || res.ToolCalls != 0 || exec.prepares.Load() != 0 {
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.ToolCalls != 0 || exec.prepares.Load() != 0 {
 			t.Fatalf("run = %+v, %v (prepares %d)", res, err, exec.prepares.Load())
 		}
 		s := p.loaded(t, p.sid)
 		requireNotInvoked(t, s, requestedCalls(s)[0], session.ToolNotInvokedCancelled)
-		requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, res.RunID, session.RunEndedCancelled)
 	})
 	t.Run("between calls", func(t *testing.T) {
 		inv, _ := turns(twoCalls(), textResponse("unused"))
@@ -921,7 +921,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		p := newToolRuntime(t, inv, exec)
 		p.store.setHook(onAppends(map[int32]appendHook{appendDisposition: afterAppend(cancelActive(t, p))}))
 		res, err := runWait(p.rt, userRun("hello"))
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || res.ToolCalls != 1 ||
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.ToolCalls != 1 ||
 			exec.prepares.Load() != 1 || exec.executes.Load() != 1 || inv.calls.Load() != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -930,7 +930,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		requireDisposition(t, s, calls[0], textOutcome(session.ToolReturnSuccess, "ok:read"))
 		requireUninvoked(t, s, calls[1])
 		requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
-		requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, res.RunID, session.RunEndedCancelled)
 	})
 	t.Run("during execute", func(t *testing.T) {
 		b := newBarrier(t)
@@ -953,7 +953,7 @@ func TestToolCycleCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := receive(t, done)
-		if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted || out.res.ToolCalls != 1 || inv.calls.Load() != 1 {
+		if !cancelledErr(out.err) || out.res.EndReason != session.RunEndedCancelled || out.res.ToolCalls != 1 || inv.calls.Load() != 1 {
 			t.Fatalf("run = %+v, %v", out.res, out.err)
 		}
 		if e := execErr.Load(); e == nil || !errors.Is(*e, context.Canceled) {
@@ -963,7 +963,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		calls := requestedCalls(s)[0]
 		requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateCancelled))
 		requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
-		requireEnded(t, s, out.res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, out.res.RunID, session.RunEndedCancelled)
 		requireContains(t, "durable history", durableBytes(t, p), nil, []string{"LATE_OUTPUT"})
 	})
 	t.Run("before the next turn's request", func(t *testing.T) {
@@ -972,7 +972,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		p := newToolRuntime(t, inv, exec)
 		p.store.setHook(onAppends(map[int32]appendHook{appendDisposition: afterAppend(cancelActive(t, p))}))
 		res, err := runWait(p.rt, userRun("hello"))
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted || res.ModelSteps != 1 ||
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.ModelSteps != 1 ||
 			res.ToolCalls != 1 || inv.calls.Load() != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -981,7 +981,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		if c := countRecords(s); c.requests != 1 || c.responses != 1 {
 			t.Fatalf("Turn 2 request committed: %+v", c)
 		}
-		requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, res.RunID, session.RunEndedCancelled)
 	})
 	t.Run("while paused at tool invocation commit", func(t *testing.T) {
 		inv, _ := turns(twoCalls(), textResponse("unused"))
@@ -998,7 +998,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		}
 		p.store.setHook(nil)
 		res, err := retryWait(t, run)
-		if !errors.Is(err, context.Canceled) || res.EndReason != session.RunEndedInterrupted ||
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled ||
 			exec.executes.Load() != 0 || inv.calls.Load() != 1 || res.ToolCalls != 1 {
 			t.Fatalf("retried run = %+v, %v", res, err)
 		}
@@ -1006,7 +1006,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		calls := requestedCalls(s)[0]
 		requireDisposition(t, s, calls[0], notInvokedDisposition(session.ToolNotInvokedCancelled))
 		requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
-		requireEnded(t, s, res.RunID, session.RunEndedInterrupted)
+		requireEnded(t, s, res.RunID, session.RunEndedCancelled)
 	})
 }
 
@@ -1024,15 +1024,15 @@ func TestToolCycleGracefulShutdownDuringTools(t *testing.T) {
 	shut := make(chan error, 1)
 	go func() { shut <- p.g.Shutdown(context.Background()) }()
 	out := receive(t, done)
-	if !errors.Is(out.err, context.Canceled) || out.res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 1 || exec.prepares.Load() != 1 {
+	if !shutdownErr(out.err) || out.res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 1 || exec.prepares.Load() != 1 {
 		t.Fatalf("run = %+v, %v", out.res, out.err)
 	}
 	// The closeout was recorded before the gate shut down.
 	requireCleanHandoff(t, p, shut, out.res.RunID)
 	s := p.loaded(t, p.sid)
 	calls := requestedCalls(s)[0]
-	requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateCancelled))
-	requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedCancelled))
+	requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateExecutorLost))
+	requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedInterrupted))
 }
 
 func TestToolCycleCaptureFailures(t *testing.T) {
@@ -1264,6 +1264,30 @@ func TestToolCycleLeaseLossWritesNothing(t *testing.T) {
 	if invs, disps := toolFacts(s); invs != 1 || disps != 0 || countRecords(s).ended != 0 || s.ActiveRun() != out.res.RunID {
 		t.Fatalf("tool facts = %d, %d; records = %+v; active = %v", invs, disps, countRecords(s), s.ActiveRun())
 	}
+}
+
+// TestToolCycleExecutorShuttingDownErrorStillClosesRun proves that an Executor
+// returning resourcegroup.ErrGroupShuttingDown (for example from a concurrently
+// draining sibling resource or another group) while this runtime's gate is
+// still open closes out the run with RunEndedError instead of stranding it.
+func TestToolCycleExecutorShuttingDownErrorStillClosesRun(t *testing.T) {
+	inv, _ := turns(twoCalls(), textResponse("unused"))
+	execErr := fmt.Errorf("sibling environment: %w", resourcegroup.ErrGroupShuttingDown)
+	exec := &toolExec{execute: func(context.Context, toolexec.ExecuteInput) (toolexec.Outcome, error) {
+		return toolexec.Outcome{}, execErr
+	}}
+	p := newToolRuntime(t, inv, exec)
+	res, err := runWait(p.rt, userRun("hello"))
+	if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || res.EndReason != session.RunEndedError ||
+		res.Stage != sessionruntime.RunStageCompleted || res.ToolCalls != 1 {
+		t.Fatalf("run = %+v, %v; want RunEndedError + ErrGroupShuttingDown", res, err)
+	}
+	s := p.loaded(t, p.sid)
+	calls := requestedCalls(s)[0]
+	requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateOther))
+	requireDisposition(t, s, calls[1], notInvokedDisposition(session.ToolNotInvokedOther))
+	requireEnded(t, s, res.RunID, session.RunEndedError)
+	mustIdle(t, p.rt)
 }
 
 func TestToolCycleSubscriptionsObserveEveryTurn(t *testing.T) {

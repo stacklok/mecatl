@@ -587,6 +587,9 @@ func TestShutdownDrainsAdmissionAndCommit(t *testing.T) {
 	if cause := context.Cause(adm.Context()); !errors.Is(cause, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("admission cause = %v", cause)
 	}
+	if !f.gate.ShuttingDown() {
+		t.Fatal("ShuttingDown() = false while Shutdown is draining")
+	}
 	if _, err := f.gate.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 		t.Fatalf("Snapshot() = %v", err)
 	}
@@ -609,9 +612,20 @@ func TestShutdownDrainsAdmissionAndCommit(t *testing.T) {
 }
 
 func TestShutdownClosesGate(t *testing.T) {
+	var nilGate *sessiongate.Gate
+	var zeroGate sessiongate.Gate
+	if nilGate.ShuttingDown() || zeroGate.ShuttingDown() {
+		t.Fatal("nil or zero Gate reported ShuttingDown() == true")
+	}
 	f := newFixture(t)
+	if f.gate.ShuttingDown() {
+		t.Fatal("live Gate reported ShuttingDown() == true")
+	}
 	if err := f.gate.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if !f.gate.ShuttingDown() {
+		t.Fatal("shut-down Gate reported ShuttingDown() == false")
 	}
 	ctx := context.Background()
 	if _, err := f.gate.Commit(f.instructions("x")); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {

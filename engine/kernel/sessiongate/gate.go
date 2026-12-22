@@ -129,6 +129,17 @@ func (g *Gate) Snapshot() (session.Snapshot, error) {
 	return g.snapshot, nil
 }
 
+// ShuttingDown reports whether Shutdown has begun on g. Once true, it never
+// reverts. A nil or zero receiver returns false.
+func (g *Gate) ShuttingDown() bool {
+	if !g.valid() {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.closed
+}
+
 // Commit authors one batch and submits it synchronously on the caller's
 // goroutine. author runs with the freshly begun batch and must not retain it;
 // it may Discard it to abandon the commit. Commit fails before authoring on

@@ -528,7 +528,9 @@ type RunPausedEvent struct {
 // RunEndedEvent reports runtime termination of a run launch, as Run.Wait
 // would report it. It is not proof that a persisted session.RunEnded record
 // was written: Result.EndReason is empty when no closeout was accepted, such
-// as after a failed request commit or ownership loss.
+// as after a failed request commit, ownership loss, or a commit refused by an
+// already shut-down gate. A Shutdown closeout instead records
+// session.RunEndedInterrupted, and Run.Cancel session.RunEndedCancelled.
 type RunEndedEvent struct {
 	// Run is the run handle.
 	Run *Run

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
@@ -310,9 +311,11 @@ type RunStatus struct {
 // state are touched only by the driver; successive driver goroutines are
 // ordered through SessionRuntime.mu, which guards the remaining fields.
 type Run struct {
-	rt     *SessionRuntime
-	ctx    context.Context
-	cancel context.CancelFunc
+	rt  *SessionRuntime
+	ctx context.Context
+	// cancel ends ctx with errRunCancelled (Cancel), errRunShutdown
+	// (Shutdown), or nil (run exit); the first signal's cause is retained.
+	cancel context.CancelCauseFunc
 	input  RunInput
 
 	// state, step, and settled are guarded by rt.mu. step is the current or
@@ -407,10 +410,11 @@ func (run *Run) acceptedRun() session.RunID {
 // Wait blocks until the current driver step settles, then returns its
 // detached result and error: an error matching session.ErrAcceptanceUnknown
 // for a pause (see RetryCommit), or the run's final result and primary error once
-// done. A paused or done run returns at once. Any number of callers may wait,
-// repeatedly. If ctx ends first it returns a zero result and ctx.Err() without
-// affecting the run. A nil or zero receiver or nil ctx returns
-// resourcegroup.ErrInvalid.
+// done (context.Canceled after Cancel, or an error also matching
+// resourcegroup.ErrGroupShuttingDown after Shutdown; see StartRun). A paused or
+// done run returns at once. Any number of callers may wait, repeatedly. If ctx
+// ends first it returns a zero result and ctx.Err() without affecting the run.
+// A nil or zero receiver or nil ctx returns resourcegroup.ErrInvalid.
 func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 	if !run.valid() || ctx == nil {
 		return RunResult{}, resourcegroup.ErrInvalid
@@ -465,18 +469,23 @@ func (run *Run) RetryCommit() error {
 	return nil
 }
 
-// Cancel explicitly stops this run, distinct from canceling a Wait or
-// releasing group ownership: it cancels the run's operation context without
-// waiting on in-flight storage appends, which refuses further execution
-// admission, signals admitted invocation and concurrent tool workers
-// immediately, and wakes any active automatic commit-retry backoff early once
-// while leaving any in-flight storage append bounded by group ownership,
-// CommitTimeout, and expired Shutdown drain. Once a frozen non-closeout commit
-// resolves, the driver records the run as interrupted where its stage allows
-// (never re-authoring an already-frozen closeout batch); a paused run does so
-// on RetryCommit. Cancel claims no rollback, rejected acceptance, or cessation
-// of external effects, never releases the lease, and never blocks. It is
-// idempotent while the run is running or paused. It returns, in order of
+// Cancel explicitly stops this run on the user's behalf, distinct from
+// canceling a Wait, Shutdown, or releasing group ownership: it cancels the
+// run's operation context without waiting on in-flight storage appends, which
+// refuses further execution admission, signals admitted invocation and
+// concurrent tool workers immediately (their context.Cause matches
+// context.Canceled and toolexec.ErrCancelled, never
+// resourcegroup.ErrGroupShuttingDown), and wakes any active automatic
+// commit-retry backoff early once while leaving any in-flight storage append
+// bounded by group ownership, CommitTimeout, and expired Shutdown drain. Once
+// a frozen non-closeout commit resolves, the driver records the run as
+// session.RunEndedCancelled where its stage allows (never re-authoring an
+// already-frozen closeout batch), and Wait returns context.Canceled; a paused
+// run does so on RetryCommit. The first of Cancel and Shutdown to signal the
+// run decides its ending, so a later Shutdown never turns a cancelled run
+// into an interrupted one. Cancel claims no rollback, rejected acceptance, or
+// cessation of external effects, never releases the lease, and never blocks.
+// It is idempotent while the run is running or paused. It returns, in order of
 // precedence, resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership
 // context's error after lease loss, and ErrRunEnded once the run is done; it
 // never affects another run. A nil or zero receiver returns
@@ -494,9 +503,21 @@ func (run *Run) Cancel() error {
 	if run.state == RunStateDone || r.run != run {
 		return ErrRunEnded
 	}
-	run.cancel()
+	run.cancel(errRunCancelled)
 	return nil
 }
+
+// Run cancellation causes. errRunCancelled joins context.Canceled and
+// toolexec.ErrCancelled so Invokers and Executors see user cancellation and
+// toolexec opts into *Cancelled dispositions, while errors.Is(cause,
+// errRunCancelled) distinguishes Cancel from lease loss. errRunShutdown wraps
+// resourcegroup.ErrGroupShuttingDown (matching sessiongate's shutdown cause
+// while run.ctx.Err() remains context.Canceled); without toolexec.ErrCancelled,
+// toolexec fails closed to interrupted dispositions.
+var (
+	errRunCancelled = errors.Join(context.Canceled, toolexec.ErrCancelled)
+	errRunShutdown  = fmt.Errorf("session runtime shutting down: %w", resourcegroup.ErrGroupShuttingDown)
+)
 
 // prepare authors the run start and inputs ahead of request construction in
 // the request commit.
@@ -574,21 +595,30 @@ func (run *Run) absorb(m modelexec.Result) {
 //     error, ownership loss, or expired Shutdown drain; a commit leaving the
 //     Session reload-required stops with ReloadRequired set (and returns
 //     session.ErrReloadRequired on a closeout).
-//   - A canceled operation (Run.Cancel or Shutdown) before or during a model
-//     invocation, during an outcome commit, during tool execution, or before
-//     the next turn's request ends the run with RunEndedInterrupted and the
-//     context's error, settling unsettled calls as ToolNotInvokedCancelled,
-//     or ToolIndeterminateCancelled when already invoked. An Invoker error
-//     ends it with RunEndedError and that error; nothing is persisted for its
-//     Outcome or streamed Progress.
+//   - A canceled operation before or during a model invocation, during an
+//     outcome commit, during tool execution, or before the next turn's
+//     request ends the run, settling unsettled calls as not invoked, or as
+//     indeterminate when already invoked. After Run.Cancel the ending is
+//     RunEndedCancelled with ToolNotInvokedCancelled and
+//     ToolIndeterminateCancelled, and the error is context.Canceled (never
+//     matching resourcegroup.ErrGroupShuttingDown). After Shutdown it is
+//     RunEndedInterrupted with ToolNotInvokedInterrupted and
+//     ToolIndeterminateExecutorLost, and the error matches both
+//     context.Canceled and resourcegroup.ErrGroupShuttingDown. Whichever of
+//     the two signals the run first decides. Such a Shutdown closeout has
+//     EndReason set and Stage RunStageCompleted, whereas a commit refused
+//     because the gate already shut down writes no closeout and leaves
+//     EndReason empty. An Invoker error ends the run with RunEndedError and
+//     that error; nothing is persisted for its Outcome or streamed Progress.
 //   - A response without tool calls and a normal terminal class ends with
 //     RunEndedCompleted and a nil error; a normalized InvocationFailure with
 //     RunEndedError and a nil error.
 //   - A response with any non-normal terminal class never executes its tool
 //     calls: limit ends with RunEndedLimit, refusal with RunEndedRefusal,
-//     cancelled with RunEndedInterrupted, and error, other, or an unexpected
-//     class with RunEndedError, all with a nil error. Requested calls are
-//     settled by a bulk tool closeout. Local cancellation takes precedence.
+//     provider-reported cancelled with RunEndedInterrupted, and error, other,
+//     or an unexpected class with RunEndedError, all with a nil error.
+//     Requested calls are settled by a bulk tool closeout. Local Run.Cancel or
+//     Shutdown takes precedence with its own ending as above.
 //     If an ordinary closeout is rejected for limits before append, it falls
 //     back to the minimal bulk RunEndedLimit ending (returning the limit error
 //     when no earlier run error applies).
@@ -596,10 +626,10 @@ func (run *Run) absorb(m modelexec.Result) {
 //     settlements (ToolNotInvokedPreparationFailed) continue the run. A tool
 //     call returning an error after its disposition was accepted (for example
 //     a Prepare or Execute error, or cancellation during admission), or a
-//     terminal tool commit error, ends the run with RunEndedError (or
-//     RunEndedInterrupted on cancellation) and that error, settling remaining
-//     calls as ToolNotInvokedOther (or ToolNotInvokedCancelled) and an invoked
-//     unsettled call as ToolIndeterminateOther (or ToolIndeterminateCancelled).
+//     terminal tool commit error, ends the run with RunEndedError and that
+//     error, settling remaining calls as ToolNotInvokedOther and an invoked
+//     unsettled call as ToolIndeterminateOther; a canceled operation ends it
+//     as described above instead.
 //     A tool capture failure ends it with RunEndedCaptureFailed, a bulk tool
 //     closeout, and toolexec.ErrCaptureFailed.
 //   - When a normal response requesting tools is the run's MaxModelSteps-th
@@ -633,11 +663,11 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 		return nil, err
 	}
 	run := &Run{rt: r, input: in}
-	run.ctx, run.cancel = context.WithCancel(r.handle.Context())
+	run.ctx, run.cancel = context.WithCancelCause(r.handle.Context())
 	started := false
 	defer func() {
 		if !started {
-			run.cancel()
+			run.cancel(nil)
 		}
 	}()
 	run.gate = r.runGate(run)
@@ -846,7 +876,7 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 		run.input, run.it, run.pendingUsage = RunInput{}, nil, nil
 		run.dropBatch()
 		run.pendingCalls, run.closingOut, run.turnRequestCounted = nil, false, false
-		run.cancel()
+		run.cancel(nil)
 		r.mode, r.run, r.provisional = modeIdle, nil, nil
 		r.publishLocked(Event{Kind: EventRunEnded, RunEnded: &RunEndedEvent{
 			Run: run, RunID: run.acceptedRunID, Result: res, Err: err,
@@ -922,12 +952,16 @@ func (r *SessionRuntime) finishModelTurn(run *Run, m modelexec.Result, err error
 	case modelexec.StageCaptureFailed:
 		return halt(r.closeCaptureFailed(run, m))
 	case modelexec.StageAdmission:
+		// Gate.Admit returns ErrGroupShuttingDown only once the gate itself
+		// closed (no closeout is possible); a canceled run.ctx yields its Err.
 		if run.ctx.Err() != nil && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-			return halt(r.closeRun(run, session.RunEndedInterrupted, run.ctx.Err(), nil, nil))
+			return halt(r.closeRunCancelled(run, nil, nil))
 		}
 	case modelexec.StageInvoke:
-		if cause := run.ctx.Err(); cause != nil {
-			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, nil))
+		// err is the Invoker's and may be context.Cause(ctx), which matches
+		// ErrGroupShuttingDown under Shutdown, so it never means a closed gate.
+		if run.ctx.Err() != nil {
+			return halt(r.closeRunCancelled(run, nil, nil))
 		}
 		return halt(r.closeRun(run, session.RunEndedError, err, nil, nil))
 	case modelexec.StageRequestCommit:
@@ -950,7 +984,8 @@ func (r *SessionRuntime) finishModelTurn(run *Run, m modelexec.Result, err error
 func (r *SessionRuntime) afterOutcome(run *Run, m modelexec.Result) (cont, paused bool, err error) {
 	switch {
 	case run.ctx.Err() != nil:
-		return halt(r.closeRun(run, session.RunEndedInterrupted, run.ctx.Err(), nil, m.RequestedCalls))
+		// Local cancellation wins over the response's own terminal class.
+		return halt(r.closeRunCancelled(run, nil, m.RequestedCalls))
 	case m.OutcomeKind == modelexec.OutcomeFailure:
 		return halt(r.closeRun(run, session.RunEndedError, nil, nil, nil))
 	case m.ResponseTerminal != session.ResponseTerminalNormal:
@@ -994,10 +1029,15 @@ func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
 
 	var bRes toolexec.BatchResult
 	if run.toolBatch == nil {
-		if cause := run.ctx.Err(); cause != nil {
+		if lost := r.handle.Context().Err(); lost != nil {
+			// Never write a synthetic ending under lost ownership.
+			run.pendingCalls = nil
+			return false, false, lost
+		}
+		if run.ctx.Err() != nil {
 			uninvoked := run.pendingCalls
 			run.pendingCalls = nil
-			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, uninvoked))
+			return halt(r.closeRunCancelled(run, nil, uninvoked))
 		}
 		batch, newErr := toolexec.NewBatch(run.gate, r.toolExecutor(), toolexec.BatchInput{
 			Calls:  run.pendingCalls,
@@ -1047,9 +1087,9 @@ func (r *SessionRuntime) finishToolBatch(run *Run, bRes toolexec.BatchResult, er
 		return halt(r.closeRunBulk(run, session.RunEndedCaptureFailed, toolexec.ErrCaptureFailed))
 	case err == nil:
 		run.dropBatch()
-		if cause := run.ctx.Err(); cause != nil {
+		if run.ctx.Err() != nil {
 			// Never commit a request the canceled run would not invoke.
-			return halt(r.closeRun(run, session.RunEndedInterrupted, cause, nil, nil))
+			return halt(r.closeRunCancelled(run, nil, nil))
 		}
 		r.mu.Lock()
 		run.acceptedRequestID = session.ModelRequestID{}
@@ -1061,7 +1101,10 @@ func (r *SessionRuntime) finishToolBatch(run *Run, bRes toolexec.BatchResult, er
 		}
 		run.it = it
 		return true, false, nil
-	case errors.Is(err, resourcegroup.ErrGroupShuttingDown):
+	case errors.Is(err, resourcegroup.ErrGroupShuttingDown) && r.gate.ShuttingDown():
+		// This runtime's gate already shut down, so no closeout commit can
+		// succeed. An Executor error matching ErrGroupShuttingDown while the
+		// gate is still open falls through to closeUnsettledToolBatch.
 		run.dropBatch()
 		return false, false, err
 	default:
@@ -1081,8 +1124,8 @@ func (run *Run) dropBatch() {
 // in UnsettledUninvoked as not invoked.
 func (r *SessionRuntime) closeUnsettledToolBatch(run *Run, bRes toolexec.BatchResult, err error) (cont, paused bool, closeErr error) {
 	run.dropBatch()
-	if cause := run.ctx.Err(); cause != nil {
-		return halt(r.closeRun(run, session.RunEndedInterrupted, cause, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
+	if run.ctx.Err() != nil {
+		return halt(r.closeRunCancelled(run, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
 	}
 	return halt(r.closeRun(run, session.RunEndedError, err, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
 }
@@ -1103,22 +1146,50 @@ func (r *SessionRuntime) beginCloseout(run *Run, reason session.RunEndedReason, 
 	return run.acceptedRun()
 }
 
+// closeRunCancelled closes out a run whose operation context was canceled,
+// with the reason and primary error runCancelOutcome selects. Callers must
+// first rule out lost ownership.
+func (r *SessionRuntime) closeRunCancelled(run *Run, invoked, uninvoked []session.RequestedCallID) (bool, error) {
+	reason, primary := runCancelOutcome(run)
+	return r.closeRun(run, reason, primary, invoked, uninvoked)
+}
+
+// runCancelOutcome classifies run's canceled operation context into the
+// closeout reason and primary error: Cancel ends with RunEndedCancelled and
+// context.Canceled; Shutdown with RunEndedInterrupted and an error matching
+// both context.Canceled and resourcegroup.ErrGroupShuttingDown. Any other
+// cause fails closed as RunEndedInterrupted with the context's error.
+func runCancelOutcome(run *Run) (session.RunEndedReason, error) {
+	cause := context.Cause(run.ctx)
+	switch {
+	case errors.Is(cause, errRunCancelled):
+		return session.RunEndedCancelled, run.ctx.Err()
+	case errors.Is(cause, errRunShutdown):
+		return session.RunEndedInterrupted, errors.Join(run.ctx.Err(), resourcegroup.ErrGroupShuttingDown)
+	}
+	return session.RunEndedInterrupted, run.ctx.Err()
+}
+
 // closeRun commits the run's ordinary ending, first settling the unsettled
 // calls it is given in response order: each of invoked (invoked calls whose
 // disposition was not accepted) as indeterminate with omitted output, and each
-// of uninvoked as not invoked, using the cancelled reasons for
-// RunEndedInterrupted and the other reasons otherwise. Both slices must be
-// disjoint and sorted in response order; callers never pass settled calls. If
-// the ordinary batch is rejected for limits before any append, it falls back
-// to the minimal bulk RunEndedLimit ending that may use reserved closeout room
-// and derives the same settlement. primary is the run's error once the
-// closeout is accepted (or the limit error when primary is nil and the
-// fallback runs).
+// of uninvoked as not invoked. RunEndedCancelled uses the cancelled reasons,
+// RunEndedInterrupted ToolIndeterminateExecutorLost and
+// ToolNotInvokedInterrupted, and any other reason the Other reasons. Both
+// slices must be disjoint and sorted in response order; callers never pass
+// settled calls. If the ordinary batch is rejected for limits before any
+// append, it falls back to the minimal bulk RunEndedLimit ending that may use
+// reserved closeout room and derives the same settlement. primary is the run's
+// error once the closeout is accepted (or the limit error when primary is nil
+// and the fallback runs).
 func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
 	indeterminate, notInvokedReason := session.ToolIndeterminateOther, session.ToolNotInvokedOther
-	if reason == session.RunEndedInterrupted {
+	switch reason {
+	case session.RunEndedCancelled:
 		indeterminate, notInvokedReason = session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
+	case session.RunEndedInterrupted:
+		indeterminate, notInvokedReason = session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted
 	}
 	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
 		i, j := 0, 0

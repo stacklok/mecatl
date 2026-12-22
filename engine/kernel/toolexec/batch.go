@@ -154,6 +154,7 @@ type Batch struct {
 	execOpCtx            context.Context
 	retryOpCtx           context.Context // non-nil only during RetryCommit when opCtx != execOpCtx
 	retryCancelErr       error           // sticky error when an active RetryCommit's distinct opCtx canceled waveCtx
+	retryCancelCause     error           // context.Cause of that opCtx, recorded with retryCancelErr
 	stopRetry            func() bool     // detaches retryOpCtx AfterFunc for the active wave
 	waveCtx              context.Context
 	waveCancel           context.CancelCauseFunc
@@ -256,7 +257,11 @@ func (b *Batch) pause(err error) (BatchResult, error) {
 // ErrAcceptanceUnknown pauses. Callers that may pause and call RetryCommit must
 // pass a sticky operation context (for example a run context) rather than a
 // per-call context canceled on return. Storage attempts remain bounded by the
-// gate's ownership context and commit timeout.
+// gate's ownership context and commit timeout. Calls stopped by opCtx
+// cancellation settle as ToolNotInvokedInterrupted or
+// ToolIndeterminateExecutorLost, or as ToolNotInvokedCancelled and
+// ToolIndeterminateCancelled when opCtx's cause matches ErrCancelled; Execute
+// still returns opCtx's Err.
 //
 // Execute returns sessiongate.ErrPendingCommit without work while paused and
 // ErrCallComplete once started. A nil or zero receiver or nil opCtx returns
@@ -493,13 +498,12 @@ func (b *Batch) stopForRetryCtx(retryCtx context.Context) {
 	if retryErr == nil {
 		return
 	}
-	if b.waveCancel != nil {
-		b.waveCancel(context.Cause(retryCtx))
-	}
+	cause := context.Cause(retryCtx)
 	if b.retryCancelErr == nil {
 		b.retryCancelErr = retryErr
+		b.retryCancelCause = cause
 	}
-	b.beginStop(retryErr, false)
+	b.beginStop(retryErr, cause, false)
 }
 
 // detachRetryCtx unregisters the current wave's retryOpCtx AfterFunc, if any.
@@ -524,19 +528,22 @@ func (b *Batch) closeWave() {
 	b.doneCh = nil
 }
 
-// opCtxErr returns Execute's sticky opCtx error, the current call's distinct
-// opCtx error, or a sticky cancellation recorded when an earlier RetryCommit
-// opCtx canceled the active wave.
-func (b *Batch) opCtxErr(opCtx context.Context) error {
-	if err := b.execOpCtx.Err(); err != nil {
-		return err
+// opCtxState returns the active operation-context error and its context.Cause
+// with one shared precedence: Execute's sticky opCtx, the current call's
+// distinct opCtx, or a sticky cancellation recorded when an earlier RetryCommit
+// opCtx canceled the active wave. Both results are nil when no operation
+// context has ended. Cancellation classification reads this cause rather than
+// waveCtx's, which may instead carry a sibling failure.
+func (b *Batch) opCtxState(opCtx context.Context) (err, cause error) {
+	if err = b.execOpCtx.Err(); err != nil {
+		return err, context.Cause(b.execOpCtx)
 	}
 	if opCtx != nil && opCtx != b.execOpCtx {
-		if err := opCtx.Err(); err != nil {
-			return err
+		if err = opCtx.Err(); err != nil {
+			return err, context.Cause(opCtx)
 		}
 	}
-	return b.retryCancelErr
+	return b.retryCancelErr, b.retryCancelCause
 }
 
 // siblingFailure returns the wrapped Execute error if a parallel worker in the
@@ -556,7 +563,7 @@ func (b *Batch) stopIfSiblingFailed() bool {
 		return true
 	}
 	if sibErr := b.siblingFailure(); sibErr != nil {
-		b.beginStop(sibErr, false)
+		b.beginStop(sibErr, nil, false)
 		return true
 	}
 	return false
@@ -569,12 +576,12 @@ func (b *Batch) stopIfWaveCanceled(opCtx context.Context) bool {
 		b.beginCaptureFailed()
 		return true
 	}
-	if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-		b.beginStop(ctxErr, false)
+	if ctxErr, cause := b.opCtxState(opCtx); ctxErr != nil {
+		b.beginStop(ctxErr, cause, false)
 		return true
 	}
 	if sibErr := b.siblingFailure(); sibErr != nil {
-		b.beginStop(sibErr, false)
+		b.beginStop(sibErr, nil, false)
 		return true
 	}
 	return false
@@ -586,7 +593,7 @@ func (b *Batch) stopIfWaveCanceled(opCtx context.Context) bool {
 // stopped further commits.
 func (b *Batch) finalErr(opCtx context.Context) error {
 	if !b.noCommits && !b.captureFailed {
-		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
+		if ctxErr, _ := b.opCtxState(opCtx); ctxErr != nil {
 			return ctxErr
 		}
 	}
@@ -594,27 +601,31 @@ func (b *Batch) finalErr(opCtx context.Context) error {
 }
 
 // beginStop transitions b into stopping mode, signals in-flight workers via
-// waveCancel, and records err according to precedence.
-func (b *Batch) beginStop(err error, noCommits bool) {
+// waveCancel with cause (defaulting to retErr when cause is nil), and records
+// retErr according to precedence.
+func (b *Batch) beginStop(retErr, cause error, noCommits bool) {
 	b.stopping = true
 	if noCommits {
 		b.noCommits = true
 		if !b.captureFailed && (b.primaryErr == nil || !b.hasNoCommitsErr) {
-			b.primaryErr = err
+			b.primaryErr = retErr
 			b.hasNoCommitsErr = true
 		}
 	} else if b.primaryErr == nil {
-		b.primaryErr = err
+		b.primaryErr = retErr
 	}
 	if b.waveCancel != nil {
-		b.waveCancel(err)
+		if cause == nil {
+			cause = retErr
+		}
+		b.waveCancel(cause)
 	}
 }
 
 // beginCaptureFailed marks capture failure terminal, stops further commits,
 // and signals in-flight workers via waveCancel.
 func (b *Batch) beginCaptureFailed() {
-	b.beginStop(ErrCaptureFailed, true)
+	b.beginStop(ErrCaptureFailed, nil, true)
 	b.captureFailed = true
 }
 
@@ -624,7 +635,7 @@ func (b *Batch) stopGate(err error, reload bool) {
 	if reload || errors.Is(err, session.ErrReloadRequired) {
 		b.reloadRequired = true
 	}
-	b.beginStop(err, true)
+	b.beginStop(err, nil, true)
 }
 
 // stopOnCommitFailure handles commit failure outcomes shared by
@@ -661,8 +672,8 @@ func (b *Batch) driveWaves(opCtx context.Context) (BatchResult, error) {
 		if b.waveIdx >= len(b.waves) {
 			return b.finish(nil)
 		}
-		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-			b.beginStop(ctxErr, false)
+		if ctxErr, cause := b.opCtxState(opCtx); ctxErr != nil {
+			b.beginStop(ctxErr, cause, false)
 			return b.finish(b.finalErr(opCtx))
 		}
 		b.startWave()
@@ -731,7 +742,7 @@ func (b *Batch) launchCall(opCtx context.Context, idx int) (paused bool, pauseEr
 		if b.stopIfWaveCanceled(opCtx) {
 			return false, nil
 		}
-		b.beginStop(err, false)
+		b.beginStop(err, nil, false)
 		return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedInfrastructureFailed))
 	}
 	if !prep.valid() {
@@ -788,8 +799,8 @@ func (b *Batch) admitAndLaunch(opCtx context.Context, idx int) (paused bool, pau
 	// worker scheduling.
 	if b.siblingCaptureFailed.Load() {
 		b.waveCancel(ErrCaptureFailed)
-	} else if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-		b.waveCancel(ctxErr)
+	} else if ctxErr, cause := b.opCtxState(opCtx); ctxErr != nil {
+		b.waveCancel(cause)
 	}
 	adm, err := b.gate.Admit(b.waveCtx)
 	if err != nil {
@@ -798,13 +809,14 @@ func (b *Batch) admitAndLaunch(opCtx context.Context, idx int) (paused bool, pau
 				b.beginCaptureFailed()
 				return false, nil
 			}
-			if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-				b.beginStop(ctxErr, false)
-				return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedCancelled))
+			if ctxErr, cause := b.opCtxState(opCtx); ctxErr != nil {
+				_, reason := cancelDispositionReasons(cause)
+				b.beginStop(ctxErr, cause, false)
+				return b.commitDisposition(idx, notInvoked(reason))
 			}
 			if sibErr := b.siblingFailure(); sibErr != nil {
-				b.beginStop(sibErr, false)
-				// Reserve ToolNotInvokedCancelled for caller cancellation; a
+				b.beginStop(sibErr, nil, false)
+				// Reserve cancellation reasons for caller cancellation; a
 				// sibling Execute failure settles an unadmitted invocation as Other.
 				return b.commitDisposition(idx, notInvoked(session.ToolNotInvokedOther))
 			}
@@ -855,19 +867,22 @@ func (b *Batch) handleWorkerResult(opCtx context.Context, wr workerResult) (paus
 		return false, nil
 	}
 	if wr.err != nil {
+		if ctxErr, cause := b.opCtxState(opCtx); ctxErr != nil {
+			reason, _ := cancelDispositionReasons(cause)
+			b.beginStop(ctxErr, cause, false)
+			return b.commitDisposition(wr.idx, indeterminate(reason))
+		}
 		reason := session.ToolIndeterminateOther
 		primary := wr.err
 		if wr.ctxCanceled {
+			// Sibling failure, gate Shutdown, or lease loss ended the
+			// Admission context without caller cancellation.
 			reason = session.ToolIndeterminateCancelled
 			if sibErr := b.siblingFailure(); sibErr != nil {
 				primary = sibErr
 			}
 		}
-		if ctxErr := b.opCtxErr(opCtx); ctxErr != nil {
-			reason = session.ToolIndeterminateCancelled
-			primary = ctxErr
-		}
-		b.beginStop(primary, false)
+		b.beginStop(primary, nil, false)
 		return b.commitDisposition(wr.idx, indeterminate(reason))
 	}
 	if !validOutcome(wr.out) {

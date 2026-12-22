@@ -570,6 +570,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 		session.ToolNotInvokedPreparationFailed,
 		session.ToolNotInvokedInfrastructureFailed,
 		session.ToolNotInvokedCancelled,
+		session.ToolNotInvokedInterrupted,
 		session.ToolNotInvokedOther,
 	}
 	items := []session.ResponseItem{
@@ -603,7 +604,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 	requireConstruction(t, f.b.AddToolDisposition(resp.CallAt(2).ID(), session.ToolDisposition{
 		Indeterminate: &session.ToolIndeterminate{Reason: session.ToolIndeterminateTimeout, Output: session.ToolOutput{Capture: session.ToolCaptureOmitted}},
 	}))
-	// 3..9: Every NotInvoked reason.
+	// 3..10: Every NotInvoked reason.
 	for i, reason := range notInvokedReasons {
 		requireConstruction(t, f.b.AddToolDisposition(resp.CallAt(3+i).ID(), session.ToolDisposition{
 			NotInvoked: &session.ToolNotInvoked{Reason: reason},
@@ -614,7 +615,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 		SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1,
 	}}}
 	built := f.build(params)
-	const wantCID = "bafyreibazzum366wh2dq6gvcdilkx5en2xvwlmxj5tulwpqedvrmnwa5ci"
+	const wantCID = "bafyreif3hb2tnuoz5pbbmgsorgyxs5inby65kzf6dc2fni34qpsdnv3lom"
 	if got := built.Request().CID().String(); got != wantCID {
 		t.Fatalf("chronological v1 golden CID = %q; want %q", got, wantCID)
 	}

@@ -44,8 +44,9 @@ func (v ToolReturned) validateLocal() error {
 	return errors.New("unknown tool return status")
 }
 
-// ToolNotInvokedReason is the closed known non-invocation vocabulary.
-// Empty and unknown values are invalid.
+// ToolNotInvokedReason is the closed known non-invocation vocabulary. Explicit
+// user cancellation (ToolNotInvokedCancelled) and host or executor interruption
+// (ToolNotInvokedInterrupted) are distinct. Empty and unknown values are invalid.
 type ToolNotInvokedReason string
 
 const (
@@ -60,8 +61,11 @@ const (
 	ToolNotInvokedPolicyRejected ToolNotInvokedReason = "policy-rejected"
 	// ToolNotInvokedPreparationFailed reports failed preparation.
 	ToolNotInvokedPreparationFailed ToolNotInvokedReason = "preparation-failed"
-	// ToolNotInvokedCancelled reports cancellation before invocation.
+	// ToolNotInvokedCancelled reports explicit user cancellation before invocation.
 	ToolNotInvokedCancelled ToolNotInvokedReason = "cancelled"
+	// ToolNotInvokedInterrupted reports host or executor interruption before
+	// invocation, distinct from explicit user cancellation.
+	ToolNotInvokedInterrupted ToolNotInvokedReason = "interrupted"
 	// ToolNotInvokedOther reports another known non-invocation reason.
 	ToolNotInvokedOther ToolNotInvokedReason = "other"
 )
@@ -82,7 +86,7 @@ func (v ToolNotInvoked) Validate() error { return v.validateLocal() }
 func (v ToolNotInvoked) validateLocal() error {
 	switch v.Reason {
 	case ToolNotInvokedUserDenied, ToolNotInvokedUnavailable, ToolNotInvokedInfrastructureFailed,
-		ToolNotInvokedPolicyRejected, ToolNotInvokedPreparationFailed, ToolNotInvokedCancelled, ToolNotInvokedOther:
+		ToolNotInvokedPolicyRejected, ToolNotInvokedPreparationFailed, ToolNotInvokedCancelled, ToolNotInvokedInterrupted, ToolNotInvokedOther:
 		return nil
 	}
 	return errors.New("unknown tool non-invocation reason")
@@ -97,9 +101,13 @@ const (
 	ToolIndeterminateTransport ToolIndeterminateReason = "transport"
 	// ToolIndeterminateTimeout reports timeout uncertainty.
 	ToolIndeterminateTimeout ToolIndeterminateReason = "timeout"
-	// ToolIndeterminateExecutorLost reports loss of the executor.
+	// ToolIndeterminateExecutorLost reports loss of the executor or host,
+	// shutdown, or crash interruption of an invoked call (the invoked
+	// counterpart of ToolNotInvokedInterrupted).
 	ToolIndeterminateExecutorLost ToolIndeterminateReason = "executor-lost"
-	// ToolIndeterminateCancelled reports cancellation with uncertain outcome.
+	// ToolIndeterminateCancelled reports explicit user or sibling cancellation
+	// of an invoked call with uncertain outcome, distinct from host
+	// interruption (ToolIndeterminateExecutorLost).
 	ToolIndeterminateCancelled ToolIndeterminateReason = "cancelled"
 	// ToolIndeterminateOther reports another uncertainty reason.
 	ToolIndeterminateOther ToolIndeterminateReason = "other"

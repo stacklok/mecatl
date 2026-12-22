@@ -270,11 +270,11 @@ func TestBatchCancelDuringHeldInvocationAppend(t *testing.T) {
 			if _, ok := invocationOf(snaps[1], r2); !ok {
 				t.Fatal("R2 invocation not accepted after release")
 			}
-			requireDisposition(t, snaps, r2, notInvoked(session.ToolNotInvokedCancelled))
+			requireDisposition(t, snaps, r2, notInvoked(session.ToolNotInvokedInterrupted))
 			if clean {
 				requireDisposition(t, snaps, r1, returned(session.ToolReturnSuccess, "r1"))
 			} else {
-				requireDisposition(t, snaps, r1, indeterminate(session.ToolIndeterminateCancelled))
+				requireDisposition(t, snaps, r1, indeterminate(session.ToolIndeterminateExecutorLost))
 			}
 		})
 	}
@@ -322,7 +322,7 @@ func TestBatchCancelDuringHeldDispositionAppend(t *testing.T) {
 	}
 	snaps := f.both(t)
 	requireDisposition(t, snaps, r1, returned(session.ToolReturnSuccess, "r1"))
-	requireDisposition(t, snaps, r2, indeterminate(session.ToolIndeterminateCancelled))
+	requireDisposition(t, snaps, r2, indeterminate(session.ToolIndeterminateExecutorLost))
 }
 
 func TestCallCancelDuringHeldInvocationAppend(t *testing.T) {
@@ -355,7 +355,7 @@ func TestCallCancelDuringHeldInvocationAppend(t *testing.T) {
 	if !errors.Is(got.err, context.Canceled) || got.res.Invoked || !got.res.InvocationCommit.Accepted || exec.prepares != 1 || exec.executes != 0 {
 		t.Fatalf("Execute() = %+v, %v (prepares %d, executes %d)", got.res, got.err, exec.prepares, exec.executes)
 	}
-	requireDisposition(t, f.both(t), f.calls[0], notInvoked(session.ToolNotInvokedCancelled))
+	requireDisposition(t, f.both(t), f.calls[0], notInvoked(session.ToolNotInvokedInterrupted))
 }
 
 func TestBatchCollectsSiblingOutcomeWhileAppendHeld(t *testing.T) {
@@ -774,84 +774,91 @@ func TestBatchSiblingCaptureFailureDuringHeldInvocationAppend(t *testing.T) {
 }
 
 func TestBatchRetryCtxCancelDuringHeldRetryIsSticky(t *testing.T) {
-	t.Run("paused at invocation", func(t *testing.T) {
-		// Launch order: r1 (finishes cleanly), r3 (observes retryCtx cancel),
-		// then r2, whose invocation commit pauses.
-		f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "read"}})
-		r1, r3, r2 := f.calls[0], f.calls[1], f.calls[2]
-		held := newHeldAppend(t, holdThenWrite)
-		finishR1 := newLatch(t)
-		r1Entered, r1Exited, r3Entered, r3Exited := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-		var r1Ctx context.Context
+	for _, cc := range cancelCauses() {
+		t.Run("paused at invocation/"+cc.name, func(t *testing.T) {
+			// Launch order: r1 (finishes cleanly), r3 (observes retryCtx cancel),
+			// then r2, whose invocation commit pauses. The sticky retryCtx cause
+			// governs both r3's in-flight Admission and r2's later admission.
+			f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "read"}})
+			r1, r3, r2 := f.calls[0], f.calls[1], f.calls[2]
+			held := newHeldAppend(t, holdThenWrite)
+			finishR1 := newLatch(t)
+			r1Entered, r1Exited, r3Entered, r3Exited := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var r1Ctx context.Context
+			var r3Cause error
 
-		exec := newBatchExecutor()
-		exec.classify = classifyByName
-		exec.prepare = func(_ context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
-			if in.Call.ID() == r2 {
-				<-r1Entered
-				<-r3Entered
-				f.backend.setHook(failAppend)
-			}
-			return invocationFor(in), nil
-		}
-		exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
-			switch in.Invocation.CallID() {
-			case r1:
-				r1Ctx = ctx
-				defer close(r1Exited)
-				close(r1Entered)
-				<-finishR1.ch
-				if ctx.Err() != nil {
-					t.Errorf("R1 canceled before it finished: %v", ctx.Err())
+			exec := newBatchExecutor()
+			exec.classify = classifyByName
+			exec.prepare = func(_ context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
+				if in.Call.ID() == r2 {
+					<-r1Entered
+					<-r3Entered
+					f.backend.setHook(failAppend)
 				}
-				return returned(session.ToolReturnSuccess, "r1"), nil
-			case r3:
-				defer close(r3Exited)
-				close(r3Entered)
-				<-ctx.Done()
-				return toolexec.Outcome{}, ctx.Err()
-			default:
-				return toolexec.Outcome{}, errors.New("r2 must not execute after retryCtx cancel")
+				return invocationFor(in), nil
 			}
-		}
+			exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+				switch in.Invocation.CallID() {
+				case r1:
+					r1Ctx = ctx
+					defer close(r1Exited)
+					close(r1Entered)
+					<-finishR1.ch
+					if ctx.Err() != nil {
+						t.Errorf("R1 canceled before it finished: %v", ctx.Err())
+					}
+					return returned(session.ToolReturnSuccess, "r1"), nil
+				case r3:
+					defer close(r3Exited)
+					close(r3Entered)
+					<-ctx.Done()
+					r3Cause = context.Cause(ctx)
+					return toolexec.Outcome{}, ctx.Err()
+				default:
+					return toolexec.Outcome{}, errors.New("r2 must not execute after retryCtx cancel")
+				}
+			}
 
-		execCtx, cancelExec := context.WithCancel(context.Background())
-		defer cancelExec()
-		batch := newTestBatch(t, f, exec)
-		first := recvBatch(t, goBatch(func() (toolexec.BatchResult, error) { return batch.Execute(execCtx) }), "paused Batch.Execute")
-		if !errors.Is(first.err, session.ErrAcceptanceUnknown) {
-			t.Fatalf("Execute() = %+v, %v; want ErrAcceptanceUnknown", first.res, first.err)
-		}
+			execCtx, cancelExec := context.WithCancel(context.Background())
+			defer cancelExec()
+			batch := newTestBatch(t, f, exec)
+			first := recvBatch(t, goBatch(func() (toolexec.BatchResult, error) { return batch.Execute(execCtx) }), "paused Batch.Execute")
+			if !errors.Is(first.err, session.ErrAcceptanceUnknown) {
+				t.Fatalf("Execute() = %+v, %v; want ErrAcceptanceUnknown", first.res, first.err)
+			}
 
-		f.backend.setHook(held.hook)
-		retryCtx, cancelRetry := context.WithCancel(context.Background())
-		defer cancelRetry()
-		retried := goBatch(func() (toolexec.BatchResult, error) { return batch.RetryCommit(retryCtx) })
-		waitCh(t, held.entered, "held retry append")
-		finishR1.release()
-		waitCh(t, r1Exited, "R1 exit during held retry")
-		waitCh(t, r1Ctx.Done(), "R1 Admission release")
-		promptly(t, "retryCtx cancel", cancelRetry)
-		waitCh(t, r3Exited, "R3 observes retryCtx cancel before held retry is released")
+			f.backend.setHook(held.hook)
+			retryCtx, cancelRetry := context.WithCancelCause(context.Background())
+			defer cancelRetry(nil)
+			retried := goBatch(func() (toolexec.BatchResult, error) { return batch.RetryCommit(retryCtx) })
+			waitCh(t, held.entered, "held retry append")
+			finishR1.release()
+			waitCh(t, r1Exited, "R1 exit during held retry")
+			waitCh(t, r1Ctx.Done(), "R1 Admission release")
+			promptly(t, "retryCtx cancel", func() { cancelRetry(cc.cause) })
+			waitCh(t, r3Exited, "R3 observes retryCtx cancel before held retry is released")
+			cc.requireCause(t, r3Cause)
 
-		f.expireCommit(t)
-		second := recvBatch(t, retried, "second paused RetryCommit")
-		if !errors.Is(second.err, session.ErrAcceptanceUnknown) || second.res.LastCommit.Proposal != first.res.LastCommit.Proposal {
-			t.Fatalf("RetryCommit(retryCtx) = %+v, %v; want ErrAcceptanceUnknown with the same proposal", second.res, second.err)
-		}
+			f.expireCommit(t)
+			second := recvBatch(t, retried, "second paused RetryCommit")
+			if !errors.Is(second.err, session.ErrAcceptanceUnknown) || second.res.LastCommit.Proposal != first.res.LastCommit.Proposal {
+				t.Fatalf("RetryCommit(retryCtx) = %+v, %v; want ErrAcceptanceUnknown with the same proposal", second.res, second.err)
+			}
 
-		res, err := batch.RetryCommit(execCtx)
-		if !errors.Is(err, context.Canceled) || res.Settled != 3 || len(res.UnsettledInvoked) != 0 || len(res.UnsettledUninvoked) != 0 {
-			t.Fatalf("RetryCommit(execCtx) = %+v, %v; want Settled=3, context.Canceled", res, err)
-		}
-		if exec.executeCount(r2) != 0 {
-			t.Fatal("r2 executed after retryCtx cancel")
-		}
-		snaps := f.both(t)
-		requireDisposition(t, snaps, r2, notInvoked(session.ToolNotInvokedCancelled))
-		requireDisposition(t, snaps, r1, returned(session.ToolReturnSuccess, "r1"))
-		requireDisposition(t, snaps, r3, indeterminate(session.ToolIndeterminateCancelled))
-	})
+			res, err := batch.RetryCommit(execCtx)
+			requireCanceledErr(t, err)
+			if res.Settled != 3 || len(res.UnsettledInvoked) != 0 || len(res.UnsettledUninvoked) != 0 {
+				t.Fatalf("RetryCommit(execCtx) = %+v, %v; want Settled=3, context.Canceled", res, err)
+			}
+			if exec.executeCount(r2) != 0 {
+				t.Fatal("r2 executed after retryCtx cancel")
+			}
+			snaps := f.both(t)
+			requireDisposition(t, snaps, r2, notInvoked(cc.notInvoked))
+			requireDisposition(t, snaps, r1, returned(session.ToolReturnSuccess, "r1"))
+			requireDisposition(t, snaps, r3, indeterminate(cc.indeterminate))
+		})
+	}
 
 	t.Run("paused at disposition", func(t *testing.T) {
 		f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "write"}})

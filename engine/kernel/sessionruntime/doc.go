@@ -22,8 +22,11 @@
 // a normal response with no tool calls, MaxModelSteps, cancellation, or error
 // closes the run out. Canceling a caller's wait never cancels work. Reload
 // reconstructs accepted state after ReloadRequired and never runs
-// automatically. Shutdown cancels the active run, lets it record its
-// interruption while the lease holds, and bounds unresolved work by drainCtx.
+// automatically. Run.Cancel ends the run as session.RunEndedCancelled with
+// context.Canceled. Shutdown cancels the active run, lets it record its
+// session.RunEndedInterrupted closeout while the lease holds (its error also
+// matching resourcegroup.ErrGroupShuttingDown), and bounds unresolved work by
+// drainCtx; whichever signals a run first decides its ending.
 // Observation, cancellation, and Shutdown signaling never wait on in-flight
 // storage appends, and collected outcomes remain transient until accepted.
 //

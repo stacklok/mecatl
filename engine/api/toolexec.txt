@@ -41,5 +41,6 @@ type Result struct{Stage Stage; CallID session.RequestedCallID; InvocationCommit
 type Stage int
 type StepInput struct{CallID session.RequestedCallID; Prerequisites []session.RequestedCallID; Limits codec.Limits; Observer Observer}
 var ErrCallComplete error
+var ErrCancelled error
 var ErrCaptureFailed error
 var ErrInvalid error

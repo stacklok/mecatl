@@ -377,12 +377,17 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 	return err
 }
 
-// Shutdown implements resourcegroup.Resource. It refuses new work, cancels the
-// active run's operation context (as Run.Cancel does), wakes any active
-// automatic commit-retry backoff early once, and then, while the gate is still
-// open and the lease still renewed, waits up to drainCtx for the run driver, an
-// out-of-band commit (including automatic commit retries), or Reload to finish,
-// so an interrupted run can record its RunEndedInterrupted closeout.
+// Shutdown implements resourcegroup.Resource. It refuses new work (including
+// Run.Cancel), cancels the active run's operation context with a cause
+// matching resourcegroup.ErrGroupShuttingDown (not toolexec.ErrCancelled),
+// wakes any active automatic commit-retry backoff early once, and then, while
+// the gate is still open and the lease still renewed, waits up to drainCtx for
+// the run driver, an out-of-band commit (including automatic commit retries),
+// or Reload to finish, so an interrupted run can record its
+// RunEndedInterrupted closeout (ToolNotInvokedInterrupted and
+// ToolIndeterminateExecutorLost for unsettled calls) and end with an error
+// matching context.Canceled and resourcegroup.ErrGroupShuttingDown. A run
+// already canceled by Run.Cancel keeps its RunEndedCancelled ending.
 // Subscriptions stay open through that drain and receive its events; afterward
 // their Next drains what is queued and returns
 // resourcegroup.ErrGroupShuttingDown. It then shuts the gate down with
@@ -408,7 +413,7 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 		close(r.shutdownWake)
 	}
 	if r.mode == modeRun && r.run != nil {
-		r.run.cancel()
+		r.run.cancel(errRunShutdown)
 	}
 	r.broadcastLocked()
 	unresolved := false

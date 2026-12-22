@@ -16,7 +16,7 @@ func TestToolDispositionBranches(t *testing.T) {
 	for _, status := range []format.ToolReturnStatus{format.ToolReturnSuccess, format.ToolReturnError} {
 		branches = append(branches, format.ToolDisposition{Returned: &format.ToolReturned{Status: status, Output: richToolOutput()}})
 	}
-	for _, reason := range []format.ToolNotInvokedReason{format.ToolNotInvokedUserDenied, format.ToolNotInvokedUnavailable, format.ToolNotInvokedInfrastructureFailed, format.ToolNotInvokedPolicyRejected, format.ToolNotInvokedPreparationFailed, format.ToolNotInvokedCancelled, format.ToolNotInvokedOther} {
+	for _, reason := range []format.ToolNotInvokedReason{format.ToolNotInvokedUserDenied, format.ToolNotInvokedUnavailable, format.ToolNotInvokedInfrastructureFailed, format.ToolNotInvokedPolicyRejected, format.ToolNotInvokedPreparationFailed, format.ToolNotInvokedCancelled, format.ToolNotInvokedInterrupted, format.ToolNotInvokedOther} {
 		branches = append(branches, format.ToolDisposition{NotInvoked: &format.ToolNotInvoked{Reason: reason}})
 	}
 	for _, reason := range []format.ToolIndeterminateReason{format.ToolIndeterminateTransport, format.ToolIndeterminateTimeout, format.ToolIndeterminateExecutorLost, format.ToolIndeterminateCancelled, format.ToolIndeterminateOther} {
@@ -128,7 +128,7 @@ func TestToolDispositionMalformed(t *testing.T) {
 		{Returned: returned, Diagnostic: ptr("\xff")},
 		{Indeterminate: &format.ToolIndeterminate{Reason: format.ToolIndeterminateOther, Output: badUnion}},
 	}
-	for _, unknown := range []string{"", "unknown"} {
+	for _, unknown := range []string{"", "unknown", "Interrupted"} {
 		cases = append(cases,
 			format.ToolDisposition{Returned: &format.ToolReturned{Status: format.ToolReturnStatus(unknown), Output: returned.Output}},
 			format.ToolDisposition{NotInvoked: &format.ToolNotInvoked{Reason: format.ToolNotInvokedReason(unknown)}},
@@ -176,6 +176,19 @@ func TestToolDispositionMalformed(t *testing.T) {
 		if err := receiver.ReadCBOR(&r, 0, math.MaxInt); !errors.Is(err, codec.ErrInvalidData) || !receiver.Equal(before) {
 			t.Fatalf("case %d receiver changed: %v", i, err)
 		}
+	}
+}
+
+func TestToolNotInvokedReasonRejectsOversized(t *testing.T) {
+	v := format.ToolDisposition{RunID: 1, RequestID: 2, CallID: 3, NotInvoked: &format.ToolNotInvoked{Reason: format.ToolNotInvokedReason(strings.Repeat("x", 33))}}
+	if v.Validate() == nil {
+		t.Fatal("oversized reason validated")
+	}
+	if out, err := codec.Encode(v, toolLimits()); err == nil || out != nil {
+		t.Fatalf("oversized reason encoded: %v", err)
+	}
+	if got, err := codec.Decode[format.ToolDisposition](v.AppendCBOR(nil), toolLimits()); err == nil || !reflect.DeepEqual(got, format.ToolDisposition{}) {
+		t.Fatalf("oversized reason decoded: %v", err)
 	}
 }
 

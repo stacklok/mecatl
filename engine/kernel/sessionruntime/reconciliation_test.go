@@ -14,6 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
+	"github.com/stacklok/mecatl/engine/kernel/toolexec"
 )
 
 // requireForeignRun checks that rt does not drive the active run it loaded.
@@ -365,7 +366,7 @@ func TestGracefulShutdownInterruptsRun(t *testing.T) {
 			}
 		}))
 		res, err := runWait(p.rt, userRun("hello"))
-		if !errors.Is(err, context.Canceled) || res.Invoked || res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 0 {
+		if !shutdownErr(err) || res.Invoked || res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 0 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		requireCleanHandoff(t, p, shut, res.RunID)
@@ -383,11 +384,73 @@ func TestGracefulShutdownInterruptsRun(t *testing.T) {
 		shut := make(chan error, 1)
 		go func() { shut <- p.g.Shutdown(context.Background()) }()
 		out := receive(t, done)
-		if !errors.Is(out.err, context.Canceled) || !out.res.Invoked || out.res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 1 {
+		if !shutdownErr(out.err) || !out.res.Invoked || out.res.EndReason != session.RunEndedInterrupted || inv.calls.Load() != 1 {
 			t.Fatalf("run = %+v, %v", out.res, out.err)
 		}
 		requireCleanHandoff(t, p, shut, out.res.RunID)
 	})
+}
+
+// TestRunCancelShutdownPrecedence pins first-signal-wins: whichever of
+// Run.Cancel and Shutdown signals a run first decides its ending, error,
+// observed cause, and tool dispositions, even when the other arrives before
+// the driver observes either.
+func TestRunCancelShutdownPrecedence(t *testing.T) {
+	for name, cancelFirst := range map[string]bool{"cancel then shutdown": true, "shutdown then cancel": false} {
+		t.Run(name, func(t *testing.T) {
+			b := newBarrier(t)
+			causes := make(chan error, 1)
+			inv, _ := turns(twoCalls(), textResponse("unused"))
+			exec := &toolExec{execute: func(ctx context.Context, _ toolexec.ExecuteInput) (toolexec.Outcome, error) {
+				close(b.entered)
+				<-b.release  // ignores cancellation until both signals were raised
+				<-ctx.Done() // the Admission context's cancellation propagates asynchronously
+				causes <- context.Cause(ctx)
+				return toolexec.Outcome{}, context.Cause(ctx)
+			}}
+			p := newToolRuntime(t, inv, exec)
+			run := startRun(t, p.rt, userRun("hello"))
+			done := waitAsync(context.Background(), run)
+			b.await(t)
+			shut := make(chan error, 1)
+			shutdown := func() {
+				go func() { shut <- p.rt.Shutdown(context.Background()) }()
+				if err := awaitClosing(p.rt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if cancelFirst {
+				if err := run.Cancel(); err != nil {
+					t.Fatalf("Cancel() = %v", err)
+				}
+				shutdown()
+			} else {
+				shutdown()
+				if err := run.Cancel(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+					t.Fatalf("Cancel() after Shutdown = %v; want ErrGroupShuttingDown", err)
+				}
+			}
+			b.open()
+
+			out := receive(t, done)
+			reason, indeterminate, notInvoked, wantErr := session.RunEndedInterrupted, session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted, shutdownErr
+			if cancelFirst {
+				reason, indeterminate, notInvoked, wantErr = session.RunEndedCancelled, session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled, cancelledErr
+			}
+			if !wantErr(out.err) || out.res.EndReason != reason || out.res.Stage != sessionruntime.RunStageCompleted {
+				t.Fatalf("run = %+v, %v", out.res, out.err)
+			}
+			requireSignalCause(t, receive(t, causes), !cancelFirst)
+			if err := receive(t, shut); err != nil {
+				t.Fatalf("Shutdown() = %v", err)
+			}
+			s := p.loaded(t, p.sid)
+			calls := requestedCalls(s)[0]
+			requireDisposition(t, s, calls[0], indeterminateDisposition(indeterminate))
+			requireDisposition(t, s, calls[1], notInvokedDisposition(notInvoked))
+			requireEnded(t, s, out.res.RunID, reason)
+		})
+	}
 }
 
 // requireCleanHandoff checks that the graceful group shutdown released the
