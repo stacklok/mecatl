@@ -486166,6 +486166,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797962801750,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8a168a247b07a97a99fe14dd90658466f48a9686",
+          "message": "fix(provider/anthropic): recover when the prompt prefix changes after a thinking block (#3422)\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T20:24:16+01:00",
+          "tree_id": "b7b81321709a70386e9b9c10d14435e554af6ba5",
+          "url": "https://github.com/stacklok/mecatl/commit/8a168a247b07a97a99fe14dd90658466f48a9686"
+        },
+        "date": 1797968237052,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -700175,6 +700209,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797968231635,
+  "lastUpdate": 1797968237803,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
