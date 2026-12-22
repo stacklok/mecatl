@@ -485450,6 +485450,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797950248246,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "55ff978b53aae4b1e4777019137bb4161fa20134",
+          "message": "Merge pull request #3388 from stacklok/renovate/typescript-7.x\n\nchore(deps): update dependency typescript to v7",
+          "timestamp": "2026-12-22T16:01:55+01:00",
+          "tree_id": "4f1192b64da9e7273d326f261671f0da5af28bfc",
+          "url": "https://github.com/stacklok/mecatl/commit/55ff978b53aae4b1e4777019137bb4161fa20134"
+        },
+        "date": 1797952484739,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -699153,6 +699187,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797952478699,
+  "lastUpdate": 1797952485669,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
