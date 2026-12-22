@@ -176,6 +176,16 @@ describe("complete HTTP route transport", () => {
       path: "/v1/schedules/daily%20%2F%20review",
     });
     expect(
+      resolveHTTPRoute(RPC_CATALOG["ScheduleService.SetUpSchedule"].grpc.descriptor, {
+        expected_digest: "1:abc",
+        name: "nightly",
+      }),
+    ).toMatchObject({
+      body: { expected_digest: "1:abc" },
+      method: "POST",
+      path: "/v1/schedules/nightly/setup",
+    });
+    expect(
       resolveHTTPRoute(RPC_CATALOG["ScheduleService.GetFire"].grpc.descriptor, {
         fire_id: "fire / one",
       }),

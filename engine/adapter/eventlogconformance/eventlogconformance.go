@@ -19,6 +19,7 @@ package eventlogconformance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -267,6 +268,105 @@ func representativeEvents() []session.Event {
 			Usage: session.Usage{InputTokens: 100, OutputTokens: 20},
 		}},
 	}
+}
+
+// RunDeleter executes the shared port.EventLogDeleter conformance table against
+// the log produced by newLog, which must implement port.EventLogDeleter. Run it
+// beside Run for every log that opts in to the optional delete seam; a log that
+// does not implement the interface keeps its records after its session is
+// deleted, and is not part of this table. newLog must return a fresh, isolated
+// log each call.
+//
+// A log that is the session store itself (the JSONL and Redis stores) is removed
+// by the store's own Delete and is covered by storeconformance instead.
+func RunDeleter(t *testing.T, newLog func(t *testing.T) port.EventLog) {
+	t.Helper()
+	ctx := context.Background()
+
+	deleter := func(t *testing.T) (port.EventLog, port.EventLogDeleter) {
+		t.Helper()
+		log := newLog(t)
+		d, ok := log.(port.EventLogDeleter)
+		if !ok {
+			t.Fatalf("log %T does not implement port.EventLogDeleter", log)
+		}
+		return log, d
+	}
+
+	t.Run("delete removes the session's events and only those", func(t *testing.T) {
+		log, d := deleter(t)
+		const gone, kept session.SessionID = "conf-eventlog-delete-gone", "conf-eventlog-delete-kept"
+		mustAppend(t, log, gone, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "gone 1"})
+		mustAppend(t, log, kept, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "kept 1"})
+		mustAppend(t, log, gone, session.Event{Type: session.EvMessageDelta, Seq: 2, Text: "gone 2"})
+		if err := d.DeleteEvents(ctx, gone); err != nil {
+			t.Fatalf("DeleteEvents: %v", err)
+		}
+		if got := collect(t, log, gone); len(got) != 0 {
+			t.Errorf("Read after DeleteEvents returned %d events (%+v), want none: the deleted session's events must be removed", len(got), got)
+		}
+		if got := collect(t, log, kept); len(got) != 1 || got[0].Text != "kept 1" {
+			t.Errorf("unrelated session's log = %+v, want its one event untouched", got)
+		}
+	})
+
+	t.Run("append after delete starts a new log", func(t *testing.T) {
+		// A session id can be reused after a delete, and a re-created session
+		// must not inherit the old one's events.
+		log, d := deleter(t)
+		const id session.SessionID = "conf-eventlog-delete-reuse"
+		mustAppend(t, log, id, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "old"})
+		if err := d.DeleteEvents(ctx, id); err != nil {
+			t.Fatalf("DeleteEvents: %v", err)
+		}
+		mustAppend(t, log, id, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "new"})
+		if got := collect(t, log, id); len(got) != 1 || got[0].Text != "new" {
+			t.Errorf("log after delete and re-append = %+v, want only the new event", got)
+		}
+	})
+
+	t.Run("delete is idempotent", func(t *testing.T) {
+		log, d := deleter(t)
+		const id session.SessionID = "conf-eventlog-delete-idem"
+		if err := d.DeleteEvents(ctx, "conf-eventlog-delete-never-appended"); err != nil {
+			t.Errorf("DeleteEvents(unknown id) = %v, want nil (idempotent)", err)
+		}
+		mustAppend(t, log, id, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "once"})
+		for i := range 2 {
+			if err := d.DeleteEvents(ctx, id); err != nil {
+				t.Errorf("DeleteEvents #%d = %v, want nil (idempotent)", i+1, err)
+			}
+		}
+		if got := collect(t, log, id); len(got) != 0 {
+			t.Errorf("Read after DeleteEvents = %+v, want none", got)
+		}
+	})
+
+	t.Run("delete expires cursors for the deleted log", func(t *testing.T) {
+		log, d := deleter(t)
+		cursorLog, ok := log.(port.CursorEventLog)
+		if !ok {
+			t.Skipf("log %T is not a port.CursorEventLog; there are no cursors to expire", log)
+		}
+		const id session.SessionID = "conf-eventlog-delete-cursor"
+		cur, err := cursorLog.AppendEvent(ctx, id, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "old"})
+		if err != nil {
+			t.Fatalf("AppendEvent: %v", err)
+		}
+		if err := d.DeleteEvents(ctx, id); err != nil {
+			t.Fatalf("DeleteEvents: %v", err)
+		}
+		if _, err := cursorLog.AppendEvent(ctx, id, session.Event{Type: session.EvMessageDelta, Seq: 1, Text: "new"}); err != nil {
+			t.Fatalf("AppendEvent after delete: %v", err)
+		}
+		for rec, err := range cursorLog.ReadAfter(ctx, id, cur, port.ReadOptions{}) {
+			if !errors.Is(err, port.ErrCursorExpired) {
+				t.Fatalf("ReadAfter with a cursor from the deleted log yielded (%+v, %v), want ErrCursorExpired: a position in a deleted log must not address the new log", rec, err)
+			}
+			return
+		}
+		t.Fatal("ReadAfter with a cursor from the deleted log yielded nothing, want ErrCursorExpired")
+	})
 }
 
 // collect drains Read into a slice, failing the test on the first yielded error

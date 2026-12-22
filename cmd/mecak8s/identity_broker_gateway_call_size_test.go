@@ -7,9 +7,9 @@ import (
 
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 )
 
 // TestIdentityBrokerRefusesAGatewayCallTooLargeForTheVMCP runs a session's

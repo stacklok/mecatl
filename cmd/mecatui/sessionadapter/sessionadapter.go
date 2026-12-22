@@ -16,6 +16,7 @@ type Client interface {
 	CloseSession(context.Context, string) error
 	GetSession(context.Context, string) (client.SessionSnapshot, error)
 	SetMode(context.Context, string, string) (string, error)
+	SetModel(context.Context, string, client.ModelChange) (client.SessionSnapshot, error)
 	ForkSession(context.Context, string, string, string) (string, error)
 }
 
@@ -90,6 +91,11 @@ func (s *Adapter) GetSession(ctx context.Context, id string) (client.SessionSnap
 // SetMode changes a session's permission mode.
 func (s *Adapter) SetMode(ctx context.Context, id, mode string) (string, error) {
 	return s.cl.SetMode(ctx, id, mode)
+}
+
+// SetModel changes a session's model and/or reasoning effort in place.
+func (s *Adapter) SetModel(ctx context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error) {
+	return s.cl.SetModel(ctx, id, change)
 }
 
 // ForkSession forks a session while preserving its title and model.

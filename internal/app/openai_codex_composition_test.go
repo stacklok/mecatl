@@ -30,7 +30,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/openaicodex"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // codexCompositionTransport is the offline subscription backend for the full
@@ -286,7 +286,9 @@ func TestOpenAICodexRemintAndInheritance(t *testing.T) {
 			defaultID: providerOpenAICodex,
 			meta:      newMetadataFixture(),
 		}
-		factory2 := sessionEngineFactory(Config{Model: "codex-image", NoSoul: true}, reg2, noFSProvider,
+		// Interactive, so the plan-mode session can approve a plan and keeps
+		// PresentPlan; a headless engine without plan auto-approval withholds it.
+		factory2 := sessionEngineFactory(Config{Model: "codex-image", NoSoul: true, Interactive: true}, reg2, noFSProvider,
 			memstore.New(), permpolicy.NewPolicy(defaultRules(), nil), hookexec.New(nil), nil,
 			prompt.RootAssembler{}, catalogAssets{}, nil)
 		res, err := factory2(ctx, server.ProviderSelector{ProviderID: providerOpenAICodex, ModelID: "codex-image"},
@@ -443,7 +445,7 @@ func TestOpenAICodexSecretSentinels(t *testing.T) {
 		Workspace:             workspace,
 		StoreDir:              storeDir,
 		MemoryDir:             filepath.Join(storeDir, "memory"),
-		Model:                 "gpt-5",
+		Model:                 "gpt-6.2-sol",
 		DefaultProvider:       providerOpenAICodex,
 		NoSoul:                true,
 		Diagnostics:           diag,
@@ -477,7 +479,7 @@ func TestOpenAICodexSecretSentinels(t *testing.T) {
 	addArtifact("provider status", statusJSON)
 
 	sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(),
-		server.ProviderSelector{ProviderID: providerOpenAICodex, ModelID: "gpt-5"})
+		server.ProviderSelector{ProviderID: providerOpenAICodex, ModelID: "gpt-6.2-sol"})
 	if err != nil {
 		built.Close()
 		t.Fatalf("CreateSessionWithProvider: %v", err)

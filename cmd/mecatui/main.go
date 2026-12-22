@@ -1483,8 +1483,8 @@ func embeddedConfig(cfg config, diag port.Diagnostics) app.Config {
 		// Per-slot models: the mecated flags mirror, mapped verbatim.
 		// The *cliconfig.KeyValueList flag bindings are converted to the plain
 		// map[string]string app.Config expects (nil for an unset flag).
-		ModelAliases:      cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders),
-		ModelAliasTargets: cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders),
+		ModelAliases:      cliconfig.ScalarModelAliases(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
+		ModelAliasTargets: cliconfig.ModelAliasTargets(cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts),
 		ModelSlots:        cfg.modelSlots.AsMap(),
 		// Subagent model router: kill-switch. =false forces the router OFF
 		// (RouterDisabled); a bare flag / =true is a harmless no-op (the router stays
@@ -1869,15 +1869,12 @@ func (s *sessionAdapter) CreateSessionWithExecution(ctx context.Context, sel cli
 
 func (s *sessionAdapter) DebugTargetID() string { return s.debugTarget }
 
-// CreateSessionWithCarryover implements the ui SessionCreator's carryover seam
-// (issue #20): like CreateSession it carries the pick + mode, but it ALSO sets
-// source_session_id so the server seeds the new session's history from the source.
-// The ui offers the switch unconditionally when a live session exists; the server
-// is the authority on same-vs-cross (same-provider replays verbatim, cross-provider
-// strips the prior provider's replay blobs via StripProviderState). Best-effort
-// CloseSession of the source is the CALLER's job (after the new session is ready).
-func (s *sessionAdapter) CreateSessionWithCarryover(ctx context.Context, sourceSessionID string, sel client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error) {
-	return s.cl.CreateSessionWithCarryover(ctx, sel, sourceSessionID)
+// ForkWithCarryover implements the ui SessionCreator's carryover seam
+// (issue #20): like CreateSession it carries model/effort changes, and sets
+// source_session_id so the server seeds the new session's history from the
+// source (and optional reset_model / reset_reasoning_effort when requested).
+func (s *sessionAdapter) ForkWithCarryover(ctx context.Context, sourceSessionID string, change client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error) {
+	return s.cl.ForkWithCarryover(ctx, sourceSessionID, change)
 }
 
 func (s *sessionAdapter) ClearSession(ctx context.Context, sourceID string, selector *client.WorktreeSelector) (string, client.SessionSnapshot, error) {
@@ -1896,9 +1893,19 @@ func (s *sessionAdapter) SetMode(ctx context.Context, id, mode string) (string, 
 	return s.cl.SetMode(ctx, id, mode)
 }
 
+func (s *sessionAdapter) SetModel(ctx context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error) {
+	return s.cl.SetModel(ctx, id, change)
+}
+
 // ForkSession implements the ui SessionCreator's fork seam: the title
 // stays inherited ("") — the /effort fork-resume switches effort ONLY, so the fork
 // keeps the source's title, provider, and model.
 func (s *sessionAdapter) ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error) {
 	return s.cl.ForkSession(ctx, srcID, "", reasoningEffort)
+}
+
+// ForkSessionResetEffort forks srcID while clearing its inherited reasoning
+// effort back to unset (server/alias/slot default).
+func (s *sessionAdapter) ForkSessionResetEffort(ctx context.Context, srcID string) (string, error) {
+	return s.cl.ForkSessionResetEffort(ctx, srcID, "")
 }

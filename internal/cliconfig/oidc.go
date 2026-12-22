@@ -21,9 +21,9 @@ import (
 	"time"
 
 	oidcauthn "github.com/stacklok/mecatl/authn/oidc"
-	"github.com/stacklok/mecatl/internal/adapter/resourceurl"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/serverkit/resourceurl"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // OIDCConfig carries the caller-identity flags. The zero value is identity OFF

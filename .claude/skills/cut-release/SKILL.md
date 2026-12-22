@@ -14,7 +14,7 @@ metadata:
 
 For an application release, a release is a `vX.Y.Z` git tag. Pushing that tag triggers
 `.github/workflows/release.yml`, which publishes signed images (`mecated`, `mecatui`,
-`mecak8s`, execution provider/workload, Studio, and the Slack-bot example), Helm
+`mecak8s`, execution provider/executor, Studio, and the Slack-bot example), Helm
 charts, and versioned microVM and Brood Box artifacts. It also publishes a **GitHub
 Release** carrying `darwin`/`linux` x
 `amd64`/`arm64` CLI archives, a `checksums.txt`, cosign bundles, SBOMs, and build
@@ -58,20 +58,33 @@ Run from the repo root.
    Confirm the bump type with the operator before dispatch; `patch` is the established
    release cadence even when the range includes additive changes. Do not infer a
    `minor` bump from commit subjects alone.
+   Confirm the Brood Box `image` pin in
+   `deploy/execution-templates/recipes.example.yaml`, the documented default
+   environment image, is the one `k8s-e2e` last qualified
+   green on `main`; a Renovate bump to it must not ship unqualified.
 
 2. **Dispatch the release-PR workflow.** This is the only step that starts a release:
    ```sh
    gh workflow run create-release-pr.yml -f bump_type=patch
    gh run watch "$(gh run list --workflow=create-release-pr.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
    ```
-   The workflow validates the tracked `ARG` defaults in
-   `build/execution-provider/Dockerfile` and `build/execution-workload/Dockerfile`
-   on `main`: the Go builder, static provider runtime, and Brood Box workload
-   runtime must have tagged digest pins available for Linux amd64 and arm64.
+   The workflow first refuses the release if root `go.mod` requires any
+   `github.com/stacklok/mecatl/...` module at a version without a published module
+   tag, such as an unpublished module's `v0.0.0` placeholder: hosts importing the
+   tagged root could not resolve it. Publish that module and merge its adoption PR
+   through [the Go module publication procedure](../../../docs/module-publication.md)
+   first; the tag workflow repeats this check on the merged commit.
+   It then validates the tracked `ARG` defaults in
+   `build/execution-{provider,executor}/Dockerfile` on `main`: the shared Go
+   builder and static provider runtime must have tagged digest pins available
+   for Linux amd64 and arm64. The executor image is `FROM scratch` and has no
+   runtime pin. The same checks cover the default environment image pin in
+   `deploy/execution-templates/recipes.example.yaml`.
    It does not build the images: `execution-images.yml` builds both for amd64
    and arm64, without publishing, on every push to `main`. The tag workflow repeats the
    pin and availability validation on the merged commit before tagging. Renovate
-   updates the pins through its native Dockerfile manager; no image repository
+   updates the Dockerfile pins through its native Dockerfile manager and the
+   example recipe through a regex custom manager; no image repository
    variables are required.
    If validation fails, fix the tracked pins through review (or retry a transient
    registry failure); do not bypass the check. The publishing job validates the
@@ -110,12 +123,25 @@ Run from the repo root.
 
 6. **Confirm the release run started, then wait for every publishing job.** A
    successful CLI archive or one green image is not a complete release. In
-   particular, check the `mecated`, execution provider/workload, Brood Box
+   particular, check the `mecated`, execution provider/executor, Brood Box
    resolution, microVM, mecak8s/execution/Studio chart, and CLI/Homebrew jobs
    before reporting success:
    ```sh
    gh run list --workflow=release.yml --limit 3
    gh run watch "$(gh run list --workflow=release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+   ```
+   Spot-check that the executor image, which the provider mounts into every
+   environment, is multi-arch, signed, and attested:
+   ```sh
+   tag=vX.Y.Z
+   image=ghcr.io/stacklok/mecatl/mecatl-executor:$tag
+   workflow=stacklok/mecatl/.github/workflows/release.yml
+   docker buildx imagetools inspect "$image"   # linux/amd64 and linux/arm64
+   cosign verify "$image" \
+     --certificate-identity "https://github.com/$workflow@refs/tags/$tag" \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   gh attestation verify "oci://$image" --repo stacklok/mecatl \
+     --signer-workflow "$workflow" --source-ref "refs/tags/$tag"
    ```
    The Studio chart job skips with a notice when the tag has no chart, so confirm the
    charts actually landed in GHCR (bare `X.Y.Z`, no `v`):

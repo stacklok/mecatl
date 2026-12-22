@@ -63,7 +63,7 @@ func persistenceSpecs() {
 				// + state=completed, so asserting the SAME non-zero counters survive
 				// the restart is what actually proves Redis-backed persistence — not
 				// just a 200. The GET response carries these as top-level JSON fields
-				// (internal/adapter/server/http.go sessionResp: turns / tool_calls).
+				// (serverkit/server/http.go sessionResp: turns / tool_calls).
 				var preSnap struct {
 					State     string `json:"state"`
 					Turns     int    `json:"turns"`

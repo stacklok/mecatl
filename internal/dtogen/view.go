@@ -50,6 +50,7 @@ func (e *emitter) emitViews(c LoadConfig) error {
 			return err
 		}
 	}
+	e.emitSliceLists()
 	return nil
 }
 
@@ -274,6 +275,47 @@ func (e *emitter) reserveViewName(name string) error {
 	}
 	return nil
 }
+
+// sliceList is a generated named alias for one slice-of-views instantiation.
+type sliceList struct{ runtime, elem, child string }
+
+// reserveSliceList records the <Base>List alias for a slice-of-views accessor,
+// where Base is the child view name without its View suffix. Accessors that
+// return the same instantiation share one alias; distinct instantiations or
+// handwritten declarations may not claim its name.
+func (e *emitter) reserveSliceList(runtime, elem, child string) (string, error) {
+	name := strings.TrimSuffix(child, "View") + "List"
+	want := sliceList{runtime, elem, child}
+	if prior, ok := e.sliceLists[name]; ok {
+		if prior != want {
+			return "", fmt.Errorf("slice view alias %s collides for %s and %s; rename a child view", name, prior.child, child)
+		}
+		return name, nil
+	}
+	if err := e.reserveViewName(name); err != nil {
+		return "", err
+	}
+	if e.sliceLists == nil {
+		e.sliceLists = map[string]sliceList{}
+	}
+	e.sliceLists[name] = want
+	return name, nil
+}
+
+// emitSliceLists writes the reserved aliases in name order.
+func (e *emitter) emitSliceLists() {
+	names := make([]string, 0, len(e.sliceLists))
+	for name := range e.sliceLists {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		l := e.sliceLists[name]
+		e.line("// %s is an immutable slice view over %s elements.", name, l.child)
+		e.line("type %s = %s.SliceView[%s, %s]", name, l.runtime, l.elem, l.child)
+	}
+}
+
 func (e *emitter) generatedPosition(pos token.Pos) bool {
 	return filepath.Clean(e.s.loaded.Package.Fset.Position(pos).Filename) == e.s.loaded.Output
 }
@@ -369,7 +411,10 @@ func (e *emitter) emitViewField(v typedView, field *types.Var, all []typedView) 
 				if err != nil {
 					return fmt.Errorf("%s.%s: %w", v.name, name, err)
 				}
-				result = runtime + ".SliceView[" + e.viewType(u.Elem()) + ", " + child.name + "]"
+				elem := e.viewType(u.Elem())
+				if result, err = e.reserveSliceList(runtime, elem, child.name); err != nil {
+					return fmt.Errorf("%s.%s: %w", v.name, name, err)
+				}
 				zero = result + "{}"
 				body = runtime + ".BorrowSliceView(" + value + ", dtogenView" + child.name + ")"
 				ownership = "The collection borrows stable backing and adapts elements lazily; derived views retain it."

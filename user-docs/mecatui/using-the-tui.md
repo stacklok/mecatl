@@ -203,7 +203,7 @@ automatically.
 
 Each workspace-service request has a 30-second deadline. After a timeout, the
 server's state is uncertain, so `mecatui` stops checking. Run `/clear`, then run
-`/tools-connect` in the replacement session as the displayed message directs.
+`/mcp-refresh` in the replacement session as the displayed message directs.
 
 You can still cancel a pending MCP authorization from its card. Presentation
 links are opened or copied only for that interaction and are not retained in the
@@ -282,9 +282,68 @@ To ask conversationally, use ordinary chat. The agent uses `Schedule` to
 create or manage schedules and `ScheduleQuery` to list or inspect them. A
 schedule created through chat can deliver results to its originating
 conversation when the deployment supports delivery. A schedule created in the
-form keeps its results in its separate run history. The `/schedule` browser
-does not edit existing schedule definitions; use chat to replace one or use the
-API to change one.
+form keeps its results in its separate run history.
+
+Press `e` in `/schedule` to edit a schedule's prompt, timing, timezone, and
+**Read-only** setting. Its other settings keep their values, and the form lists
+those that affect its runs, such as limits or carried context. Changing a
+one-shot schedule to recurring timing drops its one-shot retries. The form
+leaves **When** empty for a one-shot schedule, and an empty **When** keeps its
+time. If the schedule changed or was deleted on the server after you opened the
+form, **Save** saves nothing; close the form and edit the current version.
+
+## Set up a schedule
+
+On a `mecak8s` deployment with the identity broker and schedule grants, a
+schedule's runs can act for you at the MCP gateway only after you set the
+schedule up. Creating a schedule in `/schedule` opens its setup review right
+away. The review shows what you authorize: the trigger, the permission mode,
+whether runs may change things, and the most the runs may use: the gateway
+servers the agent definition allows, with the tools allowed on each. A server
+that does not report them gets a one-line description instead. The review also
+shows the model, workspace access, per-run limits, carried context, and
+attachments when the schedule sets them. The prompt comes last, with every line
+marked `│`, because an agent may have written it: text in the prompt that looks
+like a setting is part of the prompt, not a setting.
+
+Confirm the review to set the schedule up. `mecatui` refreshes your access
+token first, because setup spends it. The result shows when the grant ends and
+which gateway servers setup left out because you had not connected your account
+with their provider. Connect those accounts at the gateway, then renew the
+schedule to bring them in. If setup fails, the schedule still exists: retry
+from the review, or select the schedule later and press `s`.
+
+When an agent creates a schedule in your conversation, `mecatui` asks you
+there with a **Set up this schedule?** card. The card shows the schedule as the
+server holds it, with the same details as the setup review. **Approve & set
+up** sets the schedule up, then lets the agent continue. **Decline** leaves it
+not set up, to set up later from `/schedule`. If the schedule changed after
+the agent created it, the card offers only **Decline**; review the new version
+in `/schedule`. Not every run asks: a schedule created in a scheduled run, by
+a delegated agent, in the run that continues after you approve a plan, or in a
+run started from a message you sent while the agent was busy waits in
+`/schedule` with `needs setup (not set up)`. See
+[which runs ask](/features/sessions/scheduled-tasks.md#set-up-a-schedule-to-act-for-you).
+Upgrade `mecatui` together with the server: older releases cannot recover a
+session that is waiting on this card.
+
+The schedule list marks each schedule that needs setup with its reason, such as
+`needs setup (not set up)` for a schedule an agent created through chat. Press
+`s` to review and set it up. On a set-up schedule, `s` renews the grant and
+`x` revokes it. An edit that changes what a set-up schedule's runs do opens the
+review again; changing only its timing or timezone keeps the setup. See
+[Set up a schedule to act for you](/features/sessions/scheduled-tasks.md#set-up-a-schedule-to-act-for-you)
+for each setup state.
+
+The review sends back the version of the schedule you saw. If the schedule
+changed in the meantime, for example because an agent edited it, the server
+refuses the setup before spending your token, and the review shows the new
+version for you to confirm. If the server refuses for another reason, such as a
+pending deletion, the review shows that reason instead.
+
+`/schedule` offers setup, renewal, and revocation only when the server
+advertises schedule setup. Elsewhere, pressing `s` or `x` explains that setup
+needs the identity broker with schedule grants turned on.
 
 ## Monitor delegated work
 
@@ -308,8 +367,8 @@ with a higher `--permission-mode`. See
 
 |Command|Result|
 |-|-|
-|`/models`|Starts a session on the selected model and keeps the conversation. Switching models clears model caches and can increase cost.|
-|`/effort`|Forks the conversation onto the selected reasoning-effort tier. It offers `auto` (the provider default) and the levels the current model accepts; see [Configure reasoning effort](/features/sessions/choose-models.md#configure-reasoning-effort).|
+|`/models`|Switches the session's model and reasoning effort together in one step while keeping the conversation. A model of the session's own provider changes in place on a server that supports it; any other switch starts a new session. Switching models clears model caches and can increase cost. See [Select a model in mecatui](/features/sessions/choose-models.md#select-a-model-in-mecatui).|
+|`/effort`|Quick shortcut to change the reasoning-effort tier for the current model (in place when the server supports it, otherwise via a forked conversation). It offers `default` (inherit server/alias config), `auto` (provider default), and the levels the current model accepts; see [Configure reasoning effort](/features/sessions/choose-models.md#configure-reasoning-effort).|
 |`/compact`|Reduces model history while keeping the session and visible scrollback. Run it without arguments while idle. Creating a cascade summary can use model tokens.|
 |`/clear`|Creates an empty-history session with the same placement. It does not roll back workspace changes.|
 |`/session`|Shows path-free details for the active session.|

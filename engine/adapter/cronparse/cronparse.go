@@ -14,6 +14,7 @@ package cronparse
 import (
 	"fmt"
 	"time"
+	_ "time/tzdata" // Standard embedded fallback for hosts without zoneinfo.
 
 	"github.com/robfig/cron/v3"
 )
@@ -56,4 +57,24 @@ func NextFire(expr string, from time.Time, loc *time.Location) (time.Time, error
 		return time.Time{}, fmt.Errorf("cronparse: cron expression %q never fires (impossible schedule)", expr)
 	}
 	return next, nil
+}
+
+// LoadLocation loads the IANA time zone a schedule's cron expression is
+// evaluated in. An empty or invalid name falls back to UTC (fail-safe: UTC is
+// the recommended default for infrastructure schedules, which avoids the 1-3am
+// DST danger zone). It is the one time-zone loader for every caller of NextFire,
+// so the create-time first fire and the tick loop agree.
+//
+// This package links the embedded time-zone database (time/tzdata), so a host
+// without a system zoneinfo still resolves a name such as America/New_York
+// instead of silently computing in UTC.
+func LoadLocation(tz string) *time.Location {
+	if tz == "" {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
 }

@@ -328,7 +328,7 @@ it("the real go mcp client completes the handshake against the sdk host", async 
 // visibility into a session's own client-mounted MCP tools, so the default
 // evaluator denied the call even after the permission ask had already been
 // allowed. Fixed by threading SessionEngineResult.MountedClientMCPTools
-// through setPerSessionLabels (internal/adapter/server), which folds a
+// through setPerSessionLabels (serverkit/server), which folds a
 // session's own mounted tool names into its minted authority -- this test now
 // exercises that widening directly. Every other test in this file selects the
 // no-op evaluator to exercise the SDK half in isolation; this one restores the

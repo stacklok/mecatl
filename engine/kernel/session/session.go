@@ -90,29 +90,66 @@ func Load(ctx context.Context, h *history.History, id sessionid.SessionID, confi
 	if err != nil {
 		return nil, err
 	}
-	endpoint, err := h.Head(ctx, id.ResourceID())
+	if err := s.replay(ctx); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// LoadSnapshot reconstructs an immutable Snapshot by pinning History's accepted
+// head and replaying verified pages from genesis through that endpoint, without
+// requiring a writer Config, InstanceID, clock, or mutable Session handle.
+// Later appends are not included. Active runs stay active; loading never writes,
+// interrupts, retries an old submission, or grants execution or write authority.
+// Policy applies to replay, enforcing hard bounds rather than soft write admission
+// or future closeout room, while preserving stored metadata. Invalid Policy returns
+// zero, ErrInvalidPolicy; nil History or invalid scope returns zero, ErrIdentity;
+// unknown histories return history.ErrNotFound. Any error returns the zero Snapshot,
+// never a partial or scoped view.
+func LoadSnapshot(ctx context.Context, h *history.History, id sessionid.SessionID, policy Policy) (Snapshot, error) {
+	if err := policy.Validate(); err != nil {
+		return Snapshot{}, err
+	}
+	if h == nil {
+		return Snapshot{}, ErrIdentity
+	}
+	if err := validateSessionID(id); err != nil {
+		return Snapshot{}, ErrIdentity
+	}
+	s := Session{history: h, policy: policy, state: sessionState{view: Snapshot{sessionID: id}}}
+	if err := s.replay(ctx); err != nil {
+		return Snapshot{}, err
+	}
+	return s.state.view, nil
+}
+
+// replay pins History's accepted head once and applies verified pages from genesis
+// through that endpoint into s. It never writes or relaxes hard policy bounds.
+func (s *Session) replay(ctx context.Context) error {
+	id := s.state.view.sessionID.ResourceID()
+	endpoint, err := s.history.Head(ctx, id)
 	if err != nil {
-		return nil, loadError{cause: err}
+		return loadError{cause: err}
 	}
 	// History requires an explicit positive page count, with no default. One
 	// commit respects every valid History policy; its byte bounds still apply.
 	request := history.ReadRequest{Through: endpoint, MaxCommits: 1}
 	for request.After != endpoint {
-		page, err := h.Read(ctx, id.ResourceID(), request)
+		page, err := s.history.Read(ctx, id, request)
 		if err != nil {
-			return nil, loadError{cause: err}
+			return loadError{cause: err}
 		}
 		for _, c := range page.Commits {
 			if err := s.apply(c); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		request.After = page.Next
 	}
 	if s.state.view.head != endpoint {
-		return nil, ErrIdentity
+		return ErrIdentity
 	}
-	return s, nil
+	return nil
 }
 
 // Snapshot captures accepted slice bounds and scalars in O(1), without copying
@@ -123,8 +160,8 @@ func (s *Session) Snapshot() Snapshot { return s.state.view }
 
 // prepareEnding deterministically sizes a minimal exceptional terminal envelope
 // with maximum-width diagnostic metadata, without I/O or clock sampling. Idle
-// returns zero. Reservation uses both supported bulk-closeout reasons; capacity
-// does not guarantee backend availability.
+// returns zero. Reservation uses the minimal soft-limit-bypass reasons (Limit
+// and CaptureFailed); capacity does not guarantee backend availability.
 func (s *Session) prepareEnding(reason RunEndedReason) (prepared, error) {
 	if err := s.writeBarrier(); err != nil {
 		return prepared{}, err
@@ -240,6 +277,7 @@ func (s *Session) evaluate(c format.Commit, expected *history.CommitRef) (sessio
 	staged := make([]*materializedRecord, len(c.Records))
 	metadata := &CommitMetadata{ref: ref, timestamp: c.Timestamp, instanceID: c.InstanceID}
 	var runs []runEntry
+	var endings []*materializedRecord
 	var inputs []int
 	for i, r := range c.Records {
 		fact, err := decodeMaterialized(r, s.policy.PayloadLimits)
@@ -255,6 +293,8 @@ func (s *Session) evaluate(c format.Commit, expected *history.CommitRef) (sessio
 		switch r.Kind {
 		case sessionformat.KindRunStarted:
 			runs = append(runs, runEntry{id: admission.candidate.activeRun, recordStart: position, inputStart: len(candidate.view.inputs) + len(inputs)})
+		case sessionformat.KindRunEnded:
+			endings = append(endings, fact)
 		case sessionformat.KindUserInput:
 			inputs = append(inputs, position)
 		case sessionformat.KindUserInstructions:
@@ -282,6 +322,7 @@ func (s *Session) evaluate(c format.Commit, expected *history.CommitRef) (sessio
 	v.commits = append(v.commits, entry)
 	v.records = append(v.records, staged...)
 	v.runs = append(v.runs, runs...)
+	v.runEndings = append(v.runEndings, endings...)
 	v.finalRequests = append(v.finalRequests, admission.stagedRequests...)
 	v.inputs = append(v.inputs, inputs...)
 	v.lifecycle = admission.candidate

@@ -58,6 +58,8 @@ const batchBCatalogKeys = [
   "ScheduleService.ResumeSchedule",
   "ScheduleService.GetFire",
   "ScheduleService.ListFires",
+  "ScheduleService.SetUpSchedule",
+  "ScheduleService.RevokeScheduleGrant",
 ] as const;
 const generatedSignatureTypes = new Set(
   batchBCatalogKeys.flatMap((key) => {
@@ -109,6 +111,8 @@ const expectedSignatures = {
     "listFires(request: ListFiresRequest, options?: RequestOptions): Promise<ListFiresResponse>;",
     "pause(request: PauseScheduleRequest, options?: RequestOptions): Promise<PauseScheduleResponse>;",
     "resume(request: ResumeScheduleRequest, options?: RequestOptions): Promise<ResumeScheduleResponse>;",
+    "revokeGrant(request: RevokeScheduleGrantRequest, options?: RequestOptions): Promise<RevokeScheduleGrantResponse>;",
+    "setUp(request: SetUpScheduleRequest, options?: RequestOptions): Promise<SetUpScheduleResponse>;",
     "update(request: UpdateScheduleRequest, options?: RequestOptions): Promise<UpdateScheduleResponse>;",
   ],
   Skills: [
@@ -315,6 +319,8 @@ describe("operational typed namespaces", () => {
       () => client.schedules.resume(request("ScheduleService.ResumeSchedule")),
       () => client.schedules.getFire(request("ScheduleService.GetFire")),
       () => client.schedules.listFires(request("ScheduleService.ListFires")),
+      () => client.schedules.setUp(request("ScheduleService.SetUpSchedule")),
+      () => client.schedules.revokeGrant(request("ScheduleService.RevokeScheduleGrant")),
     ];
     for (const call of calls) await call();
 

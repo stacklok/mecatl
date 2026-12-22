@@ -40,7 +40,7 @@ keep a per-session tool sidecar.
 
 The identity broker keeps a separate audit stream of who acted, for whom, and
 what it decided. Its `identitybroker.Recorder` sink
-(`internal/identitybroker/adapter/auditsink`) writes each record as a
+(`identitybroker/adapter/auditsink`) writes each record as a
 toolhive-core audit event and reports a failed write back to the broker. For a
 record the broker waits for, it then withholds what the record covers, such as
 a call's gateway token; closes and refusals take effect anyway. mecak8s's own
@@ -58,7 +58,7 @@ trace context only. Terminal events are emitted with an already-cancelled contex
 so a sink that checked `ctx.Err()` would drop them.
 
 `port.EventLog` is durable per-session storage, read back in append order. The
-loop never calls it. The server relay in `internal/adapter/server` appends every
+loop never calls it. The server relay in `serverkit/server` appends every
 event it observes, including ones skipped on the client wire such as approvals,
 user prompts, and compaction archives. It appends on a cancel-detached context, so
 a disconnecting client cannot abort the durable write, and stamps each event with
@@ -109,17 +109,18 @@ machine rather than setting fields. A session saved while awaiting approval
 reloads with its pending ask, a terminal session keeps its exact stop reason, and
 the token ledger carries over so a run budget continues across restart.
 
-The server saves at session creation, when a run pauses for approval, and at run
-end. A lookup that misses the in-memory registry falls back to the store. An
-approval against a persisted awaiting session rebuilds the engine and resumes the
-loop at the ask; any other stored session has no run, so approve or cancel returns
-`ErrNoActiveRun`. An in-flight stream is never resumed. The JSONL store replaces
-snapshots atomically under a per-session file lock shared with its sidecars.
-Optional capabilities are found by type assertion. `port.PrunableStore` is the
-retention mechanism; policy lives in `internal/app/childgc.go`, and all cleanup
-goes through `internal/sessionretention/planner.go`, which protects running,
-awaiting, live, and leased sessions. See
-[session storage operations](../../user-docs/operating/session-storage-operations.md).
+The server saves at session creation, when a run starts, when a run pauses for
+approval, and at run end. A lookup that misses the in-memory registry falls back
+to the store. An approval against a persisted awaiting session rebuilds the
+engine and resumes the loop at the ask; any other stored session has no run, so
+approve or cancel returns `ErrNoActiveRun`. An in-flight stream is never
+resumed. The JSONL store replaces snapshots atomically under a per-session file
+lock shared with its sidecars. Optional capabilities are found by type
+assertion. `port.PrunableStore` is the retention mechanism; policy lives in
+`internal/app/childgc.go`, and all cleanup goes through
+`serverkit/sessionretention/planner.go`, which protects running, awaiting, live,
+and leased sessions. See [session storage
+operations](../../user-docs/operating/session-storage-operations.md).
 
 ### Session lease and single-writer
 
@@ -127,8 +128,10 @@ When processes share a store, two must never drive the same session at once.
 `port.SessionLease` enforces that; it is optional, and the loop never imports it.
 The server acquires the lease at run entry, after the same-process per-session
 lock, for new prompts and for approvals that resume a parked run. A Service-owned
-goroutine renews it. It is held for the session's life in this process, not per
-run, so no competitor takes the session between turns.
+goroutine renews it. By default it is held for the session's life in this process,
+not per run, so no competitor takes the session between turns;
+`Config.LeaseReleaseWhenIdle` releases it when a run settles instead, and keeps it
+across a plan approval and while a run is parked for authorization.
 
 - A live competing owner refuses the run with `ErrSessionLeasedElsewhere` (gRPC
   `FAILED_PRECONDITION`, HTTP 409).

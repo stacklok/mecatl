@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	serveradapter "github.com/stacklok/mecatl/internal/adapter/server"
+	serveradapter "github.com/stacklok/mecatl/serverkit/server"
 )
 
 func customProviderConfig() Config {

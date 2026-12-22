@@ -7,7 +7,7 @@ import (
 )
 
 // TestMain installs a goroutine-leak gate over the grpcdriver adapter,
-// mirroring internal/adapter/server's leakmain — every test here dials over
+// mirroring serverkit/server's leakmain — every test here dials over
 // in-memory google.golang.org/grpc/test/bufconn (no real sockets) and tears
 // itself down via t.Cleanup (conn.Close + gs.Stop + lis.Close).
 //

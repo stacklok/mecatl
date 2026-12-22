@@ -6,9 +6,15 @@ use ./adapters
 
 use ./agentdef
 
+use ./contracts
+
 use ./contracts/gen/go/mecatl/driver
 
 use ./internal/adaptersupport
+
+use ./identitybroker
+
+use ./serverkit
 
 use ./engine
 

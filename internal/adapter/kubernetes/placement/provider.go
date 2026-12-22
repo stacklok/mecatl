@@ -17,12 +17,13 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
-	"github.com/stacklok/mecatl/internal/adapter/server"
-	"github.com/stacklok/mecatl/internal/creatediag"
+	"github.com/stacklok/mecatl/serverkit/creatediag"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func newOperationID() (string, error) {
@@ -38,11 +39,18 @@ func bindOperationID(owner kubernetes.Owner, binding, profile string) string {
 	return "bind-v1-" + hex.EncodeToString(sum[:])
 }
 
+// The caller's context bounds AwaitExecutor.
+const (
+	runPollMin = 100 * time.Millisecond
+	runPollMax = 2 * time.Second
+)
+
 // Provider adapts the execution service to server placement binding.
 type Provider struct {
 	client   *kubeclient.Client
 	profile  string
 	revision string
+	diag     port.Diagnostics
 }
 
 // NewTemplateProvider pins the deployment default to an exact execution revision.
@@ -53,7 +61,19 @@ func NewTemplateProvider(client *kubeclient.Client, id, revision string) (*Provi
 	if _, err := hex.DecodeString(revision[3:]); err != nil {
 		return nil, errors.New("execution client: template ID and exact v1 revision are required")
 	}
-	return &Provider{client: client, profile: id, revision: revision}, nil
+	return &Provider{
+		client:   client,
+		profile:  id,
+		revision: revision,
+		diag:     port.NopDiagnostics{},
+	}, nil
+}
+
+// SetDiagnostics injects the sink for content-free run acquisition progress.
+func (p *Provider) SetDiagnostics(diag port.Diagnostics) {
+	if diag != nil {
+		p.diag = diag
+	}
 }
 
 type referenceDeleteHandle struct {
@@ -313,6 +333,74 @@ func (p *Provider) AcquireRun(ctx context.Context, req server.ExecutionRunReques
 	return handle, nil
 }
 
+// AwaitExecutor polls Attach while the provider replaces the binding's
+// executor. Attach is idempotent, so repeating it is safe.
+func (p *Provider) AwaitExecutor(ctx context.Context, req server.ExecutorAwaitRequest) error {
+	if !p.Applies(req.Ref) || req.BindingID == "" {
+		return server.ErrInvalidPlacementSelection
+	}
+	owner, err := ownerOf(req.Principal)
+	if err != nil {
+		return err
+	}
+	attach := kubernetes.AttachEnvironmentRequest{
+		Context: kubernetes.RequestContext{
+			Environment: kubernetes.EnvironmentRef{ID: req.Ref.ID, Revision: req.Ref.Revision},
+			Owner:       owner,
+			BindingID:   string(req.BindingID),
+		},
+		Purpose: kubernetes.PurposeSession,
+	}
+	p.diag.Log(ctx, port.LevelInfo, "execution run waiting for executor")
+	start, delay := time.Now(), runPollMin
+	for calls := 1; ; calls++ {
+		_, err := p.client.Attach(ctx, attach)
+		if !executorReplacing(err) {
+			p.noteRunWait(ctx, runWaitOutcome(ctx, err), calls, start)
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+				return server.ErrPlacementUnavailable
+			}
+			return nil
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			p.noteRunWait(ctx, runWaitOutcome(ctx, ctx.Err()), calls, start)
+			return server.ErrPlacementUnavailable
+		case <-timer.C:
+		}
+		delay = min(2*delay, runPollMax)
+	}
+}
+
+func executorReplacing(err error) bool {
+	var remote *kubernetes.Error
+	return errors.As(err, &remote) && remote.Code == kubernetes.CodeExecutorReplacing
+}
+
+func (p *Provider) noteRunWait(ctx context.Context, outcome string, calls int, start time.Time) {
+	level := port.LevelInfo
+	if outcome != "ready" {
+		level = port.LevelWarn
+	}
+	p.diag.Log(
+		ctx,
+		level,
+		"execution run wait ended",
+		"outcome", outcome,
+		"calls", calls,
+		"elapsed_ms", time.Since(start).Milliseconds(),
+	)
+}
+
+func runWaitOutcome(waitCtx context.Context, err error) string {
+	if err == nil {
+		return "ready"
+	}
+	return bindingPollState(waitCtx, false, err)
+}
+
 func (p *Provider) ListExecutionTemplates(ctx context.Context, principal *session.Principal) ([]server.ExecutionTemplateInfo, string, error) {
 	if _, err := ownerOf(principal); err != nil {
 		return nil, "", server.ErrPlacementNotFound
@@ -458,7 +546,7 @@ func (p *Provider) waitForBinding(ctx context.Context, owner kubernetes.Owner, b
 }
 
 func bindingPollState(ctx context.Context, ready bool, err error) string {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return "deadline"
 	}
 	if ctx.Err() != nil {
@@ -610,6 +698,8 @@ func mapPlacementError(err error) error {
 			return server.ErrPlacementChanged
 		case kubernetes.CodeInvalidArgument:
 			return server.ErrInvalidPlacementSelection
+		case kubernetes.CodeExecutorReplacing:
+			return server.ErrExecutorReplacing
 		}
 	}
 	return server.ErrPlacementUnavailable

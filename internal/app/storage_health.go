@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // storageMaintenanceState is Build-owned, process-local observability over

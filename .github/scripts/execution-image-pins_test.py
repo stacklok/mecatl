@@ -11,15 +11,18 @@ import tempfile
 
 
 def test_execution_image_pin_validation(root: Path, validator: Path) -> None:
-    paths = [Path(f"build/execution-{role}/Dockerfile") for role in ("provider", "workload")]
-    originals = {path: (root / path).read_text() for path in paths}
+    paths = [Path(f"build/execution-{role}/Dockerfile")
+             for role in ("provider", "executor")]
+    runtimes = paths[:1]
+    environment = Path("deploy/execution-templates/recipes.example.yaml")
+    originals = {path: (root / path).read_text() for path in [*paths, environment]}
     (root / ".scratch").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="execution-image-test-", dir=root / ".scratch") as tmp:
         fixture = Path(tmp)
         script = fixture / ".github/scripts/validate-execution-base-images.sh"
         script.parent.mkdir(parents=True)
         shutil.copyfile(validator, script)
-        for path in paths:
+        for path in originals:
             (fixture / path).parent.mkdir(parents=True)
         bin_dir = fixture / "bin"
         bin_dir.mkdir()
@@ -58,34 +61,48 @@ print(os.environ["MANIFEST"])
             return next(line.removeprefix(f"ARG {name}=") for line in content.splitlines()
                         if line.startswith(f"ARG {name}="))
 
+        environment_line = next(line for line in originals[environment].splitlines()
+                                if line.startswith("    image: "))
         expected = [pin(originals[paths[0]], "GO_IMAGE"),
                     pin(originals[paths[0]], "RUNTIME_IMAGE"),
-                    pin(originals[paths[1]], "RUNTIME_IMAGE")]
+                    environment_line.removeprefix("    image: ")]
         assert run(succeeds=True, registry_calls=3) == expected
         digest = "0" * 64
-        for path, content in originals.items():
+        bad_images = ("", "example.invalid/image:latest",
+                      f"example.invalid/image@sha256:{digest}",
+                      "example.invalid/image:latest@sha256:abcd",
+                      f"example.invalid/image:latest@sha256:{digest[:-1]}g",
+                      f"example.invalid/image:latest@sha256:{'A' * 64}",
+                      f"$(touch {fixture}/sourced)")
+        for bad in (*bad_images, f"{expected[2]} # pinned", f"'{expected[2]}'",
+                    f"{expected[2]}\n{environment_line}"):
+            run({environment: originals[environment].replace(environment_line,
+                                                             f"    image: {bad}")})
+        run({environment: originals[environment].replace(environment_line,
+                                                         environment_line.strip())})
+        for path in paths:
+            content = originals[path]
             # Native Dockerfile extraction resolves these global ARG-backed FROMs.
             assert "FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build" in content
-            assert "FROM ${RUNTIME_IMAGE}" in content
             assert "ARG TARGETOS\nARG TARGETARCH" in content
-            assert "CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build" in content
-            assert "\nRUN " not in content.split("FROM ${RUNTIME_IMAGE}", 1)[1]
-            for name in ("GO_IMAGE", "RUNTIME_IMAGE"):
+            assert "CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH" in content
+            names = ["GO_IMAGE"]
+            if path in runtimes:
+                assert "FROM ${RUNTIME_IMAGE}" in content
+                assert "\nRUN " not in content.split("FROM ${RUNTIME_IMAGE}", 1)[1]
+                names.append("RUNTIME_IMAGE")
+            for name in names:
                 default = f"ARG {name}={pin(content, name)}"
-                for bad in ("", "example.invalid/image:latest",
-                            f"example.invalid/image@sha256:{digest}",
-                            "example.invalid/image:latest@sha256:abcd",
-                            f"example.invalid/image:latest@sha256:{digest[:-1]}g",
-                            f"example.invalid/image:latest@sha256:{'A' * 64}",
-                            f"$(touch {fixture}/sourced)"):
+                for bad in bad_images:
                     run({path: content.replace(default, f"ARG {name}={bad}")})
                 run({path: content.replace(default, f"ARG {name}")})
                 run({path: content.replace(default, f"{default}\n{default}")})
                 run({path: content.replace(default, f"{default}\nARG  {name}=example.invalid/image:latest")})
                 run({path: content.replace(default, f"{default}\nARG\t{name}=example.invalid/image:latest")})
         assert not (fixture / "sourced").exists()
-        run({paths[1]: originals[paths[1]].replace(expected[0],
-             f"docker.io/library/golang:1.27.3@sha256:{digest}")})
+        for path in paths[1:]:
+            run({path: originals[path].replace(expected[0],
+                 f"docker.io/library/golang:1.27.3@sha256:{digest}")})
         for index, image in enumerate(expected, 1):
             run(FAIL_IMAGE=image, registry_calls=index)
         for bad in ("not json", "{}", '{"manifests":[]}',
@@ -97,15 +114,9 @@ print(os.environ["MANIFEST"])
                     '{"platform":{"os":"linux","architecture":"amd64"}},'
                     '{"platform":{"os":"linux","architecture":"arm64"}}]}'):
             run(MANIFEST=bad, registry_calls=1)
-        workload = originals[paths[1]]
-        assert " /mecatl-executor\n" in workload
-        assert "USER 65532:65532" in workload
-        assert "ENV HOME=/workspace TMPDIR=/tmp GOTMPDIR=/tmp" in workload
-        assert '\nENTRYPOINT ["/mecatl-executor", "serve"]\n' in workload
-        assert "\nCMD " not in workload
-        fixture_image = (root / "deploy/mecatl-execution-kind/fixture/derivative"
-                         / "Dockerfile").read_text()
-        assert "ENTRYPOINT" not in fixture_image and "\nCMD " not in fixture_image
+        executor = originals[paths[1]].split("\nFROM scratch\n", 1)[1]
+        assert executor == ("COPY --from=build --chmod=0555 /out/mecatl-executor"
+                            " /mecatl-executor\n")
 
 
 def main() -> None:

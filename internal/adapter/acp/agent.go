@@ -16,7 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // Agent is the ACP adapter's request handler: it bridges the JSON-RPC Conn to the
@@ -755,7 +755,7 @@ func validateCwd(cwd, method string) error {
 //
 // It returns nil specs (no error) for an empty list, so a session/new with no
 // mcpServers takes the shared-engine path. Header VALUES are never logged.
-func partitionClientMCP(servers []mcpServer, method string) ([]mcp.ServerConfig, error) {
+func partitionClientMCP(servers []mcpServer, method string) ([]server.MCPServerSpec, error) {
 	in := make([]mcp.ClientServer, 0, len(servers))
 	for _, m := range servers {
 		in = append(in, mcp.ClientServer{
@@ -766,9 +766,16 @@ func partitionClientMCP(servers []mcpServer, method string) ([]mcp.ServerConfig,
 			Headers: headerMap(m.Headers),
 		})
 	}
-	specs, err := mcp.PartitionClientServers(in)
+	configs, err := mcp.PartitionClientServers(in)
 	if err != nil {
 		return nil, newMethodErr(codeInvalidParams, fmt.Sprintf("acp: %s: %v", method, err))
+	}
+	if len(configs) == 0 {
+		return nil, nil
+	}
+	specs := make([]server.MCPServerSpec, len(configs))
+	for i, c := range configs {
+		specs[i] = c
 	}
 	return specs, nil
 }

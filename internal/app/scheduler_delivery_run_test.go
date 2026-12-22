@@ -20,8 +20,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 type recordingDeliveryQueue struct {
@@ -273,6 +273,12 @@ type ownerSwapStore struct {
 	loads  int
 	before *session.Principal
 	after  *session.Principal
+}
+
+// Create forwards the wrapped store's atomic create: the service enforces
+// ownership, and NewService refuses a store that cannot create atomically.
+func (s *ownerSwapStore) Create(ctx context.Context, sess *session.Session) error {
+	return s.SessionStore.(port.SessionCreator).Create(ctx, sess)
 }
 
 func (s *ownerSwapStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {

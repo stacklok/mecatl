@@ -51,15 +51,15 @@ tasks:
       - silent: true
         cmd: |
           if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
-            printf '\nThe browser opens the gateway connect link: approve AS-2 consent (Dex reuses your sign-in), then authorize the GitHub App.\n\n'
+            printf '\nThe browser opens the gateway connect link: Dex reuses your sign-in, with no AS-2 consent page, then authorize the GitHub App.\n\n'
           else
-            printf '\nThe browser opens the gateway connect link: approve AS-2 consent; Dex reuses your sign-in.\n\n'
+            printf '\nThe browser opens the gateway connect link: Dex reuses your sign-in, with no AS-2 consent page.\n\n'
           fi
       - task: :mecak8s-idbroker:gateway-connect
       - silent: true
         cmd: |
           if [ -n "${GITHUB_OAUTH_CLIENT_ID:-}" ]; then
-            printf '\nIn mecatui, ask: "Use the repo-reviewer agent to review <owner>/<repo>".\n\n'
+            printf '\nIn mecatui, ask: "Use the repo-reviewer agent to review <owner>/<repo>#<number>".\n\n'
           else
             printf '\nIn mecatui, ask: "Call the demo echo tool".\n\n'
           fi
@@ -200,7 +200,7 @@ tasks:
           done
           printf 'lineageview /healthz: %s\n' "$health"
           events=$(curl -s "http://127.0.0.1:$port/api/events")
-          for bucket in mecatl-audit-session mecatl-audit-standard; do
+          for bucket in mecatl-audit-session mecatl-audit-schedule mecatl-audit-standard; do
             n=$(printf '%s' "$events" | grep -o "\"bucket\":\"$bucket\"" | wc -l | tr -d ' ')
             printf 'records in %s: %s\n' "$bucket" "$n"
           done

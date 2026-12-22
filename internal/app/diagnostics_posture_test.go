@@ -14,7 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // TestDiagnosticsPostureFactoryPaths pins the diagnostics affordance where it is
@@ -36,7 +36,7 @@ func TestDiagnosticsPostureFactoryPaths(t *testing.T) {
 	defer func() { _ = main.Close() }()
 	drivePrompt(t, main.Engine, "main")
 
-	child := newChildEngineForProvider(cfg, "subagent", provider, testProviderModel(cfg.Model), func() int { return defaultContextWindowTokens }, tool.NewCatalog(), promptConfig(cfg, ""), nil)
+	child := newChildEngineForProvider(cfg, "subagent", provider, testProviderModel(cfg.Model), func() int { return defaultContextWindowTokens }, tool.NewCatalog(), promptConfig(cfg, ""))
 	drivePrompt(t, child, "child")
 	checkerDeps, ok := askAdjudicatorDeps(cfg, reg, provider, providerOpenAI, cfg.Model)
 	if !ok {

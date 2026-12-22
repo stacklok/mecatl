@@ -11,8 +11,8 @@
 //     `port.ScheduleStore.RecordFire`.
 //
 // It is STORAGE-AGNOSTIC: like the run-entry lease renewer on
-// `internal/adapter/server.Service`, the loop NEVER imports `engine/agent` or
-// `internal/adapter/server`. The FireFunc seam is how composition injects the
+// `serverkit/server.Service`, the loop NEVER imports `engine/agent` or
+// `serverkit/server`. The FireFunc seam is how composition injects the
 // run-entry funnel (Service.CreateSessionWithProfile + Service.StartRunContent
 // with subagent-grade RunRequest). A unit test supplies a stub
 // FireFunc that records fires.
@@ -30,7 +30,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	_ "time/tzdata" // Standard embedded fallback for hosts without zoneinfo.
 
 	"github.com/stacklok/mecatl/engine/adapter/cronparse"
 	"github.com/stacklok/mecatl/engine/port"
@@ -45,9 +44,36 @@ import (
 // record (stop reason + err). The scheduler records the fire outcome via
 // ScheduleStore.RecordFire. A non-nil error from FireFunc is recorded as a
 // failed fire (StopError); the at-most-once Claim already advanced
-// NextFireAt, so a failed fire is NOT retried (the slot is gone — decision
-// #1).
+// NextFireAt, so the scheduler does NOT retry a failed fire (the slot is
+// gone — decision #1). A FireFunc may attempt its claimed slot again before
+// it returns, recording each attempt itself; it gives its fire capacity back
+// while it waits between attempts (YieldFireCapacity).
 type FireFunc func(ctx context.Context, sched port.Schedule, now time.Time) (port.ScheduleFire, error)
+
+// manualFireKey marks the context FireNow hands the FireFunc.
+type manualFireKey struct{}
+
+// ManualFire reports whether the fire whose FireFunc received ctx was started
+// by hand, through FireNow, rather than by its schedule's timer. Both take
+// the same path; the identity broker records which.
+func ManualFire(ctx context.Context) bool {
+	manual, _ := ctx.Value(manualFireKey{}).(bool)
+	return manual
+}
+
+// fireNowError is a FireNow sentinel. Its text is the scheduler's own (it is
+// part of the message a client sees, so it never changes) and it unwraps to the
+// matching engine/port sentinel, so a host that may not import this package
+// recognises the rejection with errors.Is(err, port.ErrFireNow...). The scheduler
+// sentinels keep their identity: errors.Is(err, scheduler.ErrFireNowOverlap)
+// still matches.
+type fireNowError struct {
+	msg  string
+	port error
+}
+
+func (e *fireNowError) Error() string { return e.msg }
+func (e *fireNowError) Unwrap() error { return e.port }
 
 // ErrFireNowOverlap is returned by FireNow when the schedule's singleton
 // overlap check found a prior fire still running (its session lease is held by
@@ -57,17 +83,17 @@ type FireFunc func(ctx context.Context, sched port.Schedule, now time.Time) (por
 // silent singleton skip, surfaced as an explicit error on the manual path (a
 // manual fire is a client-initiated request that deserves an explicit rejection,
 // unlike the tick loop's best-effort skip).
-var ErrFireNowOverlap = errors.New("scheduler: fire-now skipped (prior fire still running)")
+var ErrFireNowOverlap error = &fireNowError{msg: "scheduler: fire-now skipped (prior fire still running)", port: port.ErrFireNowOverlap}
 
 // ErrFireNowDisabled is returned by FireNow when the schedule is not Enabled
 // (paused or done). A paused/done schedule cannot be manually fired. The caller
 // maps it to FailedPrecondition.
-var ErrFireNowDisabled = errors.New("scheduler: fire-now rejected (schedule disabled)")
+var ErrFireNowDisabled error = &fireNowError{msg: "scheduler: fire-now rejected (schedule disabled)", port: port.ErrFireNowDisabled}
 
 // ErrFireNowExhausted is returned by FireNow when a one-shot schedule has
 // already fired (FireCount > 0). A one-shot fires once; a manual re-fire of a
 // completed one-shot is rejected. The caller maps it to FailedPrecondition.
-var ErrFireNowExhausted = errors.New("scheduler: fire-now rejected (one-shot already fired)")
+var ErrFireNowExhausted error = &fireNowError{msg: "scheduler: fire-now rejected (one-shot already fired)", port: port.ErrFireNowExhausted}
 
 // ErrNotLeader is returned by FireNow when this replica is not the scheduler
 // leader (a multi-replica deployment where a peer holds the `__scheduler__`
@@ -75,7 +101,7 @@ var ErrFireNowExhausted = errors.New("scheduler: fire-now rejected (one-shot alr
 // against the leader's tick loop. The caller maps it to FailedPrecondition and
 // SHOULD surface the current leader (Scheduler.LeaderOwner) so a client can
 // redirect. Nil-lease (single-replica) schedulers are always the leader.
-var ErrNotLeader = errors.New("scheduler: not the leader (a peer replica is; retry against the leader)")
+var ErrNotLeader error = &fireNowError{msg: "scheduler: not the leader (a peer replica is; retry against the leader)", port: port.ErrFireNowNotLeader}
 
 // Config wires the scheduler. All fields are set by composition;
 // the unit tests construct one directly with a stub Fire.
@@ -182,7 +208,7 @@ type Config struct {
 	// leader-lease/isPriorFireLive seam it already has), but the SETTLE
 	// (session-load + cancel + RecordFire) needs Service methods the scheduler
 	// package must not import (the layering rule: the scheduler is
-	// storage-agnostic and must NOT import internal/adapter/server). So the
+	// storage-agnostic and must NOT import serverkit/server). So the
 	// reconcile callback is composition-injected, mirroring Fire/
 	// DeliverFireResult/DeliverFireStarted.
 	//
@@ -210,6 +236,15 @@ type Config struct {
 	// store.RecordFire (reusing settleFireTerminalSnapshot from #388 for the
 	// session-settle).
 	ReconcileStaleFire func(ctx context.Context, sched port.Schedule)
+	// ScheduleHorizonReached is the OPTIONAL composition-injected callback the
+	// tick loop invokes once for each schedule whose setup grant reached its
+	// horizon (Spec.Setup.Horizon, not revoked), at the first tick at or after
+	// it, so the identity broker, which runs no timer, records the grant's
+	// expiry then rather than at its next unrelated call. It reports whether
+	// it handled the schedule; false retries it at the next tick. A renewal
+	// that moves the horizon makes the new horizon due in turn. nil skips the
+	// scan.
+	ScheduleHorizonReached func(ctx context.Context, sched port.Schedule) bool
 }
 
 // Defaults. The leader-lease defaults mirror the run-entry lease defaults
@@ -246,6 +281,9 @@ const (
 	// errgroup slot for longer than this. Mirrors the leader-lease acquire
 	// timeout's "bounded so a wedged backend cannot stall" discipline.
 	singletonTrialTimeout = 5 * time.Second
+	// horizonCheckTimeout bounds one ScheduleHorizonReached call, which runs
+	// on the tick goroutine, so a wedged broker cannot stall the tick loop.
+	horizonCheckTimeout = 5 * time.Second
 )
 
 // leaderStandbyBackoff is how long a non-leader (standby) replica waits
@@ -359,6 +397,10 @@ type Scheduler struct {
 	firesWG     sync.WaitGroup
 	admissionMu sync.Mutex // orders admission Add against Stop's Wait
 	activeFires int
+	// capacityFreed is closed, and replaced, each time a fire gives back
+	// its capacity, waking fires waiting to take capacity back
+	// (YieldFireCapacity). Guarded by admissionMu; nil until first needed.
+	capacityFreed chan struct{}
 
 	// done is closed when Stop completes (all goroutines joined, lease
 	// released). Tests may wait on it to assert clean shutdown.
@@ -371,6 +413,13 @@ type Scheduler struct {
 	// fireMu fences the full lifetime of each schedule's admitted work. Busy
 	// names are skipped without queuing workers or consuming another slot.
 	fireMu sync.Map
+
+	// horizonsMu guards horizonsHandled: schedule name → the setup horizon
+	// ScheduleHorizonReached already handled. It is in memory only: a new
+	// leader calls once more for each reached horizon, which the broker
+	// records once regardless.
+	horizonsMu      sync.Mutex
+	horizonsHandled map[string]time.Time
 }
 
 func (s *Scheduler) fireNameMutex(name string) *sync.Mutex {
@@ -399,7 +448,72 @@ func (s *Scheduler) releaseFire() {
 	s.admissionMu.Lock()
 	s.activeFires--
 	s.firesWG.Done()
+	s.capacityFreedLocked()
 	s.admissionMu.Unlock()
+}
+
+// capacityFreedLocked wakes the fires waiting to take capacity back. The
+// caller holds admissionMu.
+func (s *Scheduler) capacityFreedLocked() {
+	if s.capacityFreed != nil {
+		close(s.capacityFreed)
+		s.capacityFreed = nil
+	}
+}
+
+// fireCapacityKey carries, on the context fireClaimed hands the FireFunc,
+// the scheduler whose fire capacity the fire holds.
+type fireCapacityKey struct{}
+
+// YieldFireCapacity runs wait with the fire capacity held by the fire whose
+// FireFunc received ctx given back, so other due schedules can fire while it
+// waits, then takes the capacity back, waiting for a fire to end if none is
+// free. The fire stays admitted throughout: Stop and Drain still wait for
+// it. It reports whether wait reported true and the capacity was taken back
+// before ctx ended or the scheduler began stopping or draining; when false,
+// the fire holds its capacity again all the same, and should end without
+// running anything more. On a context no scheduler fire handed out, it just
+// runs wait.
+func YieldFireCapacity(ctx context.Context, wait func(context.Context) bool) bool {
+	s, _ := ctx.Value(fireCapacityKey{}).(*Scheduler)
+	if s == nil {
+		return wait(ctx)
+	}
+	s.admissionMu.Lock()
+	s.activeFires--
+	s.capacityFreedLocked()
+	s.admissionMu.Unlock()
+	ok := wait(ctx)
+	return s.reclaimFire(ctx) && ok
+}
+
+// reclaimFire takes back the capacity a yielding fire gave up. When ctx
+// ends or the scheduler begins stopping or draining first, it takes it back
+// regardless, over the limit if need be, since the fire is about to end and
+// release it, and reports false.
+func (s *Scheduler) reclaimFire(ctx context.Context) bool {
+	for {
+		s.admissionMu.Lock()
+		if ctx.Err() != nil || s.stopped.Load() || s.draining.Load() {
+			s.activeFires++
+			s.admissionMu.Unlock()
+			return false
+		}
+		if s.activeFires < s.cfg.MaxConcurrentFires {
+			s.activeFires++
+			s.admissionMu.Unlock()
+			return true
+		}
+		if s.capacityFreed == nil {
+			s.capacityFreed = make(chan struct{})
+		}
+		freed := s.capacityFreed
+		s.admissionMu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-freed:
+		}
+	}
 }
 
 // SetFire sets the composition-supplied FireFunc. It MUST be called before
@@ -498,6 +612,17 @@ func (s *Scheduler) SetReconcileStaleFire(cb func(ctx context.Context, sched por
 		panic("scheduler: SetReconcileStaleFire after Start")
 	}
 	s.cfg.ReconcileStaleFire = cb
+}
+
+// SetScheduleHorizonReached wires the OPTIONAL composition-injected
+// ScheduleHorizonReached callback before Start. nil skips the horizon scan.
+func (s *Scheduler) SetScheduleHorizonReached(cb func(ctx context.Context, sched port.Schedule) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started.Load() {
+		panic("scheduler: SetScheduleHorizonReached after Start")
+	}
+	s.cfg.ScheduleHorizonReached = cb
 }
 
 // New constructs a Scheduler. It applies Config defaults (TTLs, intervals,
@@ -964,7 +1089,49 @@ func (s *Scheduler) tickOnce(ctx context.Context) (batch *sync.WaitGroup) {
 	}
 	s.reconcileStaleFires(ctx, now, batch)
 	s.maybeReArmOneShots(ctx, now, batch)
+	s.checkSetupHorizons(ctx, now)
 	return
+}
+
+// checkSetupHorizons calls ScheduleHorizonReached once for each schedule
+// whose setup horizon is at or before now and was not handled yet. Handled
+// entries are kept only while the schedule still carries that horizon, so a
+// deleted, revoked, or renewed schedule drops its entry.
+func (s *Scheduler) checkSetupHorizons(ctx context.Context, now time.Time) {
+	if s.cfg.ScheduleHorizonReached == nil {
+		return
+	}
+	all, err := s.cfg.Store.List(ctx)
+	if err != nil {
+		if !errors.Is(err, port.ErrScheduleUnsupported) {
+			s.diag.Log(ctx, port.LevelWarn, "scheduler: List for setup horizons failed", "err", err.Error())
+		}
+		return
+	}
+	s.horizonsMu.Lock()
+	defer s.horizonsMu.Unlock()
+	handled := make(map[string]time.Time)
+	for _, sched := range all {
+		setup := sched.Spec.Setup
+		if setup.Revoked || setup.Horizon.IsZero() || now.Before(setup.Horizon) {
+			continue
+		}
+		name := sched.Spec.Name
+		if h, ok := s.horizonsHandled[name]; ok && h.Equal(setup.Horizon) {
+			handled[name] = h
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		callCtx, cancel := context.WithTimeout(ctx, horizonCheckTimeout)
+		ok := s.cfg.ScheduleHorizonReached(callCtx, sched)
+		cancel()
+		if ok {
+			handled[name] = setup.Horizon
+		}
+	}
+	s.horizonsHandled = handled
 }
 
 func (s *Scheduler) loadDueSchedule(ctx context.Context, name string, now time.Time) (port.Schedule, bool) {
@@ -1114,7 +1281,7 @@ func (s *Scheduler) fireOne(ctx context.Context, sched port.Schedule, now time.T
 // on a completed fire (any non-Error stop). By the time fireClaimed returns,
 // fire.Stop is populated (the FireFunc drives the run to terminal).
 func (s *Scheduler) fireClaimed(ctx context.Context, claimed port.Schedule, now time.Time) (port.ScheduleFire, error) {
-	fire, fireErr := s.cfg.Fire(ctx, claimed, now)
+	fire, fireErr := s.cfg.Fire(context.WithValue(ctx, fireCapacityKey{}, s), claimed, now)
 	ctx = context.WithoutCancel(ctx) // terminal reporting must survive shutdown/deadline cancellation
 	if fireErr != nil {
 		// A failed fire is recorded as StopError; the at-most-once Claim
@@ -1127,6 +1294,10 @@ func (s *Scheduler) fireClaimed(ctx context.Context, claimed port.Schedule, now 
 			FiredAt:      now,
 			Stop:         session.StopError,
 			Err:          fireErr.Error(),
+			Authority:    fire.Authority,
+			Ending:       fire.Ending,
+			MissingTools: fire.MissingTools,
+			RetryOf:      fire.RetryOf,
 		}
 		s.diag.Log(ctx, port.LevelWarn, "scheduler: fire failed",
 			"schedule", claimed.Spec.Name, "err", fireErr.Error())
@@ -1306,7 +1477,7 @@ func (s *Scheduler) FireNow(ctx context.Context, name string, now time.Time) (po
 		return port.ScheduleFire{}, err
 	}
 	// fireClaimed retains the manual admission through recording and delivery.
-	return s.fireClaimed(ctx, claimed, now)
+	return s.fireClaimed(context.WithValue(ctx, manualFireKey{}, true), claimed, now)
 }
 
 // computeNextFire returns the next fire instant strictly after `now` for the
@@ -1782,26 +1953,20 @@ func (s *Scheduler) misfireGraceWindow() time.Duration {
 // recommended default for infra schedules, avoiding the 1–3am DST danger zone).
 // An invalid name is logged once (INFO) and the schedule fires in UTC.
 //
-// Exported as LoadLocation so composition's create-seam (internal/adapter/server)
-// can compute the first NextFireAt for a cron schedule via the SAME tz helper the
-// tick loop uses (DRY — one tz loader, not a composition-local mirror).
+// The create-seam (serverkit/server) computes the first NextFireAt for a
+// cron schedule via the SAME loader, cronparse.LoadLocation (DRY — one tz
+// loader, not a mirror).
 func scheduleLocation(tz string) *time.Location {
 	return LoadLocation(tz)
 }
 
 // LoadLocation loads the IANA timezone for a schedule's cron expression. An empty
-// or invalid timezone falls back to UTC (fail-safe). It is the exported seam for
-// composition's create-seam (the first NextFireAt computation) so it shares the
-// tick loop's tz loader rather than duplicating it.
+// or invalid timezone falls back to UTC (fail-safe). It is a thin wrapper over
+// cronparse.LoadLocation, the one loader shared with the server's create-seam
+// (the first NextFireAt computation) and with this tick loop; cronparse also
+// links the embedded time-zone database.
 func LoadLocation(tz string) *time.Location {
-	if tz == "" {
-		return time.UTC
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return time.UTC
-	}
-	return loc
+	return cronparse.LoadLocation(tz)
 }
 
 // isPriorFireLive does a TRIAL lease acquire on the prior fire's session id.

@@ -1,6 +1,6 @@
 {
   "name": "@stacklok-oss/mecatl-sdk",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "description": "TypeScript SDK for the mecatl agentic coding harness",
   "license": "Apache-2.0",
   "repository": {
@@ -22,7 +22,7 @@
     "deno": ">=2.9.3 <3",
     "node": ">=22"
   },
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.29.0",
   "files": [
     "dist",
     "LICENSE"
@@ -62,9 +62,9 @@
     "prepack": "pnpm run build"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@microsoft/api-extractor": "7.60.2",
-    "@playwright/test": "1.65.1",
+    "@biomejs/biome": "2.6.10",
+    "@microsoft/api-extractor": "7.61.0",
+    "@playwright/test": "1.66.0",
     "typescript": "7.0.2",
     "typescript-5.7": "npm:typescript@5.7.3",
     "typescript-6": "npm:typescript@6.0.3",
@@ -72,9 +72,9 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
-    "@connectrpc/connect": "2.3.0",
-    "@connectrpc/connect-node": "2.3.0",
-    "@types/node": "24.19.4",
+    "@connectrpc/connect": "2.4.1",
+    "@connectrpc/connect-node": "2.4.1",
+    "@types/node": "24.19.5",
     "ajv": "8.20.0"
   },
   "dependencyLicenses": {

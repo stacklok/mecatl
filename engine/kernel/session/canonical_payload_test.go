@@ -19,7 +19,7 @@ func canonicalSession(t *testing.T) (*session.Session, *history.History, session
 	t.Helper()
 	limits := codec.Limits{MaxBytes: 16384, MaxStringBytes: 128, MaxByteStringBytes: 1024, MaxArrayElements: 32, MaxMapPairs: 32, MaxDepth: 16, MaxNodes: 2048, MaxCollectionElements: 512}
 	p := session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 32, SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 1 << 20, SoftMaxDecodedWork: 1 << 30, MaxRetainedRecords: 128, MaxPayloadBytes: 1 << 20, MaxDecodedWork: 1 << 30}
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +54,8 @@ func canonicalOK(t *testing.T, err error) {
 func canonicalSubmit(t *testing.T, s *session.Session, b *session.SessionCommit) {
 	t.Helper()
 	ref, err := s.SubmitCommit(context.Background(), b)
-	if err != nil || ref == (history.CommitRef{}) {
-		t.Fatalf("submit: %v, %v", ref, err)
+	if err != nil || ref.Proposal == (history.CommitRef{}) || !ref.Accepted {
+		t.Fatalf("submit: %+v, %v", ref, err)
 	}
 }
 
@@ -170,7 +170,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 
 	failure := sessionformat.InvocationFailure{Class: sessionformat.InvocationFailureTimeout, Explanation: new("original failure"),
 		Evidence: &sessionformat.ObservedEvidence{Detail: new(""), Correlation: new("failure correlation")}}
-	failureUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0))}}}, Raw: &session.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff, 1}}}
+	failureUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedModel: new("failure model"), Counters: session.UsageCounters{Input: new(int64(0))}}, {SelectedRoute: new("failure route")}}}
 	originalFailure := failure.Clone()
 	b = canonicalBegin(t, s)
 	canonicalOK(t, b.AddInvocationFailure(first, failure))
@@ -186,7 +186,8 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	*failure.Evidence.Detail = "changed"
 	*failure.Evidence.Correlation = "changed"
 	*failureUsage.Buckets[0].Counters.Input = 99
-	clear(failureUsage.Raw.Data)
+	*failureUsage.Buckets[0].SelectedModel = "changed"
+	failureUsage.Buckets[1] = session.UsageBucket{}
 	canonicalSubmit(t, s, b)
 
 	retry := canonicalRequest(s)
@@ -215,7 +216,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 			{Call: &sessionformat.RequestedCall{Name: "tool", Arguments: []byte{0xff, 4}}}},
 		Evidence: &sessionformat.ObservedEvidence{Detail: new("response detail"), Correlation: new("")},
 		Private:  &sessionformat.OpaqueProviderData{Producer: "p", Format: "private", Version: 2, Data: []byte{0xfb, 6}}}
-	responseUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Output: new(int64(0))}}}, Raw: &session.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xfc, 5}}}
+	responseUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedRoute: new("response route"), Counters: session.UsageCounters{Output: new(int64(0))}}, {SelectedModel: new("response model")}}}
 	originalResponse := response.Clone()
 	b = canonicalBegin(t, s)
 	canonicalOK(t, b.AddModelResponse(second, response))
@@ -234,7 +235,8 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	*response.Evidence.Detail = "changed"
 	*response.Evidence.Correlation = "changed"
 	*responseUsage.Buckets[0].Counters.Output = 99
-	clear(responseUsage.Raw.Data)
+	*responseUsage.Buckets[0].SelectedRoute = "changed"
+	responseUsage.Buckets[1] = session.UsageBucket{}
 	clear(response.Private.Data)
 	canonicalOK(t, b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true}))
 	canonicalSubmit(t, s, b)

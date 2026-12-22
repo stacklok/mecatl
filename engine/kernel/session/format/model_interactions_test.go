@@ -56,15 +56,50 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, class := range []format.InvocationFailureClass{format.InvocationFailureTransport, format.InvocationFailureTimeout, format.InvocationFailureLocal, format.InvocationFailureOther} {
-		if err := (format.InvocationFailure{RunID: 1, RequestID: 1, Class: class}).Validate(); err != nil {
-			t.Fatal(err)
+	allFailureClasses := []struct {
+		class format.InvocationFailureClass
+		wire  string
+	}{
+		{format.InvocationFailureRateLimit, "rate-limit"},
+		{format.InvocationFailureQuota, "quota"},
+		{format.InvocationFailureUpstream, "upstream"},
+		{format.InvocationFailureContextOverflow, "context-overflow"},
+		{format.InvocationFailureAuth, "auth"},
+		{format.InvocationFailureInvalidRequest, "invalid-request"},
+		{format.InvocationFailureNotFound, "not-found"},
+		{format.InvocationFailureContentPolicy, "content-policy"},
+		{format.InvocationFailureTransport, "transport"},
+		{format.InvocationFailureTimeout, "timeout"},
+		{format.InvocationFailureLocal, "local"},
+		{format.InvocationFailureOther, "other"},
+	}
+	for _, tc := range allFailureClasses {
+		if !tc.class.Valid() {
+			t.Fatalf("InvocationFailureClass(%q).Valid() = false, want true", tc.class)
+		}
+		if string(tc.class) != tc.wire {
+			t.Fatalf("InvocationFailureClass wire value = %q, want %q", tc.class, tc.wire)
+		}
+		v := format.InvocationFailure{RunID: 1, RequestID: 1, Class: tc.class}
+		if err := v.Validate(); err != nil {
+			t.Fatalf("class %q validate: %v", tc.class, err)
+		}
+		wire, err := codec.Encode(v, limits())
+		if err != nil {
+			t.Fatalf("class %q encode: %v", tc.class, err)
+		}
+		got, err := codec.Decode[format.InvocationFailure](wire, limits())
+		if err != nil || !got.Equal(v) {
+			t.Fatalf("class %q roundtrip: got=%+v err=%v", tc.class, got, err)
 		}
 	}
-	for _, unknown := range []string{"", "unknown"} {
+	for _, unknown := range []string{"", "unknown", "rate_limit", "context_overflow", "invalid_request", "not_found", "content_policy", "RATE-LIMIT"} {
+		if format.InvocationFailureClass(unknown).Valid() {
+			t.Fatalf("InvocationFailureClass(%q).Valid() = true, want false", unknown)
+		}
 		for _, v := range []codec.Marshaler{format.ResponseContent{Kind: format.ResponseContentKind(unknown)}, format.ModelResponse{RunID: 1, RequestID: 1, Terminal: format.ResponseTerminalClass(unknown)}, format.InvocationFailure{RunID: 1, RequestID: 1, Class: format.InvocationFailureClass(unknown)}} {
 			if wire, err := codec.Encode(v, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
-				t.Fatalf("unknown category encoded: %v", err)
+				t.Fatalf("unknown category %q encoded: %v", unknown, err)
 			}
 		}
 	}
@@ -72,7 +107,7 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 
 func TestModelResponseCodecPreservesEmpty(t *testing.T) {
 	empty := ""
-	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "", Arguments: []byte("invalid JSON")}}}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}
+	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "tool", Arguments: []byte("invalid JSON")}}}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -216,4 +251,82 @@ func TestModelInteractionIdentityWireComponents(t *testing.T) {
 	}
 }
 
+func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
+	valid := format.ModelResponse{
+		RunID:     1,
+		RequestID: 1,
+		Terminal:  format.ResponseTerminalNormal,
+		Items: []format.ResponseItem{
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "id-a"}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "id-b"}},
+		},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid multiple empty + distinct nonempty: %v", err)
+	}
+	wire, err := codec.Encode(valid, limits())
+	if err != nil {
+		t.Fatalf("encode valid: %v", err)
+	}
+	got, err := codec.Decode[format.ModelResponse](wire, limits())
+	if err != nil || !got.Equal(valid) {
+		t.Fatalf("roundtrip valid: %v", err)
+	}
+
+	dup := format.ModelResponse{
+		RunID:     1,
+		RequestID: 1,
+		Terminal:  format.ResponseTerminalNormal,
+		Items: []format.ResponseItem{
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "dup"}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
+			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "dup"}},
+		},
+	}
+	if err := dup.Validate(); err == nil {
+		t.Fatal("Validate accepted duplicate nonempty provider call ID")
+	}
+	if wire, err := codec.Encode(dup, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
+		t.Fatalf("encode duplicate: %v", err)
+	}
+	dupWire := dup.AppendCBOR(nil)
+	if decoded, err := codec.Decode[format.ModelResponse](dupWire, limits()); !errors.Is(err, codec.ErrInvalidData) || !reflect.DeepEqual(decoded, format.ModelResponse{}) {
+		t.Fatalf("decode duplicate: %v", err)
+	}
+	receiver := valid.Clone()
+	before := receiver.Clone()
+	reader, err := codec.NewReader(dupWire, limits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.ReadCBOR(&reader, 0, math.MaxInt); !errors.Is(err, codec.ErrInvalidData) || !receiver.Equal(before) {
+		t.Fatalf("ReadCBOR duplicate changed receiver: %v", err)
+	}
+}
+
 func ptr[T any](v T) *T { return &v }
+
+func TestRequestedCallNameRequired(t *testing.T) {
+	empty := format.RequestedCall{ProviderCallID: "id", Arguments: []byte("{")}
+	if err := empty.Validate(); err == nil {
+		t.Fatal("Validate accepted empty name")
+	}
+	response := format.ModelResponse{RunID: 1, RequestID: 1, Terminal: format.ResponseTerminalNormal, Items: []format.ResponseItem{{Call: &empty}}}
+	if wire, err := codec.Encode(response, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
+		t.Fatalf("encode empty name: %v", err)
+	}
+	if _, err := codec.Decode[format.ModelResponse](response.AppendCBOR(nil), limits()); !errors.Is(err, codec.ErrInvalidData) {
+		t.Fatalf("decode empty name: %v", err)
+	}
+	for _, call := range []format.RequestedCall{
+		{Name: "tool"},
+		{Name: "tool", Arguments: []byte{}},
+		{Name: "tool", Arguments: []byte("not JSON \xff")},
+	} {
+		if err := call.Validate(); err != nil {
+			t.Fatalf("empty provider ID or opaque arguments rejected: %v", err)
+		}
+	}
+}

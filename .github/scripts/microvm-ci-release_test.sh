@@ -57,7 +57,7 @@ require 'cd environment/microvm && go build ./...' "$ci"
 require 'cd environment/microvm && golangci-lint run --config ../../.golangci.yml' "$ci"
 require "if: needs.changes.outputs.microvm_relevant == 'true'" "$ci"
 # Ordinary workspace tests run through the Test job's per-module suite.
-require 'run: task --concurrency 3 test:race' "$ci"
+require 'run: task --concurrency 3 test:race:shard SHARD="$SHARD"' "$ci"
 require '    - environment/microvm' "$taskfile"
 require '    - integration/microvm' "$taskfile"
 
@@ -158,6 +158,8 @@ python3 "$repo_root/.github/scripts/release-workflow-graph_test.py" \
 # Exercise the real guard and validator agreement step with divergent on-main
 # commits; counting checkout producers alone cannot establish revision authority.
 sh "$repo_root/.github/scripts/release-tag-guard_test.sh"
+# Root releases refuse sibling module requirements that have no published tag.
+sh "$repo_root/.github/scripts/release-sibling-pins_test.sh"
 # GoReleaser uploads to the release created above without replacing its notes.
 require 'mode: keep-existing' "$goreleaser"
 

@@ -14,7 +14,7 @@ import (
 // enforcement via the per-session coordination.k8s.io Lease. Two storage-free agent replicas share one Redis store + one k8s lease
 // namespace. Replica A acquires the session lease on run-entry and HOLDS it for
 // the session's life (the lease is session-scoped — released by CloseSession /
-// shutdown, never per-run; see internal/adapter/server/service.go acquireLease).
+// shutdown, never per-run; see serverkit/server/service.go acquireLease).
 // Replica B, live over the same Redis + lease namespace, tries to start a run on
 // the SAME session and is REFUSED with 409 Conflict (ErrSessionLeasedElsewhere)
 // while A holds the lease. After A explicitly closes the session (DELETE

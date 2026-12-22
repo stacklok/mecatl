@@ -1985,11 +1985,11 @@ func (v UserInput) CheckCBOR(b *dtogenCodec.Budget, depth, fieldMax int) error {
 	if fieldMax <= 0 {
 		return dtogenCodec.ErrInvalidLimits
 	}
-	return (dtogen{}).check124(v, b, depth, fieldMax)
+	return (dtogen{}).check123(v, b, depth, fieldMax)
 }
 
 // AppendCBOR appends a stable value already admitted by CheckCBOR; it does not validate or account again.
-func (v UserInput) AppendCBOR(dst []byte) []byte { return (dtogen{}).append124(dst, v) }
+func (v UserInput) AppendCBOR(dst []byte) []byte { return (dtogen{}).append123(dst, v) }
 
 // ReadCBOR reads one value transactionally. Discard the reader after an error; receiver storage remains unchanged.
 func (v *UserInput) ReadCBOR(r *dtogenCodec.Reader, depth, fieldMax int) error {
@@ -1999,7 +1999,7 @@ func (v *UserInput) ReadCBOR(r *dtogenCodec.Reader, depth, fieldMax int) error {
 	if r == nil || fieldMax <= 0 {
 		return dtogenCodec.ErrInvalidLimits
 	}
-	x, err := (dtogen{}).read124(r, depth, fieldMax)
+	x, err := (dtogen{}).read123(r, depth, fieldMax)
 	if err != nil {
 		return err
 	}
@@ -2008,10 +2008,10 @@ func (v *UserInput) ReadCBOR(r *dtogenCodec.Reader, depth, fieldMax int) error {
 }
 
 // Clone detaches mutable state, including excluded fields, without validation; nil collections remain nil.
-func (v UserInput) Clone() UserInput { return (dtogen{}).clone124(v) }
+func (v UserInput) Clone() UserInput { return (dtogen{}).clone123(v) }
 
 // Equal compares all state without validation; nil and empty collections are equal, absent and present pointers differ.
-func (v UserInput) Equal(other UserInput) bool { return (dtogen{}).equal124(v, other) }
+func (v UserInput) Equal(other UserInput) bool { return (dtogen{}).equal123(v, other) }
 
 // CheckCBOR checks one value using shared operation accounting; fieldMax caps only its immediate representation.
 func (v UserInstructions) CheckCBOR(b *dtogenCodec.Budget, depth, fieldMax int) error {
@@ -2021,11 +2021,11 @@ func (v UserInstructions) CheckCBOR(b *dtogenCodec.Budget, depth, fieldMax int) 
 	if fieldMax <= 0 {
 		return dtogenCodec.ErrInvalidLimits
 	}
-	return (dtogen{}).check126(v, b, depth, fieldMax)
+	return (dtogen{}).check125(v, b, depth, fieldMax)
 }
 
 // AppendCBOR appends a stable value already admitted by CheckCBOR; it does not validate or account again.
-func (v UserInstructions) AppendCBOR(dst []byte) []byte { return (dtogen{}).append126(dst, v) }
+func (v UserInstructions) AppendCBOR(dst []byte) []byte { return (dtogen{}).append125(dst, v) }
 
 // ReadCBOR reads one value transactionally. Discard the reader after an error; receiver storage remains unchanged.
 func (v *UserInstructions) ReadCBOR(r *dtogenCodec.Reader, depth, fieldMax int) error {
@@ -2035,7 +2035,7 @@ func (v *UserInstructions) ReadCBOR(r *dtogenCodec.Reader, depth, fieldMax int) 
 	if r == nil || fieldMax <= 0 {
 		return dtogenCodec.ErrInvalidLimits
 	}
-	x, err := (dtogen{}).read126(r, depth, fieldMax)
+	x, err := (dtogen{}).read125(r, depth, fieldMax)
 	if err != nil {
 		return err
 	}
@@ -2044,10 +2044,10 @@ func (v *UserInstructions) ReadCBOR(r *dtogenCodec.Reader, depth, fieldMax int) 
 }
 
 // Clone detaches mutable state, including excluded fields, without validation; nil collections remain nil.
-func (v UserInstructions) Clone() UserInstructions { return (dtogen{}).clone126(v) }
+func (v UserInstructions) Clone() UserInstructions { return (dtogen{}).clone125(v) }
 
 // Equal compares all state without validation; nil and empty collections are equal, absent and present pointers differ.
-func (v UserInstructions) Equal(other UserInstructions) bool { return (dtogen{}).equal126(v, other) }
+func (v UserInstructions) Equal(other UserInstructions) bool { return (dtogen{}).equal125(v, other) }
 
 // Helpers 0: CaptureFailureEvidence.
 func (h dtogen) clone0(v CaptureFailureEvidence) CaptureFailureEvidence {
@@ -9288,7 +9288,6 @@ func (h dtogen) clone111(v UsageReport) UsageReport {
 	out := v
 	out.State = h.clone112(v.State)
 	out.Buckets = h.clone113(v.Buckets)
-	out.Raw = h.clone123(v.Raw)
 	return out
 }
 func (h dtogen) equal111(v, w UsageReport) bool {
@@ -9296,9 +9295,6 @@ func (h dtogen) equal111(v, w UsageReport) bool {
 		return false
 	}
 	if !h.equal113(v.Buckets, w.Buckets) {
-		return false
-	}
-	if !h.equal123(v.Raw, w.Raw) {
 		return false
 	}
 	return true
@@ -9310,9 +9306,6 @@ func (h dtogen) check111(v UsageReport, b *dtogenCodec.Budget, d, cap int) (err 
 		}
 	}()
 	count := 2
-	if v.Raw != nil {
-		count++
-	}
 	if err := b.CheckMap(count, d, cap); err != nil {
 		return err
 	}
@@ -9328,30 +9321,15 @@ func (h dtogen) check111(v UsageReport, b *dtogenCodec.Budget, d, cap int) (err 
 	if err := h.check112(v.State, b, d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("State: %w", err)
 	}
-	if v.Raw != nil {
-		if err := b.CheckString("x", d+1, int(^uint(0)>>1)); err != nil {
-			return dtogenFmt.Errorf("Raw: %w", err)
-		}
-		if err := h.check123(v.Raw, b, d+1, int(^uint(0)>>1)); err != nil {
-			return dtogenFmt.Errorf("Raw: %w", err)
-		}
-	}
 	return nil
 }
 func (h dtogen) append111(out []byte, v UsageReport) []byte {
 	count := 2
-	if v.Raw != nil {
-		count++
-	}
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
 	out = dtogenCBOR.AppendText(out, "b")
 	out = h.append113(out, v.Buckets)
 	out = dtogenCBOR.AppendText(out, "s")
 	out = h.append112(out, v.State)
-	if v.Raw != nil {
-		out = dtogenCBOR.AppendText(out, "x")
-		out = h.append123(out, v.Raw)
-	}
 	return out
 }
 func (h dtogen) read111(r *dtogenCodec.Reader, d, cap int) (v UsageReport, err error) {
@@ -9365,7 +9343,7 @@ func (h dtogen) read111(r *dtogenCodec.Reader, d, cap int) (v UsageReport, err e
 		return v, err
 	}
 	previous := ""
-	var seen [3]bool
+	var seen [2]bool
 	for i := 0; i < count; i++ {
 		key, err := r.String(d+1, int(^uint(0)>>1))
 		if err != nil {
@@ -9388,12 +9366,6 @@ func (h dtogen) read111(r *dtogenCodec.Reader, d, cap int) (v UsageReport, err e
 			v.State, err = h.read112(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("State: %w", err)
-			}
-		case "x":
-			seen[2] = true
-			v.Raw, err = h.read123(r, d+1, int(^uint(0)>>1))
-			if err != nil {
-				return v, dtogenFmt.Errorf("Raw: %w", err)
 			}
 		default:
 			return v, dtogenCodec.ErrInvalidData
@@ -10028,58 +10000,27 @@ func (h dtogen) read122(r *dtogenCodec.Reader, d, cap int) (v *int64, err error)
 	return (*int64)(&x), nil
 }
 
-// Helpers 123: *OpaqueProviderData.
-func (h dtogen) clone123(v *OpaqueProviderData) *OpaqueProviderData {
-	if v == nil {
-		return nil
-	}
-	x := h.clone59(*v)
-	return (*OpaqueProviderData)(&x)
-}
-func (h dtogen) equal123(v, w *OpaqueProviderData) bool {
-	if v == nil || w == nil {
-		return v == nil && w == nil
-	}
-	return h.equal59(*v, *w)
-}
-func (h dtogen) check123(v *OpaqueProviderData, b *dtogenCodec.Budget, d, cap int) (err error) {
-	if v == nil {
-		return dtogenCodec.ErrInvalidData
-	}
-	return h.check59(*v, b, d, cap)
-}
-func (h dtogen) append123(out []byte, v *OpaqueProviderData) []byte {
-	return h.append59(out, *v)
-}
-func (h dtogen) read123(r *dtogenCodec.Reader, d, cap int) (v *OpaqueProviderData, err error) {
-	x, err := h.read59(r, d, cap)
-	if err != nil {
-		return v, err
-	}
-	return (*OpaqueProviderData)(&x), nil
-}
-
-// Helpers 124: UserInput.
-func (h dtogen) clone124(v UserInput) UserInput {
+// Helpers 123: UserInput.
+func (h dtogen) clone123(v UserInput) UserInput {
 	out := v
 	out.RunID = h.clone1(v.RunID)
 	out.ID = h.clone1(v.ID)
-	out.Parts = h.clone125(v.Parts)
+	out.Parts = h.clone124(v.Parts)
 	return out
 }
-func (h dtogen) equal124(v, w UserInput) bool {
+func (h dtogen) equal123(v, w UserInput) bool {
 	if !h.equal1(v.RunID, w.RunID) {
 		return false
 	}
 	if !h.equal1(v.ID, w.ID) {
 		return false
 	}
-	if !h.equal125(v.Parts, w.Parts) {
+	if !h.equal124(v.Parts, w.Parts) {
 		return false
 	}
 	return true
 }
-func (h dtogen) check124(v UserInput, b *dtogenCodec.Budget, d, cap int) (err error) {
+func (h dtogen) check123(v UserInput, b *dtogenCodec.Budget, d, cap int) (err error) {
 	defer func() {
 		if err == nil && v.validateLocal() != nil {
 			err = dtogenCodec.ErrInvalidData
@@ -10098,7 +10039,7 @@ func (h dtogen) check124(v UserInput, b *dtogenCodec.Budget, d, cap int) (err er
 	if err := b.CheckString("p", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Parts: %w", err)
 	}
-	if err := h.check125(v.Parts, b, d+1, int(^uint(0)>>1)); err != nil {
+	if err := h.check124(v.Parts, b, d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Parts: %w", err)
 	}
 	if err := b.CheckString("r", d+1, int(^uint(0)>>1)); err != nil {
@@ -10109,18 +10050,18 @@ func (h dtogen) check124(v UserInput, b *dtogenCodec.Budget, d, cap int) (err er
 	}
 	return nil
 }
-func (h dtogen) append124(out []byte, v UserInput) []byte {
+func (h dtogen) append123(out []byte, v UserInput) []byte {
 	count := 3
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
 	out = dtogenCBOR.AppendText(out, "i")
 	out = h.append1(out, v.ID)
 	out = dtogenCBOR.AppendText(out, "p")
-	out = h.append125(out, v.Parts)
+	out = h.append124(out, v.Parts)
 	out = dtogenCBOR.AppendText(out, "r")
 	out = h.append1(out, v.RunID)
 	return out
 }
-func (h dtogen) read124(r *dtogenCodec.Reader, d, cap int) (v UserInput, err error) {
+func (h dtogen) read123(r *dtogenCodec.Reader, d, cap int) (v UserInput, err error) {
 	defer func() {
 		if err == nil && v.validateLocal() != nil {
 			err = dtogenCodec.ErrInvalidData
@@ -10151,7 +10092,7 @@ func (h dtogen) read124(r *dtogenCodec.Reader, d, cap int) (v UserInput, err err
 			}
 		case "p":
 			seen[1] = true
-			v.Parts, err = h.read125(r, d+1, int(^uint(0)>>1))
+			v.Parts, err = h.read124(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Parts: %w", err)
 			}
@@ -10177,8 +10118,8 @@ func (h dtogen) read124(r *dtogenCodec.Reader, d, cap int) (v UserInput, err err
 	return v, nil
 }
 
-// Helpers 125: []ContentPart.
-func (h dtogen) clone125(v []ContentPart) []ContentPart {
+// Helpers 124: []ContentPart.
+func (h dtogen) clone124(v []ContentPart) []ContentPart {
 	if v == nil {
 		return nil
 	}
@@ -10188,7 +10129,7 @@ func (h dtogen) clone125(v []ContentPart) []ContentPart {
 	}
 	return out
 }
-func (h dtogen) equal125(v, w []ContentPart) bool {
+func (h dtogen) equal124(v, w []ContentPart) bool {
 	if len(v) != len(w) {
 		return false
 	}
@@ -10199,7 +10140,7 @@ func (h dtogen) equal125(v, w []ContentPart) bool {
 	}
 	return true
 }
-func (h dtogen) check125(v []ContentPart, b *dtogenCodec.Budget, d, cap int) (err error) {
+func (h dtogen) check124(v []ContentPart, b *dtogenCodec.Budget, d, cap int) (err error) {
 	if err := b.CheckArray(len(v), d, cap); err != nil {
 		return err
 	}
@@ -10210,14 +10151,14 @@ func (h dtogen) check125(v []ContentPart, b *dtogenCodec.Budget, d, cap int) (er
 	}
 	return nil
 }
-func (h dtogen) append125(out []byte, v []ContentPart) []byte {
+func (h dtogen) append124(out []byte, v []ContentPart) []byte {
 	out = dtogenCBOR.AppendArrayHeader(out, uint64(len(v)))
 	for _, x := range v {
 		out = h.append20(out, x)
 	}
 	return out
 }
-func (h dtogen) read125(r *dtogenCodec.Reader, d, cap int) (v []ContentPart, err error) {
+func (h dtogen) read124(r *dtogenCodec.Reader, d, cap int) (v []ContentPart, err error) {
 	count, err := r.Array(d, cap)
 	if err != nil {
 		return v, err
@@ -10232,19 +10173,19 @@ func (h dtogen) read125(r *dtogenCodec.Reader, d, cap int) (v []ContentPart, err
 	return v, nil
 }
 
-// Helpers 126: UserInstructions.
-func (h dtogen) clone126(v UserInstructions) UserInstructions {
+// Helpers 125: UserInstructions.
+func (h dtogen) clone125(v UserInstructions) UserInstructions {
 	out := v
-	out.Blocks = h.clone127(v.Blocks)
+	out.Blocks = h.clone126(v.Blocks)
 	return out
 }
-func (h dtogen) equal126(v, w UserInstructions) bool {
-	if !h.equal127(v.Blocks, w.Blocks) {
+func (h dtogen) equal125(v, w UserInstructions) bool {
+	if !h.equal126(v.Blocks, w.Blocks) {
 		return false
 	}
 	return true
 }
-func (h dtogen) check126(v UserInstructions, b *dtogenCodec.Budget, d, cap int) (err error) {
+func (h dtogen) check125(v UserInstructions, b *dtogenCodec.Budget, d, cap int) (err error) {
 	defer func() {
 		if err == nil && v.validateLocal() != nil {
 			err = dtogenCodec.ErrInvalidData
@@ -10257,19 +10198,19 @@ func (h dtogen) check126(v UserInstructions, b *dtogenCodec.Budget, d, cap int) 
 	if err := b.CheckString("b", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Blocks: %w", err)
 	}
-	if err := h.check127(v.Blocks, b, d+1, int(^uint(0)>>1)); err != nil {
+	if err := h.check126(v.Blocks, b, d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Blocks: %w", err)
 	}
 	return nil
 }
-func (h dtogen) append126(out []byte, v UserInstructions) []byte {
+func (h dtogen) append125(out []byte, v UserInstructions) []byte {
 	count := 1
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
 	out = dtogenCBOR.AppendText(out, "b")
-	out = h.append127(out, v.Blocks)
+	out = h.append126(out, v.Blocks)
 	return out
 }
-func (h dtogen) read126(r *dtogenCodec.Reader, d, cap int) (v UserInstructions, err error) {
+func (h dtogen) read125(r *dtogenCodec.Reader, d, cap int) (v UserInstructions, err error) {
 	defer func() {
 		if err == nil && v.validateLocal() != nil {
 			err = dtogenCodec.ErrInvalidData
@@ -10294,7 +10235,7 @@ func (h dtogen) read126(r *dtogenCodec.Reader, d, cap int) (v UserInstructions, 
 		switch key {
 		case "b":
 			seen[0] = true
-			v.Blocks, err = h.read127(r, d+1, int(^uint(0)>>1))
+			v.Blocks, err = h.read126(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Blocks: %w", err)
 			}
@@ -10308,8 +10249,8 @@ func (h dtogen) read126(r *dtogenCodec.Reader, d, cap int) (v UserInstructions, 
 	return v, nil
 }
 
-// Helpers 127: []InstructionBlock.
-func (h dtogen) clone127(v []InstructionBlock) []InstructionBlock {
+// Helpers 126: []InstructionBlock.
+func (h dtogen) clone126(v []InstructionBlock) []InstructionBlock {
 	if v == nil {
 		return nil
 	}
@@ -10319,7 +10260,7 @@ func (h dtogen) clone127(v []InstructionBlock) []InstructionBlock {
 	}
 	return out
 }
-func (h dtogen) equal127(v, w []InstructionBlock) bool {
+func (h dtogen) equal126(v, w []InstructionBlock) bool {
 	if len(v) != len(w) {
 		return false
 	}
@@ -10330,7 +10271,7 @@ func (h dtogen) equal127(v, w []InstructionBlock) bool {
 	}
 	return true
 }
-func (h dtogen) check127(v []InstructionBlock, b *dtogenCodec.Budget, d, cap int) (err error) {
+func (h dtogen) check126(v []InstructionBlock, b *dtogenCodec.Budget, d, cap int) (err error) {
 	if err := b.CheckArray(len(v), d, cap); err != nil {
 		return err
 	}
@@ -10341,14 +10282,14 @@ func (h dtogen) check127(v []InstructionBlock, b *dtogenCodec.Budget, d, cap int
 	}
 	return nil
 }
-func (h dtogen) append127(out []byte, v []InstructionBlock) []byte {
+func (h dtogen) append126(out []byte, v []InstructionBlock) []byte {
 	out = dtogenCBOR.AppendArrayHeader(out, uint64(len(v)))
 	for _, x := range v {
 		out = h.append63(out, x)
 	}
 	return out
 }
-func (h dtogen) read127(r *dtogenCodec.Reader, d, cap int) (v []InstructionBlock, err error) {
+func (h dtogen) read126(r *dtogenCodec.Reader, d, cap int) (v []InstructionBlock, err error) {
 	count, err := r.Array(d, cap)
 	if err != nil {
 		return v, err

@@ -22,7 +22,7 @@ import (
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 const (
@@ -62,6 +62,7 @@ const (
 	diagnosticRouteSurfaceQuery                = "query"
 	diagnosticEventConnect                     = "connect"
 	diagnosticReasonConnectRefused             = "refused"
+	diagnosticReasonConnectCrossSite           = "cross_site_consent"
 	diagnosticReasonCallbackReturned           = "callback_returned"
 	diagnosticEventWorkspaceEnrollment         = "workspace_enrollment"
 	diagnosticEventSessionAttach               = "session_attach"
@@ -467,9 +468,14 @@ type Attachment struct {
 	activeOps      int
 	operationsDone chan struct{}
 	catalogue      *attachmentCatalogue
+	// scheduledLapse, set by InstallScheduledRunCatalogue, marks the
+	// attachment as a scheduled run's: a gateway call that finds a lapse
+	// reports it here instead of showing the model how to fix it.
+	scheduledLapse func(context.Context, error)
 }
 
 var _ contract.Attachment = (*Attachment)(nil)
+var _ contract.CompletedEnrollmentAttachment = (*Attachment)(nil)
 
 // Commit publishes this attachment's private creation. Reattached attachments
 // have already published the logical session by observing it, so Commit is a

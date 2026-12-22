@@ -46,23 +46,23 @@ on:
       - adapters/redisstore/**
       - adapters/go.mod
       - adapters/go.sum
+      - contracts/go.mod
+      - contracts/go.sum
       - internal/adaptersupport/**
       - contracts/gen/go/mecatl/driver/**
       - go.work
       - go.work.sum
-      - internal/identitybroker/**
+      - identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
       - internal/app/mcp_broker_construction.go
       - internal/adapter/mcp/gateway*.go
       - internal/adapter/mcpbroker/**
-      - internal/mcpbroker/**
-      - internal/agentcredential/**
       - internal/adapter/mcpauthority/**
       - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
-      - internal/adapter/server/**
+      - serverkit/**
       - agentdef/**
       - authn/oidc/**
       - mcp/oauthlogin/**
@@ -71,13 +71,15 @@ on:
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
+      - internal/executor/**
+      - internal/buildinfo/**
       - internal/adapter/kubernetes/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
       - deploy/mecatl-execution-kind/**
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
-      - build/execution-workload/Dockerfile
+      - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
       - go.sum
@@ -91,22 +93,22 @@ on:
       - adapters/redisstore/**
       - adapters/go.mod
       - adapters/go.sum
+      - contracts/go.mod
+      - contracts/go.sum
       - internal/adaptersupport/**
       - contracts/gen/go/mecatl/driver/**
       - go.work
-      - internal/identitybroker/**
+      - identitybroker/**
       - internal/app/identitybroker.go
       - internal/app/build.go
       - internal/app/identitybroker_audit.go
       - internal/app/mcp_broker_construction.go
       - internal/adapter/mcp/gateway*.go
       - internal/adapter/mcpbroker/**
-      - internal/mcpbroker/**
-      - internal/agentcredential/**
       - internal/adapter/mcpauthority/**
       - internal/adapter/permconfig/**
       - internal/adapter/clientauth/**
-      - internal/adapter/server/**
+      - serverkit/**
       - agentdef/**
       - authn/oidc/**
       - mcp/oauthlogin/**
@@ -115,13 +117,15 @@ on:
       - deploy/helm/mecatl-execution/**
       - cmd/mecatl-execution-provider/**
       - cmd/mecatl-executor/**
+      - internal/executor/**
+      - internal/buildinfo/**
       - internal/adapter/kubernetes/**
       - contracts/proto/mecatl/execution/**
       - e2e/k8s_execution/**
       - deploy/mecatl-execution-kind/**
       - deploy/execution-templates/**
       - build/execution-provider/Dockerfile
-      - build/execution-workload/Dockerfile
+      - build/execution-executor/Dockerfile
       - e2e/k8s/**
       - go.mod
       - go.sum
@@ -178,7 +182,7 @@ jobs:
       # or well-formed. Match the Helm version used to package releases.
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Install deploy manifest validators
         run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
@@ -275,7 +279,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'engine/go.sum', 'adapters/go.sum', 'internal/adaptersupport/go.sum', 'contracts/gen/go/mecatl/driver/go.sum') }}
+          key: k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum', 'engine/go.sum', 'serverkit/go.sum', 'adapters/go.sum', 'internal/adaptersupport/go.sum', 'contracts/go.sum', 'contracts/gen/go/mecatl/driver/go.sum') }}
           restore-keys: |
             k8s-execution-go-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
@@ -284,7 +288,7 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
       - name: Install pinned Kind and ko
         run: |
           go install sigs.k8s.io/kind@v0.33.0

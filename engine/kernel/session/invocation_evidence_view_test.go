@@ -1,9 +1,6 @@
 package session
 
-import (
-	"bytes"
-	"testing"
-)
+import "testing"
 
 func TestInvocationEvidenceViewsOwnEveryMutableField(t *testing.T) {
 	for _, kind := range []string{"failure", "capture"} {
@@ -11,7 +8,7 @@ func TestInvocationEvidenceViewsOwnEveryMutableField(t *testing.T) {
 			s := interactionFixture(t, "pending")
 			id := s.state.view.lifecycle.pending
 			evidence := &ObservedEvidence{Detail: new(""), Correlation: new("safe")}
-			report := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}}}, Raw: &OpaqueProviderData{Producer: "p", Format: "unknown-usage", Version: 19, Data: []byte{0xff, 0}}}
+			report := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}}, {SelectedRoute: new("route"), SelectedModel: new("unknown-model")}}}
 			want := report.Clone()
 			explanation := ""
 			b := beginBatch(t, s)
@@ -28,7 +25,8 @@ func TestInvocationEvidenceViewsOwnEveryMutableField(t *testing.T) {
 			for _, p := range []*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Reasoning} {
 				*p = 99
 			}
-			clear(report.Raw.Data)
+			*report.Buckets[1].SelectedModel = "changed"
+			report.Buckets[1] = UsageBucket{}
 			submitBatch(t, s, b)
 			pinned := s.Snapshot()
 			verify := func(v Snapshot) {
@@ -71,11 +69,13 @@ func TestInvocationEvidenceViewsOwnEveryMutableField(t *testing.T) {
 						t.Fatal("counter presence changed")
 					}
 				}
-				raw, ok := usage.Report().Raw()
-				if !ok || raw.Producer() != "p" || raw.Format() != "unknown-usage" || raw.Version() != 19 || !bytes.Equal(raw.Data().Copy(), want.Raw.Data) {
-					t.Fatal("raw usage changed")
+				labels := usage.Report().Buckets().At(1)
+				route, routeOK := labels.SelectedRoute()
+				model, modelOK := labels.SelectedModel()
+				if usage.Report().Buckets().Len() != 2 || !routeOK || route != "route" || !modelOK || model != "unknown-model" {
+					t.Fatal("usage labels changed")
 				}
-				clear(raw.Data().Copy())
+				*usage.Report().MutableClone().Buckets[0].Counters.Input = 99
 			}
 			verify(pinned)
 			clear(pinned.RecordAt(pinned.RecordCount() - 1).MutableClone().Payload)

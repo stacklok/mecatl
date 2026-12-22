@@ -1,0 +1,45 @@
+    ifacemethod func (Executor).Classify(in ClassifyInput) Concurrency
+    ifacemethod func (Executor).Execute(ctx context.Context, in ExecuteInput) (Outcome, error)
+    ifacemethod func (Executor).Prepare(ctx context.Context, in PrepareInput) (Preparation, error)
+    method func (*Batch).Execute(opCtx context.Context) (BatchResult, error)
+    method func (*Batch).RetryCommit(opCtx context.Context) (BatchResult, error)
+    method func (*Call).Execute(opCtx context.Context) (Result, error)
+    method func (*Call).RetryCommit(opCtx context.Context) (Result, error)
+    method func (Concurrency).String() string
+    method func (DispositionKind).String() string
+    method func (Stage).String() string
+const ConcurrencyParallelRead Concurrency = 1
+const ConcurrencySerial Concurrency = 0
+const DispositionIndeterminate DispositionKind = 3
+const DispositionNone DispositionKind = 0
+const DispositionNotInvoked DispositionKind = 2
+const DispositionReturned DispositionKind = 1
+const StageAdmission Stage = 3
+const StageCaptureFailed Stage = 6
+const StageCompleted Stage = 7
+const StageDispositionCommit Stage = 5
+const StageInitial Stage = 0
+const StageInvocationCommit Stage = 2
+const StageInvoke Stage = 4
+const StagePrepare Stage = 1
+func New(gate sessiongate.Access, exec Executor, in StepInput) (*Call, error)
+func NewBatch(gate sessiongate.Access, exec Executor, in BatchInput) (*Batch, error)
+type Batch struct{}
+type BatchInput struct{Calls []session.RequestedCallID; Limits codec.Limits}
+type BatchResult struct{Settled int; LastCommit session.CommitResult; ReloadRequired bool; UnsettledInvoked []session.RequestedCallID; UnsettledUninvoked []session.RequestedCallID}
+type Call struct{}
+type ClassifyInput struct{Call session.RequestedCallView}
+type Concurrency int
+type DispositionKind int
+type ExecuteInput struct{Invocation session.ToolInvocationView; Limits codec.Limits}
+type Executor interface{Classify(in ClassifyInput) Concurrency; Execute(ctx context.Context, in ExecuteInput) (Outcome, error); Prepare(ctx context.Context, in PrepareInput) (Preparation, error)}
+type Observer struct{OnStage func(Stage)}
+type Outcome = session.ToolDisposition
+type Preparation struct{Invocation *session.ToolInvocation; NotInvoked *session.ToolDisposition}
+type PrepareInput struct{Call session.RequestedCallView; Snapshot session.Snapshot; Limits codec.Limits}
+type Result struct{Stage Stage; CallID session.RequestedCallID; InvocationCommit session.CommitResult; Invoked bool; DispositionKind DispositionKind; DispositionCommit session.CommitResult}
+type Stage int
+type StepInput struct{CallID session.RequestedCallID; Prerequisites []session.RequestedCallID; Limits codec.Limits; Observer Observer}
+var ErrCallComplete error
+var ErrCaptureFailed error
+var ErrInvalid error

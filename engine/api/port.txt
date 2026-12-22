@@ -14,6 +14,7 @@
     ifacemethod func (Diagnostics).With(args ...any) Diagnostics
     ifacemethod func (EventLog).Append(ctx context.Context, id session.SessionID, ev session.Event) error
     ifacemethod func (EventLog).Read(ctx context.Context, id session.SessionID) iter.Seq2[session.Event, error]
+    ifacemethod func (EventLogDeleter).DeleteEvents(ctx context.Context, id session.SessionID) error
     ifacemethod func (EventSink).Emit(ctx context.Context, ev session.Event)
     ifacemethod func (HookApprovalLearner).LearnHookApproval(ctx context.Context, ev governance.HookEvent)
     ifacemethod func (HookRunner).Run(ctx context.Context, ev governance.HookEvent) (governance.HookOutcome, error)
@@ -46,6 +47,7 @@
     ifacemethod func (ScheduleManager).ResumeSchedule(ctx context.Context, name string) error
     ifacemethod func (ScheduleManager).UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)
     ifacemethod func (ScheduleOneShotReArmer).ReArmOneShot(ctx context.Context, name string, nextFire time.Time) error
+    ifacemethod func (ScheduleSetupReader).ScheduleSetupStatus(ctx context.Context, name string) (status ScheduleSetupStatus, available bool, err error)
     ifacemethod func (ScheduleStore).Claim(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error)
     ifacemethod func (ScheduleStore).ClaimNow(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error)
     ifacemethod func (ScheduleStore).Delete(ctx context.Context, name string) error
@@ -100,6 +102,12 @@ const ChunkReasoningItem ChunkKind = 2
 const ChunkText ChunkKind = 0
 const ChunkToolCall ChunkKind = 3
 const ChunkUsage ChunkKind = 4
+const FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
+const FireAuthorityNoGrant FireAuthority = "no_grant"
+const FireAuthorityOpenNotRecorded FireAuthority = "open_not_recorded"
+const FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
+const FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
+const FireEndingNeedsOwnerAction FireEnding = "needs_owner_action"
 const LevelDebug Level = 0
 const LevelError Level = 3
 const LevelInfo Level = 1
@@ -110,6 +118,7 @@ const MaxSessionLineageRecords untyped int = 256
 const MisfireFireOnceNow MisfirePolicy = 0
 const MisfireSkip MisfirePolicy = 1
 const PendingFireSessionID session.SessionID = "pending"
+const ScheduleSetupSetUp untyped string = "set_up"
 const SchedulerLeaderLeaseID session.SessionID = "__scheduler__"
 const SessionLineagePruned SessionLineageState = "pruned"
 const SessionLineageRetained SessionLineageState = "retained"
@@ -167,7 +176,10 @@ type DeliveryNote struct{Seq uint64; SessionID session.SessionID; Text string; E
 type DeliveryQueue interface{Enqueue(ctx context.Context, origin session.SessionID, text string) (DeliveryNote, error); MarkDelivered(ctx context.Context, origin session.SessionID, seq uint64) error; Pending(ctx context.Context, origin session.SessionID) ([]DeliveryNote, error)}
 type Diagnostics interface{Log(ctx context.Context, level Level, msg string, args ...any); With(args ...any) Diagnostics}
 type EventLog interface{Append(ctx context.Context, id session.SessionID, ev session.Event) error; Read(ctx context.Context, id session.SessionID) iter.Seq2[session.Event, error]}
+type EventLogDeleter interface{DeleteEvents(ctx context.Context, id session.SessionID) error}
 type EventSink interface{Emit(ctx context.Context, ev session.Event)}
+type FireAuthority string
+type FireEnding string
 type HookApprovalLearner interface{LearnHookApproval(ctx context.Context, ev governance.HookEvent)}
 type HookRunner interface{Run(ctx context.Context, ev governance.HookEvent) (governance.HookOutcome, error)}
 type LLMProvider interface{Capabilities() ProviderCapabilities; Stream(ctx context.Context, req LLMRequest) (iter.Seq2[Chunk, error], error)}
@@ -192,18 +204,21 @@ type RunAwareToolCallRecorder interface{ToolCallForRun(runID string, id session.
 type Schedule struct{Spec ScheduleSpec; State ScheduleState}
 type ScheduleCreator interface{Create(ctx context.Context, s Schedule) error}
 type ScheduleDeletionStore interface{BeginDelete(ctx context.Context, name string, deletionID string) (Schedule, error); CompleteDelete(ctx context.Context, name string, deletionID string) error}
-type ScheduleFire struct{ID string; ScheduleName string; SessionID session.SessionID; FiredAt time.Time; StartedAt time.Time; ProgressAt time.Time; Deadline time.Time; Stop session.StopReason; Err string}
+type ScheduleFire struct{ID string; ScheduleName string; SessionID session.SessionID; FiredAt time.Time; StartedAt time.Time; ProgressAt time.Time; Deadline time.Time; Stop session.StopReason; Err string; Authority FireAuthority; Ending FireEnding; MissingTools []string; RetryOf string}
 type ScheduleManager interface{CreateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error); DeleteSchedule(ctx context.Context, name string) error; FireNow(ctx context.Context, name string) (ScheduleFire, error); GetSchedule(ctx context.Context, name string) (Schedule, error); ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error); ListSchedules(ctx context.Context) ([]Schedule, error); PauseSchedule(ctx context.Context, name string) error; ResumeSchedule(ctx context.Context, name string) error; UpdateSchedule(ctx context.Context, spec ScheduleSpec) (Schedule, error)}
 type ScheduleOneShotReArmer interface{ReArmOneShot(ctx context.Context, name string, nextFire time.Time) error}
 type ScheduleProviderSelector struct{ProviderID string; ModelID string}
-type ScheduleSpec struct{Name string; Prompt string; Parts []session.Content; Trigger TriggerSpec; Selector ScheduleProviderSelector; Profile string; EnvironmentRef session.EnvironmentRef; PlacementScope string; PlacementOwned bool; Mode session.PermissionMode; Limits session.Limits; Mutating bool; MaxFires int; Misfire MisfirePolicy; Singleton bool; Timezone string; CreatedAt time.Time; OneShotRetry bool; OneShotMaxRetries int; CarryContext bool; OriginSessionID session.SessionID; Owner *session.Principal; FireTimeout time.Duration}
+type ScheduleSetup struct{Horizon time.Time; DigestVersion string; Digest string; LeftOut []string; Revoked bool}
+type ScheduleSetupReader interface{ScheduleSetupStatus(ctx context.Context, name string) (status ScheduleSetupStatus, available bool, err error)}
+type ScheduleSetupStatus struct{State string; Digest string}
+type ScheduleSpec struct{Name string; Prompt string; Parts []session.Content; Trigger TriggerSpec; Selector ScheduleProviderSelector; Profile string; EnvironmentRef session.EnvironmentRef; PlacementScope string; PlacementOwned bool; Mode session.PermissionMode; Limits session.Limits; Mutating bool; MaxFires int; Misfire MisfirePolicy; Singleton bool; Timezone string; CreatedAt time.Time; OneShotRetry bool; OneShotMaxRetries int; CarryContext bool; OriginSessionID session.SessionID; Owner *session.Principal; FireTimeout time.Duration; Setup ScheduleSetup}
 type ScheduleState struct{NextFireAt time.Time; LastFireAt time.Time; FireCount int; Enabled bool; DeletionID string; LastFireSessionID session.SessionID; OneShotRetryCount int; LastFireStartedAt time.Time; LastFireProgressAt time.Time; FireDeadline time.Time}
 type ScheduleStore interface{Claim(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error); ClaimNow(ctx context.Context, name string, now time.Time, nextFire time.Time) (Schedule, error); Delete(ctx context.Context, name string) error; Due(ctx context.Context, now time.Time) ([]Schedule, error); List(ctx context.Context) ([]Schedule, error); ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error); Load(ctx context.Context, name string) (Schedule, error); LoadFire(ctx context.Context, fireID string) (ScheduleFire, error); RecordFire(ctx context.Context, f ScheduleFire) error; RecordFireProgress(ctx context.Context, name string, fireID string, at time.Time) error; RecordFireStart(ctx context.Context, name string, fire ScheduleFire) error; Save(ctx context.Context, s Schedule) error; SetEnabled(ctx context.Context, name string, enabled bool) error}
 type SessionActivityProjectionPager interface{SupportsSessionActivityProjection() bool; SessionMetadataPager}
 type SessionCapabilitySupport interface{SupportsSessionCreate() bool; SupportsSessionLineage() bool; SupportsSessionMetadataPaging() bool}
 type SessionCreator interface{Create(ctx context.Context, s *session.Session) error}
 type SessionDeleteSupport interface{SupportsSessionDelete() bool}
-type SessionDiscoveryMeta struct{ID session.SessionID; ModifiedAt time.Time; State session.State; Turns int; ModelID string; CreatedAt time.Time; Title string; TitleProvenance session.TitleProvenance; Owner *session.Principal; EnvironmentRef session.EnvironmentRef; Kind session.SessionKind; Relationship session.SessionRelationship; Activity session.ActivityState; EstimatedBytes int64}
+type SessionDiscoveryMeta struct{ID session.SessionID; ModifiedAt time.Time; State session.State; Turns int; ProviderID string; ModelID string; ReasoningEffort string; CreatedAt time.Time; Title string; TitleProvenance session.TitleProvenance; Owner *session.Principal; EnvironmentRef session.EnvironmentRef; Kind session.SessionKind; Relationship session.SessionRelationship; Activity session.ActivityState; EstimatedBytes int64}
 type SessionLease interface{Acquire(ctx context.Context, id session.SessionID, owner string) (Lease, error); Release(ctx context.Context, l Lease) error; Renew(ctx context.Context, l Lease) (Lease, error)}
 type SessionLineageQuery struct{RootID session.SessionID; RootIncarnation session.IncarnationID; RecordID session.SessionID; RecordIncarnation session.IncarnationID; Limit int}
 type SessionLineageReader interface{ReadSessionLineage(ctx context.Context, query SessionLineageQuery) (SessionLineageResult, error)}
@@ -229,6 +244,9 @@ type TriggerSpec struct{Cron string; OneShot time.Time}
 var ErrCursorExpired error
 var ErrCursorMalformed error
 var ErrEventFollowCapacity error
+var ErrFireNowDisabled error
+var ErrFireNowExhausted error
+var ErrFireNowNotLeader error
 var ErrFireNowOverlap error
 var ErrInvalidSessionLineageQuery error
 var ErrLeaseHeld error

@@ -106,7 +106,6 @@ func newUsageRecord(v sessionformat.Usage, limits codec.Limits) (*materializedRe
 			}
 		}
 	}
-	checkOpaqueSize(v.Report.Raw, &b)
 	if b.err != nil {
 		return nil, b.err
 	}

@@ -8,10 +8,10 @@ import (
 )
 
 // DELIBERATE DUPLICATE: checkKeySetFile has a twin in
-// internal/identitybroker/adapter/as1server/keysetfile.go, which registers the
+// identitybroker/adapter/as1server/keysetfile.go, which registers the
 // broker client at AS-1; fix both together. They are not shared because the
 // identity broker must move into its own service as one tree, so as1server
-// imports nothing from Mecatl outside internal/identitybroker.
+// imports nothing from Mecatl outside identitybroker.
 
 // checkKeySetFile refuses path unless it is absolute and holds a JSON JWK Set
 // with at least one key, so a bad file fails before ToolHive reads it.

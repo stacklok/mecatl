@@ -7,7 +7,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/acp"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // serveACP runs the Agent Client Protocol stdio loop: it speaks JSON-RPC 2.0 to

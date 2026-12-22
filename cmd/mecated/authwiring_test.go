@@ -26,10 +26,10 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
-// This file closes the auth WIRING gap. internal/adapter/server/authn_test.go
+// This file closes the auth WIRING gap. serverkit/server/authn_test.go
 // already proves the Authenticator unit in isolation (it hand-builds a
 // SecurityConfig and serves over bufconn/httptest); what was NEVER exercised is
 // the flag → config → SecurityConfig → served-request path the BINARY actually

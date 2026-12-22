@@ -61,8 +61,16 @@ not reinterpret it in the stored timezone. Schedules default to read-leaning
 behavior. A schedule that may use `Edit`, `Write`, or `Shell` must explicitly
 set `mutating: true`; this is not an implicit allow-all mode.
 
-A read-leaning schedule must set `mode` to plan. For a mutating schedule, the
-fire's permission mode depends on how you created it:
+A read-leaning schedule must set `mode` to plan, so its built-in tools are
+read-only. A gateway tool that is not read-only still asks for approval; see
+[Set up a schedule to act for you](#set-up-a-schedule-to-act-for-you). Where
+nobody can approve a plan, as on a headless server without plan auto-approval,
+the fire is not offered `PresentPlan`. It does the read-only work, including
+delegating to read-only subagents, and ends with its findings. Its subagents
+also run in plan mode, and a `read-write` subagent call is refused.
+
+For a mutating schedule, the fire's permission mode depends on how you created
+it:
 
 - The in-chat `Schedule` tool records the mode its creating session had.
 - A gRPC or REST request uses its `mode` field. When `mode` is unspecified, as
@@ -93,8 +101,191 @@ The REST routes are under `/v1/schedules`; the gRPC service is
 [schedule proto](https://github.com/stacklok/mecatl/blob/main/contracts/proto/mecatl/v1/schedule.proto)
 for exact request and response fields.
 
+To edit a schedule, send its whole spec with `PUT /v1/schedules/<NAME>` or
+`UpdateSchedule`. Every schedule read returns a `version`, an opaque string
+that clients must not parse. Send it back as `expected_version`, a query
+parameter over HTTP, to save the edit only if the schedule is still the version
+you read. If someone else changed it in the meantime, such as an agent through
+the `Schedule` tool, the edit is refused with `412` (`FAILED_PRECONDITION`) and
+the code `schedule_changed`, and nothing is written; read the schedule again
+and edit the current version. A schedule deleted in the meantime is `404`
+(`NOT_FOUND`). Without `expected_version`, the edit replaces whatever is
+stored. Clients can check for the `schedule_update_precondition` feature before
+relying on the check; an older server ignores `expected_version`.
+
+```sh
+VERSION=$(curl -s http://127.0.0.1:8081/v1/schedules/nightly-report | jq -r '.schedule.version')
+
+curl -X PUT "http://127.0.0.1:8081/v1/schedules/nightly-report?expected_version=$VERSION" \
+  -H 'content-type: application/json' \
+  -d '{"prompt":"summarize commits and open pull requests from today",
+       "mode":"PERMISSION_MODE_PLAN",
+       "trigger":{"cron":"0 9 * * *"}}'
+```
+
 The `mecatui` overlay is available when the connected server advertises a
 reachable schedule store.
+
+## Set up a schedule to act for you
+
+On a `mecak8s` deployment with the
+[identity broker](/operating/mecak8s/identity-and-client-access.md), a schedule
+needs its owner's grant before its runs can act for them at the MCP gateway.
+Setting up a schedule obtains that grant while you are present, separately from
+creating it.
+
+When an agent creates a schedule with the `Schedule` tool in your conversation,
+the tool asks you there to set the schedule up and waits for your answer. The
+ask is a permission ask on the `Schedule` call whose `schedule_setup` field
+names the schedule and the `digest` of the version the agent created. To
+approve, your client sets the schedule up with that digest as
+`expected_digest`, as described below, and then answers the ask with allow
+once. To decline, answer deny. The answer alone sets nothing up: the tool reads
+the schedule's setup status again after your answer and tells the agent
+whether the schedule is set up. A schedule you declined stays `not_set_up`
+until you set it up from your client.
+
+Only a run started from your message in a client that can present
+authorization asks, the same runs that can ask you to sign in at the gateway.
+Other runs create the schedule without asking, and it stays `not_set_up` until
+you set it up from your client: scheduled runs, delegated agents, the run that
+continues after you approve a plan, and the run started from a message you
+sent while an earlier run was still working.
+
+A client must understand this ask to recover a session that is waiting on it.
+`mecatui` releases older than the server's schedule-setup ask refuse to
+recover pending asks in such a session, so upgrade `mecatui` together with the
+server.
+
+In `mecatui`, `/schedule` opens a schedule's setup review right after you
+create it, and sets up, renews, and revokes existing schedules; see
+[Set up a schedule](/mecatui/using-the-tui.md#set-up-a-schedule). Through the
+API, set up an existing schedule with `POST /v1/schedules/<NAME>/setup` or
+`SetUpSchedule`, authenticated with a freshly refreshed access token. Setup
+converts that token into the grant, so the token is spent whether or not setup
+succeeds; a token presented again gets `401` with `bearer_rejected`. If setup
+fails, refresh your token and set the schedule up again; you don't need to
+create it again. If setup returns a server error, read the schedule's status
+and run setup again.
+
+Setup also names the version of the schedule its owner reviewed. Reading a
+schedule returns `setup.digest`, an opaque string that clients must not parse.
+Send it back as `expected_digest`, which is required; a missing one is a `400`
+(`INVALID_ARGUMENT`). If the schedule changed since it was read, setup is
+refused with `412` (`FAILED_PRECONDITION`) before the access token is used, so
+the token is not spent. Read the schedule again, show its owner the new
+version, and set it up again. The digest guards against the schedule changing
+between the read and the setup. It is not a credential.
+
+```sh
+DIGEST=$(curl -s https://<MECAK8S_HOST>/v1/schedules/nightly-report \
+  -H "authorization: Bearer <ACCESS_TOKEN>" | jq -r '.schedule.setup.digest')
+
+curl -X POST https://<MECAK8S_HOST>/v1/schedules/nightly-report/setup \
+  -H "authorization: Bearer <FRESH_ACCESS_TOKEN>" \
+  -H "content-type: application/json" \
+  -d "{\"expected_digest\": \"$DIGEST\"}"
+```
+
+The response reports the schedule as `set_up`, the grant's `horizon`, and
+`left_out`: the gateway servers that listed no tools, or only their sign-in
+tool, while you were present, usually because you had not connected your
+account with that provider. Connect those accounts at the gateway, then set
+the schedule up again to bring them in. Setup also records the tools each
+server listed, and the schedule's runs can use only those: set the schedule up
+again to bring in a tool a server adds later. Setting up a schedule that is
+already set up renews its grant; the response marks it as a `renewal`.
+
+Every setup status also carries `ceiling`: the most the schedule's runs may
+use, which is the gateway servers the agent definition they run allows, each
+with the tools on it the definition allows. A server with an empty `tools` list
+allows every tool except those in `except_tools`. Show the ceiling to the owner
+before setup. It is present where the server advertises the
+`schedule_setup_ceiling` feature; there, an empty ceiling means the definition
+allows no gateway server.
+
+Every schedule read carries a `setup` status:
+
+|State|Meaning|
+|-|-|
+|`not_set_up`|The schedule was never set up. Set it up.|
+|`changed_since_setup`|The schedule was set up, then changed in its prompt, content, mode, mutation setting, carried context, model, limits, profile, or placement. Changing only its trigger keeps the setup. Review the schedule and set it up again.|
+|`grant_lost`|The schedule was set up, but the identity broker no longer holds its grant, for example after `mecak8s` restarted. Set it up again.|
+|`set_up`|Set up until `horizon`, with the servers in `left_out` excluded.|
+|`expired`|The horizon has passed; set the schedule up again.|
+|`revoked`|You revoked the grant.|
+|`ended`|The identity broker ended the grant because the schedule was deleted.|
+
+A client that does not recognise a state treats the schedule as not set up for
+its owner: it offers setup and shows the state as it is, and never assumes the
+schedule is set up.
+
+Revoke a schedule's grant with `POST /v1/schedules/<NAME>/revoke` or
+`RevokeScheduleGrant`; set it up again to restore it. Deleting a schedule, through
+the API or the agent's `Schedule` tool, also ends its grant at the identity
+broker where schedule setup is available. There, while the broker is unreachable,
+the delete is refused with an error and can be retried safely. Elsewhere, delete
+does not involve the broker.
+
+The horizon is the identity broker's
+[`schedule_grant_max_lifetime`](/operating/mecak8s/identity-and-client-access.md#lifetimes-clock-skew-and-timeouts):
+the longest a schedule set up once can run unattended before you set it up
+again. Setup always asks for that maximum. Without it, which is the default,
+or without the identity broker, schedule reads carry no `setup` status and
+setup fails with `schedule_setup_unavailable`. Clients can check for the
+`schedule_setup` feature in the server's compatibility information before
+offering setup; it is advertised only where setup can work.
+
+Each run of a set-up schedule, whether its trigger or a manual fire started it,
+acts on the grant at the MCP gateway as you, subagents included. When it starts,
+the run lists the gateway servers setup took in and offers the agent only the
+tools setup recorded for them. A tool a server adds later is offered once you
+set the schedule up again. A recorded tool that a server no longer lists
+doesn't stop the run: it goes on with the rest, and the fire record's
+`missing_tools` names each such tool as `<server>.<tool>`, even if the fire
+later fails.
+
+Nobody is present to sign in during a run, so it never offers a sign-in tool
+or a connect link. When a connection setup relied on has lapsed, the run ends
+as `needs_owner_action`: a server lists none of its tools, or the gateway asks
+you to sign in, connect, or consent again, at the run's start or on a call
+during it, including a subagent's call. A lapse at the start keeps the run
+from starting. A lapse on a call cancels the run before the agent sees the
+result. If the gateway fails to list a server for any other reason, such as
+being unavailable, the fire fails and the schedule stays set up.
+
+In plan mode, a gateway tool that is not read-only asks for approval. You can
+answer the ask while the fire runs; if nobody does, the fire times out at its
+deadline. A schedule that calls such tools unattended must be mutating, with a
+mode that allows them. Each fire record's `authority` says what the run acted
+on, or why it did not start. It doesn't change once the run starts:
+
+|Authority|Meaning|
+|-|-|
+|`schedule_grant`|The run acted on the schedule's grant.|
+|`no_grant`|The schedule is `not_set_up`. The run ran with no MCP gateway tools.|
+|`needs_owner_action`|The run did not start because the schedule needs setup again: the schedule is `changed_since_setup`, `grant_lost`, `expired`, or `revoked` (revoking your sign-in revokes its grant too), or a connection lapsed when the run listed its servers. `err` says which; a manual fire's error has code `schedule_needs_owner_action`.|
+|`schedule_ended`|The run did not start because the schedule was deleted.|
+|`open_not_recorded`|The run did not start because the identity broker could not write the audit record of its start. Only the operator can fix this; the schedule needs nothing from you.|
+
+A run that does not start fails its fire. A manual fire of it returns `412` for
+`needs_owner_action`, `404` for `schedule_ended`, and `503` for
+`open_not_recorded`. A fire that fails as `open_not_recorded` isn't delivered
+to the conversation that created the schedule. When the scheduler's own fire
+fails that way and the schedule uses the default misfire policy, the scheduler
+tries the same run once more after about 30 seconds, as a new fire with its
+own session whose `retry_of` names the first. If you pause or delete the
+schedule before then, it is not retried. A schedule with misfire policy
+`skip`, and a manual fire, are not retried. A run that a lapse ends
+partway also fails its fire, with stop `error`; its `authority` stays
+`schedule_grant` and its `ending` is `needs_owner_action`, which means you
+must set the schedule up again. `ending` is empty for any other fire. A manual
+fire of such a run returns the fire as any other run's. An earlier grant never
+authorizes a changed schedule's run.
+
+Where schedule setup is unavailable, runs don't use schedule grants: each one
+opens at the identity broker like any other session, and its fire record has no
+`authority`.
 
 ## Manage schedules in Studio
 
@@ -185,9 +376,10 @@ Each fire creates a top-level session. A durable store preserves its
 conversation, tool calls, usage, and terminal state. Inspect the result with
 `GetFire`, `ListFires`, the REST routes, or the `mecatui` overlay.
 
-Scheduled fires are headless: no person is available to approve a tool call. Use
-a read-leaning mode or explicitly configure the permissions and mutation posture
-the task requires.
+Scheduled fires are headless: a tool call that asks for approval waits for the
+schedule's owner to answer it, and the fire times out at its deadline if nobody
+does. Use a read-leaning mode or explicitly configure the permissions and
+mutation posture the task requires.
 
 ### Missed slots and overlap
 

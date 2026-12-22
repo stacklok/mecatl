@@ -408,7 +408,7 @@ Without the chart, add the fields to the file:
 |Field|Chart value|Default|Allowed values|What it bounds|
 |-|-|-|-|-|
 |`id_jag_max_lifetime`|`identityBroker.settings.idJAGMaxLifetime`|`12h`|`1s` to `720h` in whole seconds, and at least ten times `clock_skew`|Every broker session's hard expiry: AS-1 grants the broker access for each session for this long after the session opens, and does not extend it. It caps how long agents act for a user without a fresh sign-in. A session whose agents keep running past it loses gateway access until the user's next request reopens it. Requires `--identity-broker-as1-issuer`.|
-|`schedule_grant_max_lifetime`|None; the chart keeps the default|Unset|`1s` to `720h` in whole seconds, and at least ten times `clock_skew`; unset or `0s` turns it off|AS-1's maximum lifetime for the grants it issues to the broker that issue refresh tokens. It is separate from `id_jag_max_lifetime` and never derived from it. Unset, the default, AS-1 issues no such grants and the broker refuses every schedule setup. Requires `--identity-broker-as1-issuer`.|
+|`schedule_grant_max_lifetime`|`identityBroker.settings.scheduleGrantMaxLifetime`|Unset|`1s` to `720h` in whole seconds, and at least ten times `clock_skew`; unset or `0s` turns it off|The longest a [scheduled task](/features/sessions/scheduled-tasks.md#set-up-a-schedule-to-act-for-you) set up once can run unattended before its owner sets it up again: AS-1's maximum lifetime for the grant a schedule's setup gets, which every setup asks for in full. It is separate from `id_jag_max_lifetime` and never derived from it. Unset, the default, AS-1 issues no schedule grants and setup fails with `schedule_setup_unavailable`. A stolen broker client key used with one fresh user access token can act for that user for this long. Requires `--identity-broker-as1-issuer`.|
 |`id_jag_lifetime`|`identityBroker.settings.idJAGLifetime`|`60s`|`1s` to `300s` in whole seconds|How long each grant AS-1 issues for a gateway call (an ID-JAG) stays valid, and so the longest the gateway token issued for it lasts. It applies to the servers a gateway entry routes. Requires `--identity-broker-as1-issuer`.|
 |`credential_lifetime`|`identityBroker.settings.credentialLifetime`|`1h`|More than `0s`, up to `1h`|How long an agent credential, and so a stolen one, stays usable.|
 |`client_assertion_lifetime`|`identityBroker.settings.clientAssertionLifetime`|`60s`|`1s` to `60s` in whole seconds|How long each client assertion the broker signs to authenticate at AS-1 and the gateway's authorization server stays valid. Each is accepted once.|
@@ -422,8 +422,8 @@ allowed values, when `clock_skew` is more than a tenth of
 `schedule_grant_max_lifetime`, or `id_jag_lifetime` without
 `--identity-broker-as1-issuer`. The chart refuses
 to render a value that is not a Go duration, any setting with the broker
-off, and `idJAGMaxLifetime` or `idJAGLifetime` without
-`identityBroker.as1.issuer`. It leaves the allowed values to `mecak8s`, so a
+off, and `idJAGMaxLifetime`, `idJAGLifetime`, or `scheduleGrantMaxLifetime`
+without `identityBroker.as1.issuer`. It leaves the allowed values to `mecak8s`, so a
 value out of range renders and the pod then fails to start.
 
 ### Declare the embedded gateway
@@ -580,8 +580,8 @@ lists the servers' tools with the user's sign-in at AS-1, with no sign-in at the
 gateway. A user who has never signed in at the gateway gets a connect link
 instead: `<AS2_ISSUER>/connect`, the same link for every user. Enrollment
 presents it and stays pending, and an agent call to a listed server returns it
-in the tool error. Opening it first shows the gateway's own consent page, then
-signs the user in at the company IdP and asks them to approve each provider.
+in the tool error. Opening it signs the user in at the company IdP, with no consent
+page, and asks them to approve each provider.
 Canceling at the company IdP fails the sign-in. A provider the user cancels, or
 whose approval fails, is skipped, and the sign-in completes without it. The last
 page tells the user to go back and retry. A pending enrollment lists again when
@@ -628,15 +628,18 @@ then file-less. To give them files, use the
 per line in the toolhive-core audit format, which your log collector picks up
 with the pod's other output. The identity broker's records say who acted and
 for whom: session opens and closes, agent registrations, delegations from one
-agent to another, ID-JAG issuance, each gateway call's decision, and the
-dispatch and result `mecak8s` reports for each call attempt. `mecak8s` adds
+agent to another, ID-JAG issuance, each gateway call's decision, the
+dispatch and result `mecak8s` reports for each call attempt, and, in a
+`mecatl_schedule_run_report`, a scheduled run's lapse, naming the server that
+lapsed, or the tools its setup recorded that the run's listing lacked. `mecak8s` adds
 its own records of each API request, and of each check that a request's caller
 owns a session the request names. When protected MCP servers are served through the
 [embedded gateway entry](#declare-the-embedded-gateway), the MCP gateway adds
 an event for each request it serves, naming the acting agent. Records carry
 credentials only by token ID, and issuer where recorded, never their values.
-Later events name session-open, registration, and delegation events by their
-`audit_id`, so keep those longer; the
+Later events name session-open, registration, and delegation events, and a
+schedule's setup and renewal events, by their `audit_id`, so keep those
+longer; the
 [retention classes](#deliver-the-records-to-storage-mecak8s-cannot-change)
 say how long.
 
@@ -686,14 +689,23 @@ delivered later, so restrict who can change a bucket's lock configuration:
 |Setting|Records|Default retention|Why|
 |-|-|-|-|
 |`AUDIT_SESSION_BUCKET`|The broker's (`component` `mecatl-broker`) `mecatl_session_open`, `mecatl_instance_registered`, and `mecatl_delegation`|Your retention period plus `identityBroker.settings.idJAGMaxLifetime` (`mecak8s` applies 12 hours when it is empty)|Every later record of a session names these by `audit_id` for as long as the session lasts, up to its hard expiry.|
+|`AUDIT_SCHEDULE_BUCKET`|The broker's `mecatl_schedule_setup`, a schedule's setup and renewal records|Your retention period plus `identityBroker.settings.scheduleGrantMaxLifetime`|Every record of a schedule's runs names the setup or renewal record it runs on, until that grant's horizon.|
 |`AUDIT_STANDARD_BUCKET`|Every other record|Your retention period|Each record is kept for the period from when it was written.|
+
+`mecatl_schedule_expired` and `mecatl_schedule_revoked` records go to the
+standard bucket. The `mecak8s` scheduler records a grant's expiry within one
+`--scheduler-tick-interval` of its horizon. An expiry recorded later, because
+the scheduler was not running at the horizon, or a revocation after the
+horizon can outlive the setup record it names. Each carries the schedule's
+owner, the grant's user, and `source_jti` itself, and the expiry record the
+horizon too.
 
 You choose the retention period and the store enforces it; these are the
 minimums. Object lock counts from the upload, which follows the record's
 `logged_at`. A line on standard output that is not an audit event goes to the
 standard bucket under `unparsed/` rather than being dropped.
 
-Give the collector a credential that can only put objects into both buckets,
+Give the collector a credential that can only put objects into the buckets,
 and give investigators one that can only list and read their versions and locks
 (`s3:ListBucketVersions`, `s3:GetObjectVersion`, and `s3:GetObjectRetention` on
 AWS S3, or your store's equivalents). Copy
@@ -703,8 +715,8 @@ credential, `MECAK8S_FULLNAME`, the chart's fullname
 `MECAK8S_NAMESPACE`, the namespace the release runs in. Take both from the
 running Deployment: with a wrong value the rollout succeeds and the collector
 reads no logs. Then apply the
-collector, its routing of the broker's records to the session bucket
-(`broker-routing.yaml`), and your settings:
+collector, its routing of the broker's records to the session and schedule
+buckets (`broker-routing.yaml`), and your settings:
 
 ```sh
 kubectl apply -f deploy/mecak8s-audit-collector/collector.yaml
@@ -712,6 +724,22 @@ kubectl apply -f deploy/mecak8s-audit-collector/broker-routing.yaml
 kubectl apply -f <SETTINGS_FILE>
 kubectl rollout status daemonset/mecatl-audit-collector -n mecatl-audit
 ```
+
+:::info[Changed in v0.71.0]
+
+`broker-routing.yaml` adds the schedule bucket. Before you apply the new file
+to a running collector, create the schedule bucket, add
+`AUDIT_SCHEDULE_BUCKET` to your settings, and apply the settings. After
+applying the new file, restart the collector so its pods read both:
+
+```sh
+kubectl -n mecatl-audit rollout restart daemonset/mecatl-audit-collector
+```
+
+Without the setting, the collector has no bucket for schedule setup and
+renewal records.
+
+:::
 
 A ready DaemonSet does not show that records arrive. Send one call through
 `mecak8s`, then list the object versions in each bucket the record should reach
@@ -781,7 +809,7 @@ has shipped it, and nothing detects a rewrite. Ship both files promptly from a
 volume that outlives the pod, since an `emptyDir` is deleted with it. The
 reference collector reads standard output only.
 
-:::info[Changed in v0.71.0]
+:::info[Changed in v0.0.53]
 
 The embedded MCP gateway's events moved out of the
 `--identity-broker-audit-file` file into the gateway's own file. If your
@@ -1099,7 +1127,7 @@ The command writes the trail as JSON:
 |`complete`|`true` when the walk reached the session and its owner, every chain ended at its root or at a stand-in mark with its run owner, and the start record was neither cancelled nor refused|
 |`delegation`|The delegation records from the acting run up, ending at `root_run`, or at a stand-in mark with the `run_owner` who ran the team|
 |`creation`|The registration records from the acting agent up to the session's main agent, or to a stand-in mark|
-|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`, through its decision for a dispatch or outcome. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for|
+|`session`|The `record` that opened the session, and its owner and user, with the provenance of each. A user can sign in after the session opens, or again with a new grant, so the owner and user come from the open the start record names in `user_record`, through its decision for a dispatch or outcome. Without one, the session had no signed-in user when that record was made, and the owner is the one the session was opened for. For a session opened from a schedule, `schedule` names the schedule and, for a run, the `grant_record` it was opened from: the setup record, or a renewal record with `renewal` and the `replaced_record` it replaced. The owner and user then come from that grant record|
 |`stand_in_disagreements`|Delegations whose stand-in mark differs from the receiving agent's registration; each chain ends at its own mark|
 
 Each link merges the records written again for the same registration or
@@ -1345,7 +1373,7 @@ and profiles remain non-secret ConfigMap data.
 
 A session snapshot without workspace broker provenance cannot identify which
 broker tools its authority covered. Mecatl cannot infer or repair that provenance.
-Start a fresh session before using `/tools-connect`.
+Start a fresh session before using `/mcp-refresh`.
 
 :::
 

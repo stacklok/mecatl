@@ -38,11 +38,13 @@ Use `task --list` for focused, specialized, and maintenance tasks.
 
 ## Module layout
 
-The root is one Go module; `engine/` is its own. Root `go test ./...` does not cross
+The root is one Go module; `engine/` is its own, and so is `serverkit/` (the session
+server, which never imports the root module). Root `go test ./...` does not cross
 the module boundary; `task test` does. [`engine/`](engine/AGENTS.md),
-[`internal/`](internal/AGENTS.md), and [`website/`](website/AGENTS.md) have their own
-`AGENTS.md`. When the code doesn't explain how parts fit together, read the chapter
-for that area from [`docs/READING.md`](docs/READING.md).
+[`serverkit/`](serverkit/AGENTS.md), [`internal/`](internal/AGENTS.md), and
+[`website/`](website/AGENTS.md) have their own `AGENTS.md`. When the code doesn't
+explain how parts fit together, read the chapter for that area from
+[`docs/READING.md`](docs/READING.md).
 
 ## Implementation boundaries
 

@@ -1,0 +1,658 @@
+package kernel
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/openai/openai-go/v4/shared"
+
+	"github.com/stacklok/mecatl/engine/adapter/history/mem"
+	"github.com/stacklok/mecatl/engine/kernel/codec"
+	"github.com/stacklok/mecatl/engine/kernel/history"
+	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
+	"github.com/stacklok/mecatl/engine/kernel/session"
+	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
+)
+
+type requestFixtureConfig struct {
+	api              string
+	model            string
+	settings         session.ModelSettings
+	rootInstructions []session.InstructionBlock
+	userInstructions []session.InstructionBlock
+	tools            []session.ToolDefinition
+	userParts        []session.ContentPart
+	priorResponse    *session.ModelResponse
+	priorOutcomes    []session.ToolDisposition
+	followUpUser     []session.ContentPart
+}
+
+func buildTestRequest(t *testing.T, cfg requestFixtureConfig) modelrequest.Request {
+	t.Helper()
+	ctx := context.Background()
+	limits := codec.Limits{
+		MaxBytes:              64 * 1024,
+		MaxStringBytes:        8 * 1024,
+		MaxByteStringBytes:    8 * 1024,
+		MaxArrayElements:      64,
+		MaxMapPairs:           64,
+		MaxDepth:              12,
+		MaxNodes:              4096,
+		MaxCollectionElements: 1024,
+	}
+	policy := session.Policy{
+		CommitLimits:           limits,
+		PayloadLimits:          limits,
+		MaxRecordsPerCommit:    32,
+		SoftMaxRetainedRecords: 256,
+		MaxRetainedRecords:     256,
+		SoftMaxPayloadBytes:    256 * 1024,
+		MaxPayloadBytes:        256 * 1024,
+		SoftMaxDecodedWork:     1 << 24,
+		MaxDecodedWork:         1 << 24,
+	}
+	h, err := history.New(mem.NewUnfenced(), history.Policy{
+		CommitLimits:   limits,
+		RetryWindow:    16,
+		MaxPageBytes:   limits.MaxBytes,
+		MaxPageCommits: 16,
+	})
+	if err != nil {
+		t.Fatalf("history.New: %v", err)
+	}
+	sid, err := sessionid.ParseSessionID("SES1111111111111111111111")
+	if err != nil {
+		t.Fatalf("ParseSessionID: %v", err)
+	}
+	s, err := session.New(h, sid, session.Config{Policy: policy, InstanceID: 1})
+	if err != nil {
+		t.Fatalf("session.New: %v", err)
+	}
+
+	b, err := s.BeginCommit()
+	if err != nil {
+		t.Fatalf("BeginCommit: %v", err)
+	}
+	defer b.Discard()
+	if err := b.Create(); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	run, err := b.StartRun()
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	api := cfg.api
+	if api == "" {
+		api = API
+	}
+	model := cfg.model
+	if model == "" {
+		model = "gpt-4.1-mini"
+	}
+	if err := b.ReplaceModelBinding(sid, session.ModelBinding{
+		Route:    "test-route",
+		API:      api,
+		Model:    model,
+		Settings: cfg.settings,
+	}); err != nil {
+		t.Fatalf("ReplaceModelBinding: %v", err)
+	}
+	if len(cfg.rootInstructions) > 0 {
+		if err := b.ReplaceRootInstructions(sid, session.RootInstructions{Blocks: cfg.rootInstructions}); err != nil {
+			t.Fatalf("ReplaceRootInstructions: %v", err)
+		}
+	}
+	if len(cfg.userInstructions) > 0 {
+		if err := b.ReplaceUserInstructions(sid, session.UserInstructions{Blocks: cfg.userInstructions}); err != nil {
+			t.Fatalf("ReplaceUserInstructions: %v", err)
+		}
+	}
+	if len(cfg.tools) > 0 {
+		if err := b.ReplaceToolCatalog(sid, session.ToolCatalog{Tools: cfg.tools}); err != nil {
+			t.Fatalf("ReplaceToolCatalog: %v", err)
+		}
+	}
+	userParts := cfg.userParts
+	if len(userParts) == 0 {
+		userParts = []session.ContentPart{{Text: new("hello")}}
+	}
+	uid, err := b.AddUserInput(run, session.UserInput{Parts: userParts})
+	if err != nil {
+		t.Fatalf("AddUserInput: %v", err)
+	}
+	if err := b.AddEffectiveInput(run, session.EffectiveInput{
+		Inputs: []session.InputItem{{UserInputID: new(uid.RunRelative())}},
+	}); err != nil {
+		t.Fatalf("AddEffectiveInput: %v", err)
+	}
+
+	if cfg.priorResponse == nil {
+		view, err := b.View()
+		if err != nil {
+			t.Fatalf("b.View: %v", err)
+		}
+		built, err := modelrequest.Construct(view, modelrequestformat.ParametersV1{}, limits)
+		if err != nil {
+			t.Fatalf("modelrequest.Construct: %v", err)
+		}
+		return built.Request()
+	}
+
+	// Commit turn 1 request, prior response, and tool dispositions, then construct turn 2 request.
+	view, err := b.View()
+	if err != nil {
+		t.Fatalf("b.View: %v", err)
+	}
+	turn1, err := modelrequest.Construct(view, modelrequestformat.ParametersV1{}, limits)
+	if err != nil {
+		t.Fatalf("Construct turn 1: %v", err)
+	}
+	req1ID, err := b.AddModelRequest(run, view, session.ModelRequest{Recipe: turn1.Recipe()})
+	if err != nil {
+		t.Fatalf("AddModelRequest: %v", err)
+	}
+	if _, err := s.SubmitCommit(ctx, b); err != nil {
+		t.Fatalf("SubmitCommit turn 1: %v", err)
+	}
+
+	b2, err := s.BeginCommit()
+	if err != nil {
+		t.Fatalf("BeginCommit response: %v", err)
+	}
+	defer b2.Discard()
+	if err := b2.AddModelResponse(req1ID, *cfg.priorResponse); err != nil {
+		t.Fatalf("AddModelResponse: %v", err)
+	}
+	if _, err := s.SubmitCommit(ctx, b2); err != nil {
+		t.Fatalf("SubmitCommit response: %v", err)
+	}
+
+	snap := s.Snapshot()
+	accepted, ok := snap.RecordAt(snap.RecordCount() - 1).ModelResponse()
+	if !ok {
+		t.Fatal("last record is not ModelResponse")
+	}
+
+	hasInvocations := false
+	for _, disp := range cfg.priorOutcomes {
+		if disp.Returned != nil || disp.Indeterminate != nil {
+			hasInvocations = true
+			break
+		}
+	}
+	if hasInvocations {
+		bInv, err := s.BeginCommit()
+		if err != nil {
+			t.Fatalf("BeginCommit invocations: %v", err)
+		}
+		defer bInv.Discard()
+		for i, disp := range cfg.priorOutcomes {
+			if disp.Returned != nil || disp.Indeterminate != nil {
+				callID := accepted.CallAt(i).ID()
+				if err := bInv.AddToolInvocation(callID, session.ToolInvocation{Name: accepted.CallAt(i).Name()}); err != nil {
+					t.Fatalf("AddToolInvocation(%d): %v", i, err)
+				}
+			}
+		}
+		if _, err := s.SubmitCommit(ctx, bInv); err != nil {
+			t.Fatalf("SubmitCommit invocations: %v", err)
+		}
+	}
+
+	b3, err := s.BeginCommit()
+	if err != nil {
+		t.Fatalf("BeginCommit dispositions: %v", err)
+	}
+	defer b3.Discard()
+	for i, disp := range cfg.priorOutcomes {
+		callID := accepted.CallAt(i).ID()
+		if err := b3.AddToolDisposition(callID, disp); err != nil {
+			t.Fatalf("AddToolDisposition(%d): %v", i, err)
+		}
+	}
+	if len(cfg.followUpUser) > 0 {
+		if err := b3.AddEffectiveInput(run, session.EffectiveInput{Inputs: []session.InputItem{{
+			Inline: &session.AttributedInput{
+				Actor:   "operator",
+				Purpose: session.PromptContext,
+				Parts:   cfg.followUpUser,
+				Source:  session.ContentSource{Description: "follow-up user input"},
+			},
+		}}}); err != nil {
+			t.Fatalf("AddEffectiveInput follow-up: %v", err)
+		}
+	}
+	view3, err := b3.View()
+	if err != nil {
+		t.Fatalf("b3.View: %v", err)
+	}
+	paramsV1 := modelrequestformat.ParametersV1{}
+	if cfg.priorResponse.Private != nil {
+		paramsV1.PrivateReplay = []modelrequestformat.PrivateReplaySelector{{
+			SourceAPI:   api,
+			SourceModel: model,
+			Producer:    cfg.priorResponse.Private.Producer,
+			Format:      cfg.priorResponse.Private.Format,
+			Version:     cfg.priorResponse.Private.Version,
+		}}
+	}
+	built2, err := modelrequest.Construct(view3, paramsV1, limits)
+	if err != nil {
+		t.Fatalf("Construct turn 2: %v", err)
+	}
+	return built2.Request()
+}
+
+func TestBuildParamsValidFullRequest(t *testing.T) {
+	req := buildTestRequest(t, requestFixtureConfig{
+		model: "gpt-5.4-mini",
+		settings: session.ModelSettings{
+			MaxOutputTokens: new(int64(256)),
+			ReasoningEffort: new("medium"),
+		},
+		rootInstructions: []session.InstructionBlock{
+			{
+				Key:    "harness/core",
+				Parts:  []session.ContentPart{{Text: new("Root A ")}, {Text: new("Root B")}},
+				Source: session.ContentSource{Description: "root"},
+			},
+		},
+		userInstructions: []session.InstructionBlock{
+			{
+				Key:    "operator/persona",
+				Parts:  []session.ContentPart{{Text: new("User guidance")}},
+				Source: session.ContentSource{Description: "user"},
+			},
+		},
+		tools: []session.ToolDefinition{
+			{
+				Name:           "lookup_codeword",
+				Description:    "Look up a codeword by topic",
+				ArgumentSchema: []byte(`{"type":"object","properties":{"topic":{"type":"string"}},"required":["topic"]}`),
+			},
+			{
+				Name:           "ping",
+				ArgumentSchema: []byte(`{}`),
+			},
+		},
+		userParts: []session.ContentPart{{Text: new("first prompt")}},
+		priorResponse: &session.ModelResponse{
+			Terminal: session.ResponseTerminalNormal,
+			Items: []session.ResponseItem{
+				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("checking now")}}}},
+				{Call: &session.RequestedCall{ProviderCallID: "call_1", Name: "lookup_codeword", Arguments: []byte(`{ "topic" : "smoke" }`)}},
+				{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: []session.ContentPart{{Text: new("declined extra")}}}},
+				{Call: &session.RequestedCall{ProviderCallID: "call_2", Name: "ping", Arguments: []byte(`{}`)}},
+			},
+			Private: &session.OpaqueProviderData{
+				Producer: "openai-responses",
+				Format:   "reasoning",
+				Version:  1,
+				Data:     []byte("ignored-private-blob"),
+			},
+		},
+		priorOutcomes: []session.ToolDisposition{
+			{Returned: &session.ToolReturned{
+				Status: session.ToolReturnSuccess,
+				Output: session.ToolOutput{
+					Capture: session.ToolCaptureComplete,
+					Parts:   []session.ToolOutputPart{{Content: &session.ContentPart{Text: new("codeword:KRNL-1234")}}},
+				},
+			}},
+			{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedPolicyRejected}},
+		},
+	})
+
+	params, fail := buildParams(req)
+	if fail != nil {
+		t.Fatalf("buildParams unexpected failure: %+v", fail)
+	}
+
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatalf("json.Marshal(params): %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+
+	if body["model"] != "gpt-5.4-mini" {
+		t.Errorf("model = %v, want gpt-5.4-mini", body["model"])
+	}
+	if body["store"] != false {
+		t.Errorf("store = %v, want false", body["store"])
+	}
+	if body["instructions"] != "Root A Root B\n\nUser guidance" {
+		t.Errorf("instructions = %q, want %q", body["instructions"], "Root A Root B\n\nUser guidance")
+	}
+	if body["max_output_tokens"] != float64(256) {
+		t.Errorf("max_output_tokens = %v, want 256", body["max_output_tokens"])
+	}
+	reasoning, _ := body["reasoning"].(map[string]any)
+	if reasoning["effort"] != "medium" {
+		t.Errorf("reasoning.effort = %v, want medium", reasoning["effort"])
+	}
+	if _, hasInclude := body["include"]; hasInclude {
+		t.Errorf("unexpected include field: %v", body["include"])
+	}
+
+	tools, _ := body["tools"].([]any)
+	if len(tools) != 2 {
+		t.Fatalf("len(tools) = %d, want 2", len(tools))
+	}
+	tool0, _ := tools[0].(map[string]any)
+	if tool0["type"] != "function" || tool0["name"] != "lookup_codeword" || tool0["description"] != "Look up a codeword by topic" {
+		t.Errorf("tool[0] = %v", tool0)
+	}
+	if _, hasStrict := tool0["strict"]; hasStrict {
+		t.Errorf("tool[0] unexpectedly sets strict: %v", tool0["strict"])
+	}
+	tool1, _ := tools[1].(map[string]any)
+	if _, hasDesc := tool1["description"]; hasDesc {
+		t.Errorf("tool[1] unexpectedly sets description: %v", tool1["description"])
+	}
+
+	input, _ := body["input"].([]any)
+	// Expected order:
+	// 0: user("first prompt")
+	// 1: assistant("checking now")
+	// 2: function_call(call_1, raw arguments preserved)
+	// 3: assistant("declined extra")
+	// 4: function_call(call_2)
+	// 5: function_call_output(call_1, "codeword:KRNL-1234")
+	// 6: function_call_output(call_2, "Tool execution was denied by policy")
+	if len(input) != 7 {
+		t.Fatalf("len(input) = %d, want 7; body=%s", len(input), string(raw))
+	}
+	item := func(idx int) map[string]any {
+		m, _ := input[idx].(map[string]any)
+		return m
+	}
+	if item(0)["role"] != "user" || item(0)["content"] != "first prompt" {
+		t.Errorf("input[0] = %v", item(0))
+	}
+	if item(1)["role"] != "assistant" || item(1)["content"] != "checking now" {
+		t.Errorf("input[1] = %v", item(1))
+	}
+	if item(2)["type"] != "function_call" || item(2)["call_id"] != "call_1" || item(2)["name"] != "lookup_codeword" || item(2)["arguments"] != `{ "topic" : "smoke" }` {
+		t.Errorf("input[2] = %v", item(2))
+	}
+	if item(3)["role"] != "assistant" || item(3)["content"] != "declined extra" {
+		t.Errorf("input[3] = %v", item(3))
+	}
+	if item(4)["type"] != "function_call" || item(4)["call_id"] != "call_2" || item(4)["name"] != "ping" {
+		t.Errorf("input[4] = %v", item(4))
+	}
+	if item(5)["type"] != "function_call_output" || item(5)["call_id"] != "call_1" || item(5)["output"] != "codeword:KRNL-1234" {
+		t.Errorf("input[5] = %v", item(5))
+	}
+	if item(6)["type"] != "function_call_output" || item(6)["call_id"] != "call_2" || item(6)["output"] != "Tool execution was denied by policy" {
+		t.Errorf("input[6] = %v", item(6))
+	}
+}
+
+func TestBuildParamsReasoningEffortMapping(t *testing.T) {
+	valid := []struct {
+		token string
+		want  shared.ReasoningEffort
+	}{
+		{"none", shared.ReasoningEffortNone},
+		{"minimal", shared.ReasoningEffortMinimal},
+		{"low", shared.ReasoningEffortLow},
+		{"medium", shared.ReasoningEffortMedium},
+		{"high", shared.ReasoningEffortHigh},
+		{"xhigh", shared.ReasoningEffortXhigh},
+		{"max", shared.ReasoningEffortMax},
+	}
+	for _, tc := range valid {
+		t.Run("valid_"+tc.token, func(t *testing.T) {
+			req := buildTestRequest(t, requestFixtureConfig{
+				settings: session.ModelSettings{ReasoningEffort: new(tc.token)},
+			})
+			params, fail := buildParams(req)
+			if fail != nil {
+				t.Fatalf("unexpected failure: %+v", fail)
+			}
+			if params.Reasoning.Effort != tc.want {
+				t.Errorf("Effort = %q, want %q", params.Reasoning.Effort, tc.want)
+			}
+		})
+	}
+
+	t.Run("omitted_nil", func(t *testing.T) {
+		req := buildTestRequest(t, requestFixtureConfig{})
+		params, fail := buildParams(req)
+		if fail != nil {
+			t.Fatalf("unexpected failure: %+v", fail)
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		if _, hasReasoning := body["reasoning"]; hasReasoning {
+			t.Errorf("expected reasoning omitted when nil, got %v", body["reasoning"])
+		}
+		if _, hasMax := body["max_output_tokens"]; hasMax {
+			t.Errorf("expected max_output_tokens omitted when nil, got %v", body["max_output_tokens"])
+		}
+		if _, hasInstr := body["instructions"]; hasInstr {
+			t.Errorf("expected instructions omitted when empty, got %v", body["instructions"])
+		}
+	})
+
+	for _, bad := range []string{"auto", "ultra", "HIGH"} {
+		t.Run("reject_"+bad, func(t *testing.T) {
+			req := buildTestRequest(t, requestFixtureConfig{
+				settings: session.ModelSettings{ReasoningEffort: new(bad)},
+			})
+			_, fail := buildParams(req)
+			assertLocalFailure(t, fail)
+		})
+	}
+}
+
+func TestBuildParamsLocalRejections(t *testing.T) {
+	inlineImage := session.ContentPart{
+		Media: &session.Media{
+			Kind:       session.MediaKindImage,
+			Source:     session.MediaSourceInline,
+			MIMEType:   "image/png",
+			InlineData: []byte{0x89, 0x50, 0x4e, 0x47},
+		},
+	}
+
+	cases := []struct {
+		name        string
+		req         func(t *testing.T) modelrequest.Request
+		explanation string // required Explanation substring; empty means any
+	}{
+		{
+			name:        "zero_request",
+			req:         func(*testing.T) modelrequest.Request { return modelrequest.Request{} },
+			explanation: "unset",
+		},
+		{
+			name: "api_mismatch",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{api: "anthropic-messages"})
+			},
+		},
+		{
+			name: "media_in_root_instructions",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					rootInstructions: []session.InstructionBlock{{
+						Key:    "harness/img",
+						Parts:  []session.ContentPart{inlineImage},
+						Source: session.ContentSource{Description: "img"},
+					}},
+				})
+			},
+		},
+		{
+			name: "media_in_user_instructions",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					userInstructions: []session.InstructionBlock{{
+						Key:    "operator/img",
+						Parts:  []session.ContentPart{inlineImage},
+						Source: session.ContentSource{Description: "img"},
+					}},
+				})
+			},
+		},
+		{
+			name: "media_in_user_message",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					userParts: []session.ContentPart{{Text: new("look")}, inlineImage},
+				})
+			},
+		},
+		{
+			name: "media_in_assistant_output",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					priorResponse: &session.ModelResponse{
+						Terminal: session.ResponseTerminalNormal,
+						Items: []session.ResponseItem{{
+							Content: &session.ResponseContent{
+								Kind:  session.ResponseContentOutput,
+								Parts: []session.ContentPart{inlineImage},
+							},
+						}},
+					},
+				})
+			},
+		},
+		{
+			name: "media_in_assistant_refusal",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					priorResponse: &session.ModelResponse{
+						Terminal: session.ResponseTerminalRefusal,
+						Items: []session.ResponseItem{{
+							Content: &session.ResponseContent{
+								Kind:  session.ResponseContentRefusal,
+								Parts: []session.ContentPart{inlineImage},
+							},
+						}},
+					},
+				})
+			},
+		},
+		{
+			name: "media_in_tool_result",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					priorResponse: &session.ModelResponse{
+						Terminal: session.ResponseTerminalNormal,
+						Items: []session.ResponseItem{{
+							Call: &session.RequestedCall{ProviderCallID: "call_img", Name: "screenshot", Arguments: []byte(`{}`)},
+						}},
+					},
+					priorOutcomes: []session.ToolDisposition{{
+						Returned: &session.ToolReturned{
+							Status: session.ToolReturnSuccess,
+							Output: session.ToolOutput{
+								Capture: session.ToolCaptureComplete,
+								Parts:   []session.ToolOutputPart{{Content: &inlineImage}},
+							},
+						},
+					}},
+				})
+			},
+		},
+		{
+			name: "tool_schema_boolean_true",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					tools: []session.ToolDefinition{{Name: "t", ArgumentSchema: []byte("true")}},
+				})
+			},
+		},
+		{
+			name: "tool_schema_boolean_false",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					tools: []session.ToolDefinition{{Name: "t", ArgumentSchema: []byte("false")}},
+				})
+			},
+		},
+		{
+			name: "tool_schema_null",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					tools: []session.ToolDefinition{{Name: "t", ArgumentSchema: []byte("null")}},
+				})
+			},
+		},
+		{
+			name: "tool_schema_array",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					tools: []session.ToolDefinition{{Name: "t", ArgumentSchema: []byte("[]")}},
+				})
+			},
+		},
+		{
+			name: "empty_provider_call_id_on_replay",
+			req: func(t *testing.T) modelrequest.Request {
+				return buildTestRequest(t, requestFixtureConfig{
+					priorResponse: &session.ModelResponse{
+						Terminal: session.ResponseTerminalNormal,
+						Items: []session.ResponseItem{{
+							Call: &session.RequestedCall{ProviderCallID: "", Name: "tool", Arguments: []byte(`{}`)},
+						}},
+					},
+					priorOutcomes: []session.ToolDisposition{{
+						NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable},
+					}},
+				})
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := tc.req(t)
+			_, fail := buildParams(req)
+			assertLocalFailure(t, fail)
+			if tc.explanation != "" && !strings.Contains(*fail.Explanation, tc.explanation) {
+				t.Errorf("Explanation = %q, want substring %q", *fail.Explanation, tc.explanation)
+			}
+		})
+	}
+}
+
+func TestRenderToolOutputEmptyFailsClosed(t *testing.T) {
+	got, fail := renderToolOutput(modelrequest.ContentPartList{})
+	assertLocalFailure(t, fail)
+	if got != "" {
+		t.Errorf("renderToolOutput(empty) = %q, want no invented text", got)
+	}
+}
+
+func assertLocalFailure(t *testing.T, fail *session.InvocationFailure) {
+	t.Helper()
+	if fail == nil {
+		t.Fatal("expected InvocationFailureLocal, got nil")
+	}
+	if fail.Class != session.InvocationFailureLocal {
+		t.Errorf("Class = %q, want %q", fail.Class, session.InvocationFailureLocal)
+	}
+	if fail.RunID != 0 || fail.RequestID != 0 {
+		t.Errorf("RunID/RequestID = %d/%d, want 0/0", fail.RunID, fail.RequestID)
+	}
+	if fail.Explanation == nil || *fail.Explanation == "" {
+		t.Errorf("expected non-empty Explanation, got %v", fail.Explanation)
+	}
+}

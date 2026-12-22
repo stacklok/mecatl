@@ -41,6 +41,9 @@ func TestChartRequiresExplicitNamespaceBudgets(t *testing.T) {
 	if _, err := renderLifetime(t, nil, "--set", "resourceGovernance.persistentVolumeClaims="); err == nil || !strings.Contains(err.Error(), "persistentVolumeClaims") {
 		t.Fatalf("missing operator-owned PVC budget accepted: %v", err)
 	}
+	if _, err := renderLifetime(t, nil, "--set", "resourceGovernance.pods=null"); err == nil || !strings.Contains(err.Error(), "pods") {
+		t.Fatalf("absent operator-owned pod budget accepted: %v", err)
+	}
 	objects, err := renderLifetime(t, nil, "--set-string", "resourceGovernance.persistentVolumeClaims=1000", "--set-string", "resourceGovernance.executionEnvironments=1000")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +51,24 @@ func TestChartRequiresExplicitNamespaceBudgets(t *testing.T) {
 	hard := objects["ResourceQuota/test-mecatl-execution"]["spec"].(map[string]any)["hard"].(map[string]any)
 	if hard["persistentvolumeclaims"] != "1000" || hard["count/executionenvironments.execution.mecatl.dev"] != "1000" {
 		t.Fatalf("explicit budgets not preserved: %v", hard)
+	}
+}
+
+func TestChartOmitsNamespaceGovernanceWhenDisabled(t *testing.T) {
+	objects, err := renderLifetime(t, nil, "--set-json", `resourceGovernance={"enabled":false,"pods":null,`+
+		`"persistentVolumeClaims":null,"executionEnvironments":null,`+
+		`"requestsCPU":null,"requestsMemory":null,"requestsStorage":null,"requestsEphemeralStorage":null,`+
+		`"limitsCPU":null,"limitsMemory":null,"limitsEphemeralStorage":null}`)
+	if err != nil {
+		t.Fatalf("disabled governance without budgets rejected: %v", err)
+	}
+	for key := range objects {
+		if strings.HasPrefix(key, "ResourceQuota/") || strings.HasPrefix(key, "LimitRange/") {
+			t.Fatalf("disabled governance rendered %s", key)
+		}
+	}
+	if _, ok := objects["Deployment/test-mecatl-execution"]; !ok {
+		t.Fatal("disabled governance dropped the provider Deployment")
 	}
 }
 
@@ -612,9 +633,12 @@ func TestChartRetainedLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	if len(retained) != 13 {
-		t.Fatalf("retained resources=%d, want ten ConfigMaps, two workload policies, "+
-			"and executor ServiceAccount", len(retained))
+	if len(retained) != 12 {
+		t.Fatalf(
+			"retained resources=%d, want nine ConfigMaps, two workload policies, "+
+				"and executor ServiceAccount",
+			len(retained),
+		)
 	}
 	authority := "ConfigMap/test-mecatl-execution-security-authority"
 	capacity := "ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"
@@ -1065,13 +1089,13 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 	}
 	userinfoURI := "spiffe://user@mecatl.test/provider"
 	sharedKeys := "must not name a Secret holding provider keys"
-	sources := []string{
-		"--set", "provider.securitySecretName=",
-		"--set-json", `provider.securitySources=[` +
-			`{"name":"server-tls","items":[{"key":"tls.crt","path":"tls.crt"},` +
-			`{"key":"tls.key","path":"tls.key"}]},` +
-			`{"name":"client-roots","items":[{"key":"ca.crt","path":"clients.pem"}]}]`,
-	}
+	sources := executorCASources(`{"key":"tls.key","path":"tls.key"}`,
+		`{"key":"ca.crt","path":"clients.pem"}`)
+	rootsWithKey := executorCASources("", `{"key":"ca.crt","path":"clients.pem"},`+
+		`{"key":"tls.key","path":"tls.key"}`)
+	rootsWithChain := append(executorCASources(`{"key":"tls.key","path":"tls.key"}`,
+		`{"key":"ca.crt","path":"clients.pem"},{"key":"chain.pem","path":"chain.pem"}`),
+		"--set", "provider.executorClientTLS.caSecretName=client-roots")
 	for _, tc := range []struct {
 		name, key, value, wantErr string
 		extra                     []string
@@ -1083,6 +1107,10 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 		{"CA from the client Secret", "caSecretName", "synthetic-executor-client", sharedKeys, nil},
 		{"CA from the security Secret", "caSecretName", "synthetic", sharedKeys, nil},
 		{"CA from a security source", "caSecretName", "server-tls", sharedKeys, sources},
+		{"CA from roots that also project a key", "caSecretName", "client-roots", sharedKeys, rootsWithKey},
+		{"CA from roots that also project a chain", "caKey", "ca.crt", sharedKeys, rootsWithChain},
+		{"CA from roots under another key", "caKey", "roots.pem", sharedKeys,
+			append(sources, "--set", "provider.executorClientTLS.caSecretName=client-roots")},
 		{"CA key path traversal", "caKey", "../ca.crt", schemaErr("caKey", "../ca.crt"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1092,6 +1120,35 @@ func TestChartRejectsInvalidExecutorClientTLS(t *testing.T) {
 				t.Fatalf("render error = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestChartAcceptsKeyFreeClientRootsAsExecutorCA(t *testing.T) {
+	args := append(executorCASources(`{"key":"tls.key","path":"tls.key"}`,
+		`{"key":"ca.crt","path":"clients.pem"}`),
+		"--set", "provider.executorClientTLS.caSecretName=client-roots")
+	objects, err := renderLifetime(t, nil, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, _ := unstructured.NestedMap(objects["Deployment/test-mecatl-execution"],
+		"spec", "template", "spec")
+	container := spec["containers"].([]any)[0].(map[string]any)
+	if !slices.Contains(toStrings(container["args"].([]any)), "--executor-ca-secret=client-roots") {
+		t.Fatalf("provider args: %v", container["args"])
+	}
+}
+
+func executorCASources(serverExtra, roots string) []string {
+	server := `{"key":"tls.crt","path":"tls.crt"}`
+	if serverExtra != "" {
+		server += "," + serverExtra
+	}
+	return []string{
+		"--set", "provider.securitySecretName=",
+		"--set-json", `provider.securitySources=[` +
+			`{"name":"server-tls","items":[` + server + `]},` +
+			`{"name":"client-roots","items":[` + roots + `]}]`,
 	}
 }
 
@@ -1133,7 +1190,7 @@ func toStrings(values []any) []string {
 func renderLifetime(t *testing.T, objects map[string]map[string]any, extra ...string) (map[string]map[string]any, error) {
 	t.Helper()
 	values := filepath.Join(t.TempDir(), "templates.yaml")
-	cmd := exec.Command("go", "run", "../../execution-templates", "../../mecatl-execution-kind/template-recipes.yaml", "example.invalid/workload@sha256:"+strings.Repeat("a", 64), "example.invalid/derivative@sha256:"+strings.Repeat("b", 64), "example.invalid/incompatible@sha256:"+strings.Repeat("c", 64), values)
+	cmd := exec.Command("go", "run", "../../execution-templates", "../../mecatl-execution-kind/template-recipes.yaml", "example.invalid/workload@sha256:"+strings.Repeat("a", 64), values)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("render canonical fixture templates: %v: %s", err, out)
 	}
@@ -1246,6 +1303,8 @@ func renderLifetimeWithFile(t *testing.T, objects map[string]map[string]any, val
 		"--kubeconfig", config, "--kube-context", "offline", "--namespace", "ns",
 		"-f", values,
 		"--set-string", "provider.image=example.invalid/provider@sha256:" + strings.Repeat("a", 64),
+		"--set-string", "provider.executorImage=example.invalid/executor@sha256:" +
+			strings.Repeat("e", 64),
 		"--set", "provider.securitySecretName=synthetic",
 		"--set", "provider.executorClientTLS.secretName=synthetic-executor-client",
 		"--set", "provider.executorClientTLS.uri=spiffe://mecatl.test/provider/executor-client",

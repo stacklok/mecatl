@@ -163,6 +163,11 @@ func TestModelsE2EFilterAndSelect(t *testing.T) {
 	}
 	// No persisted selection: the startup create carries the empty (default).
 	m, conv, prog := newModelsProgram(t, models, client.ModelSelection{})
+	conv.recreated = make(chan struct{})
+	m.deps.Transcript = &handoffTranscriptLoader{
+		conv:       conv,
+		transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true},
+	}
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(100, 30))
 
 	waitClosed(t, "startup CreateSession", conv.created, 5*time.Second)
@@ -182,6 +187,8 @@ func TestModelsE2EFilterAndSelect(t *testing.T) {
 		tm.Send(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
 	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitClosed(t, "carryover CreateSession", conv.recreated, 5*time.Second)
+	prog.wait(t, phaseIdle, 5*time.Second)
 
 	// Graceful double-ctrl+c quit.
 	tm.Send(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})

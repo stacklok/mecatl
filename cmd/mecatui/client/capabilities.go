@@ -57,6 +57,27 @@ type Capabilities struct {
 	// carries each model's effort levels and resolved_model the requested level.
 	// Without it an empty level list says nothing, so /effort offers every tier.
 	ModelEffortLevels bool
+	// SessionModelReset reports the session_model_reset feature: ForkSession
+	// honors reset_model and reset_reasoning_effort, and (when SessionModelSwitch
+	// is also true) SetModel honors model_id: "" to clear the session's explicit
+	// provider/model override back to the server default on the same provider.
+	SessionModelReset bool
+	// SessionModelSwitch reports the session_model_switch feature: SetModel changes
+	// an idle session's model and effort in place on its own provider. Without it
+	// the ui forks the session for every model or effort change.
+	SessionModelSwitch bool
+	// ScheduleSetup reports the schedule_setup feature: the server can set
+	// schedules up, renew and revoke their grants. Without it the /schedule
+	// overlay offers none of these.
+	ScheduleSetup bool
+	// ScheduleSetupCeiling reports the schedule_setup_ceiling feature: every
+	// setup status carries the definition's ceiling. Without it an empty
+	// ScheduleSetup.Ceiling says nothing.
+	ScheduleSetupCeiling bool
+	// ScheduleUpdatePrecondition reports the schedule_update_precondition
+	// feature: the server refuses an edit of a schedule that changed since it
+	// was read. Without it the client checks that itself before saving.
+	ScheduleUpdatePrecondition bool
 	// ProjectTrust is "trusted" or "untrusted" for the server's launch
 	// workspace, CHROME ONLY: the ui's header badge. Empty on an older server.
 	ProjectTrust string
@@ -130,12 +151,37 @@ const SessionPermissionModesFeature = "session_permission_modes"
 // per-model effort levels and the requested effort.
 const ModelEffortLevelsFeature = "model_effort_levels"
 
+// SessionModelResetFeature is the compatibility feature identifier for
+// resetting a session's model and/or reasoning effort back to server defaults.
+const SessionModelResetFeature = "session_model_reset"
+
+// SessionModelSwitchFeature is the compatibility feature identifier for
+// changing a session's model and effort in place with SetModel.
+const SessionModelSwitchFeature = "session_model_switch"
+
+// ScheduleSetupFeature is the compatibility feature identifier for schedule
+// setup, renewal and revocation.
+const ScheduleSetupFeature = "schedule_setup"
+
+// ScheduleSetupCeilingFeature is the compatibility feature identifier for
+// the ceiling on every setup status.
+const ScheduleSetupCeilingFeature = "schedule_setup_ceiling"
+
+// ScheduleUpdatePreconditionFeature is the compatibility feature identifier
+// for UpdateSchedule's expected_version.
+const ScheduleUpdatePreconditionFeature = "schedule_update_precondition"
+
 // compatibilityCapabilitiesFrom maps a compatibility response: the capability
 // message plus the feature bits the ui consumes.
 func compatibilityCapabilitiesFrom(resp *mecatlv1.GetCompatibilityInfoResponse) Capabilities {
 	caps := capabilitiesFrom(resp.GetCapabilities())
 	caps.SessionPermissionModes = slices.Contains(resp.GetFeatures(), SessionPermissionModesFeature)
 	caps.ModelEffortLevels = slices.Contains(resp.GetFeatures(), ModelEffortLevelsFeature)
+	caps.SessionModelReset = slices.Contains(resp.GetFeatures(), SessionModelResetFeature)
+	caps.SessionModelSwitch = slices.Contains(resp.GetFeatures(), SessionModelSwitchFeature)
+	caps.ScheduleSetup = slices.Contains(resp.GetFeatures(), ScheduleSetupFeature)
+	caps.ScheduleSetupCeiling = slices.Contains(resp.GetFeatures(), ScheduleSetupCeilingFeature)
+	caps.ScheduleUpdatePrecondition = slices.Contains(resp.GetFeatures(), ScheduleUpdatePreconditionFeature)
 	return caps
 }
 
@@ -236,6 +282,13 @@ type ResolvedModel struct {
 	// differs from ReasoningEffort when the model doesn't accept the level. Empty
 	// on a server without the model_effort_levels feature.
 	RequestedReasoningEffort string
+	// OverrideProviderID, OverrideModelID, and OverrideReasoningEffort report the
+	// session's explicit stored overrides (empty when inherited from server, alias,
+	// or slot configuration; "auto" when effort is pinned to provider default).
+	// Populated when the server advertises session_model_reset.
+	OverrideProviderID      string
+	OverrideModelID         string
+	OverrideReasoningEffort string
 }
 
 // resolvedModelFrom maps a proto ResolvedModel (nil-safe) to the plain struct. A
@@ -251,5 +304,8 @@ func resolvedModelFrom(m *mecatlv1.ResolvedModel) ResolvedModel {
 		ContextWindow:            m.GetContextWindow(),
 		ReasoningEffort:          m.GetReasoningEffort(),
 		RequestedReasoningEffort: m.GetRequestedReasoningEffort(),
+		OverrideProviderID:       m.GetOverrideProviderId(),
+		OverrideModelID:          m.GetOverrideModelId(),
+		OverrideReasoningEffort:  m.GetOverrideReasoningEffort(),
 	}
 }

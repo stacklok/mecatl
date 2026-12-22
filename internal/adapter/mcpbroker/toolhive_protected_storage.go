@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/stacklok/toolhive/pkg/authserver/storage"
+	"github.com/stacklok/toolhive/pkg/authserver/storage/redisstore"
 
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/credentialenvelope"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/sealedauthstorage"
@@ -100,7 +100,7 @@ func buildProtectedToolHiveStorage(ctx context.Context, cfg ProtectedStorageConf
 	if err != nil {
 		return nil, errors.New("protected storage unavailable")
 	}
-	inner := storage.NewRedisStorageWithClient(client, toolHiveAuthStoragePrefix)
+	inner := redisstore.NewRedisStorageWithClient(client, toolHiveAuthStoragePrefix)
 	decorated, err := sealedauthstorage.New(inner, ring, toolHiveAuthStoragePrefix)
 	if err != nil {
 		_ = client.Close()

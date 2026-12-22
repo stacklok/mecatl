@@ -28,7 +28,7 @@ For per-session PVC-backed workspaces,
 rotation, upgrades, retirement, and deletion. Configure both
 `execution.templateID` and the exact generated `execution.templateRevision` in
 `mecak8s` values. The provider's template default does not change this pin or the
-environment already bound to a session. Verify a workload image with the
+environment already bound to a session. Verify an environment image with the
 [deployed-image smoke test](native-execution.md#smoke-test-the-deployed-image).
 
 Set `redis.readLedger.enabled=true` so the agent can edit a file it read in an

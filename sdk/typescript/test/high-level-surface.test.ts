@@ -60,6 +60,7 @@ const HIGH_LEVEL_SURFACE = {
   },
   "HarnessService.GetSessionTranscript": { kind: "session", operation: "Session.transcript" },
   "HarnessService.SetMode": { kind: "session", operation: "Session.setMode" },
+  "HarnessService.SetModel": { kind: "session", operation: "Session.setModel" },
   "HarnessService.CloseSession": { kind: "session", operation: "Session.close" },
   "HarnessService.RenameSession": { kind: "session", operation: "Session.rename" },
   "HarnessService.DeleteSession": { kind: "session", operation: "Session.delete" },
@@ -230,6 +231,11 @@ const HIGH_LEVEL_SURFACE = {
   "ScheduleService.ResumeSchedule": { kind: "namespace", operation: "Client.schedules.resume" },
   "ScheduleService.GetFire": { kind: "namespace", operation: "Client.schedules.getFire" },
   "ScheduleService.ListFires": { kind: "namespace", operation: "Client.schedules.listFires" },
+  "ScheduleService.SetUpSchedule": { kind: "namespace", operation: "Client.schedules.setUp" },
+  "ScheduleService.RevokeScheduleGrant": {
+    kind: "namespace",
+    operation: "Client.schedules.revokeGrant",
+  },
 } as const satisfies Record<string, Classification>;
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));

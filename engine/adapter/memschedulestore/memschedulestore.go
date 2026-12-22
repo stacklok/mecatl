@@ -29,6 +29,7 @@ package memschedulestore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -376,7 +377,8 @@ func (s *Store) RecordFire(_ context.Context, f port.ScheduleFire) error {
 	if !ok {
 		return ErrNotFound
 	}
-	if rec.state.LastFireAt.IsZero() || rec.state.LastFireAt.Equal(f.FiredAt) {
+	if (rec.state.LastFireAt.IsZero() || rec.state.LastFireAt.Equal(f.FiredAt)) &&
+		(rec.state.LastFireStartedAt.IsZero() || rec.state.LastFireSessionID == f.SessionID) {
 		rec.state.LastFireSessionID = f.SessionID
 		rec.state.LastFireStartedAt = time.Time{}
 		rec.state.LastFireProgressAt = time.Time{}
@@ -530,9 +532,10 @@ func (s *Store) ReArmOneShot(_ context.Context, name string, nextFire time.Time)
 	return nil
 }
 
-// cloneSpec returns a copy of spec whose Parts slice AND Owner pointer are
-// independent of the stored one (so a caller cannot mutate the store's record
-// through the returned Schedule). ScheduleSpec is otherwise a struct of values.
+// cloneSpec returns a copy of spec whose Parts and Setup.LeftOut slices AND
+// Owner pointer are independent of the stored one (so a caller cannot mutate
+// the store's record through the returned Schedule). ScheduleSpec is otherwise
+// a struct of values.
 func cloneSpec(spec port.ScheduleSpec) port.ScheduleSpec {
 	out := spec
 	if spec.Parts != nil {
@@ -540,12 +543,13 @@ func cloneSpec(spec port.ScheduleSpec) port.ScheduleSpec {
 		copy(out.Parts, spec.Parts)
 	}
 	out.Owner = spec.Owner.Clone()
+	out.Setup.LeftOut = slices.Clone(spec.Setup.LeftOut)
 	return out
 }
 
-// cloneFire returns a copy of f (ScheduleFire is a struct of values; this is
-// for symmetry with cloneSpec so a future slice field is isolated by
-// construction).
+// cloneFire returns a copy of f that shares no slice with it, so neither a
+// caller's record nor a returned one aliases the store's.
 func cloneFire(f port.ScheduleFire) port.ScheduleFire {
+	f.MissingTools = slices.Clone(f.MissingTools)
 	return f
 }

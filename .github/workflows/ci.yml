@@ -72,6 +72,7 @@ jobs:
       microvm_relevant: ${{ steps.classify.outputs.microvm_relevant }}
       module_publication_relevant: ${{ steps.classify.outputs.module_publication_relevant }}
       execution_shim_relevant: ${{ steps.classify.outputs.execution_shim_relevant }}
+      server_skew_relevant: ${{ steps.classify.outputs.server_skew_relevant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,6 +105,7 @@ jobs:
           microvm_relevant=true
           module_publication_relevant=true
           execution_shim_relevant=true
+          server_skew_relevant=true
           case "$EVENT_NAME" in
             pull_request)
               base="$PR_BASE_SHA"
@@ -163,6 +165,9 @@ jobs:
                 execution_shim_relevant="$(git diff --name-only --no-renames -z \
                   "$compare_base" "$head" | bash "$relevant_classifier" execution_shim)" \
                   || execution_shim_relevant=true
+                server_skew_relevant="$(git diff --name-only --no-renames -z \
+                  "$compare_base" "$head" | bash "$relevant_classifier" server_skew)" \
+                  || server_skew_relevant=true
               fi
             fi
           fi
@@ -178,6 +183,7 @@ jobs:
             echo "microvm_relevant=$microvm_relevant"
             echo "module_publication_relevant=$module_publication_relevant"
             echo "execution_shim_relevant=$execution_shim_relevant"
+            echo "server_skew_relevant=$server_skew_relevant"
           } >> "$GITHUB_OUTPUT"
 
       # Validate the path classifiers HERE, in the always-run changes job — never
@@ -217,7 +223,7 @@ jobs:
       # present or enabled on the runner.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -326,7 +332,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -350,7 +356,7 @@ jobs:
 
       - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
         with:
-          version: '1.75.0'
+          version: '1.76.0'
           github_token: ${{ github.token }}
 
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
@@ -410,7 +416,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -443,7 +449,7 @@ jobs:
     # Official image includes browsers and OS libraries; avoid apt mirror setup.
     # Keep its version aligned with both @playwright/test pins (checked below).
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --user 1001:1001 --init --ipc=host
     defaults:
       run:
@@ -481,7 +487,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -529,7 +535,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       # setup-node and setup-go include runner OS and architecture in their cache
@@ -594,7 +600,7 @@ jobs:
       # present or enabled on the runner.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -880,7 +886,7 @@ jobs:
     if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.studio_relevant == 'true' || needs.changes.outputs.go_relevant == 'true')
     runs-on: ubuntu-24.04
     container:
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       options: --user 1001:1001 --init --ipc=host
     defaults:
       run:
@@ -1024,8 +1030,25 @@ jobs:
       - name: go build (public persistence modules)
         run: |
           (cd internal/adaptersupport && go build ./...)
+          (cd contracts && go build ./...)
           (cd contracts/gen/go/mecatl/driver && go build ./...)
           (cd adapters && go build ./...)
+
+      - name: go build (identity broker module)
+        run: cd identitybroker && go build ./...
+
+      # The workspace resolves any workspace module without a require, so only
+      # GOWORK=off proves the broker, tests included, builds on its own go.mod
+      # and never reaches the root module or engine. The task owns the checks.
+      - name: Check the identity broker module without the workspace
+        env:
+          GOFLAGS: -mod=readonly
+        run: task test:identitybroker-standalone
+
+      # The serverkit module: the session server (serverkit/server) and the packages it
+      # needs, which outside hosts import to serve the Harness API.
+      - name: go build (serverkit module)
+        run: cd serverkit && go build ./...
 
       - name: go build (agentdef module)
         run: cd agentdef && go build ./...
@@ -1069,6 +1092,38 @@ jobs:
       - name: Build an execution shim host against the published engine
         if: needs.changes.outputs.execution_shim_relevant == 'true'
         run: task test:execution-consumer
+
+      # Advisory: the session server compiles against ./engine through the root
+      # replace, but an outside host gets the published engine. This builds the
+      # server closure in a throwaway module against that version and shows
+      # skew on a PR without blocking it. It needs the module proxy. Delete this
+      # step, `task test:server-consumer` and the server_skew category of
+      # relevant-changes.sh when the serverkit module (#3093) builds with
+      # GOWORK=off against published pins (`task test:serverkit-standalone`, #3197).
+      - name: Build the session server against the published engine
+        if: needs.changes.outputs.server_skew_relevant == 'true'
+        continue-on-error: true
+        run: task test:server-consumer
+
+      # The serverkit module, tests included, must build on its own go.mod without
+      # the root module (#3195, #3196): this builds it with GOWORK=off in a
+      # throwaway copy that takes the sibling modules from the checkout and allows
+      # only the siblings the serverkit module may require. Replace it with
+      # `task test:serverkit-standalone` once the sibling tags it pins carry the
+      # engine API the server uses (#3197).
+      - name: Build the serverkit module and its tests without the root module
+        run: task test:server-tests-standalone
+
+      # An outside host builds and runs a session service from the session
+      # module alone (#3196): the reference host in serverkit/testdata/consumer,
+      # in a throwaway module outside github.com/stacklok/ with GOWORK=off. The
+      # repository modules come from the checkout, so a PR that adds an engine or
+      # contracts API and uses it in the server stays green; the published-pins
+      # run (SIBLINGS=published) belongs to the serverkit module's publication. It
+      # fails on a root-module or forbidden module in the closure, and when the
+      # program does not print PASS.
+      - name: Run the serverkit module's reference host
+        run: task test:serverkit-consumer
 
       # Prove the macOS-job cost gate stays sound: the terminal leaf directories
       # that macos-relevant-changes.sh skips must remain OUTSIDE the darwin+freebsd
@@ -1201,12 +1256,25 @@ jobs:
           cache-hit: ${{ steps.go-cache.outputs.cache-hit }}
 
   test:
-    name: ${{ needs.changes.outputs.docs_only == 'true' && 'Test (docs-only)' || 'Test (race)' }}
+    name: ${{ matrix.shard == 'skip' && 'Test (no Go changes)' || format('Test (race, {0})', matrix.shard) }}
     needs: changes
     # !cancelled() still runs when `changes` fails, so the required context
     # reports and the first step fails it. Unlike always(), a cancelled
     # (superseded) run stops here instead of holding the concurrency group.
     if: ${{ !cancelled() }}
+    # One runner ran the whole race suite in 23-31 minutes, because single test
+    # binaries (dtogen, the TUI, app) took up to 17 minutes each while competing for
+    # 4 vCPUs. Each shard is `task test:race:shard`, which also splits the dtogen and
+    # TUI binaries by test name; the shards together run exactly `task test:race`
+    # (pinned by workspace-tests_test.py).
+    strategy:
+      fail-fast: false
+      # Docs-only and non-Go changes run one `skip` shard that only reports the
+      # change classification, instead of ten idle runners.
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","tui1","tui2","tui3","app","server","root","modules"]' || '["skip"]') }}
+    # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
+    # support only linux/amd64 and darwin/arm64.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1228,43 +1296,57 @@ jobs:
         with:
           go-version: 'stable'
           cache: false
-      # The race suite takes about 6 minutes with a warm build and test cache and
-      # about 17-23 minutes cold. setup-go's own cache restores only an exact
-      # go.sum-hash match, so any dependency bump or evicted entry made the run
-      # cold. Go's caches are content-addressed, so a newer-or-older entry is
-      # still mostly valid: restore the latest main entry by prefix, and save
-      # only from main so PR runs don't evict it under the repository cache quota.
-      # Drafts run -race too: a non-race build cannot reuse race objects, so a
-      # non-race draft compiled from scratch and finished slower than race.
+      # Each shard owns a cache family holding only the build cache it used on its
+      # last main run: go-cache-trim.sh ages every restored entry, Go refreshes the
+      # ones it uses, and the unused ones are deleted before the save. Trimming is
+      # safe only because no other job saves this family. One shared 2.6 GB race
+      # cache, restored by every shard in 0.7-1.9 minutes, pushed the repository
+      # past its 10 GB quota, so GitHub evicted other families (the macOS ones
+      # first). Modules are not cached here: the proxy serves a shard's modules in
+      # seconds. Go's caches are content-addressed, so the newest entry by prefix is
+      # still mostly valid. Save only from main so PR runs don't evict it. Drafts
+      # run -race too: a non-race build cannot reuse race objects.
       - name: Restore Go race cache
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
-          restore-keys: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
-      - name: Test workspace task infrastructure
+          path: ~/.cache/go-build
+          key: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
+          restore-keys: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
+      - name: Mark the restored Go race cache
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        run: sh .github/scripts/go-cache-trim.sh mark ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
+      # dtogen's tests run offline `go` children (GOPROXY=off) that load engine
+      # packages, so engine's modules must be in the module cache even when the
+      # restored cache missed them (about 44 MB).
+      - name: Download engine modules for dtogen's offline builds
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && startsWith(matrix.shard, 'dtogen')
+        working-directory: engine
+        run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
+      # The infrastructure tests run on the `modules` shard, the one with the most slack.
+      - name: Test workspace task infrastructure
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'modules'
         run: task test:workspace-infrastructure
       - name: Test publication tooling and workspace inventory
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'modules'
         run: task test:module-publication-tools
       - name: Test modules
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
-        run: task --concurrency 3 test:race
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: task --concurrency 3 test:race:shard SHARD="$SHARD"
       - name: Verify Go module metadata freshness
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: task test:module-metadata
+      - name: Trim the Go race cache to what this shard used
+        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: sh .github/scripts/go-cache-trim.sh trim ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
       - name: Save Go race cache
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-race-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
+          path: ~/.cache/go-build
+          key: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
 
   analysis:
     name: Analysis
@@ -1353,7 +1435,7 @@ jobs:
       # GORELEASER_VERSION.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "v2.20.3"
+          version: "v2.20.6"
           install-only: true
       - name: Validate the GoReleaser config
         # `goreleaser check` exits 2 for "valid, but uses DEPRECATED properties".
@@ -1418,8 +1500,15 @@ jobs:
       - name: golangci-lint (public persistence modules)
         run: |
           (cd internal/adaptersupport && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+          (cd contracts && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd contracts/gen/go/mecatl/driver && golangci-lint run --config ../../../../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd adapters && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+
+      - name: golangci-lint (identity broker module)
+        run: cd identitybroker && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
+
+      - name: golangci-lint (serverkit module)
+        run: cd serverkit && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
       - name: golangci-lint (agentdef module)
         run: cd agentdef && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
@@ -1493,6 +1582,15 @@ jobs:
       # bundles strict admission consumes and rejects statement tampering.
       - name: Test microVM release scripts
         run: bash .github/scripts/microvm-ci-release_test.sh
+
+      # The race shards' cache families rely on the trim to stay within the quota.
+      - name: Test Go cache trimming
+        run: sh .github/scripts/go-cache-trim_test.sh
+
+      # The Build job runs the reference host only in checkout mode; this offline
+      # test also covers published mode, which publication uses, and the refusals.
+      - name: Test the session consumer script
+        run: sh .github/scripts/serverkit-consumer_test.sh
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save
@@ -1665,11 +1763,19 @@ jobs:
     # the gate's own fail-closed checks make a govulncheck build/network error a
     # hard FAIL (never a vacuous pass).
     #
-    # ROOT ALLOWLIST: empty as of 2026-06-26 — the toolhive bump to v0.31.0
-    # pulled a fixed docker/docker, clearing GO-2026-4887/4883/5617/5668/5746.
-    # Re-add a dated entry here ONLY if a new reachable vuln has no upstream fix.
-    # ENGINE: STRICT — no allowlist; it is clean and must stay clean.
-    # See the allowlist rationale below + issue #118.
+    # ROOT ALLOWLIST (accepted-risk, reviewed 2026-12-11, expires 2027-01-10):
+    #   GO-2026-6810 (GHSA-mgcc-cww5-fp2q), GO-2026-6812 (GHSA-vvm8-gf78-28g4),
+    #   GO-2026-6813 (GHSA-6mp9-8xrw-74r4) — github.com/go-jose/go-jose/v3@v3.0.5
+    #   (final v3 release; fixes exist only in v4.1.5/v4.1.6+). Pulled into the
+    #   root and identity broker modules ONLY via github.com/stacklok/toolhive/pkg/authserver ->
+    #   github.com/ory/fosite@v0.49.0 (upstream migration PR ory/fosite#892 is
+    #   still open). ToolHive v0.77.0 already mitigates these in front of fosite
+    #   (pkg/authserver/internal/fositejose from toolhive#7012 and #7090), and
+    #   neither ToolHive nor fosite performs CBC-HMAC JWE decryption. Every
+    #   allowlist entry MUST carry `:until=YYYY-MM-DD`; drop early once ToolHive
+    #   ships a fosite/go-jose v4 release.
+    # ENGINE & LIBRARIES: STRICT — no allowlist; they are clean and must stay clean.
+    # See issue #118.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1708,7 +1814,10 @@ jobs:
         run: |
           set -o pipefail
           govulncheck -format json ./... \
-            | go run .github/scripts/govulncheck-gate.go # v1.8.0 — no allowlist (toolhive v0.31.0 cleared the docker/docker vulns)
+            | go run .github/scripts/govulncheck-gate.go \
+                GO-2026-6810:until=2027-01-10 \
+                GO-2026-6812:until=2027-01-10 \
+                GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
 
       - name: govulncheck (engine module — strict, no allowlist)
         shell: bash
@@ -1723,6 +1832,36 @@ jobs:
           set -o pipefail
           cd agentdef && govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+
+      # The published module of the generated Harness API code: outside clients get
+      # its own grpc/protobuf/x/net pins, not the versions the root's graph selects.
+      - name: govulncheck (contracts module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd contracts && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The serverkit module is published for outside hosts of the Harness API. go.work
+      # is active here, so this scan sees the workspace-selected versions, not
+      # serverkit/go.mod's own pins; it moves to GOWORK=off once the sibling tags exist
+      # (#3197).
+      - name: govulncheck (serverkit module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd serverkit && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The identity broker carries toolhive/pkg/authserver, so it inherits the
+      # root's go-jose/v3 allowlist with the same expiry.
+      - name: govulncheck (identity broker module — allowlisted gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd identitybroker && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go \
+                GO-2026-6810:until=2027-01-10 \
+                GO-2026-6812:until=2027-01-10 \
+                GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
 
       - name: govulncheck (OIDC authn module — strict, no allowlist)
         shell: bash
@@ -1787,7 +1926,7 @@ jobs:
 
       - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
         with:
-          version: '1.75.0'
+          version: '1.76.0'
           github_token: ${{ github.token }}
 
       # This command validates the executable systemd, launchd, and retention
@@ -1877,7 +2016,7 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.25.1
+          version: 12.29.0
           run_install: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

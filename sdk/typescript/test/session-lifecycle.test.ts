@@ -11,6 +11,7 @@ import {
   ServerError,
   ServerFeature,
   SessionMode,
+  TranscriptPointStatus,
   TransportError,
   UnsupportedFeatureError,
 } from "../src/index.js";
@@ -124,6 +125,150 @@ describe("session lifecycle", () => {
     }
   });
 
+  it("gates agentDefinitionName on session_agent_definitions and verifies the server echo", async () => {
+    const requested: string[] = [];
+    let advertised = false;
+    let echoed = "";
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        createSession: (request) => {
+          requested.push(request.agentDefinitionName);
+          return { resolvedAgentDefinitionName: echoed, sessionId: "created" };
+        },
+        getCompatibilityInfo: () => ({
+          apiMajor: 2,
+          capabilities: {},
+          features: advertised
+            ? [ServerFeature.ServerInfo, ServerFeature.SessionAgentDefinitions]
+            : [ServerFeature.ServerInfo],
+        }),
+      });
+    });
+
+    const withoutFeature = connect({ transport });
+    await expect(
+      withoutFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof UnsupportedFeatureError &&
+        error.feature === ServerFeature.SessionAgentDefinitions,
+    );
+    expect(requested).toEqual([]);
+    // Empty string preserves ordinary session creation without requiring the feature.
+    await expect(
+      withoutFeature.sessions.create({ agentDefinitionName: "" }),
+    ).resolves.toMatchObject({ id: "created" });
+    expect(requested).toEqual([""]);
+    await withoutFeature.close();
+
+    advertised = true;
+    const withFeature = connect({ transport });
+    echoed = "";
+    await expect(
+      withFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+    echoed = "other-agent";
+    await expect(
+      withFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+    echoed = "release-reviewer";
+    await expect(
+      withFeature.sessions.create({ agentDefinitionName: "release-reviewer" }),
+    ).resolves.toMatchObject({ id: "created" });
+    expect(requested).toEqual(["", "release-reviewer", "release-reviewer", "release-reviewer"]);
+    await withFeature.close();
+  });
+
+  it("transcript gates point selectors on transcript_point and keeps plain reads compatible", async () => {
+    const seen: Array<{
+      readonly caller: string | null;
+      readonly incarnation: string;
+      readonly toolCallId: string;
+    }> = [];
+    let advertised = false;
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        createSession: () => ({ sessionId: "session" }),
+        getCompatibilityInfo: () => ({
+          apiMajor: 2,
+          capabilities: {},
+          features: advertised
+            ? [ServerFeature.ServerInfo, ServerFeature.TranscriptPoint]
+            : [ServerFeature.ServerInfo],
+        }),
+        getSessionTranscript: (request, context) => {
+          seen.push({
+            caller: context.requestHeader.get("x-caller"),
+            incarnation: request.incarnation,
+            toolCallId: request.toolCallId,
+          });
+          return {
+            complete: true,
+            messages: [{ role: "assistant", text: "checked" }],
+            ...(request.toolCallId
+              ? {
+                  point: {
+                    messageIndex: 0,
+                    status: TranscriptPointStatus.Transcript,
+                    toolCallId: request.toolCallId,
+                  },
+                }
+              : {}),
+            sessionId: request.sessionId,
+          };
+        },
+      });
+    });
+
+    const withoutFeature = connect({ transport });
+    const legacySession = await withoutFeature.sessions.create({});
+    await expect(legacySession.transcript()).resolves.toMatchObject({
+      complete: true,
+      sessionId: "session",
+    });
+    await expect(
+      legacySession.transcript({ incarnation: "inc-1", toolCallId: "call-1" }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof UnsupportedFeatureError && error.feature === ServerFeature.TranscriptPoint,
+    );
+    await expect(legacySession.transcript({ incarnation: "inc-1" })).rejects.toBeInstanceOf(
+      UnsupportedFeatureError,
+    );
+    await expect(legacySession.transcript({ toolCallId: "call-1" })).rejects.toBeInstanceOf(
+      UnsupportedFeatureError,
+    );
+    expect(seen).toEqual([{ caller: null, incarnation: "", toolCallId: "" }]);
+    await withoutFeature.close();
+
+    advertised = true;
+    const withFeature = connect({ transport });
+    const session = await withFeature.sessions.create({});
+    const onHeader = vi.fn();
+    const onTrailer = vi.fn();
+    const result = await session.transcript({
+      headers: { "x-caller": "audit" },
+      incarnation: "inc-1",
+      onHeader,
+      onTrailer,
+      toolCallId: "call-1",
+    });
+    expect(result.point).toEqual({
+      archivedMessages: [],
+      messageIndex: 0,
+      status: TranscriptPointStatus.Transcript,
+      toolCallId: "call-1",
+    });
+    expect(onHeader).toHaveBeenCalledTimes(1);
+    expect(onTrailer).toHaveBeenCalledTimes(1);
+    expect(seen.at(-1)).toEqual({
+      caller: "audit",
+      incarnation: "inc-1",
+      toolCallId: "call-1",
+    });
+    await withFeature.close();
+  });
+
   it("create, get, fork, close, and delete map to their RPCs", async () => {
     const calls: string[] = [];
     const sessions = new Set<string>();
@@ -224,6 +369,125 @@ describe("session lifecycle", () => {
     await owned.sessions.create({});
     await owned.close();
     expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  it("setModel sends only the fields it was given and maps the snapshot", async () => {
+    const requests: Array<{
+      modelId: string | undefined;
+      providerId: string | undefined;
+      reasoningEffort: string | undefined;
+      sessionId: string;
+    }> = [];
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        createSession: () => ({
+          sessionCapabilities: { audio: false, image: false },
+          sessionId: "session",
+        }),
+        getCompatibilityInfo: () => ({ apiMajor: 2, capabilities: {}, features: ["server_info"] }),
+        setModel: (request) => {
+          requests.push({
+            modelId: request.modelId,
+            providerId: request.providerId,
+            reasoningEffort: request.reasoningEffort,
+            sessionId: request.sessionId,
+          });
+          return {
+            session: {
+              mode: SessionMode.Default,
+              resolvedModel: {
+                contextWindow: 200_000n,
+                modelId: request.modelId ?? "kept",
+                providerId: "provider",
+                requestedReasoningEffort: request.reasoningEffort ?? "",
+              },
+              sessionCapabilities: { audio: false, image: true },
+              sessionId: request.sessionId,
+            },
+          };
+        },
+      });
+    });
+    const client = connect({ transport });
+    const session = await client.sessions.create({});
+
+    await expect(
+      session.setModel({ modelId: "big-model", providerId: "provider", reasoningEffort: "high" }),
+    ).resolves.toMatchObject({
+      resolvedModel: { modelId: "big-model" },
+      sessionId: "session",
+    });
+    await session.setModel({ reasoningEffort: "" });
+    await session.setModel({ modelId: "" });
+    expect(requests).toEqual([
+      {
+        modelId: "big-model",
+        providerId: "provider",
+        reasoningEffort: "high",
+        sessionId: "session",
+      },
+      { modelId: undefined, providerId: undefined, reasoningEffort: "", sessionId: "session" },
+      { modelId: "", providerId: undefined, reasoningEffort: undefined, sessionId: "session" },
+    ]);
+    await client.close();
+  });
+
+  it("fork forwards resetModel and resetReasoningEffort", async () => {
+    const forks: Array<{
+      resetModel: boolean;
+      resetReasoningEffort: boolean;
+      sourceSessionId: string;
+    }> = [];
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        forkSession: (request) => {
+          forks.push({
+            resetModel: request.resetModel,
+            resetReasoningEffort: request.resetReasoningEffort,
+            sourceSessionId: request.sourceSessionId,
+          });
+          return { sessionId: "forked-session" };
+        },
+        getCompatibilityInfo: () => ({
+          apiMajor: 2,
+          capabilities: {},
+          features: ["server_info", "session_model_reset"],
+        }),
+      });
+    });
+    const client = connect({ transport });
+    const forked = await client.sessions.fork("source-session", {
+      resetModel: true,
+      resetReasoningEffort: true,
+    });
+    expect(forked.id).toBe("forked-session");
+    expect(forks).toEqual([
+      {
+        resetModel: true,
+        resetReasoningEffort: true,
+        sourceSessionId: "source-session",
+      },
+    ]);
+    await client.close();
+  });
+
+  it("fork rejects reset options when session_model_reset is absent", async () => {
+    const transport = createRouterTransport((router) => {
+      router.service(HarnessService, {
+        forkSession: () => {
+          throw new Error("forkSession must not be called without session_model_reset");
+        },
+        getCompatibilityInfo: () => ({ apiMajor: 2, capabilities: {}, features: ["server_info"] }),
+      });
+    });
+    const client = connect({ transport });
+    await expect(
+      client.sessions.fork("source-session", { resetModel: true }),
+    ).rejects.toBeInstanceOf(UnsupportedFeatureError);
+    await expect(
+      client.sessions.fork("source-session", { resetReasoningEffort: true }),
+    ).rejects.toMatchObject({ feature: ServerFeature.SessionModelReset });
+    await client.close();
   });
 
   it("rename setMode and compact map lifecycle results", async () => {

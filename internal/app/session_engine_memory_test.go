@@ -17,7 +17,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // allMemoryToolNames is the full six-tool memory family (project memory +
@@ -97,7 +97,7 @@ func TestSessionEngineFactoryRegistersMemoryToolsForClientMCP(t *testing.T) {
 	mem, um := memoryStoresForTest(t)
 	factory := memoryToolFactory(t, catalogAssets{memStore: mem, userModelStore: um})
 
-	res, err := factory(context.Background(), server.ProviderSelector{}, []mcp.ServerConfig{{Name: "cli", URL: url}}, server.ProfileDefault, "", session.ModeDefault)
+	res, err := factory(context.Background(), server.ProviderSelector{}, []server.MCPServerSpec{mcp.ServerConfig{Name: "cli", URL: url}}, server.ProfileDefault, "", session.ModeDefault)
 	if err != nil {
 		t.Fatalf("factory(client specs): %v", err)
 	}

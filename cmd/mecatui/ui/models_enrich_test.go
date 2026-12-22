@@ -185,7 +185,7 @@ func TestModelsFooterMentionsGlobalDefault(t *testing.T) {
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 	out := stripANSIstr(m.View().Content)
-	if !strings.Contains(out, "ctrl+g set global default") {
+	if !strings.Contains(out, "ctrl+g set/clear global default") {
 		t.Errorf("picker footer should mention ctrl+g, got:\n%s", out)
 	}
 	if !strings.Contains(out, "★ global default") {
@@ -204,8 +204,8 @@ func TestModelsSetGlobalDefaultPersists(t *testing.T) {
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
 
-	// Move to the 4th row (openrouter/claude) and ctrl+g it.
-	for i := 0; i < 3; i++ {
+	// Move past Server default to the 4th model row (openrouter/claude) and ctrl+g it.
+	for i := 0; i < 4; i++ {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
@@ -256,11 +256,11 @@ func TestReconcileNoticeNamesFallbackModel(t *testing.T) {
 	mm, _, _ := m.updateModelsMsg(client.ModelsMsg{Models: fm.models})
 	m = mm.(Model)
 	st := stripANSIstr(m.statusMsg)
-	if !strings.Contains(st, "no longer available") {
-		t.Fatalf("reconcile notice missing the unavailable warning, got %q", st)
+	if !strings.Contains(st, "saved model openrouter/anthropic/claude is no longer available") {
+		t.Fatalf("reconcile notice missing qualified unavailable model, got %q", st)
 	}
-	if !strings.Contains(st, "now running gpt-5") {
-		t.Fatalf("reconcile notice should name the fallback model, got %q", st)
+	if !strings.Contains(st, "now running openai/gpt-5 (auto)") {
+		t.Fatalf("reconcile notice should name the fallback model tuple, got %q", st)
 	}
 }
 
@@ -404,7 +404,7 @@ func TestCarryoverHandoffFailure(t *testing.T) {
 	// carryover create). Prime the picker so the cursor is on gpt-5-mini.
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
 	m.modelCatalog.models = sampleModels().models
-	mm, _, handled := m.chooseModel(sel, "")
+	mm, _, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "")
 	m = mm.(Model)
 	if !handled {
 		t.Fatal("chooseModel should be handled for a same-provider candidate")

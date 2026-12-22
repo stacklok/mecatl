@@ -7,20 +7,82 @@ import (
 
 // InvocationFailureClass is a closed classification of observed invocation failure.
 // Empty and unknown values are rejected.
+//
+// When an observed failure matches multiple categories, producers classify in
+// this precedence order so multi-provider histories stay consistent:
+//  1. InvocationFailureLocal: pre-wire local rejection (no remote call attempted).
+//  2. Provider-reported semantic cause: InvocationFailureContextOverflow,
+//     InvocationFailureQuota, InvocationFailureRateLimit,
+//     InvocationFailureContentPolicy, InvocationFailureAuth,
+//     InvocationFailureNotFound, InvocationFailureInvalidRequest,
+//     InvocationFailureUpstream, or provider-reported InvocationFailureTimeout.
+//  3. Local/transport InvocationFailureTimeout: deadline exceeded or socket timeout.
+//  4. InvocationFailureTransport: wire, network, framing, EOF, decode, redirect,
+//     or response-size failure.
+//  5. InvocationFailureOther: fallback for unrecognized or unclassified observed failures.
+//
+// Provisional: this 12-value vocabulary is shaped for multi-provider kernel
+// adapters (#3374, #2667); revisit only if multi-provider usage proves a
+// durable distinction that cannot be expressed cleanly here.
 type InvocationFailureClass string
 
 // InvocationFailure.Class values form a closed vocabulary; empty and unknown
 // classes are rejected.
 const (
-	// InvocationFailureTransport encodes an observed transport failure.
+	// InvocationFailureRateLimit encodes provider or gateway request throttling.
+	InvocationFailureRateLimit InvocationFailureClass = "rate-limit"
+	// InvocationFailureQuota encodes billing, credit, or quota exhaustion.
+	InvocationFailureQuota InvocationFailureClass = "quota"
+	// InvocationFailureUpstream encodes a provider or gateway internal fault or
+	// capacity overload.
+	InvocationFailureUpstream InvocationFailureClass = "upstream"
+	// InvocationFailureContextOverflow encodes a prompt or input exceeding the
+	// model context window.
+	InvocationFailureContextOverflow InvocationFailureClass = "context-overflow"
+	// InvocationFailureAuth encodes authentication, authorization, or credential
+	// rejection.
+	InvocationFailureAuth InvocationFailureClass = "auth"
+	// InvocationFailureInvalidRequest encodes rejected request parameters or
+	// payload.
+	InvocationFailureInvalidRequest InvocationFailureClass = "invalid-request"
+	// InvocationFailureNotFound encodes a missing model, endpoint, or resource.
+	InvocationFailureNotFound InvocationFailureClass = "not-found"
+	// InvocationFailureContentPolicy encodes a provider moderation or policy
+	// error event with no ModelResponse.
+	InvocationFailureContentPolicy InvocationFailureClass = "content-policy"
+	// InvocationFailureTransport encodes an observed wire, network, framing,
+	// decode, redirect, or response-size failure.
 	InvocationFailureTransport InvocationFailureClass = "transport"
-	// InvocationFailureTimeout encodes an observed timeout.
+	// InvocationFailureTimeout encodes a request, transport, or gateway timeout.
 	InvocationFailureTimeout InvocationFailureClass = "timeout"
-	// InvocationFailureLocal encodes an observed local failure.
+	// InvocationFailureLocal encodes a local pre-wire validation or translation
+	// failure with zero remote spend.
 	InvocationFailureLocal InvocationFailureClass = "local"
-	// InvocationFailureOther encodes another observed failure.
+	// InvocationFailureOther encodes an unclassified or other observed failure
+	// fallback.
 	InvocationFailureOther InvocationFailureClass = "other"
 )
+
+// Valid reports whether c is one of the defined closed-vocabulary
+// InvocationFailureClass values. Empty and unknown values return false.
+func (c InvocationFailureClass) Valid() bool {
+	switch c {
+	case InvocationFailureRateLimit,
+		InvocationFailureQuota,
+		InvocationFailureUpstream,
+		InvocationFailureContextOverflow,
+		InvocationFailureAuth,
+		InvocationFailureInvalidRequest,
+		InvocationFailureNotFound,
+		InvocationFailureContentPolicy,
+		InvocationFailureTransport,
+		InvocationFailureTimeout,
+		InvocationFailureLocal,
+		InvocationFailureOther:
+		return true
+	}
+	return false
+}
 
 // InvocationFailure records an observed invocation or delivery failure without
 // constructing a provider response or asserting no remote processing. Assignment
@@ -66,9 +128,7 @@ func (v InvocationFailure) validateLocal() error {
 	if v.RunID == 0 || v.RequestID == 0 {
 		return errors.New("invocation failure requires positive run and request ordinals")
 	}
-	switch v.Class {
-	case InvocationFailureTransport, InvocationFailureTimeout, InvocationFailureLocal, InvocationFailureOther:
-	default:
+	if !v.Class.Valid() {
 		return errors.New("unknown invocation failure class")
 	}
 	if v.Explanation != nil && !utf8.ValidString(*v.Explanation) {

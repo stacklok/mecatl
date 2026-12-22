@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
@@ -18,20 +19,19 @@ func TestUsageExcludedFromConstructionAndReconstruction(t *testing.T) {
 			defer func() { requireConstruction(t, f.b.Discard()) }()
 			requireConstruction(t, f.b.AddEffectiveInput(f.run, session.EffectiveInput{Inputs: []session.InputItem{inline(session.PromptContext, "question")}}))
 			first := f.build(format.ParametersV1{})
-			report := session.UsageReport{State: session.UsageReportActive, Raw: &session.OpaqueProviderData{
-				Producer: "producer", Format: "format", Version: 1,
-				Data: bytes.Repeat([]byte("usage-only"), 1024), // Exceeds the request-output limits below.
-			}}
+			report := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{
+				SelectedRoute: new("route"),
+				SelectedModel: new(strings.Repeat("usage-only", 1024)), // Exceeds the request-output limits below.
+			}}}
 			_, err := f.b.AddUsage(&f.run, nil, "aux/source", report)
 			requireConstruction(t, err)
-			// The first accepted request's own same-batch source includes raw
+			// The first accepted request's own same-batch source includes large
 			// accounting, but its recipe still commits to the pre-accounting request.
 			firstCapture := f.view()
 			firstID, err := f.b.AddModelRequest(f.run, firstCapture, session.ModelRequest{Recipe: first.Recipe()})
 			requireConstruction(t, err)
 			f.submit()
-			// Usage deliberately matches the response's replay selector. Only the
-			// response's small private payload may enter the logical request.
+			// Only the response's small private payload may enter the logical request.
 			private := &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte("response-private")}
 			requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: private}))
 			if !sameBatch {

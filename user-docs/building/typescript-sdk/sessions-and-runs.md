@@ -29,7 +29,10 @@ const session = await client.sessions.create({});
 
 Load a known session with `client.sessions.get(sessionId)`. Use
 `client.sessions.fork(sessionId)` when the application needs a new session with
-the source conversation history.
+the source conversation history. Pass `agentDefinitionName` to
+`client.sessions.create()` to bind a new session root to a named agent
+definition when the server advertises `ServerFeature.SessionAgentDefinitions`;
+the SDK verifies that the server echoes the bound name verbatim.
 
 `session.close()` releases runtime resources without removing stored state.
 `session.delete()` permanently removes the session and its store-managed
@@ -97,6 +100,12 @@ generated protobuf messages or provider-private replay fields. The `complete`
 field on a transcript confirms that it came from one authoritative session-store
 load. Activity replay remains a separate, non-authoritative event view.
 
+To verify a session incarnation or locate a tool call from an audit record, pass
+`incarnation` (and optionally `toolCallId`) to `transcript()` when the server
+advertises `ServerFeature.TranscriptPoint`. The server reports the match in
+`transcript.point`, including archived messages when compaction moved the call
+out of active history.
+
 ## Change a session
 
 Rename an eligible session or change its permission mode:
@@ -111,6 +120,24 @@ const planned = await session.setMode(SessionMode.Plan);
 Both methods return the resulting snapshot. The SDK also refreshes the session's
 media gates from that snapshot, which matters when a mode change selects a
 different model.
+
+Change the model or reasoning effort of an idle session in place with
+`setModel()`. The session keeps its identity, history, and usage, and the
+returned snapshot describes the new model:
+
+```ts
+const switched = await session.setModel({ modelId: 'gpt-5-mini', reasoningEffort: 'high' });
+```
+
+The model must belong to the session's own provider; switching provider needs a
+fork through `client.sessions.fork()`. Check for
+`ServerFeature.SessionModelSwitch` in `client.server.compatibility()` first, and
+fork when the server does not advertise it. To reset an explicit override back
+to the server's configured default in place, pass `modelId: ""` (requires both
+`ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`) or
+`reasoningEffort: ""`. If resetting the model would change providers, the server
+rejects the call with error code `model_reset_requires_fork`, so fall back to
+`client.sessions.fork(session.id, { resetModel: true })`.
 
 Request one manual compaction pass with `session.compact()`. It returns `true`
 when the server reduced the model-visible history and `false` when no reduction
@@ -138,8 +165,12 @@ invalidate the source handle. Close or delete the source and successor
 independently according to the application's retention policy.
 
 `clear()` accepts an optional opaque `worktreeSelector`. `fork()` also accepts
-`providerId`, `modelId`, `reasoningEffort`, `title`, and `worktreeSelector`. The
-SDK passes worktree selectors to the server without interpreting them.
+`providerId`, `modelId`, `reasoningEffort`, `resetModel`,
+`resetReasoningEffort`, `title`, and `worktreeSelector`. Passing
+`resetModel: true` or `resetReasoningEffort: true` requires
+`ServerFeature.SessionModelReset`; otherwise the SDK throws
+`UnsupportedFeatureError`. The SDK passes worktree selectors to the server
+without interpreting them.
 
 ## Retry a failed model step
 
@@ -257,7 +288,15 @@ automatic retry or fallback. A server without `prompt_free_controls` raises a
 typed `UnsupportedFeatureError` before the SDK sends a control RPC.
 
 Every operation is strict about `runId`. A run that ended, is cancelling, or was
-replaced returns the server's typed `stale_run_control` error. A delayed steer
+replaced returns the server's typed `stale_run_control` error. On a server with
+several replicas, a replica that does not run the run answers `stale_run_control`
+to a steer or cancel-steer while the run is live on another replica. While that run
+awaits an ask, `cancel` returns `no_active_run` and `resolveAsk` returns
+`session_leased_elsewhere`. The SDK adds the session-affinity
+header to these calls when the session ID can be represented, so route them
+through a gateway that pins on it, and retry there before you start a new run. The
+[run controls across replicas](https://github.com/stacklok/mecatl/blob/main/docs/architecture/deployment-and-hardening.md#run-controls-across-replicas)
+section of the architecture docs lists each answer. A delayed steer
 cannot become a new run. Plan asks remain under the separate
 `session.resolvePlan()` workflow.
 

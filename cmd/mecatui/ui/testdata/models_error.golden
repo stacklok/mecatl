@@ -1,21 +1,21 @@
- mecatui · Golden session · fixture/fixture-model/default · mode default
+ mecatui · Golden session · fixture/fixture-model/default (auto) · mode default
 ────────────────────────────────────────────────────────────────────────────────────────────────────
+
 
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                                                  ┃
 ┃  Models                                                                                          ┃
-┃  current: gpt-5 (server default)                                                                 ┃
+┃  current: openai/gpt-5 (auto) · server default                                                   ┃
 ┃  > filter models…                                                                                ┃
-┃                                                                                                  ┃
 ┃  Switching models is expensive as it clears caches.                                              ┃
 ┃                                                                                                  ┃
 ┃  ✗ list models: catalog unavailable                                                              ┃
 ┃  the model service may be unavailable — check mecated is running (log: $XDG_STATE_HOME/mecatl/m  ┃
+┃  ▶●  Server default  (use server/alias config)                                                   ┃
 ┃                                                                                                  ┃
 ┃  [esc Close]                                                                                     ┃
 ┃  type to filter · ↑/↓/pgup move                                                                  ┃
-┃  ● current  ★ global default                                                                     ┃
-┃  reason = emits reasoning · set its effort tier with /effort                                     ┃
+┃  ● current  ★ global default · reason = reasoning                                                ┃
 ┃                                                                                                  ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 

@@ -7,9 +7,8 @@
   [configuration reference](../user-docs/reference/configuration.md); the generator
   reads comments from that file only. A new top-level section also needs a subtree with a pinned `Tier` in
   `configgen/build.go`. Regenerate with `task docs:configref`.
-- `Service.appendEvent` in `adapter/server/service.go` is the only place that stamps
-  `session.Event.Actor`, from the verified caller in the request context, not from
-  ownership. Engine emit sites leave `Actor` nil; do not add a second stamping path.
+- The session server moved to the serverkit module (`../serverkit/server`, #3196); its
+  invariants are in [`serverkit/AGENTS.md`](../serverkit/AGENTS.md).
 
 ## Invariants
 
@@ -23,3 +22,10 @@
 - The root `execution/` package re-exports `adapter/kubernetes/client` for Stacklok
   hosts, which build it against the published `engine`. Code it reaches must not use
   unreleased `engine` APIs; `task test:execution-consumer` checks this.
+- `apicheck/testdata/server_closure.txt` lists what `serverkit/server` reaches outside
+  the serverkit module: third-party modules and, one by one, the packages of other
+  repository modules (never the root's), but not engine's. `task server:closure`
+  checks it. A failure names an unlisted repository package (an import was added;
+  remove it, or add the line by hand and say why in the PR) or a stale line (delete
+  it, or run `go test ./internal/apicheck -run TestServerImportClosure -update`).
+  Drift in third-party module lines is only logged, so dependency bumps do not fail it.

@@ -162,13 +162,13 @@ func TestDiagnosticsCommandSendsSafeRemoteReport(t *testing.T) {
 	for _, want := range []string{
 		"platform: " + runtime.GOOS + "/" + runtime.GOARCH,
 		"client build: client-v1.2.3", "server mode: remote", "server build: server-v1.2.3", "server implementation: future-server",
-		"server lookup: ok", "server endpoint: https://server.example:8443/rpc", "LLM provider endpoint: https://provider.example/v1", "active provider: openrouter", "active model: openai/gpt-5", "permission mode: acceptEdits",
+		"server lookup: ok", "server endpoint: https://server.example:8443/rpc", "LLM provider endpoint: https://provider.example/v1", "active provider: openrouter", "active model: openai/gpt-5", "active reasoning effort: auto", "permission mode: acceptEdits",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report missing %q:\n%s", want, got)
 		}
 	}
-	const expectedLines = 14
+	const expectedLines = 15
 	if lines := strings.Split(got, "\n"); len(lines) != expectedLines {
 		t.Fatalf("report has %d lines, want the %d-line allowlist: %q", len(lines), expectedLines, got)
 	}

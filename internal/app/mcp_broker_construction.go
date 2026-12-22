@@ -13,13 +13,14 @@ import (
 
 	"github.com/stacklok/mecatl/adapters/redisstore"
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/inprocesshttp"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp"
-	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // This file is the single construction site of the MCP broker adapter: it is
@@ -91,6 +92,9 @@ type mcpBrokerParts struct {
 	// gatewayServers are the servers whose calls the broker sends through the
 	// identity broker's gateway; nil when it sends none.
 	gatewayServers []string
+	// scheduleSetupLister lists a schedule setup's gateway servers; set with
+	// gatewayServers.
+	scheduleSetupLister server.ScheduleSetupLister
 	// reopenAudit reopens the embedded gateway's audit file at its path; nil
 	// when the broker is not the bundled process.
 	reopenAudit func() error
@@ -307,6 +311,9 @@ func buildBundledMCPBroker(ctx context.Context, cfg Config, declaration mcpautho
 	}
 	if !process.Handlers.Empty() {
 		parts.handlers = process.Handlers
+	}
+	if len(gatewayServers) != 0 {
+		parts.scheduleSetupLister = process.Runtime
 	}
 	return parts, nil
 }

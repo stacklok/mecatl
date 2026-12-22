@@ -53,6 +53,24 @@ var ErrScheduleActiveFire = errors.New("port: schedule has an active fire")
 // "overlapping fire, try again later" from a genuine failure via errors.Is.
 var ErrFireNowOverlap = errors.New("port: fire-now skipped (prior fire still running)")
 
+// ErrFireNowDisabled is the port-level sentinel a scheduler's FireNow returns
+// (matched with errors.Is) when the schedule is not enabled (paused or done): a
+// paused or done schedule cannot be fired by hand. A host that may not import
+// the scheduler implementation maps it to its own "schedule disabled" error.
+var ErrFireNowDisabled = errors.New("port: fire-now rejected (schedule disabled)")
+
+// ErrFireNowExhausted is the port-level sentinel a scheduler's FireNow returns
+// (matched with errors.Is) when a one-shot schedule has already fired: a
+// one-shot fires once, and a manual re-fire of a completed one is rejected.
+var ErrFireNowExhausted = errors.New("port: fire-now rejected (one-shot already fired)")
+
+// ErrFireNowNotLeader is the port-level sentinel a scheduler's FireNow returns
+// (matched with errors.Is) when this replica is not the scheduler leader: in a
+// multi-replica deployment a peer holds the leadership lease, and a standby
+// replica fails a manual fire fast rather than double-firing against the
+// leader's tick loop. A host should redirect the caller to the leader.
+var ErrFireNowNotLeader = errors.New("port: fire-now rejected (not the scheduler leader)")
+
 // PendingFireSessionID is the single-source sentinel Claim stamps on
 // ScheduleState.LastFireSessionID — the placeholder the caller overwrites via
 // RecordFire with the real fire's session id. It is non-empty so the singleton
@@ -383,6 +401,31 @@ type ScheduleSpec struct {
 	// a fresh deadline from its own start instant. The store stores it inertly
 	// (the store never interprets it); composition reads it at fire-start.
 	FireTimeout time.Duration
+	// Setup records the owner's latest setup of the schedule's grant, or its
+	// revocation. Like PlacementOwned it is trusted durable host metadata:
+	// public schedule mappings never accept it, and the host carries it
+	// across an update. The store round-trips it verbatim; legacy records
+	// decode the zero value, a schedule never set up.
+	Setup ScheduleSetup
+}
+
+// ScheduleSetup is what the host records when a schedule's owner sets up, or
+// revokes, the grant its unattended runs act on. The zero value is a
+// schedule never set up.
+type ScheduleSetup struct {
+	// Horizon is when the grant set up ends; zero when none was set up.
+	Horizon time.Time
+	// DigestVersion and Digest are the host's digest of the schedule's
+	// fields as they were set up, under the digest's version. A schedule
+	// whose fields now digest differently needs setup again.
+	DigestVersion string
+	Digest        string
+	// LeftOut are the gateway servers the setup left out of the grant,
+	// sorted: those that listed no real tools while the owner was present.
+	LeftOut []string
+	// Revoked reports that the owner revoked the grant; the other fields are
+	// then zero.
+	Revoked bool
 }
 
 // ScheduleState is the durable FIRING state of a schedule — the mutable half that
@@ -511,7 +554,82 @@ type ScheduleFire struct {
 	// otherwise. It is a flat string (no structured error crosses the store) so a
 	// consumer can render it without importing the run's error types.
 	Err string
+	// Authority is what the fire's run acted on at the host's identity
+	// broker, or why it did not start: one of the FireAuthority values,
+	// empty when the host issues no schedule grants, for a fire that failed
+	// before its run's broker session opened or for a reason none of them
+	// names, and on a record written before the field existed. It does not
+	// change once the run starts: Ending reports why a run that started
+	// ended early. A store keeps it as given.
+	Authority FireAuthority
+	// Ending is why the fire's run, once started, ended before it finished:
+	// one of the FireEnding values, empty for a run that finished or failed
+	// for a reason none of them names, for a run that did not start, and on
+	// a record written before the field existed. A store keeps it as given.
+	Ending FireEnding
+	// MissingTools names the tools its schedule's setup recorded that the
+	// run's listing of the identity broker's gateway lacked at the run's
+	// start, such as one renamed upstream, each as "<server>.<tool>",
+	// sorted. The run went on without them, and the owner can set the
+	// schedule up again to take in what the servers list now. Empty when
+	// none was missing, where no listing ran, and on a record written before
+	// the field existed. A store keeps it as given.
+	MissingTools []string
+	// RetryOf is the ID of the fire whose slot this fire attempts again:
+	// set on the one retry of a scheduled fire whose run did not start
+	// because the identity broker did not record its session open
+	// (FireAuthorityOpenNotRecorded). The retry has the same FiredAt and
+	// its own ID, session, and StartedAt. Empty on every other fire, and on
+	// a record written before the field existed. A store keeps it as given.
+	RetryOf string
 }
+
+// FireAuthority is what a scheduled fire's run acted on at the host's
+// identity broker. It is an open string: a consumer treats a value it does
+// not know as unknown.
+type FireAuthority string
+
+// The authorities of a fire's run.
+const (
+	// FireAuthorityScheduleGrant is a run that acted on the grant its
+	// schedule's owner set up.
+	FireAuthorityScheduleGrant FireAuthority = "schedule_grant"
+	// FireAuthorityNoGrant is a run that ran without a grant, as its
+	// schedule was never set up: it has no gateway tools.
+	FireAuthorityNoGrant FireAuthority = "no_grant"
+	// FireAuthorityNeedsOwnerAction is a run that did not start because its
+	// schedule's owner must set it up again: it changed since setup, its
+	// horizon passed, its grant was revoked (as revoking the owner's sign-in
+	// does), the broker no longer holds it, or the run's listing at its
+	// start found the owner's connection to a server it uses lapsed. Err
+	// names the cause. A run that lapses after it started keeps its
+	// authority and ends with FireEndingNeedsOwnerAction.
+	FireAuthorityNeedsOwnerAction FireAuthority = "needs_owner_action"
+	// FireAuthorityScheduleEnded is a run that did not start because its
+	// schedule was deleted.
+	FireAuthorityScheduleEnded FireAuthority = "schedule_ended"
+	// FireAuthorityOpenNotRecorded is a run that did not start because the
+	// identity broker's audit sink did not accept the record of its session
+	// open. Only the operator can fix the sink, so the schedule's owner is
+	// not notified. A scheduled fire of a schedule whose misfire policy is
+	// MisfireFireOnceNow is retried once after a short delay, as a fire
+	// whose RetryOf names this one; a manual fire is not.
+	FireAuthorityOpenNotRecorded FireAuthority = "open_not_recorded"
+)
+
+// FireEnding is why a scheduled fire's run, once started, ended before it
+// finished. It is an open string: a consumer treats a value it does not know
+// as unknown.
+type FireEnding string
+
+// The endings of a fire's run.
+const (
+	// FireEndingNeedsOwnerAction is a run that started under its schedule's
+	// grant and ended because its schedule's owner must set it up again: a
+	// gateway call found the owner's connection to a server it uses lapsed.
+	// The run stops with an error, and Err names the cause.
+	FireEndingNeedsOwnerAction FireEnding = "needs_owner_action"
+)
 
 // ScheduleStore is the OPTIONAL durable schedule registry port (scheduled tasks)
 // — a peer of port.SessionLease / port.EventLog. It is discovered by type
@@ -645,6 +763,10 @@ type ScheduleStore interface {
 	// Schedule-state settlement is atomic with respect to claims and conditional
 	// on LastFireAt == f.FiredAt (or zero for legacy unclaimed records). A late
 	// outcome is retained in history but cannot clear a successor's ownership.
+	// Nor can another fire of the same slot: while a fire is in flight
+	// (LastFireStartedAt set), only a record of its session (f.SessionID ==
+	// LastFireSessionID) settles the state, so an earlier attempt of the slot
+	// recorded terminal during a later attempt's run stays in history only.
 	// An intentionally skipped claim may record StopCancelled with no SessionID
 	// and a policy explanation; no execution session existed.
 	RecordFire(ctx context.Context, f ScheduleFire) error
@@ -712,11 +834,11 @@ type ScheduleStore interface {
 // Schedule tool (engine/agent) consumes to manage scheduled tasks. It exposes
 // exactly the verbs the tool needs — create/inspect/list/update/pause/resume/
 // delete/fire/list-fires — and is satisfied by composition with the existing
-// schedule surface of the server service (internal/adapter/server.Service),
+// schedule surface of the server service (serverkit/server.Service),
 // whose methods have these EXACT signatures. The injection precedent is the
 // Subagent tool's WithSubagentStore(port.SessionStore): a consumer-defined
 // port satisfied in composition, so engine/agent NEVER imports
-// internal/adapter/server, an adapter, proto, or gRPC. It is NOT
+// serverkit/server, an adapter, proto, or gRPC. It is NOT
 // port.ScheduleStore (the durable registry port the tick loop polls) — the
 // manager is the validated create-seam + fire-seam SURFACE (CreateSchedule
 // validates fail-closed and computes the first fire; FireNow claims + runs a
@@ -759,6 +881,37 @@ type ScheduleManager interface {
 	FireNow(ctx context.Context, name string) (ScheduleFire, error)
 	// ListFires returns the fire records for a schedule (no guaranteed order).
 	ListFires(ctx context.Context, scheduleName string) ([]ScheduleFire, error)
+}
+
+// ScheduleSetupSetUp is the ScheduleSetupStatus state of a schedule whose
+// owner set up the grant its runs act on, until its horizon. Any other host
+// state is a schedule that is not set up.
+const ScheduleSetupSetUp = "set_up"
+
+// ScheduleSetupStatus is a schedule's setup status as its host reports it.
+type ScheduleSetupStatus struct {
+	// State is ScheduleSetupSetUp, or any other host state.
+	State string
+	// Digest names the schedule's current run-defining fields. The owner's
+	// client sends it back when it sets the schedule up, and setup is refused
+	// when the schedule has changed since.
+	Digest string
+}
+
+// ScheduleSetupReader is an OPTIONAL seam a ScheduleManager implements when
+// its host can set schedules up for their owners (an identity broker issuing
+// schedule grants). It is discovered by type assertion, like
+// ScheduleOneShotReArmer, so adding it breaks no existing ScheduleManager.
+//
+// The Schedule tool reads it after a create to ask the owner, in the
+// conversation, to set the new schedule up, and again after the owner answers
+// to report what is true. It only reads: setting a schedule up needs its
+// owner's own access token, which only the owner's client holds.
+type ScheduleSetupReader interface {
+	// ScheduleSetupStatus reads the setup status of the schedule name.
+	// available is false where the host cannot set schedules up; status is
+	// then zero. The not-found case wraps ErrScheduleNotFound.
+	ScheduleSetupStatus(ctx context.Context, name string) (status ScheduleSetupStatus, available bool, err error)
 }
 
 // ScheduleOneShotReArmer is the OPTIONAL at-least-once re-arm seam for one-shot

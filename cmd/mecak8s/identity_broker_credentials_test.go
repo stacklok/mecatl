@@ -16,11 +16,11 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/app"
-	"github.com/stacklok/mecatl/internal/identitybroker"
 )
 
 // connectedCalendar is a protected route served for real, calendar unless a
@@ -45,14 +45,15 @@ const calendarResult = "echoed"
 // each call it runs.
 type calendarBackend struct {
 	url     string
+	server  *mcpsdk.Server
 	mu      sync.Mutex
 	bearers []string
 }
 
 func startCalendarBackend(t *testing.T, echo bool) *calendarBackend {
 	t.Helper()
-	b := &calendarBackend{}
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "calendar", Version: "v1"}, nil)
+	b := &calendarBackend{server: server}
 	if echo {
 		addCalendarEcho(server, b)
 	}

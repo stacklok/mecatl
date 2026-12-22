@@ -17,7 +17,7 @@ import (
 	"time"
 
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
-	openaioption "github.com/openai/openai-go/v3/option"
+	openaioption "github.com/openai/openai-go/v4/option"
 
 	agents "github.com/stacklok/mecatl/engine/adapter/agentfs"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
@@ -32,11 +32,11 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/jevrouter"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
 	anthropicprovider "github.com/stacklok/mecatl/provider/anthropic"
 	openairesponse "github.com/stacklok/mecatl/provider/openai"
 	openaichatprovider "github.com/stacklok/mecatl/provider/openaichat"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestRootSessionProviderCorrelation_ConfiguredGuardrailDispatchPreservesRoot(t *testing.T) {

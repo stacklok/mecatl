@@ -108,6 +108,18 @@ require '|| execution_shim_relevant=true' 'execution_shim relevance must fail cl
 require 'echo "execution_shim_relevant=$execution_shim_relevant"' \
   'execution_shim_relevant must be written to GITHUB_OUTPUT'
 
+require 'server_skew_relevant=true' \
+  'server_skew_relevant must start fail-closed to RUN'
+require 'server_skew_relevant: ${{ steps.classify.outputs.server_skew_relevant }}' \
+  'server_skew_relevant must be a changes-job output'
+require 'server_skew_relevant="$(git diff --name-only --no-renames -z \' \
+  'server_skew relevance must use no-renames NUL paths'
+require '"$compare_base" "$head" | bash "$relevant_classifier" server_skew)" \' \
+  'server_skew relevance must diff merge-base to head with the trusted classifier'
+require '|| server_skew_relevant=true' 'server_skew relevance must fail closed to RUN'
+require 'echo "server_skew_relevant=$server_skew_relevant"' \
+  'server_skew_relevant must be written to GITHUB_OUTPUT'
+
 # The candidate checkout's classifier must never run (a PR could tamper with it).
 if grep -Fq 'bash .github/scripts/relevant-changes.sh' "$workflow" \
   || grep -Fq 'bash "$GITHUB_WORKSPACE/.github/scripts/relevant-changes.sh"' "$workflow"; then
@@ -136,6 +148,21 @@ grep -Fq "if: needs.changes.outputs.execution_shim_relevant == 'true'" <<<"$buil
   || fail 'Build must gate the execution shim host build on execution_shim_relevant'
 grep -Fq 'task test:execution-consumer' <<<"$build_block" \
   || fail 'Build must run the execution shim host build'
+grep -Fq "if: needs.changes.outputs.server_skew_relevant == 'true'" <<<"$build_block" \
+  || fail 'Build must gate the server consumer check on server_skew_relevant'
+grep -Fq 'task test:server-consumer' <<<"$build_block" \
+  || fail 'Build must run the server consumer check'
+server_step="$(awk '/- name: Build the session server against the published engine/{f=1} f&&/^$/{exit} f' <<<"$build_block")"
+grep -Fq 'continue-on-error: true' <<<"$server_step" \
+  || fail 'the server consumer check must be advisory (continue-on-error: true)'
+# The serverkit module's reference host gates the job: no path classifier, never
+# advisory (#3196).
+session_step="$(awk '/- name: Run the serverkit module.s reference host/{f=1} f&&/^$/{exit} f' <<<"$build_block")"
+grep -Fq 'run: task test:serverkit-consumer' <<<"$session_step" \
+  || fail 'Build must run the serverkit module reference host (task test:serverkit-consumer)'
+if grep -Eq 'continue-on-error|^        if:' <<<"$session_step"; then
+  fail 'the session reference host step must be unconditional and fail the Build job'
+fi
 grep -Fq 'sh .github/scripts/check-module-publication.sh' <<<"$build_block" \
   || fail 'Build must run the publication checker'
 grep -Fq 'sh .github/scripts/check-module-publication_test.sh' <<<"$build_block" \

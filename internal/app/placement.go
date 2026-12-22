@@ -8,7 +8,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/nofs"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 const (
@@ -82,11 +82,7 @@ func (p *profilePlacementProvider) Reattach(ctx context.Context, req server.Plac
 	if (p.allowed != nil || p.ownerAllowed != nil) && (p.ownerAllowed == nil || !p.ownerAllowed(req.Principal)) {
 		return server.PlacementBinding{}, server.ErrPlacementNotFound
 	}
-	remote, ok := p.remote.(server.PlacementReattacher)
-	if !ok {
-		return server.PlacementBinding{}, server.ErrPlacementUnavailable
-	}
-	return remote.Reattach(ctx, req)
+	return p.remote.Reattach(ctx, req)
 }
 
 func (p *profilePlacementProvider) PrepareReferenceDelete(ctx context.Context, req server.PlacementSuccessorRequest) (server.ReferenceDeleteHandle, error) {
@@ -150,6 +146,21 @@ func (p *profilePlacementProvider) AcquireRun(ctx context.Context, req server.Ex
 		return nil, server.ErrPlacementNotFound
 	}
 	return access.AcquireRun(ctx, req)
+}
+
+func (p *profilePlacementProvider) AwaitExecutor(
+	ctx context.Context,
+	req server.ExecutorAwaitRequest,
+) error {
+	awaiter, ok := p.remote.(server.ExecutorAwaiter)
+	if !ok {
+		return server.ErrPlacementUnavailable
+	}
+	if (p.allowed != nil || p.ownerAllowed != nil) &&
+		(p.ownerAllowed == nil || !p.ownerAllowed(req.Principal)) {
+		return server.ErrPlacementNotFound
+	}
+	return awaiter.AwaitExecutor(ctx, req)
 }
 
 // localPlacementProvider is the trusted composition default. It owns exactly

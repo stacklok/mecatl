@@ -18,7 +18,9 @@ tool pairing in one place instead of at every call site.
 Fields such as `Profile`, `ProviderID`, `ModelID`, `EnvironmentRef`, and `Owner` are
 inert labels: the aggregate persists them but never interprets them. Composition owns
 their meaning, which keeps providers, placement, and identity out of the domain while
-letting a restarted process rebuild the same per-session engine. `SessionKind` (main,
+letting a restarted process rebuild the same per-session engine. The provider, model,
+and reasoning-effort labels are replaced only through `SetModelSelection`, which, like
+`SetMode`, refuses a session that is running, awaiting, or authorizing. `SessionKind` (main,
 scheduled, subagent, parallel branch, team member, or debug) and `SessionRelationship`
 record who produced the session; legacy data restores as `unknown`, which fails closed.
 

@@ -1,13 +1,11 @@
 package modelrequest
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
-	"github.com/stacklok/mecatl/engine/kernel/views"
 )
 
 // project materializes owned request content from the selected immutable views.
@@ -32,7 +30,7 @@ func (s *chronologicalSelection) project() (format.RequestV1, error) {
 }
 
 // projectParts copies nonempty content and optionally frames an inline contribution.
-func projectParts(v views.SliceView[sessionformat.ContentPart, session.ContentPartView], frame string) []sessionformat.ContentPart {
+func projectParts(v session.ContentPartList, frame string) []sessionformat.ContentPart {
 	var out []sessionformat.ContentPart
 	for i := 0; i < v.Len(); i++ {
 		part := v.At(i)
@@ -77,7 +75,7 @@ func textPart(text string) sessionformat.ContentPart {
 	return sessionformat.ContentPart{Text: &text}
 }
 
-func projectBlocks(v views.SliceView[sessionformat.InstructionBlock, session.InstructionBlockView]) []format.ContentBlock {
+func projectBlocks(v session.InstructionBlockList) []format.ContentBlock {
 	var out []format.ContentBlock
 	for i := 0; i < v.Len(); i++ {
 		if parts := projectParts(v.At(i).Parts(), ""); len(parts) != 0 {
@@ -126,14 +124,9 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 
 func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format.AssistantMessage, error) {
 	out := &format.AssistantMessage{}
-	seen := make(map[string]bool)
 	for i := 0; i < v.Items().Len(); i++ {
 		item := v.Items().At(i)
 		if call, ok := item.Call(); ok {
-			if call.ProviderCallID() == "" || seen[call.ProviderCallID()] {
-				return nil, errors.New("missing or duplicate response provider call ID")
-			}
-			seen[call.ProviderCallID()] = true
 			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: call.ProviderCallID(), Name: call.Name(), Arguments: call.Arguments().Copy()}})
 			continue
 		}
@@ -152,7 +145,11 @@ func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format
 			out.Items = append(out.Items, format.AssistantItem{Output: block})
 		}
 	}
-	if private, ok := s.private(v); ok {
+	private, ok, err := s.private(v)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
 		owned := private.MutableClone()
 		out.Private = &owned
 	}

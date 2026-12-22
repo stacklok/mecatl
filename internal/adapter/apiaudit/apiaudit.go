@@ -20,7 +20,15 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
+	ib "github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/serverkit/server"
+)
+
+// The recorder is what the server records through: both interfaces are
+// satisfied by a *Recorder, nil included, which records nothing.
+var (
+	_ server.SessionAuditor = (*Recorder)(nil)
+	_ server.RequestAuditor = (*Recorder)(nil)
 )
 
 // Component is the Component, and the clock, of every event this package
@@ -41,13 +49,13 @@ const (
 	TypeSessionDeleted = "mecatl_session_deleted"
 )
 
-// The causes of a host session's deletion.
+// The causes of a host session's deletion, as the server names them.
 const (
 	// DeletionOwner is a delete the session's owner asked for.
-	DeletionOwner = "owner_delete"
+	DeletionOwner = server.DeletionOwner
 	// DeletionRetention is a delete by session retention: the automatic
 	// sweep, or a cleanup an API request started.
-	DeletionRetention = "retention"
+	DeletionRetention = server.DeletionRetention
 )
 
 // The Target values of mecak8s's events.
@@ -94,35 +102,11 @@ var subjectKeys = map[string][]string{
 var storedSubjects = map[string]bool{TypeSessionDeleted: true}
 
 // TokenIdentity is the verified access token's own identity, as the
-// validator that verified it read it: its issuer and subject, the client it
-// was issued to, and its token ID, which joins the request to the broker's
-// session open that converted the same token. A zero field is unavailable.
-type TokenIdentity struct {
-	Issuer, Subject, ClientID, ID string
-}
+// validator that verified it read it. It is the server's type.
+type TokenIdentity = server.TokenIdentity
 
-// Request is one API request at mecak8s's edge.
-type Request struct {
-	// Transport is "grpc" or "http".
-	Transport string
-	// Method is the gRPC full method, or the HTTP method.
-	Method string
-	// Path is the HTTP request path; empty for gRPC.
-	Path string
-	// Peer is the network address the request came from.
-	Peer string
-	// Outcome is audit.OutcomeSuccess when the API admitted the request,
-	// audit.OutcomeDenied when it refused it, and audit.OutcomeError when it
-	// could not check it.
-	Outcome string
-	// Code is a fixed code saying why the request was refused or could not
-	// be checked, such as "expired"; empty when it was admitted.
-	Code string
-	// Owner is the verified caller sessions are owned by; nil when none.
-	Owner *session.Principal
-	// Token is the verified access token's own identity.
-	Token TokenIdentity
-}
+// Request is one API request at mecak8s's edge. It is the server's type.
+type Request = server.AuditRequest
 
 // Origin says where the recorder records: the recording replica and the
 // deployment. An empty field is recorded as unavailable. mecak8s has no
@@ -172,33 +156,10 @@ func (r *Recorder) Close(ctx context.Context) {
 	}
 }
 
-// requestKey is the context key of the AuditID of the API request a context
-// serves.
-type requestKey struct{}
-
-// WithRequest returns ctx carrying auditID, the record of the API request
-// it serves, for the events recorded while serving it to reference.
-func WithRequest(ctx context.Context, auditID string) context.Context {
-	if auditID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, requestKey{}, auditID)
-}
-
-// WithoutRequest returns ctx serving no API request, for work the server
-// owns after accepting one: what it records references no request.
-func WithoutRequest(ctx context.Context) context.Context {
-	if RequestRecord(ctx) == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, requestKey{}, "")
-}
-
 // RequestRecord returns the AuditID of the API request ctx serves; empty
 // when ctx serves none, as for the harness's own work.
 func RequestRecord(ctx context.Context) string {
-	id, _ := ctx.Value(requestKey{}).(string)
-	return id
+	return server.AuditRequestID(ctx)
 }
 
 // APIRequest records req and returns its AuditID, or "" when r is nil.
@@ -274,25 +235,8 @@ func (r *Recorder) SessionOwnership(ctx context.Context, hostSessionID string, o
 	r.record(TypeSessionOwnershipCheck, outcome, source, subjects, target, data, false)
 }
 
-// SessionDeletion is one deleted host session.
-type SessionDeletion struct {
-	// HostSessionID and Incarnation name the deleted host session; a
-	// session created again under the same ID has another incarnation.
-	HostSessionID string
-	Incarnation   string
-	// Kind is the session's kind (session.SessionKind), such as main,
-	// scheduled, subagent, parallel_branch, or team_member.
-	Kind string
-	// Owner is the session's owner, as mecak8s stored it when the session
-	// was created; nil when the session has none. The record marks it
-	// reported:mecak8s: no token is verified for a deletion.
-	Owner *session.Principal
-	// Cause is DeletionOwner or DeletionRetention, and RetentionReason, for
-	// a retention delete, the limit that selected it: sessionretention's
-	// ReasonAge ("age") or ReasonCap ("cap").
-	Cause           string
-	RetentionReason string
-}
+// SessionDeletion is one deleted host session. It is the server's type.
+type SessionDeletion = server.SessionDeletion
 
 // SessionDeleted records that a host session was deleted, with its cause. It
 // names the API request that deleted it, if one did; the automatic retention

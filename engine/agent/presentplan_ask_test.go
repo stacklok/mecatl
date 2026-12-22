@@ -9,6 +9,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/sessnap"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 )
@@ -602,3 +603,103 @@ func TestPresentPlanAmbiguousArgsAreRejectedBeforeApproval(t *testing.T) {
 type serialPresentPlan struct{ tool.Tool }
 
 func (serialPresentPlan) ReadOnly() bool { return false }
+
+// TestPlanModeWithoutApproverWithholdsPresentPlan pins unattended plan mode
+// (a non-mutating schedule's run on a headless deployment): with no human
+// approver and no plan auto-approval, surfacePlanAsk refuses every PresentPlan
+// call, so the request must not advertise the tool and the default prompt must
+// tell the model to finish its read-only work instead of asking for approval.
+// Plan mode's read-only projection is unchanged either way: read-only tools stay
+// and a mutating tool stays hidden. With an approver, or plan auto-approval, the
+// tool and the approval reminder stay.
+func TestPlanModeWithoutApproverWithholdsPresentPlan(t *testing.T) {
+	cases := []struct {
+		name        string
+		interactive bool
+		autoApprove bool
+		unattended  bool
+	}{
+		{name: "headless", unattended: true},
+		{name: "interactive", interactive: true},
+		{name: "headless with plan auto-approval", autoApprove: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cat := catalogWith(t, agent.NewPresentPlanTool(), correlationTool{}, fakeMutatingTool{name: "Edit"})
+			var req port.LLMRequest
+			llm := mockllm.NewWith([]mockllm.Option{
+				mockllm.WithRequestObserver(func(r port.LLMRequest) { req = r }),
+			}, mockllm.TextTurn("findings"))
+			e := newEngine(agent.Deps{LLM: llm, Catalog: cat, Interactive: tc.interactive, PlanModeAutoApprove: tc.autoApprove})
+			r := e.Run(context.Background(), newPlanSession(t), agent.MemEnv("/ws"), agent.RunRequest{Text: "review the code"})
+			if res := lastResult(t, drain(r)); res.Stop != session.StopEndTurn {
+				t.Fatalf("stop = %q, want %q", res.Stop, session.StopEndTurn)
+			}
+
+			names := map[string]bool{}
+			for _, ts := range req.Tools {
+				names[ts.Name] = true
+			}
+			if names["PresentPlan"] == tc.unattended {
+				t.Errorf("PresentPlan advertised = %v, want %v (tools %v)", names["PresentPlan"], !tc.unattended, names)
+			}
+			if !names["Echo"] || names["Edit"] {
+				t.Errorf("plan-mode read-only projection changed: tools %v, want Echo and no Edit", names)
+			}
+			suffix := req.System.VolatileSuffix
+			hasUnattended := strings.Contains(suffix, "this run is unattended: no operator is present") &&
+				strings.Contains(suffix, "report your findings in your final message")
+			hasApproval := strings.Contains(suffix, "call the PresentPlan tool EXACTLY ONCE PER CURRENT PRESENTATION")
+			if hasUnattended != tc.unattended || hasApproval == tc.unattended {
+				t.Errorf("volatile suffix: unattended note %v, approval reminder %v; want unattended=%v\n%s",
+					hasUnattended, hasApproval, tc.unattended, suffix)
+			}
+			if !strings.Contains(suffix, "do not modify files, run mutating commands, or make outward-facing changes") {
+				t.Errorf("volatile suffix lost the plan-mode read-only rule:\n%s", suffix)
+			}
+		})
+	}
+}
+
+// TestToolSearchScopedToAdvertisedTools pins progressive disclosure under
+// plan mode: ToolSearch returns only the tools the turn advertised, so a
+// headless engine without plan auto-approval never hands back PresentPlan,
+// and plan mode's mode-filtered mutating tool never comes back either. An
+// interactive engine, which advertises PresentPlan, still returns it.
+func TestToolSearchScopedToAdvertisedTools(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interactive bool
+	}{
+		{name: "headless"},
+		{name: "interactive", interactive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cat := catalogWith(t, agent.NewPresentPlanTool(), correlationTool{}, fakeMutatingTool{name: "Edit"})
+			llm := mockllm.New(
+				mockllm.ToolCallTurn(toolCall("s1", tool.ToolSearchName, `{}`)),
+				mockllm.TextTurn("done"),
+			)
+			e := newEngine(agent.Deps{LLM: llm, Catalog: cat, Interactive: tc.interactive, ProgressiveTools: true})
+			evs := drain(e.Run(context.Background(), newPlanSession(t), agent.MemEnv("/ws"), agent.RunRequest{Text: "look"}))
+			var content string
+			for _, ev := range evs {
+				if ev.Type == session.EvToolResult && ev.ToolResult != nil && ev.ToolResult.CallID == "s1" {
+					if ev.ToolResult.IsError {
+						t.Fatalf("ToolSearch failed: %q", ev.ToolResult.Content)
+					}
+					content = ev.ToolResult.Content
+				}
+			}
+			if !strings.Contains(content, `"name":"Echo"`) {
+				t.Errorf("ToolSearch result lacks the advertised Echo tool: %s", content)
+			}
+			if strings.Contains(content, `"name":"Edit"`) {
+				t.Errorf("ToolSearch returned plan mode's filtered Edit tool: %s", content)
+			}
+			if got := strings.Contains(content, `"name":"PresentPlan"`); got != tc.interactive {
+				t.Errorf("ToolSearch returned PresentPlan = %v, want %v: %s", got, tc.interactive, content)
+			}
+		})
+	}
+}

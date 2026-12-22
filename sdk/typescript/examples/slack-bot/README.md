@@ -67,7 +67,7 @@ each setting instead of pasting the manifest):
    non-interactive loading indicator instead of a stop button; see
    [Slack's event reference](https://docs.slack.dev/reference/events/agent_session_stopped)).
    **Do not add `assistant_thread_started`/`assistant_thread_context_changed`**
-   — those belong to Slack's *older* Assistant experience, not the
+   — those belong to Slack's _older_ Assistant experience, not the
    `agent_view` feature this app uses; a manifest editor warning will tell
    you the same thing if you add them by mistake ("Agent View should not
    use `assistant_thread_started` bot event subscription").
@@ -146,7 +146,7 @@ explicit Allow/Deny before it runs. This closes the original v1 gap (#882:
 could reach the bot could run commands unsupervised** — and "reach the
 bot" is broader than "the person who set it up": anyone who can DM it, or
 who shares a channel it's invited into, qualifies. Access control (below)
-still matters independently: it decides *who can start a run at all*, not
+still matters independently: it decides _who can start a run at all_, not
 just who approves what it wants to do once started.
 
 Three independent mitigations, on top of the approval flow itself:
@@ -185,7 +185,7 @@ Three independent mitigations, on top of the approval flow itself:
   set, an `@mention` in any other channel is silently ignored — the bot
   never joins that conversation at all, regardless of who sent it. This is
   a separate, coarser gate than the identity checks above: it restricts
-  *which channels* the bot operates in, not *who* within them can use it.
+  _which channels_ the bot operates in, not _who_ within them can use it.
   It does **not** apply to DMs (a DM's channel ID is per-user, so there's
   nothing meaningful to allowlist there — use `SLACK_ALLOWED_EMAILS`/
   `SLACK_ALLOWED_EMAIL_DOMAINS` to control DM access). Unset means every
@@ -198,8 +198,8 @@ Three independent mitigations, on top of the approval flow itself:
   TypeScript SDK doesn't expose it as a per-call option yet (see the
   `TODO` in `src/bridge.ts`).
 
-These are independent controls: *who* can reach the bot at all, versus
-*what it's allowed to do once reached* (the approval flow above).
+These are independent controls: _who_ can reach the bot at all, versus
+_what it's allowed to do once reached_ (the approval flow above).
 
 ## Permission approvals
 
@@ -230,6 +230,7 @@ this flow.
 ## 4. Verify it end to end
 
 **DM:**
+
 1. Open a DM with the bot.
 2. Send a top-level message → expect a streamed reply in a new thread under
    that message.
@@ -239,6 +240,7 @@ this flow.
    mecatl session.
 
 **Channel:**
+
 1. Invite the bot to a channel, `@mention` it with a prompt → expect a
    reply in a new thread under your message.
 2. Reply again in that **same thread**, without re-mentioning the bot →
@@ -292,6 +294,7 @@ Wait for `mecatl Slack bot is running (Socket Mode)` in the log, same as
 step 3, then verify per step 4 above.
 
 Notes:
+
 - `docker/bot.Dockerfile` is also the source of the official
   `ghcr.io/stacklok/mecatl/slack-bot` release image. It builds the in-tree SDK
   and bot in a digest-pinned Chainguard development stage, then runs the

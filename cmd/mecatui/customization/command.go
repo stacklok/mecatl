@@ -172,8 +172,8 @@ func validCommandPart(value string) bool {
 func NewCommandSource(command Command) Source {
 	command.cwd = &commandCWDState{}
 	defaults := defaultTemplateSet()
-	header := compileVariants(SurfaceTemplates{}, defaults.Header)
-	footer := compileVariants(SurfaceTemplates{}, defaults.Footer)
+	header := compileVariants(SurfaceTemplates{}, defaults.Header, defaultNarrowHeaderTemplates)
+	footer := compileVariants(SurfaceTemplates{}, defaults.Footer, nil)
 	var ticks <-chan time.Time
 	var ticker *time.Ticker
 	if command.RefreshInterval >= time.Second {

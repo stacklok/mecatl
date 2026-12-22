@@ -24,8 +24,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/app"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestNativeBuildResolvePersistedShellAskAfterRestart(t *testing.T) {

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
@@ -146,9 +148,70 @@ func (c *Client) SetMode(ctx context.Context, id, mode string) (string, error) {
 	return snapshotFrom(resp.GetSession()).Mode, nil
 }
 
-// ModeErrorText is the server's reason for a failed SetMode, without the
+// ModelChange describes a model and/or reasoning-effort change for SetModel
+// (in place) and ForkWithCarryover (forked successor). An empty ProviderID and
+// ModelID keeps the session's own model unless ResetModel is true, which clears
+// the explicit provider/model override back to the server default (model_id: ""
+// on SetModel; reset_model: true on ForkSession). A nil ReasoningEffort keeps
+// or inherits the session's effort, a pointer to "" clears it back to unset
+// (reasoning_effort: "" on SetModel; reset_reasoning_effort: true on
+// ForkSession), and a pointer to a non-empty tier sets that override.
+type ModelChange struct {
+	ProviderID      string
+	ModelID         string
+	ResetModel      bool
+	ReasoningEffort *string
+}
+
+// SetModel changes an idle session's model and/or reasoning effort in place, on
+// the session's own provider, and returns the updated snapshot, whose resolved
+// model describes the new model. Callers must check
+// Capabilities.SessionModelSwitch first: an older server does not have the RPC.
+func (c *Client) SetModel(ctx context.Context, id string, change ModelChange) (SessionSnapshot, error) {
+	req := &mecatlv1.SetModelRequest{SessionId: id, ReasoningEffort: change.ReasoningEffort}
+	if change.ResetModel {
+		empty := ""
+		req.ModelId = &empty
+	} else {
+		if change.ProviderID != "" {
+			req.ProviderId = &change.ProviderID
+		}
+		if change.ModelID != "" {
+			req.ModelId = &change.ModelID
+		}
+	}
+	resp, err := c.svc.SetModel(withSessionAffinity(ctx, id), req)
+	if err != nil {
+		return SessionSnapshot{}, fmt.Errorf("set model: %w", err)
+	}
+	return snapshotFrom(resp.GetSession()), nil
+}
+
+// IsAgentBoundRefusal reports whether err is the server refusing SetModel because
+// the session is bound to an agent definition, whose model the definition fixes.
+// The client has no field that tells an agent-bound session apart, so the ui learns
+// it from the refusal and falls back to the fork, which is what /models and /effort
+// did before SetModel.
+func IsAgentBoundRefusal(err error) bool {
+	var se interface{ GRPCStatus() *grpcstatus.Status }
+	if !errors.As(err, &se) {
+		return false
+	}
+	st := se.GRPCStatus()
+	return st.Code() == codes.InvalidArgument && strings.Contains(st.Message(), "model is fixed for an agent-bound session")
+}
+
+// IsProviderChangeRefusal reports whether err is the server refusing a
+// SetModel reset because resetting back to the server default would change the
+// session's provider and therefore needs ForkSession (stable reason
+// "model_reset_requires_fork").
+func IsProviderChangeRefusal(err error) bool {
+	return hasServerReason(err, codes.InvalidArgument, "model_reset_requires_fork")
+}
+
+// ServerErrorText is the server's reason for a failed call, without the
 // transport framing, falling back to the whole error.
-func ModeErrorText(err error) string {
+func ServerErrorText(err error) string {
 	var se interface{ GRPCStatus() *grpcstatus.Status }
 	if errors.As(err, &se) {
 		return se.GRPCStatus().Message()
@@ -191,7 +254,11 @@ func ModeErrorText(err error) string {
 // snapshot from that older-server absence.
 type ResolvedModelMsg struct {
 	SessionID string
-	Resolved  ResolvedModel
+	// Epoch is stamped by the ui when it issues the refetch: it identifies the model
+	// state the refetch was started against, so a reply that started before an
+	// in-place model switch is not applied over the state the switch produced.
+	Epoch    uint64
+	Resolved ResolvedModel
 	// ContextOccupancy is the persisted latest context-meter display state from
 	// the same authoritative snapshot as Resolved.
 	ContextOccupancy *ContextOccupancy

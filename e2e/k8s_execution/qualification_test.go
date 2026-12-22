@@ -23,15 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
-
 	tuiClient "github.com/stacklok/mecatl/cmd/mecatui/client"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
-	execclient "github.com/stacklok/mecatl/internal/executor/client"
 )
 
 const namespace = "execution-qualification"
@@ -328,83 +324,6 @@ func TestKindExecutionQualification(t *testing.T) {
 		t.Fatalf("post-restart environments = %d, want baseline + direct + two sessions (%d)", got, baseline+3)
 	}
 	logQualificationStage(t, &stageStarted, "reattach_prompt", "complete")
-}
-
-func TestKindExecutionDerivativeUtility(t *testing.T) {
-	state, kubeconfig, ctx, cancel := requireProduction(t)
-	defer cancel()
-	client, _ := productionClient(t, ctx, state, kubeconfig)
-	tokenForward := portForward(t, ctx, kubeconfig, "service/oidc-issuer", 8443)
-	alice := fixtureToken(t, ctx, tokenForward.addr, filepath.Join(state, "pki"), "alice")
-	tokenForward.stop()
-	agentForward := portForward(t, ctx, kubeconfig, "service/mecak8s", 8081)
-	defer agentForward.stop()
-	owner := kubernetes.Owner{Issuer: "https://oidc-issuer.execution-qualification.svc.cluster.local:8443", Subject: "alice"}
-	for _, tc := range []struct {
-		id      string
-		present bool
-	}{{"go", false}, {"operator-utility", true}} {
-		revision := kindTemplateRevision(t, ctx, client, tc.id)
-		sessionID := createSessionTemplate(t, ctx, agentForward.addr, alice, tc.id, revision)
-		ref := environmentForBinding(t, ctx, kubeconfig, sessionID)
-		ready := waitReady(t, ctx, client, owner, sessionID, ref)
-		rc, release := acquireRun(t, ctx, client, owner, sessionID, ready, "operator-utility-"+tc.id)
-		utility := "/usr/local/bin/mecatl-operator-utility"
-		result, err := runCommand(ctx, client, rc, utility, 30*time.Second)
-		release()
-		if err != nil {
-			t.Fatalf("%s bound Shell: %v", tc.id, err)
-		}
-		if tc.present {
-			if result.ExitCode != 0 || result.Stdout != "mecatl-operator-utility-v1\n" {
-				t.Fatalf("derivative utility not executed through bound Shell: exit=%d output=%q",
-					result.ExitCode, result.Stdout)
-			}
-		} else if result.ExitCode == 0 ||
-			strings.Contains(result.Stdout, "mecatl-operator-utility-v1") {
-			t.Fatal("unique utility is present in supported base image")
-		}
-	}
-	t.Run("incompatible_protocol", func(t *testing.T) {
-		revision := kindTemplateRevision(t, ctx, client, "incompatible-derivative")
-		sessionID := createSessionTemplate(t, ctx, agentForward.addr, alice, "incompatible-derivative", revision)
-		ref := environmentForBinding(t, ctx, kubeconfig, sessionID)
-		ready := waitReady(t, ctx, client, owner, sessionID, ref)
-		before := readExecutionStatus(t, ctx, kubeconfig, ref.ID)
-		if before.PVCUID == "" {
-			t.Fatal("negative control has no retained workspace")
-		}
-		pod := kubeValue(t, ctx, kubeconfig, "get", "pods", "-n", namespace, "-l", "execution.mecatl.dev/environment="+ref.ID, "-o", "jsonpath={.items[0].metadata.name}")
-		// Seed independently of the intentionally misconfigured executor.
-		runKubectl(t, ctx, kubeconfig, "exec", "-n", namespace, pod, "--", "/bin/sh", "-c", "printf 'retained-negative-control\\n' > /workspace/qualification-sentinel")
-		claim, err := client.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: ready.Environment, Owner: owner, BindingID: sessionID, RunID: "incompatible-qualification", OperationID: "incompatible-qualification", TTL: time.Minute})
-		if err != nil {
-			t.Fatal(err)
-		}
-		rc := kubernetes.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: sessionID, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
-		corrupt := "/usr/local/bin/mecatl-operator-utility && " +
-			"printf 'corrupted\\n' > qualification-sentinel"
-		_, err = runCommand(ctx, client, rc, corrupt, 30*time.Second)
-		if grpcstatus.Code(err) != codes.Unimplemented ||
-			errors.Is(err, execclient.ErrOutcomeUnknown) {
-			t.Fatalf("executor without Commands: err=%v, want unimplemented and not started", err)
-		}
-		read, err := client.Workspace(rc).Read(ctx, "qualification-sentinel")
-		if err != nil || string(read) != "retained-negative-control\n" {
-			t.Fatalf("Files service lost the retained workspace: %s", remoteErrorCode(err))
-		}
-		after := readExecutionStatus(t, ctx, kubeconfig, ref.ID)
-		if after.PVCUID != before.PVCUID || after.PodUID != before.PodUID {
-			t.Fatal("negative qualification did not retain the exact workspace")
-		}
-		if uid := kubeValue(t, ctx, kubeconfig, "get", "pvc", "-n", namespace, "-l", "execution.mecatl.dev/environment="+ref.ID, "-o", "jsonpath={.items[0].metadata.uid}"); uid != before.PVCUID {
-			t.Fatal("negative qualification replaced or deleted the retained PVC")
-		}
-		out, err := command(ctx, kubeconfig, "exec", "-n", namespace, pod, "--", "cat", "/workspace/qualification-sentinel").CombinedOutput()
-		if err != nil || string(out) != "retained-negative-control\n" {
-			t.Fatal("incompatible derivative corrupted retained workspace")
-		}
-	})
 }
 
 // The shipped TUI transport and selection client runs against the authenticated

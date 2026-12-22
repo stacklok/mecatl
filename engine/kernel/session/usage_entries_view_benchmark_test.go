@@ -6,8 +6,8 @@ var usageSnapshotSink Snapshot
 var usageCommitSink CommitView
 var usageEntriesSink UsageEntriesView
 
-// Visit nested borrowed children without exporting DTOs or bytes. Scalar reads
-// on one bucket must not clone the populated sibling or report-wide evidence.
+// Visit nested borrowed children without exporting DTOs. Scalar reads on one
+// bucket must not clone the populated sibling bucket.
 func traverseUsageEntries(entries UsageEntriesView) int64 {
 	var total int64
 	for i, entry := range entries.All() {
@@ -30,12 +30,6 @@ func traverseUsageEntries(entries UsageEntriesView) int64 {
 				if n, ok := read(); ok {
 					total += n
 				}
-			}
-		}
-		if raw, ok := report.Raw(); ok {
-			total += int64(len(raw.Producer())+len(raw.Format())) + raw.Version()
-			for _, b := range raw.Data().All() {
-				total += int64(b)
 			}
 		}
 	}
@@ -65,18 +59,19 @@ func TestUsageEntriesAllocations(t *testing.T) {
 				})
 				construct := testing.AllocsPerRun(100, func() { usageEntriesSink = snapshot.Usages() })
 				traverse := testing.AllocsPerRun(100, func() { usageReadSink = traverseUsageEntries(joined) })
-				raw, ok := joined.At(0).Report().Raw()
-				if !ok || raw.Data().Len() != sibling || joined.At(0).Report().Buckets().Len() != 2 {
+				buckets := joined.At(0).Report().Buckets()
+				if model, ok := buckets.At(1).SelectedModel(); !ok || len(model) != sibling || buckets.Len() != 2 {
 					t.Fatal("empty allocation fixture")
 				}
-				copyLeaf := testing.AllocsPerRun(100, func() { usageByteSink = raw.Data().Copy() })
+				leaf := buckets.At(0)
+				copyLeaf := testing.AllocsPerRun(100, func() { usageBucketSink = leaf.MutableClone() })
 				t.Logf("sibling=%d snapshot=%g commit=%g join=%g traversal=%g leaf-copy=%g allocs", sibling, capture, commitCapture, construct, traverse, copyLeaf)
-				if capture != 0 || commitCapture != 0 || construct != 1 || traverse != 0 || copyLeaf != 1 {
+				if capture != 0 || commitCapture != 0 || construct != 1 || traverse != 0 || copyLeaf != 7 {
 					t.Fatal("capture/traversal copied backing or join/leaf allocations changed")
 				}
 				// Exact borrowed traversal oracle: both identities have the fixture's
-				// purpose, state, labels, counters and every opaque byte.
-				want := int64(2 * (len(UsagePurposeMain) + len(UsageReportActive) + len(" Route ")*2 + len("Model") + sibling + 18 + len("p") + len("usage") + 1 + sibling*255))
+				// purpose, state, labels and counters, including the large sibling label.
+				want := int64(2 * (len(UsagePurposeMain) + len(UsageReportActive) + len(" Route ")*2 + len("Model") + sibling + 18))
 				if usageReadSink != want {
 					t.Fatalf("borrowed traversal = %d, want %d", usageReadSink, want)
 				}
@@ -135,10 +130,10 @@ func BenchmarkSnapshotUsages(b *testing.B) {
 						}
 					})
 					b.Run("leaf-copy", func(b *testing.B) {
-						raw, _ := entries.At(0).Report().Raw()
+						leaf := entries.At(0).Report().Buckets().At(0)
 						b.ReportAllocs()
 						for b.Loop() {
-							usageByteSink = raw.Data().Copy()
+							usageBucketSink = leaf.MutableClone()
 						}
 					})
 				})

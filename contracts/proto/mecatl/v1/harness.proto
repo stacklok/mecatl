@@ -18,7 +18,7 @@
 // Validation: required-field annotations are authored with
 // `buf.validate.field` for documentation and future runtime enforcement.
 // V1 enforces the required-field checks in the Go server (see
-// internal/adapter/server); wiring the protovalidate runtime is a deferred
+// serverkit/server); wiring the protovalidate runtime is a deferred
 // follow-up and is not required for the WP10 milestone.
 
 syntax = "proto3";
@@ -81,6 +81,7 @@ service HarnessService {
   // to an admitted, strictly lower mode cancels the pending turn without running
   // it and applies the mode.
   rpc SetMode(SetModeRequest) returns (SetModeResponse);
+
 
   // CloseSession ends a session and releases its server-side resources (learned
   // permission rules, bound placement, and any per-session engine). Idempotent:
@@ -513,6 +514,18 @@ service HarnessService {
   rpc ConnectWorkspaceServices(WorkspaceEnrollmentConnectRequest) returns (WorkspaceEnrollment);
   rpc RetryWorkspaceEnrollment(WorkspaceEnrollmentControlRequest) returns (WorkspaceEnrollment);
   rpc CancelWorkspaceEnrollment(WorkspaceEnrollmentControlRequest) returns (WorkspaceEnrollment);
+
+  // SetModel changes an idle session's model and/or reasoning effort in place,
+  // on the session's own provider. The new engine is built before anything is
+  // saved, so a failed call changes nothing. The session keeps its id,
+  // incarnation, history, counters, usage and owner. A provider change still
+  // uses ForkSession. Advertised by the session_model_switch feature; a client
+  // that does not see it forks as before. Clearing model_id to "" resets the
+  // session's explicit provider/model override back to the server's configured
+  // default on the same provider (requires both session_model_switch and
+  // session_model_reset; returns model_reset_requires_fork when resetting would
+  // change providers).
+  rpc SetModel(SetModelRequest) returns (SetModelResponse);
 }
 
 // PermissionMode is the session-wide permission posture, mirroring
@@ -775,7 +788,7 @@ message GetCompatibilityInfoResponse {
 // so a client can present an honest UI (advertise only reachable features, and
 // explain an empty inventory as "not enabled" vs "enabled but empty"). Each
 // field reflects the BUILT service state (registered tools / wired seams), never
-// a static guess — see internal/adapter/server.Service.capabilities(). All
+// a static guess — see serverkit/server.Service.capabilities(). All
 // fields default false, so a client talking to an OLDER server (no caps field)
 // degrades safely to "nothing advertised" rather than over-promising. The set is
 // designed to grow additively: a new feature adds a new `bool field = N;` that
@@ -1008,6 +1021,22 @@ message ResolvedModel {
   // the level; a later model that accepts it gets it. Additive (feature
   // model_effort_levels).
   string requested_reasoning_effort = 5;
+  // override_provider_id is the session's explicit stored provider override, or
+  // "" when the session inherits the server's configured default provider.
+  // Agent-bound sessions leave all override_* fields empty because the agent
+  // definition owns their model and effort. Additive (feature
+  // session_model_reset).
+  string override_provider_id = 6;
+  // override_model_id is the session's explicit stored model override, or ""
+  // when the session inherits the server's configured default model (or is
+  // agent-bound). Additive (feature session_model_reset).
+  string override_model_id = 7;
+  // override_reasoning_effort is the session's explicit stored reasoning-effort
+  // override ("auto" or a tier), or "" when effort is inherited from server,
+  // alias, or slot configuration (such as models.default, models.slots.plan, or
+  // --reasoning-effort), or when the session is agent-bound. Additive (feature
+  // session_model_reset).
+  string override_reasoning_effort = 8;
 }
 
 // SessionCapabilities is the per-session effective capability projection.
@@ -1273,6 +1302,15 @@ message SessionSummary {
   // activity_state is the content-free persisted-history projection. It is
   // present only when this server advertises session_activity_inventory.
   string activity_state = 18;
+  // provider_id is the persisted provider id this session ran on (empty for
+  // legacy rows or sessions without a provider label).
+  string provider_id = 19;
+  // reasoning_effort is the effective reasoning-effort token for this session
+  // (e.g. "auto", "low", ..., "max"), or empty for legacy rows.
+  string reasoning_effort = 20;
+  // requested_reasoning_effort is the requested reasoning-effort token when
+  // the session's model steps down from it; empty otherwise.
+  string requested_reasoning_effort = 21;
 }
 
 // SessionRelationship carries the validated links appropriate to a session kind.
@@ -1442,6 +1480,7 @@ message SetModeResponse {
   Session session = 1;
 }
 
+
 // CloseSessionRequest names the session to end.
 message CloseSessionRequest {
   // session_id is the session to close.
@@ -1485,6 +1524,15 @@ message ForkSessionRequest {
   optional string worktree_selector = 4;
   string provider_id = 5;
   string model_id = 6;
+  // reset_model clears the inherited provider_id and model_id overrides back
+  // to the server's configured default. Cannot be combined with provider_id
+  // or model_id. Advertised by the session_model_reset feature.
+  bool reset_model = 7;
+  // reset_reasoning_effort clears the inherited reasoning_effort override
+  // back to unset (inheriting the server/alias/slot default). Cannot be
+  // combined with reasoning_effort. Advertised by the session_model_reset
+  // feature.
+  bool reset_reasoning_effort = 8;
 }
 
 message ForkSessionResponse {
@@ -2567,6 +2615,12 @@ message Subagent {
   // explicit_router_category is the requested router category only for an explicit
   // provider:"model-router" selection. Classifier-originated routing leaves it empty.
   string explicit_router_category = 22;
+  // reasoning_effort is the effective reasoning-effort token the child runs at
+  // (subagent.start only), or empty on historical/unspecified events.
+  string reasoning_effort = 23;
+  // requested_reasoning_effort is the requested reasoning-effort token when the
+  // child model steps down from it (subagent.start only); empty otherwise.
+  string requested_reasoning_effort = 24;
 }
 
 // TeamMemberSpec is one roster entry forwarded on team.start. Mirrors
@@ -2619,6 +2673,12 @@ message TeamMemberSpec {
   // explicit_router_category is the requested router category only for an explicit
   // provider:"model-router" selection. Classifier-originated routing leaves it empty.
   string explicit_router_category = 11;
+  // reasoning_effort is the effective reasoning-effort token the member runs at
+  // (team.start roster only), or empty on historical/unspecified events.
+  string reasoning_effort = 12;
+  // requested_reasoning_effort is the requested reasoning-effort token when the
+  // member model steps down from it (team.start roster only); empty otherwise.
+  string requested_reasoning_effort = 13;
 }
 
 // Team is the BOUNDED observability projection carried by the three team.* events.
@@ -2832,6 +2892,12 @@ message Parallel {
   // explicit_router_category is the requested router category only for an explicit
   // provider:"model-router" selection. Classifier-originated routing leaves it empty.
   string explicit_router_category = 29;
+  // reasoning_effort is the effective reasoning-effort token the branch runs at
+  // (branch_start only), or empty on historical/unspecified events.
+  string reasoning_effort = 30;
+  // requested_reasoning_effort is the requested reasoning-effort token when the
+  // branch model steps down from it (branch_start only); empty otherwise.
+  string requested_reasoning_effort = 31;
 }
 
 // ToolCall is a request from the model to invoke a named tool. Mirrors
@@ -2881,6 +2947,30 @@ message PermissionAsk {
   // call_id is the exact durable tool-call ID for presentation correlation.
   // Absence means no tool-row attachment can be proven.
   optional string call_id = 6;
+  // schedule_setup is set when the ask is the Schedule tool asking the
+  // schedule's owner to set up a schedule the agent just created; absent for
+  // every other ask. Approving it is two steps, both the client's: set the
+  // schedule up with SetUpSchedule, sending digest as expected_digest, then
+  // answer the ask with ALLOW_ONCE. Declining answers DENY and leaves the
+  // schedule not set up. The answer only reports the owner's decision: the
+  // tool reports the schedule's setup status as it reads it after the answer,
+  // so an ask answered without setting the schedule up leaves it not set up.
+  // Resolve it like an ordinary permission ask (ResumeApproval or
+  // ResolveRunAsk); ALLOW_ALWAYS counts as ALLOW_ONCE and learns no rule. Its
+  // Approval event carries origin "schedule_setup". A client that does not
+  // recognise the field shows it as an ordinary ask on the Schedule tool.
+  ScheduleSetupApprovalScope schedule_setup = 7;
+}
+
+// ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
+message ScheduleSetupApprovalScope {
+  // name is the name of the schedule the agent created, the name the owner's
+  // schedule calls use for it.
+  string name = 1;
+  // digest is the schedule's Schedule.setup.digest when the ask was raised.
+  // A client shows the schedule as it reads it, and sets it up only when the
+  // read's digest is this one, so the owner approves what the agent created.
+  string digest = 2;
 }
 
 // RetryDisposition is the neutral causal retry classification of a failed model
@@ -4165,4 +4255,40 @@ message WorkspaceEnrollment {
   string status = 2;
   uint32 required_services = 3;
   string presentation_url = 4;
+}
+
+// SetModelRequest changes a session's model and/or reasoning effort in place.
+// At least one of model_id and reasoning_effort must be set.
+message SetModelRequest {
+  // session_id is the session to update.
+  string session_id = 1 [(buf.validate.field).string.min_len = 1];
+  // provider_id, when set, must equal the session's provider. It lets a client
+  // that picked a (provider_id, model_id) pair from ListModels fail clearly
+  // instead of switching provider by accident.
+  optional string provider_id = 2;
+  // model_id is the new model on the session's provider. Absent keeps the
+  // current model. "" clears the session's explicit provider/model override
+  // back to the server's configured default (which must be on the session's
+  // own provider; a provider change is refused with INVALID_ARGUMENT and uses
+  // ForkSession with reset_model). Cannot be combined with a non-empty
+  // provider_id. Advertised by the session_model_reset feature.
+  optional string model_id = 3;
+  // reasoning_effort is the new effort tier, with the same vocabulary and
+  // meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current
+  // effort. "" sets it back to unset: the operator's alias/slot or
+  // reasoning-effort setting applies, if there is one. "auto" is a tier of its
+  // own that overrides the operator setting and uses the provider default (no
+  // effort is sent), so a client with an "Auto" choice sends "auto", not "".
+  optional string reasoning_effort = 4;
+}
+
+// SetModelResponse returns the updated session, as SetModeResponse does for
+// SetMode. Its resolved_model and session_capabilities describe the new model.
+// Failures use the status codes of SetMode, with FAILED_PRECONDITION for a
+// session that is running, awaiting or authorizing, and INVALID_ARGUMENT for a
+// different provider, an unknown model, an agent-bound session, or neither
+// model_id nor reasoning_effort set.
+message SetModelResponse {
+  // session is the updated session snapshot.
+  Session session = 1;
 }

@@ -190,10 +190,10 @@ func TestControlRefusedRestoresByExactAskIDAcrossRunMismatch(t *testing.T) {
 	m.pendingApproval = intent
 	approvalSurfaceOf(t, m).ask = pendingAsk{}
 
-	if m.restoreControlRefused(client.ControlRefusedMsg{AskID: "ask-other", RunID: "run-new", Text: "stale"}) {
+	if _, restored := m.restoreControlRefused(client.ControlRefusedMsg{AskID: "ask-other", RunID: "run-new", Text: "stale"}); restored {
 		t.Fatal("unrelated refusal restored the pending approval")
 	}
-	if !m.restoreControlRefused(client.ControlRefusedMsg{AskID: ask.AskID, RunID: "run-new", Text: "stale"}) {
+	if _, restored := m.restoreControlRefused(client.ControlRefusedMsg{AskID: ask.AskID, RunID: "run-new", Text: "stale"}); !restored {
 		t.Fatal("matching refusal was dropped because the active run changed")
 	}
 	if got := approvalSurfaceOf(t, m).ask.AskID; got != ask.AskID {

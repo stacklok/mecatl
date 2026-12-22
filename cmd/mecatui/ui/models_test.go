@@ -54,12 +54,18 @@ func newModelsModelSized(t *testing.T, fm *fakeModels, store SelectionStore, cap
 	// Deliver an effective model in the create response so the picker's provenance
 	// line + the header model segment render from a KNOWN server-resolved model (the
 	// session is FIXED on it). gpt-5/openai matches sampleModels()'s default row.
+	resolved := client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"}
+	if caps.SessionModelReset {
+		resolved.OverrideProviderID = initial.ProviderID
+		resolved.OverrideModelID = initial.ModelID
+		resolved.OverrideReasoningEffort = initial.ReasoningEffort
+	}
 	m = applyAll(m,
 		tea.WindowSizeMsg{Width: w, Height: h},
 		client.SessionReadyMsg{
 			SessionID:     "sess-test-0001",
 			Capabilities:  caps,
-			ResolvedModel: client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
+			ResolvedModel: resolved,
 		},
 	)
 	return m
@@ -222,8 +228,8 @@ func TestModelsCursorNav(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
-	if modelsSurface(t, m).list.Cursor() != 3 {
-		t.Errorf("cursor after many downs = %d, want 3 (clamped at last)", modelsSurface(t, m).list.Cursor())
+	if modelsSurface(t, m).list.Cursor() != 4 {
+		t.Errorf("cursor after many downs = %d, want 4 (clamped at last)", modelsSurface(t, m).list.Cursor())
 	}
 }
 
@@ -271,14 +277,13 @@ func TestModelsFilterNarrows(t *testing.T) {
 	if m.phase != phaseConnecting {
 		t.Fatalf("enter should drive phaseConnecting (seamless switch), phase = %v", m.phase)
 	}
+	// Running the armed cmd fires CreateSessionWithCarryover with the live session id
+	// as the source — the seamless switch's carryover seam — and commits the selection
+	// on modelSwitchReadyMsg.
+	m = feedModelSwitchBusiness(t, m, cmd)
 	if m.createModelSelection != want {
 		t.Errorf("createModelSelection = %+v, want the filtered+chosen %+v", m.createModelSelection, want)
 	}
-	// Running the armed cmd fires CreateSessionWithCarryover with the live session id
-	// as the source — the seamless switch's carryover seam.
-	// Run only create/carryover and persistence; spinner/focus lifecycle commands
-	// do not contribute to these assertions.
-	m = feedModelSwitchBusiness(t, m, cmd)
 	if got := conv(m).carryoverCalls(); got != 1 {
 		t.Errorf("CreateSessionWithCarryover calls = %d, want 1 (seamless carryover switch)", got)
 	}
@@ -297,7 +302,7 @@ func TestModelsCarryoverKeepsVisibleProjection(t *testing.T) {
 	}
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
-	mm, cmd, handled := m.chooseModel(sel, "")
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "")
 	m = mm.(Model)
 	if !handled || m.phase != phaseConnecting {
 		t.Fatalf("chooseModel = handled:%t phase:%v, want connecting handoff", handled, m.phase)
@@ -322,12 +327,14 @@ func conv(m Model) *fakeConv {
 	return c
 }
 
-// feedModelSwitchBusiness executes the source-known model-switch batch: create or
-// carryover, then selection persistence. Each business leaf and every meaningful
-// reducer follow-up runs through feedCmd. It deliberately skips only lifecycle
-// waits: the spinner tick, outer textarea-focus blink, and a failed handoff's
-// focus/live-feed waits (focus and feed rearming already mutate the model
-// synchronously in that reducer).
+// feedModelSwitchBusiness executes the source-known model-switch batch:
+//   - carryover (commit-on-ready): Batch(carryover, spinner), where persistence
+//     runs inside modelSwitchReadyMsg's follow-up batch;
+//   - plain no-session create: Batch(create, save, spinner).
+//
+// Either may be wrapped in an outer Batch(business, focus) when dispatched from
+// the /models modal. It deliberately skips only lifecycle waits: the spinner
+// tick, outer textarea-focus blink, and a failed handoff's focus/live-feed waits.
 func feedModelSwitchBusiness(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
 	batchMsg := runCmd(cmd)
@@ -336,18 +343,15 @@ func feedModelSwitchBusiness(t *testing.T, m Model, cmd tea.Cmd) Model {
 		t.Fatalf("model switch command = %T, want business batch or outer Batch(business, focus)", batchMsg)
 	}
 	business := batch
-	if len(batch) == 2 {
-		businessMsg := runCmd(batch[0])
-		business, ok = businessMsg.(tea.BatchMsg)
-		if !ok {
-			t.Fatalf("outer model switch business command = %T, want Batch(create, save, spinner)", businessMsg)
-		}
+	msg := runCmd(batch[0])
+	if inner, isBatch := msg.(tea.BatchMsg); isBatch {
+		business = inner
+		msg = runCmd(business[0])
 	}
-	if len(business) != 3 {
-		t.Fatalf("model switch business command has %d leaves, want create/save/spinner batch", len(business))
+	if len(business) != 2 && len(business) != 3 {
+		t.Fatalf("model switch business command has %d leaves, want 2 (carryover/spinner) or 3 (create/save/spinner)", len(business))
 	}
 
-	msg := runCmd(business[0])
 	switch msg.(type) {
 	case modelSwitchReadyMsg, client.SessionReadyMsg:
 		mm, followup := m.Update(msg)
@@ -369,7 +373,10 @@ func feedModelSwitchBusiness(t *testing.T, m Model, cmd tea.Cmd) Model {
 	default:
 		t.Fatalf("model switch business command returned unsupported message %T", msg)
 	}
-	return feedCmd(t, m, business[1])
+	if len(business) == 3 {
+		return feedCmd(t, m, business[1])
+	}
+	return m
 }
 
 func TestFeedModelSwitchBusinessHandlesPlainCreateFailure(t *testing.T) {
@@ -380,7 +387,7 @@ func TestFeedModelSwitchBusinessHandlesPlainCreateFailure(t *testing.T) {
 	m = m.bindSessionID("")
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5-mini"}
 
-	mm, cmd, handled := m.chooseModel(sel, "GPT-5 mini")
+	mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}, "GPT-5 mini")
 	if !handled || cmd == nil {
 		t.Fatal("plain model switch did not return its create batch")
 	}
@@ -534,11 +541,11 @@ func TestModelsFilterCursorClamp(t *testing.T) {
 	m := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
-	if modelsSurface(t, m).list.Cursor() != 3 {
-		t.Fatalf("precondition: cursor = %d, want 3", modelsSurface(t, m).list.Cursor())
+	if modelsSurface(t, m).list.Cursor() != 4 {
+		t.Fatalf("precondition: cursor = %d, want 4", modelsSurface(t, m).list.Cursor())
 	}
 	m = typeFilter(t, m, "gpt-5-mini")
 	if len(modelsSurface(t, m).filtered) != 1 {
@@ -651,8 +658,8 @@ func TestModelsWindowFollowsCursorPastBottom(t *testing.T) {
 
 	// Drive the cursor to the last row.
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnd})
-	if modelsSurface(t, m).list.Cursor() != 29 {
-		t.Fatalf("cursor after End = %d, want 29", modelsSurface(t, m).list.Cursor())
+	if modelsSurface(t, m).list.Cursor() != 30 {
+		t.Fatalf("cursor after End = %d, want 30", modelsSurface(t, m).list.Cursor())
 	}
 	out := stripANSIstr(m.View().Content)
 	if !strings.Contains(out, "model-029") {
@@ -755,9 +762,9 @@ func TestModelsChooseNoSessionUsesPlainCreate(t *testing.T) {
 		t.Fatalf("precondition: no live session should exist, got %q", m.sessionID)
 	}
 
-	// Move to the 4th row (openrouter/claude) and enter — seamless switch (no session ⇒
+	// Move past Server default to the 4th model row (openrouter/claude) and enter — seamless switch (no session ⇒
 	// plain create, no carryover source).
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 4; i++ {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -818,14 +825,14 @@ func TestModelsChooseSwitchArmsStatusNote(t *testing.T) {
 		{
 			name:           "same-provider",
 			live:           client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
-			pickDowns:      1, // gpt-5-mini, also openai
-			wantNoteSubstr: "switched to GPT-5 mini — conversation kept",
+			pickDowns:      2, // gpt-5-mini, also openai (row 0 is Server default)
+			wantNoteSubstr: "switched to openai/gpt-5-mini (auto) — conversation kept",
 		},
 		{
 			name:           "cross-provider",
 			live:           client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"},
-			pickDowns:      3, // anthropic/claude, openrouter
-			wantNoteSubstr: "switched to Claude — conversation kept",
+			pickDowns:      4, // anthropic/claude, openrouter (row 0 is Server default)
+			wantNoteSubstr: "switched to openrouter/anthropic/claude (auto) — conversation kept",
 		},
 	}
 	for _, tc := range cases {
@@ -882,15 +889,15 @@ func TestModelsChooseSwitchArmsStatusNote(t *testing.T) {
 }
 
 // TestModelsSelectionSanitizesDisplayNameStatus keeps server-supplied model
-// display names inert after a picker selection reaches the footer status.
+// identifiers inert after a picker selection reaches the footer status.
 func TestModelsSelectionSanitizesDisplayNameStatus(t *testing.T) {
 	const hostile = "\x1b]0;pwned\x07"
-	const displayName = "Trusted Model" + hostile
+	const modelID = "trusted-model" + hostile
 
 	fm := &fakeModels{models: []client.ModelInfo{{
-		ID:          "trusted-model",
+		ID:          modelID,
 		ProviderID:  "test",
-		DisplayName: displayName,
+		DisplayName: "Trusted Model" + hostile,
 	}}}
 	conv := &fakeConv{
 		recv:              &fakeRecver{gate: make(chan struct{})},
@@ -916,6 +923,7 @@ func TestModelsSelectionSanitizesDisplayNameStatus(t *testing.T) {
 	)
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
+	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // move past Server default
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = feedModelSwitchBusiness(t, mm.(Model), cmd)
 
@@ -923,8 +931,8 @@ func TestModelsSelectionSanitizesDisplayNameStatus(t *testing.T) {
 		if strings.Contains(rendered, hostile) {
 			t.Errorf("hostile OSC sequence leaked into rendered status: %q", rendered)
 		}
-		if !strings.Contains(rendered, "Trusted Model]0;pwned") {
-			t.Errorf("sanitized display name missing from rendered status: %q", rendered)
+		if !strings.Contains(rendered, "test/trusted-model]0;pwned") {
+			t.Errorf("sanitized provider/model missing from rendered status: %q", rendered)
 		}
 	}
 }
@@ -1067,15 +1075,16 @@ func TestModelsSaveFailureFailSoft(t *testing.T) {
 	m := newModelsModel(t, sampleModels(), store, modelsCaps(), client.ModelSelection{})
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
-	// Pick gpt-5 (row 0 — the live model) via the seamless switch (enter switches
+	// Pick gpt-5 (row 1, past Server default) via the seamless switch (enter switches
 	// immediately, firing the carryover handoff + the persist).
+	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = mm.(Model)
 	want := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
+	m = feedModelSwitchBusiness(t, m, cmd) // runs carryover + failing Save, skips spinner/focus lifecycle
 	if m.createModelSelection != want {
 		t.Fatalf("active should hold for the run despite the save failure, got %+v", m.createModelSelection)
 	}
-	m = feedModelSwitchBusiness(t, m, cmd) // runs carryover + failing Save, skips spinner/focus lifecycle
 	if !strings.Contains(stripANSIstr(m.statusMsg), "could not persist") {
 		t.Errorf("a persist failure should surface as a notice, got %q", stripANSIstr(m.statusMsg))
 	}
@@ -1644,13 +1653,17 @@ func TestModelsPickerCustomProviderStatusRendersAlongsideFloor(t *testing.T) {
 				}
 			}
 
+			m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // move past Server default
 			mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 			m = mm.(Model)
-			if !handled || m.createModelSelection != wantSelection || m.phase != phaseConnecting || m.modal != nil {
-				t.Fatalf("Enter selection = %+v, phase=%v modal=%T handled=%v; want %+v, connecting, closed, handled",
-					m.createModelSelection, m.phase, m.modal, handled, wantSelection)
+			if !handled || m.phase != phaseConnecting || m.modal != nil {
+				t.Fatalf("Enter phase=%v modal=%T handled=%v; want connecting, closed, handled",
+					m.phase, m.modal, handled)
 			}
 			m = feedModelSwitchBusiness(t, m, cmd)
+			if m.createModelSelection != wantSelection {
+				t.Fatalf("committed selection = %+v, want %+v", m.createModelSelection, wantSelection)
+			}
 			if conv(m).createdSel != wantSelection || conv(m).carryoverCalls() != 1 {
 				t.Fatalf("restart request = selection %+v, carryover calls %d; want %+v, 1",
 					conv(m).createdSel, conv(m).carryoverCalls(), wantSelection)
@@ -1793,7 +1806,7 @@ func TestModelsPickerMeasuresChromeWithinOffer(t *testing.T) {
 		if width == 200 && !strings.Contains(out, provenance) {
 			t.Fatalf("roomy card truncated provenance:\n%s", out)
 		}
-		if !strings.Contains(out, "[enter Use model]") {
+		if !strings.Contains(out, "[enter Reset]") {
 			t.Fatalf("bounded card lost primary action:\n%s", out)
 		}
 	}
@@ -1891,7 +1904,7 @@ func TestModelsPickerScrolledGolden(t *testing.T) {
 	m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyEnd})
 	m = goldenStatusFrame(t, m)
 	got := stripANSI([]byte(m.View().Content))
-	if !bytes.Contains(got, []byte("↑ 27 items")) {
+	if !bytes.Contains(got, []byte("↑ 28 items")) {
 		t.Fatalf("scrolled picker must count complete hidden logical items in its overflow indicator:\n%s", got)
 	}
 	compareGolden(t, "models_scrolled.golden", got)
@@ -1981,10 +1994,11 @@ func TestModelsPickerGlobalDefaultGolden(t *testing.T) {
 func TestModelsChooseCrossProviderStillCarries(t *testing.T) {
 	store := &fakeStore{}
 	m := newModelsModel(t, sampleModels(), store, modelsCaps(), client.ModelSelection{})
+	conv(m).echoSelAsResolved = true
 	mm, cmd := m.runModels()
 	m = feedCmd(t, mm.(Model), cmd)
-	// claude is 3 down — cross-provider (openrouter vs live openai).
-	for i := 0; i < 3; i++ {
+	// claude is 4 down (past Server default) — cross-provider (openrouter vs live openai).
+	for i := 0; i < 4; i++ {
 		m = pressModelsKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	mm, cmd, _ = m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -2008,7 +2022,7 @@ func TestModelsChooseCrossProviderStillCarries(t *testing.T) {
 	// The normal receipt is the only post-switch status; the picker already showed
 	// the one cache warning before selection.
 	st := stripANSIstr(m.statusMsg)
-	if !strings.Contains(st, "switched to Claude — conversation kept") || strings.Contains(st, "prior reasoning cache dropped") {
+	if !strings.Contains(st, "switched to openrouter/anthropic/claude (auto) — conversation kept") || strings.Contains(st, "prior reasoning cache dropped") {
 		t.Fatalf("cross-provider switch should surface only the normal success receipt, got %q", st)
 	}
 }

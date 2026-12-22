@@ -58,6 +58,16 @@ consulting a backend that reports this sentinel.
 
 Implementations must support concurrent operations for different session IDs.
 
+## Keep tokens increasing after a delete
+
+Deleting a session does not remove its lease record. The server never deletes
+one, and `Release` may keep a tombstone for the ID. Whatever a backend keeps, a
+later `Acquire` for the same ID, by any owner including the one that released,
+returns a token greater than every earlier grant. A session ID can be reused
+after a delete, because the caller of the server can choose the ID, and a store
+that compares tokens would be fooled by a counter that restarted. The cost is
+one small record per session that ever ran.
+
 ## Lease lifecycle
 
 The server owns acquisition, renewal, and release. The agent loop does not
@@ -81,13 +91,26 @@ sequenceDiagram
             Service->>Lease: Renew
         end
         Engine-->>Service: Run ends
-        Service->>Lease: Release
+        alt LeaseReleaseWhenIdle set
+            Service->>Lease: Release
+        else Default
+            Note over Service,Lease: Held while the session stays loaded
+        end
     end
 ```
 
 The server acquires the lease after its in-process lock and holds both for the
 run. It renews at approximately one-third of the configured TTL. Release uses a
 context detached from client cancellation.
+
+By default the server keeps the lease after a run ends, for as long as the
+session stays loaded in the process, so the next turn must reach the same
+process or wait until that process releases the session or the lease expires.
+Set `server.Config.LeaseReleaseWhenIdle` to release the lease once a run has
+settled and its final state is saved; the next turn can then run in any process
+that shares the store, event log, and lease backend. A run waiting on an
+external authorization or a plan approval keeps the lease until its continuation
+settles.
 
 If renewal reports `ErrLeaseHeld`, the server cancels the active run and does
 not release the stale lease value. Shutdown releases leases that the process
@@ -139,7 +162,7 @@ locking primitive, such as etcd or a database conditional write. Preserve these
 properties:
 
 1. A live lease has at most one owner.
-1. Takeovers increase the token.
+1. Takeovers increase the token, and a released ID keeps its counter.
 1. Successful renewals retain the token.
 1. Ownership loss wraps `ErrLeaseHeld`.
 1. Release never removes another owner's hold.
@@ -159,7 +182,7 @@ func TestLease(t *testing.T) {
 ```
 
 The suite covers acquisition, renewal, release, expiry, takeover, monotonic
-tokens, idempotency, and session isolation.
+tokens, a released ID's counter, idempotency, and session isolation.
 
 ## Next steps
 

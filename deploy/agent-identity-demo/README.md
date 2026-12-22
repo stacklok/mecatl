@@ -13,13 +13,14 @@ mecak8s stdout -> reference collector (Fluent Bit, mecatl-audit) -> SeaweedFS, t
 The collector is [`deploy/mecak8s-audit-collector`](../mecak8s-audit-collector/README.md),
 applied unchanged; `collector-demo.yaml` holds its settings and the egress to
 the in-cluster store. `lineageview/` is a small read-only viewer that serves
-the records as JSON for Grafana and as a lineage page per tool call.
+the records as JSON for Grafana and as an audit-trail console: lists of calls,
+sessions, and agents, and a page per tool call with its lineage and records.
 
 | File | What it is |
 | --- | --- |
 | `namespaces.yaml` | The `mecatl-audit-store` and `agent-identity-demo` namespaces (restricted) |
 | `audit-store.yaml` | SeaweedFS with object lock, S3 on port 8333; its data is an `emptyDir` |
-| `setup-buckets-job.yaml` | `lineageview setup-buckets` with the store's admin credential: both buckets, compliance-mode retention |
+| `setup-buckets-job.yaml` | `lineageview setup-buckets` with the store's admin credential: the three buckets, compliance-mode retention |
 | `collector-demo.yaml` | The collector's settings (`AUDIT_UPLOAD_TIMEOUT=5s`) and its egress to the store |
 | `observe.yaml` | lineageview and Grafana (Infinity data source, anonymous viewer, dashboard as home) |
 | `grafana/dashboard.json` | The "Agent identity: audit trail" dashboard |
@@ -49,8 +50,8 @@ task agent-identity-demo:open            # second terminal, once up prints it: G
 `kind-setup`: recreate the cluster, add the store, collector, lineageview, and
 Grafana, then `hosts-add` (sudo when an alias is missing), `build`, `login`
 (browser: AS-1 consent, Dex as dev@example.com / password), `gateway-connect`
-(browser: AS-2 consent; with GitHub, authorize the GitHub App), and `connect`.
-Each step is also a task of its own.
+(browser: no AS-2 consent page, Dex reuses your sign-in; with GitHub,
+authorize the GitHub App), and `connect`. Each step is also a task of its own.
 
 `up` deletes and recreates the `mecatl-idbroker` cluster, as
 `mecak8s-idbroker:kind-setup` does. On a running cluster, `audit-apply` and
@@ -58,7 +59,7 @@ Each step is also a task of its own.
 
 Open <http://localhost:3000>. In `mecatui`, ask for something that calls a
 tool (the demo server's `echo`, or with GitHub, have `repo-reviewer`
-review a repository). A tool the agent's definition disallows is hidden from
+review a pull request). A tool the agent's definition does not allow is hidden from
 the agent, so the broker's refusal does not happen live yet.
 
 Records appear in Grafana about 5 to 10 seconds after the call: the collector
@@ -100,7 +101,7 @@ $K -n mecatl-audit-store logs job/setup-buckets                          # bucke
 $K -n agent-identity-demo logs deployment/grafana --tail=50             # plugin install, provisioning
 ```
 
-lineageview's `/healthz` answers 503 until its first poll of both buckets
+lineageview's `/healthz` answers 503 until its first poll of the buckets
 succeeds; a lasting 503 means it cannot list them (credentials or buckets).
 An empty dashboard with a healthy lineageview means no records yet: check
 that the model has a key and that the collector's log shows uploads.

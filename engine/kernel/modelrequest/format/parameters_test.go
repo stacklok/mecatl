@@ -46,7 +46,7 @@ func TestParametersCanonical(t *testing.T) {
 		t.Fatalf("empty parameters: %x %v", nilWire, err)
 	}
 	selector := format.PrivateReplaySelector{SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}
-	v := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{selector, selector}}
+	v := format.ParametersV1{OmitUnmatchedPrivate: true, PrivateReplay: []format.PrivateReplaySelector{selector, selector}}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +54,16 @@ func TestParametersCanonical(t *testing.T) {
 	got, err := codec.Decode[format.ParametersV1](wire, limits())
 	if err != nil || !got.Equal(v) || v.Validate() != nil {
 		t.Fatalf("parameters roundtrip: %v", err)
+	}
+	if !got.OmitUnmatchedPrivate {
+		t.Fatal("OmitUnmatchedPrivate did not roundtrip")
+	}
+	omitOnly, err := codec.Encode(format.ParametersV1{OmitUnmatchedPrivate: true}, limits())
+	if err != nil || !bytes.Equal(omitOnly, []byte{0xa2, 0x61, 'o', 0xf5, 0x61, 'p', 0x80}) {
+		t.Fatalf("omit-only parameters: %x %v", omitOnly, err)
+	}
+	if got.Equal(format.ParametersV1{PrivateReplay: v.PrivateReplay}) {
+		t.Fatal("Equal ignored OmitUnmatchedPrivate")
 	}
 	clone := v.Clone()
 	v.PrivateReplay[0].SourceAPI = "changed"

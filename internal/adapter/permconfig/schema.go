@@ -181,15 +181,12 @@ type Config struct {
 	// means the key was absent. The composition layer reads the maps; permconfig only
 	// carries them.
 	Models *ModelsSection `yaml:"models"`
-	// ReasoningEffort is the OPERATOR-TIER reasoning-effort scalar (the
-	// neutral vocabulary "" / "auto" / "low" / "medium" / "high" / "xhigh" / "max").
-	// Like Posture it is honoured ONLY from the user-global + CLI tiers; a
-	// project-tier file's reasoning-effort: key is IGNORED with a WARN
-	// (operator-tier only, for consistency — a project cannot raise the model's
-	// reasoning spend). Empty = absent (the resolver returns "" and composition uses
-	// the provider default). The composition layer sends each request the level
-	// its model accepts: this one, or the highest the model lists below it;
-	// permconfig only reads the scalar.
+	// ReasoningEffort is the DEPRECATED operator-tier reasoning-effort scalar
+	// ("" / "auto" / "low" / "medium" / "high" / "xhigh" / "max"). Set effort on
+	// the models.default alias instead. When configured, it logs a startup
+	// deprecation warning and applies only as a fallback for models.default when
+	// that alias sets no effort. Project-tier occurrences are ignored with a
+	// warning.
 	ReasoningEffort string `yaml:"reasoning-effort"`
 	// PlanModeAutoApprove is the OPERATOR-TIER plan-mode-auto-approve flag (issue
 	// #206). Like Posture/ReasoningEffort it is honoured ONLY
@@ -1778,18 +1775,31 @@ func (s *ModelSlots) UnmarshalYAML(node ast.Node) error {
 }
 
 // ModelAliasTarget is one operator alias target. An empty Provider preserves the
-// scalar, contextual-provider form; a non-empty Provider is an atomic pair.
+// scalar, contextual-provider form; a non-empty Provider pins the provider.
+// Effort is "" when omitted (inherit / fall through), "auto" when explicitly
+// pinned to the provider default, or one of EffortLevelTokens.
 type ModelAliasTarget struct {
 	// Provider optionally names the exact configured provider for this alias.
 	Provider string
 	// Model is the opaque provider model ID and is always required.
 	Model string
+	// Effort optionally pins the target reasoning effort ("auto", "low",
+	// "medium", "high", "xhigh", "max"). Empty means omitted.
+	Effort string
 }
 
 // ModelAliases is the strict models.aliases mapping.
 type ModelAliases map[string]ModelAliasTarget
 
-// UnmarshalYAML accepts scalar aliases and exact {provider, model} objects.
+func parseAliasEffort(path, raw string) (string, error) {
+	token := strings.ToLower(strings.TrimSpace(raw))
+	if token == "auto" || slices.Contains(EffortLevelTokens, token) {
+		return token, nil
+	}
+	return "", fmt.Errorf("%s: unknown effort level; use auto, %s", path, strings.Join(EffortLevelTokens, ", "))
+}
+
+// UnmarshalYAML accepts scalar aliases and strict {model, provider?, effort?} objects.
 func (a *ModelAliases) UnmarshalYAML(node ast.Node) error {
 	mapping, ok := permconfigMapping(node)
 	if !ok {
@@ -1809,20 +1819,31 @@ func (a *ModelAliases) UnmarshalYAML(node ast.Node) error {
 			if err := decodeStrictMapping(entry.Value, "models.aliases."+name, map[string]any{
 				"provider": &target.Provider,
 				modelKey:   &target.Model,
+				"effort":   &target.Effort,
 			}); err != nil {
 				return err
 			}
 			target.Provider = strings.TrimSpace(target.Provider)
 			target.Model = strings.TrimSpace(target.Model)
-			if target.Provider == "" || target.Model == "" {
-				return fmt.Errorf("models.aliases.%s: provider and model are both required and non-empty", name)
+			if target.Model == "" {
+				return fmt.Errorf("models.aliases.%s: model is required and non-empty", name)
+			}
+			if mappingHasKey(entry.Value, "provider") && target.Provider == "" {
+				return fmt.Errorf("models.aliases.%s.provider: must be non-empty when specified", name)
+			}
+			if mappingHasKey(entry.Value, "effort") {
+				effort, err := parseAliasEffort("models.aliases."+name+".effort", target.Effort)
+				if err != nil {
+					return err
+				}
+				target.Effort = effort
 			}
 			out[name] = target
 			continue
 		}
 		var scalar string
 		if err := yaml.NewDecoder(bytes.NewReader(nil)).DecodeFromNode(entry.Value, &scalar); err != nil {
-			return fmt.Errorf("models.aliases.%s: target must be a string or provider/model object", name)
+			return fmt.Errorf("models.aliases.%s: target must be a string or model object", name)
 		}
 		out[name] = ModelAliasTarget{Model: strings.TrimSpace(scalar)}
 	}
@@ -1844,9 +1865,12 @@ type ModelsSection struct {
 	Slots ModelSlots `yaml:"slots"`
 	// Aliases binds a short name to either a scalar model ID (bound to the
 	// effective configured default provider when present, otherwise contextual)
-	// or a strict provider/model object. CLI --model-alias replaces the whole
-	// lower-tier target with a contextual scalar; --model-alias-provider supplies
-	// its optional provider.
+	// or a strict object with required model and optional provider and effort
+	// fields. Optional provider pins the provider; optional effort (auto, low,
+	// medium, high, xhigh, max) sets the target reasoning effort (omitting
+	// effort uses auto). CLI --model-alias replaces the whole lower-tier target
+	// with a contextual scalar; --model-alias-provider and --model-alias-effort
+	// supply its optional provider and effort.
 	Aliases ModelAliases `yaml:"aliases"`
 	// Default is the operator-tier session-default model selector (alias or concrete
 	// id). A provider-aware alias selects the whole provider/model default; a

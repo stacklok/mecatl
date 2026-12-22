@@ -1,0 +1,31 @@
+    ifacemethod func (Clock).Now() time.Time
+    ifacemethod func (Clock).Wait(ctx context.Context, until time.Time) error
+    ifacemethod func (Resource).Shutdown(ctx context.Context) error
+    method func (*Group).Done() <-chan struct{}
+    method func (*Group).Err() error
+    method func (*Group).GroupID() id.GroupID
+    method func (*Group).Members(ctx context.Context, kind id.Kind, req groupstorage.MemberPageRequest) (groupstorage.MemberPage, error)
+    method func (*Group).Shutdown(ctx context.Context) error
+    method func (*Handle).Backend() history.Backend
+    method func (*Handle).Context() context.Context
+    method func (*Handle).GroupID() id.GroupID
+    method func (*Handle).ResourceID() id.ID
+    method func (*Manager).Load(ctx context.Context, gid id.GroupID) (*Group, error)
+    method func (*Manager).Shutdown(ctx context.Context) error
+    method func (ManagerConfig).Validate() error
+func Create[T Resource](ctx context.Context, g *Group, id id.ID, fn func(h *Handle) (T, error)) (T, error)
+func Load[T Resource](ctx context.Context, g *Group, id id.ID, fn func(h *Handle) (T, error)) (T, error)
+func NewManager(cfg ManagerConfig) (*Manager, error)
+type Clock interface{Now() time.Time; Wait(ctx context.Context, until time.Time) error}
+type Group struct{}
+type Handle struct{}
+type Manager struct{}
+type ManagerConfig struct{ResolveStorage func(context.Context, id.GroupID) (groupstorage.Backend, error); Clock Clock; LeaseDuration time.Duration; RenewInterval time.Duration; AttemptTimeout time.Duration; RetryInterval time.Duration; ShutdownTimeout time.Duration}
+type Resource interface{Shutdown(ctx context.Context) error}
+var ErrGroupShuttingDown error
+var ErrInvalid error
+var ErrInvalidConfig error
+var ErrLeaseLost error
+var ErrManagerClosed error
+var ErrResourceExists error
+var ErrResourceTypeMismatch error

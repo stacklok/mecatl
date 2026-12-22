@@ -28,8 +28,7 @@ type sessionDetailsView struct {
 	Placement     client.Placement
 	CreatedAt     int64
 	ModifiedAt    int64
-	ProviderID    string
-	ModelID       string
+	ResolvedModel client.ResolvedModel
 	Execution     []string
 }
 
@@ -69,6 +68,7 @@ func (m *Model) newSessionsSurface(startup bool) *sessionsState {
 		filter:                        ti,
 		deps:                          m.surfaceDeps(),
 		activeSessionID:               m.sessionID,
+		activeResolvedModel:           m.resolvedSessionModel,
 		pageRequestToken:              m.sessionsPageRequestToken,
 		transcriptSurfaceRequestToken: m.sessionsTranscriptRequestToken,
 		pager:                         m.deps.Sessions,
@@ -128,8 +128,7 @@ func (m Model) sessionDetails() sessionDetailsView {
 		Placement:     m.activePlacement,
 		CreatedAt:     m.sessionCreatedAt,
 		ModifiedAt:    m.sessionModifiedAt,
-		ProviderID:    m.resolvedSessionModel.ProviderID,
-		ModelID:       m.resolvedSessionModel.ModelID,
+		ResolvedModel: m.resolvedSessionModel,
 		Execution:     m.caps.Execution,
 	}
 }
@@ -169,7 +168,7 @@ func (m Model) openSessionDetails() (tea.Model, tea.Cmd) {
 	m.sessionDetailsOpen = true
 	m.prompt.Blur()
 	if m.deps.Session != nil {
-		return m, client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, m.sessionID)
+		return m, m.refreshResolvedModel(m.sessionID)
 	}
 	return m, nil
 }
@@ -253,8 +252,7 @@ func renderSessionDetails(th theme.Theme, details sessionDetailsView, hk helpKey
 	b.WriteString("Execution: " + executionCapabilityList(details.Execution) + "\n")
 	b.WriteString("Created: " + formatSessionTimestamp(details.CreatedAt) + "\n")
 	b.WriteString("Modified: " + formatSessionTimestamp(details.ModifiedAt) + "\n")
-	b.WriteString(row("Provider: ", details.ProviderID) + "\n")
-	b.WriteString(row("Model: ", details.ModelID) + "\n\n")
+	b.WriteString(row("Model: ", resolvedTuple(details.ResolvedModel)) + "\n\n")
 	copyHelp := "c: copy exact ID"
 	if details.DebugTargetID != "" {
 		copyHelp += "  t: copy exact target ID"
@@ -314,6 +312,7 @@ func (m Model) adoptAuthoritativeTranscript(row client.SessionListItem, loaded c
 	m = m.resetSession()
 	m = m.bindSessionID(row.ID)
 	m.freshSessionBinding = false
+	m.sessionSelectionAdopted = true
 	m.caps = snapshot.Capabilities
 	(&m).setResolvedSessionModel(snapshot.ResolvedModel)
 	m.activeMode = client.ModeString(client.ModeFromString(snapshot.Mode))
@@ -343,7 +342,7 @@ func (m Model) adoptAuthoritativeTranscript(row client.SessionListItem, loaded c
 	}
 	m.refreshView()
 	if m.deps.Session != nil {
-		cmd = tea.Batch(cmd, client.RefreshResolvedModelCmd(m.deps.Ctx, m.deps.Session, row.ID))
+		cmd = tea.Batch(cmd, m.refreshResolvedModel(row.ID))
 	}
 	cmd = tea.Batch(cmd, (&m).armLiveFeed())
 	return m, cmd, true

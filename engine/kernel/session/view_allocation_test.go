@@ -27,7 +27,7 @@ func allocationViewFixture(t *testing.T, fieldBytes, siblingBytes, count int) ma
 	p := session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16,
 		SoftMaxRetainedRecords: 1024, MaxRetainedRecords: 1024, SoftMaxPayloadBytes: 16 << 20, MaxPayloadBytes: 16 << 20,
 		SoftMaxDecodedWork: 1 << 34, MaxDecodedWork: 1 << 34}
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	mustBatch(t, err)
 	s := boundSession(t, h, p)
 	scope := s.Snapshot().SessionID()

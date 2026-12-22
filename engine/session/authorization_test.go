@@ -209,6 +209,7 @@ func TestAuthorizingRejectsConflictingMutations(t *testing.T) {
 			return s.Rehome(EnvironmentRef{Kind: EnvKindLocal, ID: "/other", Revision: "in-tree-v1"})
 		},
 		"mode":     func() error { return s.SetMode(ModePlan) },
+		"model":    func() error { return s.SetModelSelection("p", "m", "") },
 		"complete": s.Complete,
 		"stop":     func() error { return s.Stop(StopEndTurn) },
 		"cancel":   s.Cancel,

@@ -569,15 +569,29 @@ func isUpperHex(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'A' && b <= 'F'
 }
 
-// CreateSessionWithCarryover forks sourceSessionID with model overrides. Server
-// inheritance supplies placement, mode, limits, and any omitted model fields.
-func (c *Client) CreateSessionWithCarryover(ctx context.Context, sel ModelSelection, sourceSessionID string) (string, Capabilities, ResolvedModel, error) {
+// ForkWithCarryover forks sourceSessionID with the model and/or reasoning-
+// effort overrides described by change. Server inheritance supplies placement,
+// mode, limits, and any omitted model fields. Setting ResetModel or a pointer
+// to "" in ReasoningEffort requires Capabilities.SessionModelReset.
+func (c *Client) ForkWithCarryover(ctx context.Context, sourceSessionID string, change ModelChange) (string, Capabilities, ResolvedModel, error) {
 	if sourceSessionID == "" {
 		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: source session ID is required")
 	}
-	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), &mecatlv1.ForkSessionRequest{
-		SourceSessionId: sourceSessionID, ProviderId: sel.ProviderID, ModelId: sel.ModelID, ReasoningEffort: sel.ReasoningEffort,
-	})
+	req := &mecatlv1.ForkSessionRequest{SourceSessionId: sourceSessionID}
+	if change.ResetModel {
+		req.ResetModel = true
+	} else {
+		req.ProviderId = change.ProviderID
+		req.ModelId = change.ModelID
+	}
+	if change.ReasoningEffort != nil {
+		if *change.ReasoningEffort == "" {
+			req.ResetReasoningEffort = true
+		} else {
+			req.ReasoningEffort = *change.ReasoningEffort
+		}
+	}
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, sourceSessionID)), req)
 	if err != nil {
 		return "", Capabilities{}, ResolvedModel{}, fmt.Errorf("fork session: %w", err)
 	}
@@ -587,6 +601,16 @@ func (c *Client) CreateSessionWithCarryover(ctx context.Context, sel ModelSelect
 		return "", Capabilities{}, ResolvedModel{}, err
 	}
 	return resp.GetSessionId(), snapshot.Capabilities, snapshot.ResolvedModel, nil
+}
+
+// CreateSessionWithCarryover forks sourceSessionID with model overrides. Server
+// inheritance supplies placement, mode, limits, and any omitted model fields.
+func (c *Client) CreateSessionWithCarryover(ctx context.Context, sel ModelSelection, sourceSessionID string) (string, Capabilities, ResolvedModel, error) {
+	change := ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}
+	if sel.ReasoningEffort != "" {
+		change.ReasoningEffort = new(sel.ReasoningEffort)
+	}
+	return c.ForkWithCarryover(ctx, sourceSessionID, change)
 }
 
 func withoutSessionAffinity(ctx context.Context) context.Context {
@@ -656,6 +680,21 @@ func (c *Client) ForkSession(ctx context.Context, srcID, title, reasoningEffort 
 		SourceSessionId: srcID,
 		Title:           title,
 		ReasoningEffort: reasoningEffort,
+	})
+	if err != nil {
+		return "", fmt.Errorf("fork session: %w", err)
+	}
+	c.noteOpened(resp.GetSessionId())
+	return resp.GetSessionId(), nil
+}
+
+// ForkSessionResetEffort forks srcID while clearing any inherited reasoning
+// effort override back to unset (server/alias/slot default).
+func (c *Client) ForkSessionResetEffort(ctx context.Context, srcID, title string) (string, error) {
+	resp, err := c.svc.ForkSession(c.openingContext(withSessionAffinity(ctx, srcID)), &mecatlv1.ForkSessionRequest{
+		SourceSessionId:      srcID,
+		Title:                title,
+		ResetReasoningEffort: true,
 	})
 	if err != nil {
 		return "", fmt.Errorf("fork session: %w", err)

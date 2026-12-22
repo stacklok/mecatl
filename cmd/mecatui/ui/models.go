@@ -7,9 +7,36 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/terminaltext"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui/internal/bounded"
 )
+
+type switchReceiptKind uint8
+
+const (
+	switchReceiptNone switchReceiptKind = iota
+	switchReceiptModel
+	switchReceiptReset
+)
+
+// pendingSwitchReceipt records the structured kind and suffix of an in-flight
+// carryover or restart model switch so SessionReadyMsg can format the receipt
+// with the server's resolved tuple without matching prose strings.
+type pendingSwitchReceipt struct {
+	kind   switchReceiptKind
+	suffix string
+}
+
+func (m *Model) armModelSwitchReceipt(kind switchReceiptKind, suffix, fallbackNote string) {
+	m.pendingModelSwitchNote = fallbackNote
+	m.pendingModelSwitchReceipt = pendingSwitchReceipt{kind: kind, suffix: suffix}
+}
+
+func (m *Model) clearModelSwitchReceipt() {
+	m.pendingModelSwitchNote = ""
+	m.pendingModelSwitchReceipt = pendingSwitchReceipt{}
+}
 
 // models.go owns /models installation plus model-selection restart and persistence
 // effects. The dynamic picker state and rendering live in models_surface.go; durable
@@ -30,29 +57,337 @@ func (m Model) openModels() (tea.Model, tea.Cmd) {
 	ti.Placeholder = "filter models…"
 	ti.SetWidth(40)
 	ti.Focus()
-	m.modal = &modelsState{
-		view:         modelsPanel,
-		requestToken: requestToken,
-		catalog:      m.modelCatalog,
-		provenance:   m.modelProvenanceLine(),
-		loading:      true,
-		filter:       ti,
-		list:         new(bounded.List),
-		deps:         (&m).surfaceDeps(),
+	surface := &modelsState{
+		view:          modelsPanel,
+		requestToken:  requestToken,
+		catalog:       m.pickerModelCatalog(),
+		desiredEffort: m.pickerInitialEffort(),
+		loading:       true,
+		filter:        ti,
+		list:          new(bounded.List),
+		deps:          (&m).surfaceDeps(),
 	}
+	m.syncModelsProvenance(surface)
+	m.modal = surface
 	return m, tea.Batch(client.ListModelsCmd(m.deps.Ctx, m.deps.Models, requestToken), textinput.Blink)
 }
 
-// chooseModel applies a surface selection through the existing restart path.
-func (m Model) chooseModel(sel client.ModelSelection, label string) (tea.Model, tea.Cmd, bool) {
+// formatLabelWithEffort appends a sanitized "(effort)" suffix when effort is
+// non-empty, leaving label untouched otherwise.
+func formatLabelWithEffort(label, effort string) string {
+	if effort == "" {
+		return label
+	}
+	return label + " (" + terminaltext.SanitizeSingleLine(effort) + ")"
+}
+
+// selectionFromModelChange projects a client.ModelChange onto the corresponding
+// persisted client.ModelSelection. When ResetModel is true, ProviderID and
+// ModelID are cleared regardless of what the caller populated.
+func selectionFromModelChange(change client.ModelChange) client.ModelSelection {
+	sel := client.ModelSelection{}
+	if !change.ResetModel {
+		sel.ProviderID = change.ProviderID
+		sel.ModelID = change.ModelID
+	}
+	if change.ReasoningEffort != nil {
+		sel.ReasoningEffort = *change.ReasoningEffort
+	}
+	return sel
+}
+
+// chooseModelChange applies a combined (model, reasoning effort) ModelChange
+// atomically in one RPC (SetModel in place, carryover ForkSession, or fresh
+// CreateSession). It follows client.ModelChange's contract: ResetModel resets
+// the session's model to the server default; empty ProviderID and ModelID with
+// ResetModel false keeps the session's current model and applies only
+// ReasoningEffort. change.ReasoningEffort is a tri-state: nil preserves the
+// session's authoritative effort override, &"" clears the effort override back
+// to server/alias default, and a non-empty pointer sets that concrete tier.
+func (m Model) chooseModelChange(change client.ModelChange, label string) (tea.Model, tea.Cmd, bool) {
+	if change.ResetModel {
+		effort := ""
+		if change.ReasoningEffort != nil {
+			effort = *change.ReasoningEffort
+		}
+		return m.resetModelToDefault(effort)
+	}
+	if change.ProviderID == "" && change.ModelID == "" {
+		if change.ReasoningEffort == nil {
+			return m, nil, false
+		}
+		return m.switchEffort(m.effortSelection(*change.ReasoningEffort))
+	}
+	sel := selectionFromModelChange(change)
 	if label == "" {
 		label = modelSelLabel(sel)
 	}
-	m.pendingModelSwitchNote = modelSwitchNote(label)
+	displayLabel := label
+	if change.ReasoningEffort != nil {
+		displayLabel = formatLabelWithEffort(label, pickerEffortLabel(*change.ReasoningEffort))
+	}
+	wantClearEffort := change.ReasoningEffort != nil && *change.ReasoningEffort == ""
+	carryover := func(m Model, agentBound bool) (tea.Model, tea.Cmd, bool) {
+		forkChange := change
+		opts := carryoverOpts{agentBound: agentBound}
+		note := modelSwitchNote(displayLabel)
+		kind := switchReceiptModel
+		if wantClearEffort && !m.caps.SessionModelReset {
+			// Older servers without session_model_reset treat empty ForkSession
+			// effort as inherit. Keep the conversation, omit reset_reasoning_effort
+			// on the wire, clear only the saved workspace override for new sessions,
+			// and report honestly if an active effort override could not be cleared.
+			forkChange.ReasoningEffort = nil
+			opts.clearSavedEffort = true
+			if m.pickerInitialEffort() != "" {
+				note = modelSwitchNote(label) + " (saved effort cleared for new sessions; server kept active effort)"
+				kind = switchReceiptNone
+			} else {
+				note = modelSwitchNote(label)
+			}
+		}
+		(&m).armModelSwitchReceipt(kind, "", note)
+		return m.restartOnModelWithCarryover(forkChange, opts)
+	}
 	if m.sessionID != "" {
-		return m.restartOnModelWithCarryover(sel)
+		if m.canSwitchInPlace(sel) {
+			return m.switchInPlace(sel, change, displayLabel, "switching model…", modelSwitchedInPlaceNote(displayLabel), carryover)
+		}
+		return carryover(m, false)
+	}
+	(&m).armModelSwitchReceipt(switchReceiptModel, "", modelSwitchNote(displayLabel))
+	if change.ReasoningEffort == nil && !m.sessionSelectionAdopted {
+		sel.ReasoningEffort = m.createModelSelection.ReasoningEffort
 	}
 	return m.restartOnModel(sel)
+}
+
+// resetModelToDefault clears the session's explicit provider/model override and
+// workspace selection back to the server default. When effort is empty (the
+// default on the "Server default" row), it also clears any reasoning-effort
+// override so both model and effort return cleanly to server/alias config; when
+// effort is non-empty, it resets the model while applying that explicit effort.
+// On a server with session_model_switch and session_model_reset it attempts
+// SetModel in place and falls back to ForkWithCarryover when resetting crosses
+// providers or hits an agent-bound session. Older servers without
+// session_model_reset restart onto a fresh session with sel, unless this run's
+// session already runs the server default model, in which case a matching effort
+// only persists the cleared pick and a different effort uses switchEffort to
+// keep the conversation.
+func (m Model) resetModelToDefault(effort string) (tea.Model, tea.Cmd, bool) {
+	sel := client.ModelSelection{ReasoningEffort: effort}
+	label := formatLabelWithEffort(serverDefaultLabel, effort)
+	change := client.ModelChange{ResetModel: true, ReasoningEffort: new(effort)}
+	noteFor := func(suffix string) string {
+		return "reset to " + label + " — " + suffix
+	}
+	if m.sessionID != "" {
+		if m.caps.SessionModelSwitch && m.caps.SessionModelReset && m.deps.Session != nil {
+			return m.switchInPlace(sel, change, label,
+				"resetting to server default…", noteFor("same session"),
+				func(m Model, agentBound bool) (tea.Model, tea.Cmd, bool) {
+					(&m).armModelSwitchReceipt(switchReceiptReset, "conversation kept", noteFor("conversation kept"))
+					return m.restartOnModelWithCarryover(change, carryoverOpts{agentBound: agentBound})
+				})
+		}
+		if m.caps.SessionModelReset {
+			(&m).armModelSwitchReceipt(switchReceiptReset, "conversation kept", noteFor("conversation kept"))
+			return m.restartOnModelWithCarryover(change, carryoverOpts{})
+		}
+		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" &&
+			!m.liveSessionKeepsClearedPick {
+			if effort == m.createModelSelection.ReasoningEffort {
+				// The session already runs the server default at the requested effort
+				// (this run created it without a model pick, and no catalog reconcile
+				// cleared a pick that the live session or its /clear successor still
+				// runs): a restart would discard the conversation for nothing, so only
+				// persist the cleared pick.
+				(&m).setActiveModelSelection(sel)
+				m.pinWorkspaceToServerDefault()
+				m.statusMsg = m.deps.Theme.Style("success").Render(noteFor("already on server default"))
+				m.refreshView()
+				return m, m.saveSelectionCmd(sel), true
+			}
+			// Already on the server default model; only effort changes, so switchEffort
+			// keeps the conversation instead of restarting.
+			return m.switchEffort(sel)
+		}
+		(&m).armModelSwitchReceipt(switchReceiptReset, "new session", noteFor("new session"))
+		return m.restartOnModel(sel)
+	}
+	(&m).armModelSwitchReceipt(switchReceiptReset, "new session", noteFor("new session"))
+	return m.restartOnModel(sel)
+}
+
+// keepAdoptedModelAcrossSelectionClear records, before an effort-only switch
+// drops sessionSelectionAdopted, that a resumed session may run a model that
+// createModelSelection does not name (an effort-only pick leaves the model
+// empty), so a zero createModelSelection afterwards still does not mean the
+// session runs the server default.
+func (m *Model) keepAdoptedModelAcrossSelectionClear() {
+	if m.sessionSelectionAdopted {
+		m.liveSessionKeepsClearedPick = true
+	}
+}
+
+// setActiveModelSelection updates the three lockstep client selection fields
+// (picker active marker, next-session create selector, and this-session pick).
+func (m *Model) setActiveModelSelection(sel client.ModelSelection) {
+	m.modelCatalog.active = sel
+	m.createModelSelection = sel
+	m.pickedThisSession = sel
+}
+
+// preservedEffortForModelSwitch returns the explicit effort override to keep
+// in client state and models.yaml after an ordinary /models pick (whose
+// ReasoningEffort was empty) succeeds.
+//
+//   - On an agent-bound fallback (agentBound == true), the server intentionally
+//     leaves Override* fields empty because the agent definition owns the
+//     session's model and effort. Keep the client's own explicit
+//     createModelSelection.ReasoningEffort when !m.sessionSelectionAdopted so a
+//     workspace override is not wiped while an agent-definition effort never
+//     leaks into models.yaml.
+//   - Under session_model_reset on an ordinary session, resolved.OverrideReasoningEffort
+//     is authoritative (distinguishing explicit overrides, including "auto",
+//     from inherited plan-slot, alias, or CLI effort "").
+//   - On older servers without session_model_reset, prefer
+//     resolved.RequestedReasoningEffort, falling back to local
+//     createModelSelection.ReasoningEffort ("auto", or any explicit local tier
+//     when the older server does not echo effort fields) when
+//     !m.sessionSelectionAdopted.
+func (m Model) preservedEffortForModelSwitch(resolved client.ResolvedModel, agentBound bool) string {
+	if agentBound {
+		if !m.sessionSelectionAdopted {
+			return m.createModelSelection.ReasoningEffort
+		}
+		return ""
+	}
+	if m.caps.SessionModelReset {
+		return resolved.OverrideReasoningEffort
+	}
+	if resolved.RequestedReasoningEffort != "" {
+		return resolved.RequestedReasoningEffort
+	}
+	if !m.sessionSelectionAdopted && (m.createModelSelection.ReasoningEffort == effortAuto || resolved.ReasoningEffort == "") {
+		return m.createModelSelection.ReasoningEffort
+	}
+	return ""
+}
+
+// canSwitchInPlace reports whether sel can change the bound session's model or
+// effort with SetModel instead of a new session: the server advertises the
+// feature, and sel stays on the session's own provider. A session whose provider
+// is not yet known keeps the fork, which resolves it server-side, and so does a
+// provider change, which would strip the provider state from the history.
+func (m Model) canSwitchInPlace(sel client.ModelSelection) bool {
+	if !m.caps.SessionModelSwitch || m.sessionID == "" || m.deps.Session == nil {
+		return false
+	}
+	current := m.resolvedSessionModel.ProviderID
+	return current != "" && (sel.ProviderID == current || sel.ProviderID == "" && sel.ModelID == "")
+}
+
+// modelSwitchedInPlaceNote is the receipt for a switch that kept the session.
+func modelSwitchedInPlaceNote(label string) string {
+	return "switched to " + terminaltext.SanitizeSingleLine(label) + " — same session"
+}
+
+// resolvedInPlaceSwitchNote formats the post-RPC status receipt for an in-place
+// SetModel switch using the server's resolved provider/model (effort) tuple
+// when advertised, falling back to msg.note on older servers.
+func (m Model) resolvedInPlaceSwitchNote(msg modelSetReadyMsg) string {
+	tuple := m.resolvedModelTuple()
+	if tuple == "" {
+		return msg.note
+	}
+	switch {
+	case msg.resetModel:
+		return "reset to server default · " + tuple + " — same session"
+	case msg.sel.ProviderID == "" && msg.sel.ModelID == "":
+		if msg.sel.ReasoningEffort == "" {
+			return "effort reset to default · " + tuple
+		}
+		return "effort set to " + tuple
+	default:
+		return modelSwitchedInPlaceNote(tuple)
+	}
+}
+
+// resolvedSwitchNote formats a carryover/restart switch receipt using the
+// server's resolved provider/model (effort) tuple once SessionReadyMsg arrives,
+// preserving verbatim caveat notices (switchReceiptNone) and falling back to
+// fallback when no resolved model is echoed.
+func (m Model) resolvedSwitchNote(receipt pendingSwitchReceipt, fallback string) string {
+	tuple := m.resolvedModelTuple()
+	if tuple == "" {
+		return fallback
+	}
+	switch receipt.kind {
+	case switchReceiptModel:
+		return modelSwitchNote(tuple)
+	case switchReceiptReset:
+		if receipt.suffix != "" {
+			return "reset to server default · " + tuple + " — " + receipt.suffix
+		}
+		return "reset to server default · " + tuple
+	default:
+		return fallback
+	}
+}
+
+// modelSetReadyMsg reports a SetModel that the server applied. The session id,
+// transcript, usage and live feed are untouched, so only the model-derived
+// state is refreshed from the returned snapshot.
+type modelSetReadyMsg struct {
+	token          uint64
+	sessionID      string
+	sel            client.ModelSelection
+	explicitEffort bool
+	resetModel     bool
+	note           string
+	snapshot       client.SessionSnapshot
+}
+
+// modelSetFailedMsg reports a SetModel the server refused. The session was not
+// changed, so the model state stays exactly as it was.
+type modelSetFailedMsg struct {
+	token     uint64
+	sessionID string
+	what      string
+	err       error
+	// fallback is the fork path the same pick took before SetModel. The server
+	// refuses an agent-bound session or a cross-provider model reset, which the
+	// client cannot always tell apart up front, so those refusals run it instead
+	// of showing an error. agentBound reports whether the refusal was specifically
+	// an agent-bound session (where the server leaves Override* fields empty).
+	fallback func(Model, bool) (tea.Model, tea.Cmd, bool)
+}
+
+// switchInPlace asks the server to change the bound session's model and/or
+// effort in place. Unlike the fork handoffs it closes nothing and rebinds
+// nothing, so the session id, the transcript, the counters and the live feed all
+// stay. Input is held (phaseConnecting) until the answer, and the local
+// selection and persisted pick change only once the server has applied it.
+func (m Model) switchInPlace(sel client.ModelSelection, change client.ModelChange, what, status, note string, fallback func(Model, bool) (tea.Model, tea.Cmd, bool)) (tea.Model, tea.Cmd, bool) {
+	m.modelSwitchRequestToken++
+	token := m.modelSwitchRequestToken
+	m.phase = phaseConnecting
+	m.statusMsg = status
+	m.refreshView()
+	deps, id := m.deps, m.sessionID
+	cmd := func() tea.Msg {
+		snapshot, err := deps.Session.SetModel(deps.Ctx, id, change)
+		if err != nil {
+			return modelSetFailedMsg{token: token, sessionID: id, what: what, err: err, fallback: fallback}
+		}
+		return modelSetReadyMsg{
+			token: token, sessionID: id, sel: sel,
+			explicitEffort: change.ReasoningEffort != nil, resetModel: change.ResetModel,
+			note: note, snapshot: snapshot,
+		}
+	}
+	return m, tea.Batch(cmd, m.sp.Tick), true
 }
 
 // modelSwitchNote is the transient status note armed at chooseModel time and surfaced
@@ -78,9 +413,12 @@ func (m Model) restartOnModel(sel client.ModelSelection) (tea.Model, tea.Cmd, bo
 	m = m.endRun("")
 
 	oldID := m.sessionID
-	m.modelCatalog.active = sel
-	m.createModelSelection = sel
-	m.pickedThisSession = sel
+	(&m).setActiveModelSelection(sel)
+	m.sessionSelectionAdopted = false
+	m.liveSessionKeepsClearedPick = false
+	if sel.ProviderID == "" && sel.ModelID == "" {
+		m.pinWorkspaceToServerDefault()
+	}
 	// Suppress the first-run welcome splash for the rest of the run (resetSession
 	// empties the conversation; without this the restart's empty-idle frame re-fires
 	// the first-run splash on every model switch).
@@ -129,32 +467,50 @@ func (m Model) restartOnModelCmd(oldID string, sel client.ModelSelection) tea.Cm
 	}
 }
 
+// carryoverOpts carries client-only commit context for a carryover fork that is
+// not part of the wire client.ModelChange itself.
+type carryoverOpts struct {
+	// clearSavedEffort clears only the client's saved/active effort override
+	// without asking an older server without session_model_reset to clear
+	// effort on ForkSession.
+	clearSavedEffort bool
+	// agentBound marks a fallback from an agent-bound SetModel refusal, where
+	// the server intentionally leaves ResolvedModel.Override* fields empty.
+	agentBound bool
+}
+
 // restartOnModelWithCarryover creates a target session from the server-owned source
 // transcript, then adopts the target's authoritative transcript before it rebinds
-// the UI. The old session remains fully projected while the handoff is connecting:
-// only its live feed is disarmed, preventing old-session events from entering the
-// target transition. This makes failed creation or hydration recoverable without
-// reconstructing local state.
-func (m Model) restartOnModelWithCarryover(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
+// the UI. Like switchInPlace, local selection state, adoption flags, and workspace
+// persistence stay untouched until modelSwitchReadyMsg commits the target, so a
+// failed fork leaves the still-live source session intact and models.yaml is
+// written at most once per switch.
+func (m Model) restartOnModelWithCarryover(change client.ModelChange, opts carryoverOpts) (tea.Model, tea.Cmd, bool) {
 	m = m.endRun("")
 
 	oldID := m.sessionID
-	m.modelCatalog.active = sel
-	m.createModelSelection = sel
-	m.pickedThisSession = sel
 	m.restartedThisRun = true
 	m.restartFailed = false
 	m.modelSwitchRequestToken++
 	m.disarmLiveFeed()
 	m.phase = phaseConnecting
 	m.statusMsg = "switching model — adopting server transcript…"
+	if change.ResetModel {
+		m.statusMsg = "resetting to server default — adopting server transcript…"
+	}
 	m.refreshView()
-	return m, tea.Batch(m.carryoverCmd(oldID, sel, m.modelSwitchRequestToken), m.saveSelectionCmd(sel), m.sp.Tick), true
+	return m, tea.Batch(m.carryoverCmdWithOpts(oldID, change, m.modelSwitchRequestToken, opts), m.sp.Tick), true
 }
 
+// modelSwitchReadyMsg reports a carryover fork whose target transcript is
+// complete and correlated. Selection state and workspace persistence commit on
+// this message (matching modelSetReadyMsg) so failed forks leave source state
+// intact and models.yaml is written once.
 type modelSwitchReadyMsg struct {
 	token      uint64
 	sourceID   string
+	change     client.ModelChange
+	opts       carryoverOpts
 	ready      client.SessionReadyMsg
 	transcript client.SessionTranscript
 }
@@ -181,19 +537,30 @@ type effortHandoffFailedMsg struct {
 	err      error
 }
 
-// and validated. The transcript is the server's post-carryover truth (including
-// cross-provider provider-state stripping), not the old local projection.
+// carryoverCmd forks sourceSessionID with explicit model overrides and loads the
+// authoritative target transcript.
 func (m Model) carryoverCmd(oldID string, sel client.ModelSelection, token uint64) tea.Cmd {
+	change := client.ModelChange{ProviderID: sel.ProviderID, ModelID: sel.ModelID}
+	if sel.ReasoningEffort != "" {
+		change.ReasoningEffort = new(sel.ReasoningEffort)
+	}
+	return m.carryoverCmdWithOpts(oldID, change, token, carryoverOpts{})
+}
+
+// carryoverCmdWithOpts forks sourceSessionID with change and validates the
+// target's authoritative transcript.
+func (m Model) carryoverCmdWithOpts(oldID string, change client.ModelChange, token uint64, opts carryoverOpts) tea.Cmd {
 	deps := m.deps
 	mode := m.desiredMode()
+	errLabel := modelSelLabel(selectionFromModelChange(change))
 	return func() tea.Msg {
-		id, caps, resolved, err := deps.Session.CreateSessionWithCarryover(deps.Ctx, oldID, sel)
+		id, caps, resolved, err := deps.Session.ForkWithCarryover(deps.Ctx, oldID, change)
 		if err != nil {
-			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: modelSelLabel(sel), err: err}
+			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: errLabel, err: err}
 		}
 		if deps.Transcript == nil {
 			_ = deps.Session.CloseSession(deps.Ctx, id)
-			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: modelSelLabel(sel), err: errors.New("authoritative target transcript is unavailable")}
+			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: errLabel, err: errors.New("authoritative target transcript is unavailable")}
 		}
 		transcript, err := deps.Transcript.GetSessionTranscript(deps.Ctx, id)
 		if err != nil || !transcript.Complete || transcript.SessionID != id {
@@ -205,10 +572,10 @@ func (m Model) carryoverCmd(oldID string, sel client.ModelSelection, token uint6
 				}
 			}
 			_ = deps.Session.CloseSession(deps.Ctx, id)
-			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: modelSelLabel(sel), err: err}
+			return modelSwitchFailedMsg{token: token, sourceID: oldID, model: errLabel, err: err}
 		}
 		return modelSwitchReadyMsg{
-			token: token, sourceID: oldID,
+			token: token, sourceID: oldID, change: change, opts: opts,
 			ready:      client.SessionReadyMsg{SessionID: id, Capabilities: caps, ResolvedModel: resolved, Mode: mode},
 			transcript: transcript,
 		}
@@ -226,15 +593,64 @@ func (m Model) carryoverCmd(oldID string, sel client.ModelSelection, token uint6
 // the effort delta rides the call), so capabilities are unchanged across the fork;
 // m.caps is left in place and the new session's SessionReadyMsg re-binds it.
 func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
+	if m.canSwitchInPlace(sel) {
+		// Only the effort changes, and the session's own model stays untouched.
+		effort := sel.ReasoningEffort
+		note := "effort set to " + pickerEffortLabel(effort)
+		if effort == "" {
+			note = "effort reset to default (server/alias)"
+		}
+		return m.switchInPlace(sel, client.ModelChange{ReasoningEffort: &effort}, "effort "+pickerEffortLabel(effort),
+			"switching effort…", note, func(m Model, _ bool) (tea.Model, tea.Cmd, bool) {
+				// The in-place switch was refused (for example an agent-bound
+				// session). Take the route a not-in-place pick takes, so a server
+				// that cannot clear effort on a fork is not asked to.
+				return m.forkOrClearEffort(sel)
+			})
+	}
+	return m.forkOrClearEffort(sel)
+}
+
+// forkOrClearEffort forks the conversation at sel's effort. A clear against a
+// server without session_model_reset only clears the saved override instead.
+func (m Model) forkOrClearEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
+	if sel.ReasoningEffort == "" && !m.caps.SessionModelReset {
+		// An older server without session_model_switch or session_model_reset
+		// treats an empty ForkSession reasoning_effort as inherit rather than
+		// clear, so clear the persisted override honestly without lying about
+		// the active session.
+		m.modelCatalog.active = sel
+		m.createModelSelection = sel
+		m.keepAdoptedModelAcrossSelectionClear()
+		m.sessionSelectionAdopted = false
+		if sel.IsZero() {
+			m.pickedThisSession = client.ModelSelection{}
+			m.pinWorkspaceToServerDefault()
+		}
+		m.statusMsg = m.deps.Theme.Style("warning").Render(
+			"saved effort override cleared for new sessions (server cannot clear effort on an active session)")
+		focusCmd := m.prompt.Focus()
+		m.refreshView()
+		return m, tea.Batch(focusCmd, m.saveSelectionCmd(sel)), true
+	}
+	return m.forkOnEffort(sel)
+}
+
+// forkOnEffort is the fork-resume half of switchEffort, used when the server cannot
+// change the effort in place.
+func (m Model) forkOnEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
 	// Cancel any in-flight run FIRST (same endRun rationale as restartOnModel: bump
 	// streamGen + tear down the stream so nothing stays subscribed to the
 	// soon-to-be-closed source session). Safe when idle (endRun is a no-op then).
 	m = m.endRun("")
 
 	oldID := m.sessionID
-	m.modelCatalog.active = sel
-	m.createModelSelection = sel
-	m.pickedThisSession = sel
+	(&m).setActiveModelSelection(sel)
+	m.keepAdoptedModelAcrossSelectionClear()
+	m.sessionSelectionAdopted = false
+	if sel.IsZero() {
+		m.pinWorkspaceToServerDefault()
+	}
 	// Suppress the first-run welcome splash for the rest of the run — the fork keeps
 	// the transcript, but a fork at turn 0 (empty conversation) would otherwise
 	// re-fire the splash on the switch's empty-idle frame (same rationale as
@@ -278,7 +694,15 @@ func (m Model) switchEffortCmd(oldID string, sel client.ModelSelection, token ui
 	deps := m.deps
 	mode := m.desiredMode()
 	return func() tea.Msg {
-		targetID, err := deps.Session.ForkSession(deps.Ctx, oldID, sel.ReasoningEffort)
+		var (
+			targetID string
+			err      error
+		)
+		if sel.ReasoningEffort == "" {
+			targetID, err = deps.Session.ForkSessionResetEffort(deps.Ctx, oldID)
+		} else {
+			targetID, err = deps.Session.ForkSession(deps.Ctx, oldID, sel.ReasoningEffort)
+		}
 		if err != nil {
 			return effortHandoffFailedMsg{token: token, sourceID: oldID, sel: sel, err: err}
 		}
@@ -304,13 +728,11 @@ type restartFailedMsg struct {
 	model string
 }
 
-// modelSelLabel is the human label for a selection used in the restart-failure
-// status — the model id (the part the user picked), falling back to the provider id.
+// modelSelLabel is the human label for a selection used in error and fallback
+// statuses — provider/model when both are known, falling back to whichever half
+// is present.
 func modelSelLabel(sel client.ModelSelection) string {
-	if sel.ModelID != "" {
-		return sel.ModelID
-	}
-	return sel.ProviderID
+	return modeldisplay.QualifiedID(sel.ProviderID, sel.ModelID)
 }
 
 // saveSelectionCmd persists the selection via the injected SelectionStore off the
@@ -332,15 +754,21 @@ func (m Model) saveSelectionCmd(sel client.ModelSelection) tea.Cmd {
 // selectionSavedMsg is the result of a SelectionStore.Save (nil err on success).
 type selectionSavedMsg struct{ err error }
 
-// setGlobalDefault sets the picker CURSOR row as the client global default: it
-// updates the in-memory ★ marker, shows a confirm toast, and fires the persist Cmd
-// (SaveGlobalDefault, off the update goroutine). It does NOT change the active
-// selection (the ● marker) or the live/next session — the global default only steers
-// NEW/unseen workspaces. A cursor past the list end is a no-op (defensive).
+// setGlobalDefault sets or clears the client global default: a non-zero sel
+// marks the ★ row and persists it; a zero sel clears the global default so new
+// workspaces use the server default. It does NOT change the active selection
+// (the ● marker) or the live/next session — the global default only steers
+// NEW/unseen workspaces.
 func (m Model) setGlobalDefault(sel client.ModelSelection, label string) (tea.Model, tea.Cmd) {
 	m.modelCatalog.globalDefault = sel
-	m.statusMsg = m.deps.Theme.Style("success").Render(
-		"global default set: " + terminaltext.Sanitize(label) + " (used by new workspaces)")
+	m.deps.GlobalDefault = sel
+	if sel.IsZero() {
+		m.statusMsg = m.deps.Theme.Style("success").Render(
+			"global default cleared (new workspaces use server default)")
+	} else {
+		m.statusMsg = m.deps.Theme.Style("success").Render(
+			"global default set: " + terminaltext.Sanitize(label) + " (used by new workspaces)")
+	}
 	return m, m.saveGlobalDefaultCmd(sel)
 }
 

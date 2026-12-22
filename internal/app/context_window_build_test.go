@@ -9,7 +9,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestResolvedSessionProjectionPreservesSelectorSemantics(t *testing.T) {
@@ -43,7 +43,7 @@ func TestResolvedSessionProjectionPreservesSelectorSemantics(t *testing.T) {
 
 func TestBuildOperatorContextWindowsFeedEchoListAndPerSessionFactory(t *testing.T) {
 	const (
-		model          = "gpt-5"
+		model          = "gpt-6.2-sol"
 		operatorWindow = 321_000
 		cliWindow      = 111_000
 	)
@@ -61,11 +61,11 @@ func TestBuildOperatorContextWindowsFeedEchoListAndPerSessionFactory(t *testing.
 			if err := os.MkdirAll(projectDir, 0o700); err != nil {
 				t.Fatalf("mkdir project config: %v", err)
 			}
-			project := "models:\n  default: gpt-5\n  context_windows:\n    openai:\n      gpt-5: 999000\n"
+			project := "models:\n  default: gpt-6.2-sol\n  context_windows:\n    openai:\n      gpt-6.2-sol: 999000\n"
 			if err := os.WriteFile(filepath.Join(projectDir, "settings.yaml"), []byte(project), 0o600); err != nil {
 				t.Fatalf("write project config: %v", err)
 			}
-			operator := writeOperatorSettingsFile(t, "models:\n  aliases:\n    routed: gpt-5\n  default: routed\n  allowlist: [gpt-5]\n  context_windows:\n    openai:\n      gpt-5: 321000\n")
+			operator := writeOperatorSettingsFile(t, "models:\n  aliases:\n    routed: gpt-6.2-sol\n  default: routed\n  allowlist: [gpt-6.2-sol]\n  context_windows:\n    openai:\n      gpt-6.2-sol: 321000\n")
 
 			built, err := buildIsolated(t, context.Background(), Config{
 				Workspace:               workspace,

@@ -113,29 +113,16 @@ if [ "$qualified" = 1 ]; then
   fi
   provider_image=$(handoff_image provider)
   agent_image=$(handoff_image agent)
-  workload_image=$(handoff_image workload)
   printf 'live qualified_handoff=verified preparation=reused\n'
 else
 provider_tag=$(build_ko ./cmd/mecatl-execution-provider ko.local/mecatl-execution-provider)
 agent_tag=$(build_ko ./cmd/mecak8s ko.local/mecak8s)
-if [ "$runtime" = podman ]; then
-  podman image exists docker.io/library/golang:1.27.3 || podman pull docker.io/library/golang:1.27.3 >/dev/null
-  go_digest=$(podman image inspect docker.io/library/golang:1.27.3 --format '{{.Digest}}')
-else
-  docker image inspect docker.io/library/golang:1.27.3 >/dev/null 2>&1 || docker pull docker.io/library/golang:1.27.3 >/dev/null
-  go_ref=$(docker image inspect docker.io/library/golang:1.27.3 --format '{{index .RepoDigests 0}}')
-  go_digest=${go_ref#*@}
-fi
-go_image="docker.io/library/golang@${go_digest}"
-workload_tag=localhost/mecatl-execution-workload:e2e
-$runtime build --build-arg GO_IMAGE="$go_image" -f "$root/build/execution-workload/Dockerfile" -t "$workload_tag" "$root" >/dev/null
 provider_image=$(load_image "$provider_tag")
 agent_image=$(load_image "$agent_tag")
-workload_image=$(load_image "$workload_tag")
-printf 'provider=%s\nagent=%s\nworkload=%s\ngo_base=%s\n' "$provider_image" "$agent_image" "$workload_image" "$go_image" >"$state/images/live-proof"
+printf 'provider=%s\nagent=%s\n' "$provider_image" "$agent_image" >"$state/images/live-proof"
 
 # Consume the already-qualified storage and synthetic security state. Preserve
-# Kind's local-path helper configuration; the non-root workload is not its helper.
+# Kind's local-path helper configuration; the non-root Go image is not its helper.
 # Live mode does not replace projected execution TLS Secrets or read private material back.
 # A real provider credential is staged only after this deterministic rerun passes.
 kube -n execution-qualification create configmap execution-mock --from-file=mock-script.json="$root/deploy/mecatl-execution-kind/mock-script.json" --dry-run=client -o yaml | kube apply -f -

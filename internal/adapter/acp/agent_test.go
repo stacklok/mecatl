@@ -31,7 +31,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/acp"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // scriptTool is a minimal mutating Tool: it returns a fixed body and records
@@ -158,7 +158,7 @@ func newServiceCfg(t *testing.T, llm *mockllm.Provider, rules []governance.Rule,
 		// computed), not the engine. In these tests there is no catalog/selector, so the
 		// intersection is the bare adapter caps — source them from the wired provider.
 		DefaultCapabilities: llm.Capabilities(),
-		SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: engine, Capabilities: llm.Capabilities(), Close: func() error { return nil }}, nil
 		},
 	}
@@ -782,10 +782,13 @@ type fakeSessionEngine struct {
 	engine *agent.Engine
 }
 
-func (f *fakeSessionEngine) factory(_ context.Context, _ server.ProviderSelector, specs []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+func (f *fakeSessionEngine) factory(_ context.Context, _ server.ProviderSelector, specs []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 	f.mu.Lock()
 	f.called++
-	f.specs = specs
+	f.specs = nil
+	for _, spec := range specs {
+		f.specs = append(f.specs, spec.(mcp.ServerConfig))
+	}
 	f.mu.Unlock()
 	return server.SessionEngineResult{Engine: f.engine, Close: func() error { return nil }}, nil
 }
@@ -1626,7 +1629,7 @@ type closingSessionEngine struct {
 	engine *agent.Engine
 }
 
-func (f *closingSessionEngine) factory(_ context.Context, _ server.ProviderSelector, _ []mcp.ServerConfig, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+func (f *closingSessionEngine) factory(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
 	f.mu.Lock()
 	f.called++
 	f.mu.Unlock()

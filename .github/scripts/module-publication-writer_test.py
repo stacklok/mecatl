@@ -529,7 +529,7 @@ class WorkflowTests(unittest.TestCase):
                     "${{ needs.preflight.outputs.source }}": self.source,
                     "${{ needs.preflight.outputs.versions }}": json.dumps(self.versions),
                     "${{ needs.preflight.outputs.branch }}": self.branch,
-                    "${{ needs.adapters.outputs.head }}": parent,
+                    "${{ needs.serverkit.outputs.head }}": parent,
                     "${{ steps.app.outputs.token }}": "fixture-not-a-secret",
                     "${{ needs.prepare.outputs.selected == 'true' && needs.publish.outputs.head || inputs.parent }}":
                         published if module in self.versions else parent}
@@ -663,7 +663,8 @@ class WorkflowTests(unittest.TestCase):
     def test_public_failure_stops_before_next_preparation_or_write(self):
         self.assertEqual(self.flow(fail_proof=True), "proof")
         self.assertEqual([event for event in self.events if event[0] == "prepare"],
-                         [("prepare", "agentdef"), ("prepare", "engine")])
+                         [("prepare", "agentdef"), ("prepare", "identitybroker"),
+                          ("prepare", "engine")])
         self.assertEqual([event for event in self.events if event[0] == "publish"], [("publish", "engine")])
         self.assertIn("tags/engine/v0.2.0", self.api.refs)
         self.assertFalse(self.api.pulls)

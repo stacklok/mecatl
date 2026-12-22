@@ -56,6 +56,7 @@ tests:
     set:
       identityBroker.settings:
         idJAGMaxLifetime: 8h
+        scheduleGrantMaxLifetime: 72h
         idJAGLifetime: 2m
         credentialLifetime: 30m
         clientAssertionLifetime: 45s
@@ -87,8 +88,17 @@ tests:
                   "key_set_file": "/var/run/secrets/identity-broker/broker-client-key-set/jwks.json"
                 }
               },
+              "schedule_grant_max_lifetime": "72h",
               "trust_domain": "agents.example.com"
             }
+  # Schedule grants stay off unless set: no setting renders by default.
+  - it: renders scheduleGrantMaxLifetime alone
+    template: templates/identity-broker-configmap.yaml
+    set:
+      identityBroker.settings.scheduleGrantMaxLifetime: 72h
+    asserts:
+      - matchRegex: {path: 'data["identity-broker.json"]', pattern: '"schedule_grant_max_lifetime": "72h"'}
+      - notMatchRegex: {path: 'data["identity-broker.json"]', pattern: id_jag_max_lifetime|id_jag_lifetime|credential_lifetime|client_assertion_lifetime|clock_skew|request_timeout}
   - it: renders idJAGMaxLifetime alone
     template: templates/identity-broker-configmap.yaml
     set:
@@ -246,6 +256,20 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "identityBroker.settings.idJAGLifetime requires identityBroker.as1.issuer: only a hosted AS-1 issues ID-JAGs"
+  - it: rejects scheduleGrantMaxLifetime without AS-1
+    template: templates/deployment.yaml
+    set:
+      identityBroker.settings.scheduleGrantMaxLifetime: 72h
+      identityBroker.subjectClaim: ""
+      identityBroker.as1.issuer: ""
+      identityBroker.as1.tuiClientID: ""
+      identityBroker.as1.upstream.issuer: ""
+      identityBroker.as1.upstream.clientID: ""
+      identityBroker.keys.as1Signing.secretName: ""
+      identityBroker.keys.as1Signing.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "identityBroker.settings.scheduleGrantMaxLifetime requires identityBroker.as1.issuer: only a hosted AS-1 issues schedule grants"
   - it: renders the other settings without AS-1
     template: templates/identity-broker-configmap.yaml
     set:

@@ -319,6 +319,29 @@ describe("event unions", () => {
     await http.close();
   });
 
+  it("maps a schedule-setup ask's schedule, and none for an ordinary ask", () => {
+    const ask = (scheduleSetup?: { digest: string; name: string }) =>
+      decodeEvent(
+        create(EventSchema, {
+          type: "permission.ask",
+          ask: {
+            askId: "ask-1",
+            tool: "Schedule",
+            args: "{}",
+            reason: "set it up?",
+            ...(scheduleSetup ? { scheduleSetup } : {}),
+          },
+        }),
+        "grpc",
+      );
+    const setup = ask({ digest: "1:abc", name: "nightly" });
+    if (setup.kind !== "permission.ask") throw new Error("expected permission.ask");
+    expect(setup.payload.scheduleSetup).toEqual({ digest: "1:abc", name: "nightly" });
+    const ordinary = ask();
+    if (ordinary.kind !== "permission.ask") throw new Error("expected permission.ask");
+    expect(ordinary.payload).not.toHaveProperty("scheduleSetup");
+  });
+
   it("normalizes control refusals as typed client-visible events", () => {
     const event = decodeEvent(
       create(EventSchema, {

@@ -12,9 +12,19 @@ production entry points unchanged unless Joe explicitly approves integration.
   owners may import `codec`, never the reverse.
 - Do not wrap, embed, alias, or import the legacy `session.Session` aggregate.
 - Review new public contracts in coherent, useful slices before adding consumers.
-- Keep model/provider, host, learning, and delegation machinery out of this slice.
-- Keep generated public API snapshots current. During this early kernel experiment,
-  skip compatibility notes and changelog bookkeeping.
+- Keep provider SDKs, host, learning, and delegation machinery out of `engine/kernel/`.
+  The model seam is the provisional provider-neutral `modelexec.Invoker`; the
+  provisional OpenAI Responses adapter lives downstream in `provider/openai/kernel`
+  (part of `go.work`, so breaking `engine/kernel/*` changes must update it in the
+  same PR, and a breaking kernel change blocks `provider/openai` standalone
+  qualification and publication until `engine` is released).
+- **Pre-production greenfield:** the kernel is nascent and has no production users
+  or persisted session data to preserve until Joe says otherwise. Evolve APIs,
+  schemas, and persisted formats directly when fixing bugs or removing friction —
+  make breaking changes cleanly in place (updating in-repo callers such as
+  `provider/openai/kernel` and regenerating `engine/api/*.txt` snapshots), and
+  omit migrations, backward-compatibility shims, historical-format notes, and
+  changelog bookkeeping.
 
 ## Code organization and documentation
 
@@ -38,6 +48,13 @@ patterns here as they emerge; keep unrelated legacy cleanup out of scope.
   Keep the declaration, methods, and type-specific helpers together, including
   validation, cloning, equality, and encoding/decoding. Avoid capability-wide
   files such as `dto.go` or `validate.go` that scatter each type's implementation.
+- Order each owning-type file from outside in: exported API first, then the
+  package-internal caller surface (unexported types, methods, and functions
+  called by sibling files in the same package), then file-private state and
+  helpers. When a type has a non-trivial package-internal seam (as in
+  `modelresilience/breaker.go`), separate the package-internal caller surface
+  from file-private internals with concise section comments so readers can see
+  what sibling files depend on without scanning the package.
 - Keep a record DTO's exclusively owned sub-structs in the record's file, with
   their methods and helpers. Put types shared across records in clearly named
   files; generated codec references alone do not constitute sharing. Separate
@@ -53,7 +70,7 @@ patterns here as they emerge; keep unrelated legacy cleanup out of scope.
   types and functions: responsibility, invariants, ownership, and ordering or
   failure semantics where relevant. Keep comments concise; explain contracts
   and non-obvious rationale rather than narrating the code.
-- Persistence DTOs document the long-term format. Document each type and field's
+- Persistence DTOs document the current format: each type and field's
   meaning, identity scope, required/optional status, zero/empty behavior, ordering,
   and ownership where relevant. Distinguish payload-local validation from checks
   supplied by the enclosing context or aggregate.

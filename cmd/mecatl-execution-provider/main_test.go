@@ -36,6 +36,7 @@ func TestProviderStartupRejectsLegacyProfileConfiguration(t *testing.T) {
 		"--executor-client-uri=spiffe://mecatl.test/provider",
 		"--executor-ca-secret=roots",
 		"--executor-trust-configmap=trust",
+		"--executor-image=" + testExecutorImage,
 	}
 	if err := run(); err == nil || !strings.Contains(err.Error(), "decode execution templates") {
 		t.Fatalf("legacy operator config was accepted or reached Kubernetes: %v", err)
@@ -77,6 +78,7 @@ func TestProviderPolicyRecheckInterval(t *testing.T) {
 			"--executor-client-uri=spiffe://mecatl.test/provider",
 			"--executor-ca-secret=roots",
 			"--executor-trust-configmap=trust",
+			"--executor-image=" + testExecutorImage,
 		}
 		if tc.arg != "" {
 			os.Args = append(os.Args, tc.arg)
@@ -105,6 +107,35 @@ func TestProviderStartupRejectsInvalidExecutorKeepalive(t *testing.T) {
 		os.Args = []string{"execution-provider", arg}
 		if err := run(); err == nil || !strings.Contains(err.Error(), "keepalive") {
 			t.Fatalf("%s: err = %v", arg, err)
+		}
+	}
+}
+
+const testExecutorImage = "registry.test/mecatl-executor@sha256:" +
+	"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+func TestProviderStartupRequiresADigestPinnedExecutorImage(t *testing.T) {
+	oldFlags, oldArgs := flag.CommandLine, os.Args
+	t.Cleanup(func() { flag.CommandLine, os.Args = oldFlags, oldArgs })
+	for _, image := range []string{
+		"",
+		"registry.test/mecatl-executor:v1",
+		"registry.test/mecatl-executor@sha256:abc",
+		testExecutorImage + " ",
+	} {
+		flag.CommandLine = flag.NewFlagSet("execution-provider-test", flag.ContinueOnError)
+		os.Args = []string{
+			"execution-provider",
+			"--namespace=ns",
+			"--executor-service-account=executor",
+			"--security-authority-configmap=authority",
+			"--executor-client-uri=spiffe://mecatl.test/provider",
+			"--executor-ca-secret=roots",
+			"--executor-trust-configmap=trust",
+			"--executor-image=" + image,
+		}
+		if err := run(); err == nil || !strings.Contains(err.Error(), "--executor-image") {
+			t.Fatalf("%q: err = %v", image, err)
 		}
 	}
 }

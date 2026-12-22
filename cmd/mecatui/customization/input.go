@@ -48,13 +48,17 @@ type ServerTarget struct {
 // Session carries optional user-facing session facts. Title is empty when no
 // custom or generated title exists. Handle is the short displayed session prefix
 // used by ordinary mecatui presentation. Mode is the active permission mode.
-// ReasoningEffort is either empty (unset or unsupported) or one of "low", "medium",
-// "high", "xhigh", or "max".
+// ReasoningEffort is the effective reasoning-effort tier applied to requests:
+// empty (auto / provider default) or one of "low", "medium", "high", "xhigh",
+// or "max". RequestedReasoningEffort is the normalized requested tier when
+// advertised by the server; it differs from ReasoningEffort when the model
+// stepped down from the requested tier.
 type Session struct {
-	Title           string
-	Handle          string
-	Mode            string
-	ReasoningEffort string
+	Title                    string
+	Handle                   string
+	Mode                     string
+	ReasoningEffort          string
+	RequestedReasoningEffort string
 }
 
 // Model carries the provider-independent model facts selected for the session.

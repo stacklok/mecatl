@@ -17,14 +17,14 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/syscaller"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // crashOrphanedSessionFixture builds a StateRunning session whose trailing
 // assistant message carries a dangling tool_use call that never got a
 // result — the exact shape a crash leaves behind (mirrors
-// internal/adapter/server's own crashOrphanedSession fixture, issue #475).
+// serverkit/server's own crashOrphanedSession fixture, issue #475).
 func crashOrphanedSessionFixture(t *testing.T, id session.SessionID, createdAt time.Time) *session.Session {
 	t.Helper()
 	sess := session.New(id, session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/tmp/ws", Revision: "in-tree-v1"}, session.Limits{}, createdAt)
@@ -72,7 +72,7 @@ func awaitingSessionFixture(t *testing.T, id session.SessionID, createdAt time.T
 // nothing observed whether ListSessions (and hence this List) was ever
 // called. Embeds *memstore.Store so Save/Load/Delete forward unchanged
 // (mirrors the countingStore pattern in
-// internal/adapter/server/staterunning_repair_test.go, adapted from counting
+// serverkit/server/staterunning_repair_test.go, adapted from counting
 // Save to counting List).
 type listCountingStore struct {
 	*memstore.Store
@@ -144,7 +144,7 @@ func newReconcileFixtureWithLease(t *testing.T, lease port.SessionLease) *reconc
 
 // stubUnsupportedLease is a minimal port.SessionLease whose Acquire always
 // returns port.ErrLeaseUnsupported — the sticky-disable trigger — mirroring
-// internal/adapter/server's own fakeLease (a different package, so this test
+// serverkit/server's own fakeLease (a different package, so this test
 // needs its own tiny stub rather than importing the unexported test type).
 type stubUnsupportedLease struct{ acquires int }
 
@@ -303,7 +303,7 @@ func TestSweepStaleSessionsSkipsWhenLeaseSweepDisabled(t *testing.T) {
 
 // fakeLease is a minimal programmable port.SessionLease for the sweep's
 // lease-loss-tombstone wiring test — a package-local counterpart to
-// internal/adapter/server's own (unexported, so not importable here) fakeLease.
+// serverkit/server's own (unexported, so not importable here) fakeLease.
 type fakeLease struct {
 	mu        sync.Mutex
 	acquires  int
@@ -340,7 +340,7 @@ var _ port.SessionLease = (*fakeLease)(nil)
 // blockingLLM streams nothing until ctx is cancelled, then ends the stream —
 // so a run stays live (StateRunning) until something cancels it, giving the
 // renewer's lease-loss Cancel a live run to hit (mirrors
-// internal/adapter/server/lease_test.go's own blockingProvider).
+// serverkit/server/lease_test.go's own blockingProvider).
 type blockingLLM struct{}
 
 func (blockingLLM) Stream(ctx context.Context, _ port.LLMRequest) (iter.Seq2[port.Chunk, error], error) {
@@ -360,7 +360,7 @@ var _ port.LLMProvider = blockingLLM{}
 // call would pass every other sweep test in this file, since none of them
 // ever set up a lease-loss tombstone. It drives a REAL lease loss (a live run
 // cancelled by the renewer's definitive ErrLeaseHeld, exactly as
-// internal/adapter/server/lease_test.go's own Service-level tests do), then
+// serverkit/server/lease_test.go's own Service-level tests do), then
 // proves the SWEEP itself (never a direct ReconcileLeaseLossTombstone call)
 // clears the tombstone: StartRun is refused before the sweep runs and
 // succeeds only after it.

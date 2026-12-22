@@ -99,6 +99,10 @@ func TestSessionAffinityAndHandoff_Scenario4_MecatuiUnaryAndStreamPropagation(t 
 		{"get", func() error { _, err := client.GetSession(ctx, sessionID); return err }},
 		{"transcript", func() error { _, err := client.GetSessionTranscript(ctx, sessionID); return err }},
 		{"mode", func() error { _, err := client.SetMode(ctx, sessionID, ModeDefaultString); return err }},
+		{"set model", func() error {
+			_, err := client.SetModel(ctx, sessionID, ModelChange{ModelID: "gpt-5-mini"})
+			return err
+		}},
 		{"rename", func() error { _, err := client.RenameSession(ctx, sessionID, "title"); return err }},
 		{"delete", func() error { return client.DeleteSession(ctx, sessionID) }},
 		{"compact", func() error { _, err := client.CompactSession(ctx, sessionID); return err }},

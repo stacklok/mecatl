@@ -107,9 +107,9 @@ func (*sessionsLaunchCreator) ClearSession(context.Context, string, *client.Work
 	return "", client.SessionSnapshot{}, errors.New("ClearSession must not be called")
 }
 
-func (f *sessionsLaunchCreator) CreateSessionWithCarryover(context.Context, string, client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error) {
+func (f *sessionsLaunchCreator) ForkWithCarryover(context.Context, string, client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error) {
 	f.createCalls++
-	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("CreateSessionWithCarryover must not be called")
+	return "", client.Capabilities{}, client.ResolvedModel{}, errors.New("ForkWithCarryover must not be called")
 }
 
 func (*sessionsLaunchCreator) CloseSession(context.Context, string) error { return nil }
@@ -122,7 +122,15 @@ func (*sessionsLaunchCreator) SetMode(context.Context, string, string) (string, 
 	return "", nil
 }
 
+func (*sessionsLaunchCreator) SetModel(context.Context, string, client.ModelChange) (client.SessionSnapshot, error) {
+	return client.SessionSnapshot{}, errors.New("SetModel must not be called")
+}
+
 func (*sessionsLaunchCreator) ForkSession(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (*sessionsLaunchCreator) ForkSessionResetEffort(context.Context, string) (string, error) {
 	return "", nil
 }
 
@@ -601,7 +609,7 @@ func TestRejectEmbeddedOnlyFlagsInConnect(t *testing.T) {
 		"openai-base-url", "openrouter-base-url", "anthropic-base-url", "opencode-base-url", "api-key-file",
 		"toolhive-llm", "toolhive-llm-base-url",
 		"model", "default-provider", "default-model", "subagent-model",
-		"model-alias", "model-alias-provider", "model-slot", "subagent-model-router",
+		"model-alias", "model-alias-provider", "model-alias-effort", "model-slot", "subagent-model-router",
 		"llm-per-attempt-timeout", "llm-stream-idle-timeout",
 		"no-prompt-cache", "anthropic-cache-ttl",
 		"memory-dir", "no-memory", "store-dir", "no-store",
@@ -694,7 +702,7 @@ func flagValueForTest(name string) string {
 	case "openai-base-url", "openrouter-base-url", "anthropic-base-url",
 		"opencode-base-url", "toolhive-llm-base-url":
 		return "http://x"
-	case "model-alias", "model-alias-provider", "model-slot", "keymap":
+	case "model-alias", "model-alias-provider", "model-alias-effort", "model-slot", "keymap":
 		return "k=v"
 	case "llm-per-attempt-timeout", "llm-stream-idle-timeout":
 		return "30s"

@@ -13,15 +13,14 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // countingSessionEngineFactory wraps a real SessionEngineFactory, incrementing
 // *calls on each invocation — the does-it-rehydrate probe (mirrors
 // rehydrate_selector_test.go's recording factory).
 func countingSessionEngineFactory(inner server.SessionEngineFactory, calls *int) server.SessionEngineFactory {
-	return func(ctx context.Context, sel server.ProviderSelector, specs []mcp.ServerConfig, profile server.SessionProfile, ws string, mode session.PermissionMode) (server.SessionEngineResult, error) {
+	return func(ctx context.Context, sel server.ProviderSelector, specs []server.MCPServerSpec, profile server.SessionProfile, ws string, mode session.PermissionMode) (server.SessionEngineResult, error) {
 		*calls++
 		return inner(ctx, sel, specs, profile, ws, mode)
 	}
@@ -163,7 +162,7 @@ func TestDefaultLiveOnlyModelSelfCorrectsAtUse(t *testing.T) {
 		t.Fatalf("session-engine factory called %d times for a default session, want 0 (resolve-at-use needs no rehydration)", *factoryCalls)
 	}
 	// The DIRECT shared-engine Engine.ContextWindow() self-correction is asserted in
-	// internal/adapter/server/resolved_model_test.go (registry-reachable) and at the
+	// serverkit/server/resolved_model_test.go (registry-reachable) and at the
 	// engine level in engine/agent (the resolve-at-use non-freeze guard).
 }
 

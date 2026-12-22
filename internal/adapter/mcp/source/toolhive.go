@@ -8,7 +8,7 @@ import (
 	"github.com/stacklok/toolhive/pkg/container/runtime"
 	"github.com/stacklok/toolhive/pkg/core"
 	"github.com/stacklok/toolhive/pkg/transport/types"
-	"github.com/stacklok/toolhive/pkg/workloads"
+	"github.com/stacklok/toolhive/pkg/workloads/lister"
 
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 )
@@ -63,7 +63,7 @@ type ToolHiveSource struct {
 	// effective "default" group.
 	group string
 	// newLister constructs the workload lister. The default wraps
-	// workloads.NewManager; tests inject a fake. It is consulted lazily on the
+	// lister.New; tests inject a fake. It is consulted lazily on the
 	// first Servers call.
 	newLister func(context.Context) (workloadLister, error)
 }
@@ -75,15 +75,12 @@ func NewToolHiveSource(group string) ToolHiveSource {
 	return ToolHiveSource{group: group, newLister: defaultNewLister}
 }
 
-// defaultNewLister wraps workloads.NewManager, which auto-detects the container
-// runtime (Podman then Docker) and ERRORS when no runtime socket is reachable.
-// *DefaultManager satisfies workloadLister via its ListWorkloads method.
 func defaultNewLister(ctx context.Context) (workloadLister, error) {
-	mgr, err := workloads.NewManager(ctx)
+	l, err := lister.New(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return mgr, nil
+	return l, nil
 }
 
 // effectiveGroup is the group name actually filtered on.
@@ -114,7 +111,7 @@ func (s ToolHiveSource) Name() string {
 //     is mapped; only an SSE proxy is skipped (mecatl's MCP client is
 //     streamable-HTTP only — no SSE).
 func (s ToolHiveSource) Servers(ctx context.Context) ([]mcp.ServerConfig, []SkipError, error) {
-	lister, err := s.newLister(ctx)
+	wl, err := s.newLister(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("ToolHive container runtime unavailable: %w", err)
 	}
@@ -122,7 +119,7 @@ func (s ToolHiveSource) Servers(ctx context.Context) ([]mcp.ServerConfig, []Skip
 	// listAll=false: running workloads only. The runtime returns an error (not an
 	// empty slice) when it is absent, which we treat the same as a construction
 	// fault: degrade, don't abort.
-	list, err := lister.ListWorkloads(ctx, false)
+	list, err := wl.ListWorkloads(ctx, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing ToolHive workloads: %w", err)
 	}
@@ -130,11 +127,7 @@ func (s ToolHiveSource) Servers(ctx context.Context) ([]mcp.ServerConfig, []Skip
 		return nil, nil, fmt.Errorf("ToolHive workload count exceeds limit %d", maxToolHiveWorkloads)
 	}
 
-	// FilterByGroup is a pure in-memory filter over the already-listed workloads:
-	// no extra manager construction and no runtime round-trip. (It is not a
-	// dependency saving — pkg/workloads, which we already import, transitively
-	// pulls in pkg/groups regardless.)
-	inGroup, err := workloads.FilterByGroup(list, s.effectiveGroup())
+	inGroup, err := lister.FilterByGroup(list, s.effectiveGroup())
 	if err != nil {
 		return nil, []SkipError{{
 			Server: "toolhive",

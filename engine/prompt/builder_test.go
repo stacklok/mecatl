@@ -156,6 +156,7 @@ func TestToolDisciplineHints(t *testing.T) {
 		"Do not use Parallel merely for independent read-only investigation; use same-turn Subagent calls instead.",
 		"Use Team only for workers that must coordinate through shared tasks or messages over multiple rounds.",
 		"Use same-turn read-only Subagent calls instead for independent result-only fan-out.",
+		"Omit reasoning_effort on delegation calls by default",
 		"Use the memory tools to persist or recall durable facts across sessions.",
 		"Make independent tool calls in parallel; never pass placeholder or guessed arguments.",
 	} {
@@ -164,10 +165,13 @@ func TestToolDisciplineHints(t *testing.T) {
 		}
 	}
 
-	// Shell absent → no reserve-Shell line.
+	// Shell absent → no reserve-Shell line, no delegation reasoning_effort line.
 	noShell := prompt.Build(prompt.Config{Tools: []tool.ToolSpec{{Name: "Read"}}}).StablePrefix
 	if strings.Contains(noShell, "Reserve Shell") {
 		t.Errorf("Shell-absent catalog should omit the reserve-Shell line\nprefix=%q", noShell)
+	}
+	if strings.Contains(noShell, "reasoning_effort") {
+		t.Errorf("delegation-absent catalog should omit reasoning_effort guidance\nprefix=%q", noShell)
 	}
 	if !strings.Contains(noShell, "Make independent tool calls in parallel") {
 		t.Errorf("parallel line must always be present\nprefix=%q", noShell)
@@ -548,5 +552,37 @@ func TestBuildSatisfiesBuilder(t *testing.T) {
 	var b prompt.Builder = prompt.Build
 	if got := b(cfg); got != prompt.Build(cfg) {
 		t.Fatalf("Builder holding Build diverged from direct prompt.Build call")
+	}
+}
+
+// TestBuildUnattendedPlanModeReminder pins PlanApprovalUnavailable: in plan mode
+// it swaps the plan-approval reminder for the unattended read-only one, in the
+// volatile suffix only, and leaves the StablePrefix byte-identical; outside plan
+// mode it changes nothing.
+func TestBuildUnattendedPlanModeReminder(t *testing.T) {
+	attended := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "plan"}})
+	unattended := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "plan"}, PlanApprovalUnavailable: true})
+	if unattended.StablePrefix != attended.StablePrefix {
+		t.Error("PlanApprovalUnavailable changed the StablePrefix")
+	}
+	for _, clause := range []string{
+		"Plan mode is active and this run is unattended: no operator is present",
+		"PresentPlan is not available",
+		"do not modify files, run mutating commands, or make outward-facing changes",
+		"report your findings in your final message",
+		"Do not ask for plan approval or wait for input",
+	} {
+		if !strings.Contains(unattended.VolatileSuffix, clause) {
+			t.Errorf("unattended plan mode: clause %q missing from VolatileSuffix\ngot=%q", clause, unattended.VolatileSuffix)
+		}
+	}
+	if strings.Contains(unattended.VolatileSuffix, "call the PresentPlan tool") {
+		t.Errorf("unattended plan mode still asks for PresentPlan\ngot=%q", unattended.VolatileSuffix)
+	}
+
+	plain := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "default"}})
+	flagged := prompt.Build(prompt.Config{Tools: sampleTools(), Env: prompt.Env{Mode: "default"}, PlanApprovalUnavailable: true})
+	if plain != flagged {
+		t.Error("PlanApprovalUnavailable changed a non-plan prompt")
 	}
 }

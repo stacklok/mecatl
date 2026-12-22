@@ -16,12 +16,15 @@ embedded and connected sessions. Project files, remote servers, prompts, and
 sessions cannot change it.
 
 With no `status_customization:` entry, `mecatui` uses its shipped templates.
-The header includes the session title at every width and the connected remote
-target in its full variant. Customization cannot remove keyboard help, the
-`auto` or `yolo` indicator, the project trust, scroll, and changed-file
-indicators, or the activity cue. In a debug
-session, it cannot remove the `⚠ DEBUG target` cue or privacy disclosure, even
-if the custom header is empty.
+The header includes the session title, the active `provider/model (effort)`
+tuple, and the connected remote target in its full variant. On narrower
+terminals, the shipped header shortens long model IDs (keeping the `(effort)`
+label intact), then drops the permission mode and session title before falling
+back to the minimal header without the model tuple. Customization cannot remove
+keyboard help, the `auto` or `yolo` indicator, the project trust, scroll, and
+changed-file indicators, or the activity cue. In a debug session, it cannot
+remove the `⚠ DEBUG target` cue or privacy disclosure, even if the custom
+header is empty.
 
 ## Choose a source
 
@@ -90,6 +93,13 @@ short label:
 The helper is text-only and is available in both status and terminal-title
 templates.
 
+`effortLabel .Session` formats the session's resolved reasoning effort as one
+display token: the active tier (`low`, `medium`, `high`, `xhigh`, or `max`),
+`auto` when no effort tier is sent (provider default), or
+`<requested>→<applied>` (such as `xhigh→high` or `xhigh→auto`) when the model
+steps down from `Session.RequestedReasoningEffort`. The helper is text-only and
+is available in both status and terminal-title templates.
+
 ### Status-only context meter functions
 
 Status templates provide three functions that render the current context use as
@@ -127,13 +137,14 @@ refreshes it.
 
 |JSON path|Type|Meaning|
 |-|-|-|
-|`Version`|integer|Status input protocol version (currently `6`).|
+|`Version`|integer|Status input protocol version (currently `7`).|
 |`Server.DisplayTarget`|string|Credential-free target shown by the client.|
 |`Server.ConnectionMode`|string|`embedded`, `connect`, or empty while unknown.|
 |`Session.Title`|string|Optional display title.|
 |`Session.Handle`|string|Short displayed session ID, available to custom status and terminal-title templates. Use `/session` to copy the full ID.|
 |`Session.Mode`|string|Active or pending permission mode used by the shipped header.|
-|`Session.ReasoningEffort`|string|`low`, `medium`, `high`, `xhigh`, `max`, or empty.|
+|`Session.ReasoningEffort`|string|Effective reasoning-effort tier applied to requests: `low`, `medium`, `high`, `xhigh`, `max`, or empty for `auto` (provider default).|
+|`Session.RequestedReasoningEffort`|string|Normalized requested reasoning-effort tier, or empty for `auto`. Differs from `Session.ReasoningEffort` when the model steps down from the requested tier.|
 |`Model.ProviderID`, `Model.ID`|strings|Exact provider and model routing identifiers for the resolved session.|
 |`Model.ProviderLabel`|string|Provider-qualified identity (`provider-id/model-id`), or the raw model ID if provider evidence is unavailable. Slashes in the model ID are retained.|
 |`Model.FriendlyName`|string|Human-readable catalog name, falling back to the raw model ID. This is a display name, not the provider-qualified identity.|
@@ -376,7 +387,7 @@ title to 40 display columns. Without a title, it shows the state label with
 not include the session handle itself; add `.Session.Handle` when you want one.
 Title templates use the shared template input described in
 [Status input reference](#status-input-reference), including `Workspace.Path`,
-and support the common `elide` and `lookup` functions.
+and support the common `elide`, `lookup`, and `effortLabel` functions.
 
 Title writes follow this precedence:
 

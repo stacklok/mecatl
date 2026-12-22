@@ -57,10 +57,10 @@ func TestDelegationEvidenceRendering(t *testing.T) {
 		}
 	}
 
-	if got := delegationModelLabelWithSelection("deep", "claude-opus-4-1", "", "claude-opus-4-1", "anthropic", "", &client.RoutingDecision{Outcome: "routed"}); got != "routed: deep → anthropic/claude-opus-4-1" {
+	if got := delegationModelLabelWithEffort("deep", "claude-opus-4-1", "", "claude-opus-4-1", "anthropic", "", "", "", &client.RoutingDecision{Outcome: "routed"}); got != "routed: deep → anthropic/claude-opus-4-1" {
 		t.Fatalf("classifier label regressed: %q", got)
 	}
-	if got := delegationModelLabelWithSelection("small", "gpt-6-luna", "", "gpt-6-luna", "sprout-openai-api", "", nil); got != "routed: small → sprout-openai-api/gpt-6-luna" {
+	if got := delegationModelLabelWithEffort("small", "gpt-6-luna", "", "gpt-6-luna", "sprout-openai-api", "", "", "", nil); got != "routed: small → sprout-openai-api/gpt-6-luna" {
 		t.Fatalf("configured scalar route label = %q", got)
 	}
 	c.addTool("routed-sub", "Subagent", `{}`)
@@ -80,10 +80,10 @@ func TestDelegationEvidenceRendering(t *testing.T) {
 	if got := routingDecisionDetail(routedPresentation.routing, qualifiedModelLabel(routedPresentation.provider, routedPresentation.model), routedPresentation.routingReason); !strings.Contains(got, "actual model: sprout-openai-api/gpt-6-luna") {
 		t.Fatalf("delegation focus omitted its actual provider/model: %q", got)
 	}
-	if got := delegationModelLabelWithSelection("", "", "resume", "gpt-6-luna", "sprout-openai-api", "", nil); got != "model: sprout-openai-api/gpt-6-luna · not routed: resume" {
+	if got := delegationModelLabelWithEffort("", "", "resume", "gpt-6-luna", "sprout-openai-api", "", "", "", nil); got != "model: sprout-openai-api/gpt-6-luna · not routed: resume" {
 		t.Fatalf("resumed child label = %q", got)
 	}
-	if got := delegationModelLabelWithSelection("", "", "", "gpt-6-luna", "", "", nil); got != "model: gpt-6-luna" {
+	if got := delegationModelLabelWithEffort("", "", "", "gpt-6-luna", "", "", "", "", nil); got != "model: gpt-6-luna" {
 		t.Fatalf("older server label = %q", got)
 	}
 }

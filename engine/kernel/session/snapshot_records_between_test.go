@@ -95,7 +95,7 @@ func TestSnapshotRecordsBetweenValidation(t *testing.T) {
 }
 
 func TestSnapshotRecordsBetweenSubmitLoadAndBorrowing(t *testing.T) {
-	backend := mem.New()
+	backend := mem.NewUnfenced()
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	scope := s.Snapshot().SessionID()

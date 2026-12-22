@@ -16,8 +16,9 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	ib "github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
+	ib "github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 var owner = &session.Principal{Issuer: "https://idp.example.com", Subject: "alice-204", GrantType: session.GrantTypeUser}
@@ -205,7 +206,7 @@ func TestOutcomesOutsideTheSetAreNotWritten(t *testing.T) {
 func TestAnOwnershipCheckReferencesItsRequest(t *testing.T) {
 	r, buf, _ := newRecorder(t)
 	req := r.APIRequest(Request{Transport: "grpc", Method: "/m", Outcome: audit.OutcomeSuccess, Owner: owner})
-	ctx := WithRequest(session.WithPrincipal(t.Context(), owner), req)
+	ctx := server.WithAuditRequest(session.WithPrincipal(t.Context(), owner), req)
 	r.SessionOwnership(ctx, "sess-1", true)
 	r.SessionOwnership(ctx, "sess-2", false)
 	// The harness's own work serves no request: nothing is recorded.
@@ -232,7 +233,7 @@ func TestAnOwnershipCheckReferencesItsRequest(t *testing.T) {
 func TestADeletionNamesItsSessionAndCause(t *testing.T) {
 	r, buf, _ := newRecorder(t)
 	req := r.APIRequest(Request{Transport: "http", Method: "POST", Outcome: audit.OutcomeSuccess, Owner: owner})
-	r.SessionDeleted(WithRequest(t.Context(), req), SessionDeletion{
+	r.SessionDeleted(server.WithAuditRequest(t.Context(), req), SessionDeletion{
 		HostSessionID: "sess-1", Incarnation: "inc-1", Kind: "main", Owner: owner, Cause: DeletionOwner,
 	})
 	r.SessionDeleted(t.Context(), SessionDeletion{
@@ -273,7 +274,7 @@ func TestANilRecorderRecordsNothing(t *testing.T) {
 	if id := r.APIRequest(Request{Outcome: audit.OutcomeSuccess}); id != "" {
 		t.Fatalf("nil recorder returned %q", id)
 	}
-	r.SessionOwnership(WithRequest(t.Context(), "rec_x"), "s", true)
+	r.SessionOwnership(server.WithAuditRequest(t.Context(), "rec_x"), "s", true)
 	r.SessionDeleted(t.Context(), SessionDeletion{HostSessionID: "s", Cause: DeletionOwner})
 	r.Close(t.Context())
 }
@@ -361,7 +362,7 @@ func TestRefusalsCannotCrowdOutAdmittedRequests(t *testing.T) {
 		t.Fatalf("diagnostics = %q, want one refusal dropped", msgs)
 	}
 	admitted := r.APIRequest(Request{Outcome: audit.OutcomeSuccess, Owner: owner})
-	r.SessionOwnership(session.WithPrincipal(WithRequest(t.Context(), admitted), owner), "sess-1", true)
+	r.SessionOwnership(session.WithPrincipal(server.WithAuditRequest(t.Context(), admitted), owner), "sess-1", true)
 	if msgs := diag.all(); len(msgs) != 1 {
 		t.Fatalf("diagnostics = %q, want the admitted request and its check queued", msgs)
 	}
@@ -444,7 +445,7 @@ func TestEventsUseOnlyTheProfilesSubjectKeys(t *testing.T) {
 		Token: TokenIdentity{Issuer: "https://as1.example.com", Subject: "u-1", ClientID: "mecatui", ID: "at-1"},
 	})
 	r.APIRequest(Request{Transport: "http", Method: "GET", Outcome: audit.OutcomeDenied, Code: "bearer_rejected"})
-	r.SessionOwnership(session.WithPrincipal(WithRequest(t.Context(), admitted), owner), "sess-1", false)
+	r.SessionOwnership(session.WithPrincipal(server.WithAuditRequest(t.Context(), admitted), owner), "sess-1", false)
 	r.SessionDeleted(t.Context(), SessionDeletion{HostSessionID: "sess-1", Cause: DeletionRetention})
 	lines := written(t, r, buf)
 	if len(lines) != 4 {

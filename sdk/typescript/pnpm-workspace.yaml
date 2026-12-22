@@ -15,6 +15,11 @@ overrides:
   # GHSA-g3hv-75wg-m249: API Extractor still pins vulnerable minimatch 10.
   # Remove this scoped override when upstream adopts a patched version.
   "@microsoft/api-extractor>minimatch@<11.0.1": ^11.0.1
+  # GHSA-rfgr-cjwv-66j6: semver 7.0.0-7.8.5, reached only through API Extractor
+  # and its @rushstack packages at build time, never shipped in the SDK. Not
+  # scoped to one parent because @rushstack/node-core-library pulls it too.
+  # Remove when API Extractor's range picks up 7.8.6.
+  semver@>=7.0.0 <7.8.6: ^7.8.6
 auditConfig:
   ignoreGhsas:
     # sprintf-js DoS via unbounded precision specifiers; no patched release

@@ -23,12 +23,12 @@ import (
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/telemetry"
 	"github.com/stacklok/mecatl/internal/adapter/tlsreload"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
-	brokercontract "github.com/stacklok/mecatl/internal/mcpbroker"
+	brokercontract "github.com/stacklok/mecatl/serverkit/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // brokerControlVerifiedIdentity reports whether the API verifies the caller,
@@ -437,15 +437,19 @@ func newAuthenticator(ctx context.Context, cfg config, as1 *app.IdentityBrokerAS
 	if err != nil {
 		return nil, err
 	}
-	return server.NewAuthenticator(server.SecurityConfig{
+	sec := server.SecurityConfig{
 		AuthToken:   cfg.authToken,
 		Validator:   validator,
 		Diagnostics: cfg.diagnostics,
-		Audit:       audit,
 		// No rate limiting on a pod: it is fronted by the Service/mesh, not a
 		// raw public port. RateBurst 0 leaves the authenticator's rate limiter
 		// disabled.
-	}), nil
+	}
+	if audit != nil {
+		// A nil *Recorder must not become a non-nil interface.
+		sec.Audit = audit
+	}
+	return server.NewAuthenticator(sec), nil
 }
 
 // boundedShutdown runs the SIGTERM shutdown sequence:

@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 6fd52722eaeff50a89f773d8a6d63ab60edf7b4668ec16305cd38d6745fbb9ce.
+// Selected view layouts, source policy and documentation fingerprint: 45c44fb50b3b61c99d2107bb0d5c147b8842263d1c151931d4f83781eba284ec.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -50,9 +50,9 @@ func (v AttributedInputView) MutableClone() dtogenType0.AttributedInput {
 //
 // Parts preserves exact contribution order, including duplicates. Nil and empty
 // are equivalent valid empty contributions; codec traversal validates children.
-func (v AttributedInputView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v AttributedInputView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -545,9 +545,9 @@ func (v InstructionBlockView) Key() string {
 //
 // Parts preserves exact instruction order, including duplicates. Nil and empty
 // are equivalent valid empty contributions; codec traversal validates children.
-func (v InstructionBlockView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v InstructionBlockView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -1156,10 +1156,11 @@ func (v ModelResponseView) ProviderStopReason() (string, bool) {
 // separately and requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 // Items preserve complete response order, including content/call interleaving.
-// Nil and empty are equivalent empty responses; codec traversal validates items.
-func (v ModelResponseView) Items() dtogenViews.SliceView[dtogenType0.ResponseItem, ResponseItemView] {
+// Nil and empty are equivalent empty responses; codec traversal validates items
+// and rejects duplicate nonempty RequestedCall.ProviderCallIDs within this response.
+func (v ModelResponseView) Items() ResponseItemList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ResponseItem, ResponseItemView]{}
+		return ResponseItemList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Items, dtogenViewResponseItemView)
 }
@@ -1540,10 +1541,12 @@ func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 // dtogenViewRequestedCallDataView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewRequestedCallDataView(value *dtogenType0.RequestedCall) RequestedCallDataView {
 	return RequestedCallDataView{value: value}
@@ -1572,14 +1575,17 @@ func (v RequestedCallDataView) MutableClone() dtogenType0.RequestedCall {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
-// ProviderCallID is exact UTF-8 adapter output. Empty and response-local
-// duplicate IDs are retained observations, not valid reconstruction guarantees.
-// It is independent of the kernel requested-call occurrence identity.
+// ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
+// providers without call IDs); duplicate nonempty IDs within one ModelResponse
+// are rejected as malformed provider output, while cross-response reuse remains
+// valid. It is independent of the kernel requested-call occurrence identity.
 func (v RequestedCallDataView) ProviderCallID() string {
 	if v.value == nil {
 		return *new(string)
@@ -1594,12 +1600,15 @@ func (v RequestedCallDataView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
-// Name is UTF-8 adapter output. It may be empty or unknown to the session.
+// Name is required nonempty UTF-8 adapter output. It may be unknown to the
+// session.
 func (v RequestedCallDataView) Name() string {
 	if v.value == nil {
 		return *new(string)
@@ -1614,10 +1623,12 @@ func (v RequestedCallDataView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 // Arguments are opaque adapter output and are not required to be JSON. Nil and
 // empty are equivalent empty bytes; validation does not interpret them.
@@ -1632,10 +1643,12 @@ func (v RequestedCallDataView) Arguments() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 var _ = (*struct {
 	ProviderCallID string "cbor:\"i\""
 	Name           string "cbor:\"n\""
@@ -1659,14 +1672,17 @@ func (v RequestedCallView) MutableClone() dtogenType0.RequestedCall {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
-// ProviderCallID is exact UTF-8 adapter output. Empty and response-local
-// duplicate IDs are retained observations, not valid reconstruction guarantees.
-// It is independent of the kernel requested-call occurrence identity.
+// ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
+// providers without call IDs); duplicate nonempty IDs within one ModelResponse
+// are rejected as malformed provider output, while cross-response reuse remains
+// valid. It is independent of the kernel requested-call occurrence identity.
 func (v RequestedCallView) ProviderCallID() string {
 	if v.value == nil {
 		return *new(string)
@@ -1681,12 +1697,15 @@ func (v RequestedCallView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
-// Name is UTF-8 adapter output. It may be empty or unknown to the session.
+// Name is required nonempty UTF-8 adapter output. It may be unknown to the
+// session.
 func (v RequestedCallView) Name() string {
 	if v.value == nil {
 		return *new(string)
@@ -1701,10 +1720,12 @@ func (v RequestedCallView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact opaque adapter output: missing or
-// duplicate provider IDs, empty names and invalid or empty JSON are valid retained
-// observations. Arguments may be nil or empty, which are equivalent empty
-// bytes. Assignment shares Arguments; Clone detaches them.
+// ProviderCallID, Name and Arguments are exact adapter output. Name must be
+// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
+// retained observations, while duplicate nonempty ProviderCallIDs within one
+// ModelResponse are rejected as malformed provider output. Arguments may be nil
+// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 // Arguments are opaque adapter output and are not required to be JSON. Nil and
 // empty are equivalent empty bytes; validation does not interpret them.
@@ -1774,9 +1795,9 @@ func (v ResponseContentView) Kind() dtogenType0.ResponseContentKind {
 //
 // Parts are ordered content parts for Kind. Nil and empty are equivalent empty
 // content; codec traversal validates each part.
-func (v ResponseContentView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v ResponseContentView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -1884,9 +1905,9 @@ func (v RootInstructionsView) MutableClone() dtogenType0.RootInstructions {
 // patch API. Nil and empty explicitly clear root instructions.
 // Codec traversal validates children; Session identity is omitted here and
 // restored from the root history envelope at the domain conversion boundary.
-func (v RootInstructionsView) Blocks() dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView] {
+func (v RootInstructionsView) Blocks() InstructionBlockList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView]{}
+		return InstructionBlockList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Blocks, dtogenViewInstructionBlockView)
 }
@@ -1956,7 +1977,7 @@ func (v RunEndedView) Reason() dtogenType0.RunEndedReason {
 // BulkToolCloseout is optional and defaults to false when omitted. False is
 // omitted on encoding and means ordinary termination; aggregate admission
 // checks that every tool call is settled. True explicitly closes outstanding
-// tool calls and is valid only for limit or capture-failed endings. It does not
+// tool calls and is valid for every reason except completed. It does not
 // fabricate model outcomes or prove stopped external effects.
 func (v RunEndedView) BulkToolCloseout() bool {
 	if v.value == nil {
@@ -2086,9 +2107,9 @@ func (v ToolCatalogView) MutableClone() dtogenType0.ToolCatalog {
 // Tools preserves advertised order. Names must be unique within this replacement
 // (checked locally); codec traversal validates each definition. Nil and empty
 // explicitly replace the catalog with no tools, without granting execution rights.
-func (v ToolCatalogView) Tools() dtogenViews.SliceView[dtogenType0.ToolDefinition, ToolDefinitionView] {
+func (v ToolCatalogView) Tools() ToolDefinitionList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ToolDefinition, ToolDefinitionView]{}
+		return ToolDefinitionList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Tools, dtogenViewToolDefinitionView)
 }
@@ -2183,11 +2204,11 @@ func (v ToolDefinitionView) ArgumentSchema() dtogenViews.Bytes {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 var _ = (*struct {
 	RunID         uint64                         "cbor:\"r\" view:\"-\""
 	RequestID     uint64                         "cbor:\"q\" view:\"-\""
@@ -2218,11 +2239,11 @@ func (v ToolDispositionView) MutableClone() dtogenType0.ToolDisposition {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Returned optionally retains observed terminal return, exclusive with other branches.
 func (v ToolDispositionView) Returned() (ToolReturnedView, bool) {
@@ -2242,11 +2263,11 @@ func (v ToolDispositionView) Returned() (ToolReturnedView, bool) {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // NotInvoked optionally retains known non-invocation, exclusive with other branches.
 func (v ToolDispositionView) NotInvoked() (ToolNotInvokedView, bool) {
@@ -2266,11 +2287,11 @@ func (v ToolDispositionView) NotInvoked() (ToolNotInvokedView, bool) {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Indeterminate optionally retains uncertain outcome, exclusive with other branches.
 func (v ToolDispositionView) Indeterminate() (ToolIndeterminateView, bool) {
@@ -2290,11 +2311,11 @@ func (v ToolDispositionView) Indeterminate() (ToolIndeterminateView, bool) {
 // execution mechanism. Assignment shares nested storage; Clone detaches it.
 // Zero is invalid; Session scope is omitted. Reload grants no execution authority.
 //
-// Aggregate obligations (not implemented by this DTO): Returned requires accepted
-// commitment and settled prerequisites; Indeterminate requires accepted commitment
-// even if prerequisites are unsettled; NotInvoked may precede or follow commitment.
-// At most one invocation and disposition fact per call, and no late facts after
-// ending, must be enforced by the aggregate, not this validator.
+// Aggregate obligations (not implemented by this DTO): Returned and Indeterminate
+// require accepted commitment (whose prerequisites are already settled in an
+// earlier accepted commit before ToolInvocation admission); NotInvoked may precede
+// or follow commitment. At most one invocation and disposition fact per call, and
+// no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Diagnostic is optional human-readable context, at most 16384 UTF-8 bytes.
 // For example: "required argument 'path' is missing" or "executor disconnected
@@ -2753,9 +2774,9 @@ func (v ToolOutputView) Capture() dtogenType0.ToolCaptureState {
 // Parts retains canonical order, boundaries and duplicates, at most 4096 whole
 // parts. Nil and empty are equivalent; omitted capture requires empty parts.
 // Truncated capture may retain zero or a non-prefix subset in canonical order.
-func (v ToolOutputView) Parts() dtogenViews.SliceView[dtogenType0.ToolOutputPart, ToolOutputPartView] {
+func (v ToolOutputView) Parts() ToolOutputPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ToolOutputPart, ToolOutputPartView]{}
+		return ToolOutputPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewToolOutputPartView)
 }
@@ -3214,17 +3235,16 @@ func (v UsageDefinitionView) Purpose() string {
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 // dtogenViewUsageReportView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewUsageReportView(value *dtogenType0.UsageReport) UsageReportView {
 	return UsageReportView{value: value}
 }
 
 var _ = (*struct {
-	State   dtogenType0.UsageReportState    "cbor:\"s\""
-	Buckets []dtogenType0.UsageBucket       "cbor:\"b\""
-	Raw     *dtogenType0.OpaqueProviderData "cbor:\"x,omitempty\""
+	State   dtogenType0.UsageReportState "cbor:\"s\""
+	Buckets []dtogenType0.UsageBucket    "cbor:\"b\""
 })((*dtogenType0.UsageReport)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -3248,10 +3268,10 @@ func (v UsageReportView) MutableClone() dtogenType0.UsageReport {
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 //
-// State is required active or withdrawn. Withdrawal requires no buckets or Raw.
+// State is required active or withdrawn. Withdrawal requires no buckets.
 func (v UsageReportView) State() dtogenType0.UsageReportState {
 	if v.value == nil {
 		return *new(dtogenType0.UsageReportState)
@@ -3270,42 +3290,17 @@ func (v UsageReportView) State() dtogenType0.UsageReportState {
 // old observation is republished. Missing fields are not filled from prior reports.
 // Measurements are best-effort showback: neither a verified bill nor a guarantee
 // of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
+// Zero Go value is invalid because State is required; active with no buckets is
+// valid unknown usage.
 //
 // Buckets are producer-ordered, asserted mutually disjoint consumption. Nil
 // and empty are equivalent no normalized measurements; no summing, merging,
 // deduplication or overlap proof is performed within or across usage IDs.
-func (v UsageReportView) Buckets() dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView] {
+func (v UsageReportView) Buckets() UsageBucketList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView]{}
+		return UsageBucketList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Buckets, dtogenViewUsageBucketView)
-}
-
-// Raw reads Raw in O(1) without copying sibling payloads.
-// A zero view or nil field returns zero, false; present zero/empty values return true.
-// The returned child borrows backing, which must remain stable for every derived view's lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// UsageReport is a complete cumulative observation, never a delta or field patch.
-// Latest accepted chronological replacement wins, even if counts decrease or an
-// old observation is republished. Missing fields are not filled from prior reports.
-// Measurements are best-effort showback: neither a verified bill nor a guarantee
-// of complete work/attempt coverage. Assignment shares storage; Clone detaches it.
-// Zero Go value is invalid because State is required; active with no buckets or raw
-// evidence is valid unknown usage.
-//
-// Raw is optional report-wide usage-only opaque evidence spanning any buckets.
-// Nil is absent. Producers must exclude response bodies, prompts, credentials
-// and unreleased content. Validation checks metadata, not the opaque schema or
-// disclosure safety; retention never implies automatic disclosure or replay.
-func (v UsageReportView) Raw() (OpaqueProviderDataView, bool) {
-	if v.value == nil || v.value.Raw == nil {
-		return OpaqueProviderDataView{}, false
-	}
-	return dtogenViewOpaqueProviderDataView(v.value.Raw), true
 }
 
 // Backing contract for UsageView.
@@ -3396,9 +3391,9 @@ func (v UserInputView) MutableClone() dtogenType0.UserInput {
 //
 // Parts preserves exact submission order, including duplicates. Nil and empty
 // are equivalent valid empty submissions; codec traversal validates children.
-func (v UserInputView) Parts() dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView] {
+func (v UserInputView) Parts() ContentPartList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]{}
+		return ContentPartList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Parts, dtogenViewContentPartView)
 }
@@ -3451,9 +3446,9 @@ func (v UserInstructionsView) MutableClone() dtogenType0.UserInstructions {
 // patch API. Nil and empty explicitly clear the instructions.
 // Child keys and provenance are required even for empty blocks and grant no
 // authority.
-func (v UserInstructionsView) Blocks() dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView] {
+func (v UserInstructionsView) Blocks() InstructionBlockList {
 	if v.value == nil {
-		return dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView]{}
+		return InstructionBlockList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Blocks, dtogenViewInstructionBlockView)
 }
@@ -3500,3 +3495,21 @@ func (v WorkspaceFileSourceView) Path() string {
 	}
 	return v.value.Path
 }
+
+// ContentPartList is an immutable slice view over ContentPartView elements.
+type ContentPartList = dtogenViews.SliceView[dtogenType0.ContentPart, ContentPartView]
+
+// InstructionBlockList is an immutable slice view over InstructionBlockView elements.
+type InstructionBlockList = dtogenViews.SliceView[dtogenType0.InstructionBlock, InstructionBlockView]
+
+// ResponseItemList is an immutable slice view over ResponseItemView elements.
+type ResponseItemList = dtogenViews.SliceView[dtogenType0.ResponseItem, ResponseItemView]
+
+// ToolDefinitionList is an immutable slice view over ToolDefinitionView elements.
+type ToolDefinitionList = dtogenViews.SliceView[dtogenType0.ToolDefinition, ToolDefinitionView]
+
+// ToolOutputPartList is an immutable slice view over ToolOutputPartView elements.
+type ToolOutputPartList = dtogenViews.SliceView[dtogenType0.ToolOutputPart, ToolOutputPartView]
+
+// UsageBucketList is an immutable slice view over UsageBucketView elements.
+type UsageBucketList = dtogenViews.SliceView[dtogenType0.UsageBucket, UsageBucketView]

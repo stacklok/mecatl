@@ -3,25 +3,25 @@
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                            ┃
 ┃  Models  (6)               ┃
-┃  current: gpt-5 (server d  ┃
+┃  current: openai/… (auto)  ┃
 ┃  > model                   ┃
-┃                            ┃
 ┃  Switching models is expe  ┃
 ┃                            ┃
 ┃  ▶   provider · model-00   ┃
 ┃      provider · model-01   ┃
-┃  ↓ 4 items                 ┃
+┃      provider · model-02   ┃
+┃      provider · model-03   ┃
+┃      provider · model-04   ┃
 ┃                            ┃
+┃  Effort: [default] auto    ┃
+┃    low medium high xhigh   ┃
+┃    max                     ┃
+┃  this model has no reason  ┃
 ┃  [enter Use model]         ┃
 ┃  [esc Clear filter]        ┃
 ┃  type to filter · ↑/↓/pgu  ┃
-┃  p move · ctrl+g set glob  ┃
-┃  al default                ┃
-┃  ● current  ★ global defa  ┃
-┃  ult                       ┃
-┃  reason = emits reasoning  ┃
-┃   · set its effort tier w  ┃
-┃  ith /effort               ┃
+┃  p move · ctrl+g set/clea  ┃
+┃  r global default          ┃
 ┃                            ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 

@@ -7,8 +7,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/agentcredential"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 // ErrWorkspaceEnrollmentUnsupported reports that this attachment's Runtime has

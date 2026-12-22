@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/theme"
@@ -171,25 +172,81 @@ func TestSplashTallShowsMascotAndInfo(t *testing.T) {
 	}
 }
 
-// TestModelLine covers the identity-line permutations: model+provider, model-only,
-// provider-only, neither.
+// TestModelLine covers the identity-line permutations: resolved provider+model+effort,
+// stepped-down effort, unresolved selection fallback (omitting empty effort vs
+// showing explicit effort), model-only, provider-only, neither, and narrow truncation.
 func TestModelLine(t *testing.T) {
 	cases := []struct {
-		name        string
-		model, prov string
-		want        string
+		name                           string
+		model, prov, effort, requested string
+		resolved                       bool
+		want                           string
 	}{
-		{"both", "gpt-5", "openai", "gpt-5 · openai"},
-		{"model only", "gpt-5", "", "gpt-5"},
-		{"provider only", "", "openai", "openai"},
-		{"neither", "", "", ""},
+		{"resolved auto", "gpt-5", "openai", "", "", true, "openai/gpt-5 (auto)"},
+		{"resolved active effort", "gpt-5", "openai", "high", "", true, "openai/gpt-5 (high)"},
+		{"resolved stepped down tier", "gpt-5", "openai", "high", "xhigh", true, "openai/gpt-5 (xhigh→high)"},
+		{"resolved stepped down auto", "gpt-5", "openai", "", "xhigh", true, "openai/gpt-5 (xhigh→auto)"},
+		{"resolved model only", "gpt-5", "", "", "", true, "gpt-5 (auto)"},
+		{"resolved provider only", "", "openai", "medium", "", true, "openai (medium)"},
+		{"resolved neither", "", "", "high", "", true, ""},
+		{"unresolved unset omits effort", "gpt-5", "openai", "", "", false, "openai/gpt-5"},
+		{"unresolved explicit effort", "gpt-5", "openai", "high", "", false, "openai/gpt-5 (high)"},
+		{"unresolved explicit auto", "gpt-5", "openai", "auto", "", false, "openai/gpt-5 (auto)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := modelLine(Info{Model: tc.model, Provider: tc.prov}); got != tc.want {
-				t.Errorf("modelLine(model=%q,prov=%q) = %q, want %q", tc.model, tc.prov, got, tc.want)
+			in := Info{
+				Model:           tc.model,
+				Provider:        tc.prov,
+				Effort:          tc.effort,
+				RequestedEffort: tc.requested,
+				EffortResolved:  tc.resolved,
+			}
+			if got := modelLine(in); got != tc.want {
+				t.Errorf("modelLine(%+v) = %q, want %q", in, got, tc.want)
 			}
 		})
+	}
+
+	// Narrow width preserves the effort suffix while eliding long provider/model,
+	// both in modelLineFitted and through Splash.
+	narrowIn := Info{
+		Provider:        "openrouter",
+		Model:           "anthropic/claude-sonnet-4.5-20260101",
+		Effort:          "high",
+		RequestedEffort: "xhigh",
+		EffortResolved:  true,
+	}
+	narrow := modelLineFitted(narrowIn, 40)
+	if !strings.HasSuffix(narrow, " (xhigh→high)") {
+		t.Errorf("modelLineFitted narrow = %q, want effort suffix preserved", narrow)
+	}
+	if w := ansi.StringWidth(narrow); w > 32 {
+		t.Errorf("modelLineFitted narrow = %q (width %d), want <= 32", narrow, w)
+	}
+	rendered := stripSGR(Splash(splashTheme(), narrowIn, 40, 40))
+	if !strings.Contains(rendered, "(xhigh→high)") {
+		t.Errorf("narrow Splash lost effort suffix:\n%s", rendered)
+	}
+	for i, line := range strings.Split(rendered, "\n") {
+		if w := ansi.StringWidth(line); w > 40 {
+			t.Errorf("narrow Splash line %d width %d > 40: %q", i, w, line)
+		}
+		if strings.Contains(line, "(xhigh→high)") && ansi.StringWidth(line) > 34 {
+			t.Errorf("narrow Splash model line width %d > 34: %q", ansi.StringWidth(line), line)
+		}
+	}
+
+	// Unresolved long model without effort elides cleanly without fabricating "(auto)".
+	narrowUnresolved := modelLineFitted(Info{
+		Provider: "openrouter",
+		Model:    "anthropic/claude-sonnet-4.5-20260101",
+	}, 30)
+	if strings.Contains(narrowUnresolved, "(auto)") {
+		t.Errorf("unresolved narrow modelLineFitted fabricated (auto): %q", narrowUnresolved)
+	}
+	if w := ansi.StringWidth(narrowUnresolved); w > 22 {
+		t.Errorf("unresolved narrow modelLineFitted = %q (width %d), want <= 22", narrowUnresolved, w)
 	}
 }
 

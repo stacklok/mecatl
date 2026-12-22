@@ -20,5 +20,5 @@ func factory(t *testing.T) history.Backend {
 	})
 	return b
 }
-func TestConformance(t *testing.T) { conformance.Run(t, factory) }
-func TestAllocation(t *testing.T)  { conformance.RunAllocationChecks(t, factory) }
+func TestConformance(t *testing.T) { conformance.RunBackend(t, factory) }
+func TestAllocation(t *testing.T)  { conformance.RunBackendAllocationChecks(t, factory) }

@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/identitybroker/adapter/authserverclient"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig"
+	"github.com/stacklok/mecatl/identitybroker/adapter/definitionloader"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/buildinfo"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/authserverclient"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
 )
 
 // identityBrokerWorkload is the workload name the identity broker records until
@@ -385,6 +385,14 @@ type identityBrokerParts struct {
 	// as1Trust is the AS-1 the AS-2 the MCP broker sets up for gatewayEntry
 	// trusts (IdentityBrokerAS1.AS2Trust); nil trusts none.
 	as1Trust *as1Trust
+	// scheduleGrants reports that schedule grants can be issued: the broker is
+	// built with an AS-1 that does not turn them off. It is set where the
+	// broker's option for that is decided.
+	scheduleGrants bool
+	// scheduleGrantMaxLifetime is the hosted AS-1's maximum for schedule
+	// grants (schedule_grant_max_lifetime), the horizon a schedule setup asks
+	// for; zero when AS-1 is not hosted, or issues none.
+	scheduleGrantMaxLifetime time.Duration
 	// release releases the broker and AS-1.
 	release func()
 }
@@ -637,6 +645,7 @@ func buildBrokerWithHostedAS1(ctx context.Context, cfg Config, file brokerconfig
 	parts.hosted = newHostedAS1Server(server)
 	parts.hostedServer = server
 	parts.as1HTTPClient = httpClient
+	parts.scheduleGrantMaxLifetime = delegate.ScheduleGrantMaxLifetime
 	return parts, nil
 }
 
@@ -708,6 +717,9 @@ type identityBroker struct {
 	// as1Trust is the AS-1 the entry's AS-2 trusts; nil without an entry or
 	// trust.
 	as1Trust *as1Trust
+	// scheduleGrants reports that the broker was built with an AS-1 that does
+	// not turn schedule grants off.
+	scheduleGrants bool
 }
 
 // parts returns the identity broker's parts that b holds; the caller adds
@@ -716,7 +728,7 @@ func (b identityBroker) parts() identityBrokerParts {
 	return identityBrokerParts{
 		client: b.client, clientKeySetFile: b.clientKeySetFile, core: b.core, definitions: b.definitions,
 		audit: b.closeAudit, reopenAudit: b.reopenAudit, apiAudit: b.apiAudit, gatewayEntry: b.gatewayEntry, gateway: b.gateway, gatewayServers: b.gatewayServers,
-		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust,
+		as2RequestTimeout: b.as2RequestTimeout, as1Trust: b.as1Trust, scheduleGrants: b.scheduleGrants,
 	}
 }
 
@@ -823,6 +835,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		}),
 		identitybroker.WithAgentIssuerFallbacks(file.Keys.AgentIssuerFallbacks...),
 	}
+	scheduleGrants := false
 	if as1 != nil {
 		if client == nil {
 			return identityBroker{}, errNoBrokerClientKey
@@ -837,7 +850,8 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		if as1.Now != nil {
 			opts = append(opts, identitybroker.WithClock(as1.Now))
 		}
-		if as1.NoScheduleGrants {
+		scheduleGrants = !as1.NoScheduleGrants
+		if !scheduleGrants {
 			opts = append(opts, identitybroker.WithoutScheduleGrants())
 		}
 		if gatewayServers != nil {
@@ -858,6 +872,7 @@ func newIdentityBroker(ctx context.Context, cfg Config, file brokerconfig.File, 
 		core: core, definitions: definitions, client: client, clientKeySetFile: file.BrokerClientKeySetFile,
 		closeAudit: audit.close, reopenAudit: audit.reopen, apiAudit: apiAudit, gatewayEntry: entry, gateway: gatewayServers != nil, gatewayServers: gatewayServers,
 		as2RequestTimeout: file.Limits.AS2RequestTimeout, as1Trust: trust,
+		scheduleGrants: scheduleGrants,
 	}, nil
 }
 
@@ -902,6 +917,29 @@ func identityDefinitionRefs(cfg Config, records []identitybroker.DefinitionRecor
 	return slices.DeleteFunc(refs, func(ref identitybroker.DefinitionRef) bool {
 		return ref.Source != identitybroker.SourceSystem
 	})
+}
+
+// scheduleSetupServers are the gateway servers in the ceiling of the built-in
+// main definition, which schedules run: the servers a schedule setup lists.
+func scheduleSetupServers(records []identitybroker.DefinitionRecord) []string {
+	var out []string
+	for _, s := range scheduleSetupCeiling(records) {
+		out = append(out, s.Server)
+	}
+	return out
+}
+
+// scheduleSetupCeiling is the ceiling of the definition schedules run, the
+// built-in main, as setup statuses report it: each server it grants, sorted,
+// with the tools on it the definition allows.
+func scheduleSetupCeiling(records []identitybroker.DefinitionRecord) []identitybroker.CeilingServer {
+	var out []identitybroker.CeilingServer
+	for _, rec := range records {
+		if rec.Ref.Source == identitybroker.SourceSystem && rec.Ref.Name == identitybroker.BuiltinMain {
+			out = append(out, rec.Ceiling.Servers()...)
+		}
+	}
+	return out
 }
 
 // definitionRefs returns the references of records.

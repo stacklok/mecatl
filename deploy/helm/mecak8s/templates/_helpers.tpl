@@ -85,7 +85,7 @@ client IDs from it; the chart renders the same derived values.
 {{- define "mecak8s.identityBrokerKeyDir" -}}/var/run/secrets/identity-broker{{- end -}}
 {{- /* identityBrokerSettingFields maps each identityBroker.settings value to its configuration file field. */ -}}
 {{- define "mecak8s.identityBrokerSettingFields" -}}
-{{- dict "idJAGMaxLifetime" "id_jag_max_lifetime" "idJAGLifetime" "id_jag_lifetime" "credentialLifetime" "credential_lifetime" "clientAssertionLifetime" "client_assertion_lifetime" "clockSkew" "clock_skew" "as1RequestTimeout" "as1_request_timeout" "as2RequestTimeout" "as2_request_timeout" | toJson -}}
+{{- dict "idJAGMaxLifetime" "id_jag_max_lifetime" "scheduleGrantMaxLifetime" "schedule_grant_max_lifetime" "idJAGLifetime" "id_jag_lifetime" "credentialLifetime" "credential_lifetime" "clientAssertionLifetime" "client_assertion_lifetime" "clockSkew" "clock_skew" "as1RequestTimeout" "as1_request_timeout" "as2RequestTimeout" "as2_request_timeout" | toJson -}}
 {{- end -}}
 {{- /* identityBrokerSigningKey is a signing key's configuration file entry: its key file under <role>/ and, only when it has fallbacks, their files under <role>-fallback-<i>/, where the key projection puts them. */ -}}
 {{- define "mecak8s.identityBrokerSigningKey" -}}
@@ -319,8 +319,9 @@ client IDs from it; the chart renders the same derived values.
 {{- range $value, $field := include "mecak8s.identityBrokerSettingFields" . | fromJson -}}
 {{- if get $settings $value -}}
 {{- if not $broker.enabled -}}{{ fail (printf "identityBroker.settings.%s requires identityBroker.enabled=true" $value) }}{{- end -}}
-{{- /* mecak8s refuses AS-1's ID-JAG values without the AS-1 they configure. */ -}}
+{{- /* mecak8s refuses AS-1's ID-JAG and schedule grant values without the AS-1 they configure. */ -}}
 {{- if and (hasPrefix "idJAG" $value) (not $as1.issuer) -}}{{ fail (printf "identityBroker.settings.%s requires identityBroker.as1.issuer: only a hosted AS-1 issues ID-JAGs" $value) }}{{- end -}}
+{{- if and (eq $value "scheduleGrantMaxLifetime") (not $as1.issuer) -}}{{ fail "identityBroker.settings.scheduleGrantMaxLifetime requires identityBroker.as1.issuer: only a hosted AS-1 issues schedule grants" }}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

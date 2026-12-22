@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
@@ -40,7 +40,7 @@ func TestVisibleMultipartFailureIsTerminalWithoutReplayOrPersistence(t *testing.
 		provider := Wrap(openaiadapter.New(
 			openaiadapter.WithAPIKey("test-key"),
 			openaiadapter.WithBaseURL(srv.URL+"/v1"),
-			openaiadapter.WithRequestOption(option.WithMaxRetries(0)),
+			openaiadapter.WithRequestOption(option.WithMaxRetries(0), option.WithUnsafeAllowHTTP()),
 		), Config{MaxAttempts: 3, BaseBackoff: time.Nanosecond, MaxBackoff: time.Nanosecond})
 		sess := session.New("multipart-failure", session.ModeDefault,
 			session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "v1"},
@@ -97,7 +97,7 @@ func TestVisibleMultipartFailureIsTerminalWithoutReplayOrPersistence(t *testing.
 		provider := Wrap(openaiadapter.New(
 			openaiadapter.WithAPIKey("test-key"),
 			openaiadapter.WithBaseURL(srv.URL+"/v1"),
-			openaiadapter.WithRequestOption(option.WithMaxRetries(0)),
+			openaiadapter.WithRequestOption(option.WithMaxRetries(0), option.WithUnsafeAllowHTTP()),
 		), Config{MaxAttempts: 2, BaseBackoff: time.Nanosecond, MaxBackoff: time.Nanosecond})
 		seq, err := provider.Stream(context.Background(), port.LLMRequest{Model: "gpt-test"})
 		if err != nil {

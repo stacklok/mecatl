@@ -38,11 +38,23 @@ these packages is part of the contract.
 |-|-|
 |`engine/adapter/*`|Reference adapters, test doubles, and conformance suites. Their interfaces in `engine/port` and `engine/tool` are guarded, but adapter implementations can change in a minor release.|
 |`engine/arch`|Test-support only: the layering proofs and the `arch.CorePackages` list.|
-|Root module (`internal/`, `cmd/`, `contracts/`, `perf/`)|Outside the engine module boundary. No external compatibility promise applies.|
+|Root module (`internal/`, `cmd/`, `perf/`)|Outside the engine module boundary. No external compatibility promise applies.|
 
 You can use reference adapters such as `mockllm` and `memfs` in tests, but treat
 them as conveniences rather than stable dependencies. Build production
 integrations against the guarded interfaces.
+
+## Other published modules
+
+The engine contract does not cover the other published modules, which have
+their own policies. The
+[serverkit module](https://github.com/stacklok/mecatl/blob/main/serverkit/COMPATIBILITY.md),
+which [hosts the session service](host-session-service.md), is experimental: any
+minor release can change its Go API. See also the
+[contracts module](https://github.com/stacklok/mecatl/blob/main/contracts/COMPATIBILITY.md)
+and the
+[adapters module](https://github.com/stacklok/mecatl/blob/main/adapters/COMPATIBILITY.md)
+policies.
 
 ## Upgrade your application
 

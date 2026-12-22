@@ -3,7 +3,7 @@
 > Part of the [Mecatl architecture guide](../architecture.md).
 
 Clients reach the agent loop through wire surfaces that all drive one surface-agnostic
-`server.Service` (`internal/adapter/server`). This chapter covers how they share it, how
+`server.Service` (`serverkit/server`). This chapter covers how they share it, how
 contracts are generated and versioned, what the event streams promise, and the session
 commands, scheduler, and clients built on top. For RPCs and routes, see the
 [gRPC](../../user-docs/reference/grpc-api.md) and
@@ -50,6 +50,12 @@ and drivers, once into `sdk/typescript/src/gen` for the TypeScript SDK. CI regen
 and fails on any diff, so a proto change and its generated code always land together.
 Required-field annotations (`buf.validate`) document intent; the Go server enforces them.
 
+The generated Go code is not part of the root module. `contracts/go.mod` declares
+`github.com/stacklok/mecatl/contracts`, which holds `v1`, `execution/v1`, `executor/v1`,
+the `sessionaffinity` package and the `.proto` sources; `driver` is a nested module of
+its own. Import paths are unchanged. [`contracts/COMPATIBILITY.md`](../../contracts/COMPATIBILITY.md)
+says which of these packages the compatibility promise covers.
+
 ### Wire API compatibility
 
 The gRPC and HTTP/SSE contracts use an API major plus feature identifiers, with
@@ -87,7 +93,7 @@ contract rather than adding requirements to ordinary legacy records.
 For a breaking change, explain the old and proposed contracts, affected clients,
 and client/server upgrade implications to the operator. Obtain explicit approval
 before implementing the incompatible behavior or bumping the major. Coordinate
-`server.APIMajor` (`internal/adapter/server/features.go`), supported client majors,
+`server.APIMajor` (`serverkit/server/features.go`), supported client majors,
 and gRPC/HTTP endpoint changes. Specify how compatibility discovery stays
 reachable across the transition so old clients receive an actionable refusal.
 Add mismatch and transport-parity tests, and describe the upgrade in release notes.
@@ -98,7 +104,8 @@ the assessment and rationale, major or feature changes, operator approval for an
 break, and upgrade implications. Record the same decision in a plan when one is
 used; a plan is not a prerequisite. Assess Go source and stored-data compatibility
 separately; a Go rename alone does not require a wire-major bump, and a wire bump
-does not authorize loss of persisted state.
+does not authorize loss of persisted state. The Go API of the `serverkit` module,
+which serves this contract, has its own [policy](../../serverkit/COMPATIBILITY.md).
 
 ## Runs and the live stream
 
@@ -162,6 +169,19 @@ source's exact placement unless given a fresh selector, and each successor gets 
 MCP broker attachment. Creation holds the source's mutation lease, and a failure leaves
 the source untouched, with one exception: clearing a running source cancels it first, so
 a later failure publishes no successor but the source stays cancelled.
+
+`SetModel` changes an idle session's model or reasoning effort in place, on the session's
+own provider, so a same-provider switch no longer needs a successor. Like `SetMode` it
+holds run-entry and the mutation lease. It builds the engine for the new selector before
+saving, so a refusal or a failed build saves nothing, and it registers that engine before
+the save. Run entry rebuilds any engine whose built selector differs from the stored one,
+which covers a restart, a lease takeover, and a save that failed after the swap. A provider
+change, an agent-bound session, and a model absent from the provider's listed inventory are
+refused; a provider change still uses `ForkSession`. Empty `model_id` (`""`, requiring both `session_model_switch` and `session_model_reset`)
+clears the explicit provider/model override back to the server default on the same
+provider (returning `model_reset_requires_fork` when resetting would change providers), and `ForkSession` accepts `reset_model` and `reset_reasoning_effort` for
+cross-provider or fork-based resets (`session_model_reset`). Under `session_model_reset`, `ResolvedModel` also echoes the session's stored explicit overrides (`override_provider_id`, `override_model_id`, `override_reasoning_effort`) separately from effective/requested values so clients never confuse inherited alias or slot effort with explicit overrides. The `session_model_switch`
+feature tells clients to use `SetModel` in place and to fork otherwise.
 
 `SetMode` is rejected mid-turn, because changing posture would race permission checks
 already in flight; clients defer it to the next prompt. The exception is a stored session
@@ -253,7 +273,8 @@ The in-chat `Schedule` tool, `ScheduleService`, and the REST routes all go throu
 records its origin session from the run context, never from model input; after each
 fire, a fenced result note is queued for that origin (`port.DeliveryQueue`) and drained
 as a new run or at its next turn boundary. Without a store directory the queue is
-in-memory, so notes can be lost on restart. Details are in
+in-memory, so notes can be lost on restart. Setup and revocation of a schedule's
+grant go through the identity broker. Details are in
 [scheduled tasks](../../user-docs/features/sessions/scheduled-tasks.md).
 
 ## Clients

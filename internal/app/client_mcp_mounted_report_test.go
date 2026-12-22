@@ -13,7 +13,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // clientMCPReportFactory builds the REAL sessionEngineFactory — the production one
@@ -58,9 +58,9 @@ func TestSessionEngineFactoryReportsOnlyConnectedClientMCP(t *testing.T) {
 
 	t.Run("partial: only the connected server is reported", func(t *testing.T) {
 		factory := clientMCPReportFactory(t)
-		res, err := factory(context.Background(), server.ProviderSelector{}, []mcp.ServerConfig{
-			{Name: "live", URL: liveURL},
-			{Name: "dead", URL: deadURL},
+		res, err := factory(context.Background(), server.ProviderSelector{}, []server.MCPServerSpec{
+			mcp.ServerConfig{Name: "live", URL: liveURL},
+			mcp.ServerConfig{Name: "dead", URL: deadURL},
 		}, server.ProfileDefault, "", session.ModeDefault)
 		if err != nil {
 			t.Fatalf("factory: %v", err)
@@ -82,8 +82,8 @@ func TestSessionEngineFactoryReportsOnlyConnectedClientMCP(t *testing.T) {
 
 	t.Run("all connected: every requested name is reported", func(t *testing.T) {
 		factory := clientMCPReportFactory(t)
-		res, err := factory(context.Background(), server.ProviderSelector{}, []mcp.ServerConfig{
-			{Name: "live", URL: liveURL},
+		res, err := factory(context.Background(), server.ProviderSelector{}, []server.MCPServerSpec{
+			mcp.ServerConfig{Name: "live", URL: liveURL},
 		}, server.ProfileDefault, "", session.ModeDefault)
 		if err != nil {
 			t.Fatalf("factory: %v", err)
@@ -114,8 +114,8 @@ func TestSessionEngineFactoryReportsOnlyConnectedClientMCP(t *testing.T) {
 		// contract). Reporting an empty set is what lets the Service turn that into
 		// a loud wire refusal instead of a silently toolless session.
 		factory := clientMCPReportFactory(t)
-		res, err := factory(context.Background(), server.ProviderSelector{}, []mcp.ServerConfig{
-			{Name: "dead", URL: deadURL},
+		res, err := factory(context.Background(), server.ProviderSelector{}, []server.MCPServerSpec{
+			mcp.ServerConfig{Name: "dead", URL: deadURL},
 		}, server.ProfileDefault, "", session.ModeDefault)
 		if err != nil {
 			t.Fatalf("factory must still build a core-only engine when every client server fails: %v", err)

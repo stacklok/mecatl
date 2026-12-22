@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
@@ -17,7 +16,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,19 +27,19 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server"
+	"github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/auditsink"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
+	"github.com/stacklok/mecatl/identitybroker/adapter/definitionloader"
+	"github.com/stacklok/mecatl/identitybroker/testutil/identityharness"
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest"
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest/as2signin"
 	"github.com/stacklok/mecatl/internal/adapter/mockscript"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/buildinfo"
-	"github.com/stacklok/mecatl/internal/identitybroker"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/auditsink"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/definitionloader"
-	"github.com/stacklok/mecatl/internal/testutil/identityharness"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
@@ -582,8 +580,10 @@ const gatewayGrantLifetime = 4 * time.Hour
 // gatewayServe is mecak8s serving the gateway path at the real AS-1, with
 // Alice signed in there.
 type gatewayServe struct {
-	h     *identityharness.Harness
-	api   string
+	h   *identityharness.Harness
+	api string
+	// grpc is the gRPC API's address.
+	grpc  string
 	built *app.Built
 	// as1 is in front of the broker's transport to AS-1.
 	as1 *identityharness.FaultTransport
@@ -869,6 +869,14 @@ func serveGatewayIdentityBrokerWith(t *testing.T, extraSettings string, extraArg
 type gatewayHost struct {
 	origin string
 	routes map[string]*connectedCalendar
+	// scheduleGrantMaxLifetime, when set, has AS-1 issue schedule grants
+	// lasting at most that.
+	scheduleGrantMaxLifetime time.Duration
+	// args are further flags.
+	args []string
+	// offered, when set, records the tools each model request offers,
+	// answering from the scripted model.
+	offered *offeredTools
 }
 
 // gatewayRouteSettings is the settings of a protected route named name,
@@ -892,6 +900,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		served["calendar"] = calendar
 	}
 	if host != nil {
+		extraArgs = append(slices.Clone(extraArgs), host.args...)
 		maps.Copy(served, host.routes)
 		as2Issuer, callbackURL = host.origin+"/v1/mcp/broker", host.origin+"/oauth/callback"
 		resource, subjectClaim = as2Issuer+"/mcp", "oid"
@@ -904,6 +913,9 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	a := as1servertest.Start(t, h, func(c *as1server.Config, d *as1server.DelegateClient) {
 		issueIDJAGs(c, d)
 		d.IDJAGMaxLifetime = gatewayGrantLifetime
+		if host != nil {
+			d.ScheduleGrantMaxLifetime = host.scheduleGrantMaxLifetime
+		}
 		if subjectClaim != "" {
 			c.Upstream.SubjectClaim = subjectClaim
 		}
@@ -916,9 +928,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 	}
 	gw := &gatewayServe{h: h, as1Server: a, refusals: captureBindingRefusals(t), auditFile: filepath.Join(t.TempDir(), "audit.jsonl"), calendar: calendar}
 	alice := a.SignIn(t, as1servertest.SignIn{User: identityharness.Alice})
-	as1HTTP := a.HTTPClient()
-	faults := identityharness.NewFaultTransport(as1HTTP.Transport, a.Server.TokenEndpoint())
-	as1HTTP.Transport = faults
+	as1HTTP, faults := a.GrantHTTPClient()
 	t.Setenv(gatewayClientSecretEnv, "construction-only-secret")
 	settings := filepath.Join(t.TempDir(), "settings.yaml")
 	signingKey := brokerconfigtest.WriteKey(t, filepath.Join(t.TempDir(), "gateway-signing-key.pem"), brokerconfigtest.NewKey(t))
@@ -937,6 +947,7 @@ func serveGatewayIdentityBrokerAt(t *testing.T, host *gatewayHost, extraSettings
 		AS2Trust: as2Trust,
 	}, identityBrokerServeOptions{
 		clientKey: a.Key,
+		grpcAddr:  &gw.grpc,
 		gateways:  []identitybroker.GatewayEntry{brokerconfigtest.EmbeddedGateway(as2Issuer, servers...)},
 		args:      append([]string{"--permission-config", settings}, extraArgs...),
 		edit: func(cfg *app.Config) {
@@ -1350,77 +1361,25 @@ type streamedToolResult struct {
 // and the tool results the prompt's stream carried, by call id.
 func promptStreamingResults(t *testing.T, api, token, id, text string, beforeApprove func()) (int, map[session.ToolCallID]streamedToolResult) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+"/v1/sessions/"+id+"/prompt", strings.NewReader(`{"text":`+strconv.Quote(text)+`}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("prompt: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("prompt: status %d: %s", resp.StatusCode, raw)
-	}
-	asks, results := 0, map[session.ToolCallID]streamedToolResult{}
-	scanner := bufio.NewScanner(resp.Body)
-	// An event carries a tool call's arguments, up to a few MiB for a
-	// gateway call at the MCP broker's cap.
-	scanner.Buffer(make([]byte, 0, 64*1024), 16<<20)
-	for scanner.Scan() {
-		data, ok := strings.CutPrefix(scanner.Text(), "data: ")
-		if !ok {
-			continue
-		}
-		var ev struct {
-			Type  string `json:"type"`
-			RunID string `json:"run_id"`
-			Ask   struct {
-				AskID string `json:"ask_id"`
-			} `json:"ask"`
-			ToolResult *streamedToolResult `json:"tool_result"`
-		}
-		if json.Unmarshal([]byte(data), &ev) != nil {
-			continue
-		}
-		if ev.Type == string(session.EvToolResult) && ev.ToolResult != nil {
-			results[ev.ToolResult.CallID] = *ev.ToolResult
-			continue
-		}
-		if ev.Type != string(session.EvPermissionAsk) {
-			continue
-		}
-		asks++
+	asks, results := promptAnsweringAsks(t, api, token, id, text, func(ask streamedAsk) {
 		if beforeApprove != nil {
 			beforeApprove()
 		}
-		resolve, err := json.Marshal(map[string]string{"expected_run_id": ev.RunID, "ask_id": ev.Ask.AskID, "verdict": session.VerdictStringAllowOnce})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status, body := apiCall(t, http.MethodPost, api+"/v1/sessions/"+id+"/controls/resolve-ask", token, string(resolve)); status != http.StatusOK {
-			t.Fatalf("resolve the ask: status %d: %s", status, body)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatalf("read the prompt's events: %v", err)
-	}
-	return asks, results
+		resolveAsk(t, api, token, id, ask, session.VerdictStringAllowOnce)
+	})
+	return len(asks), results
 }
 
-// gatewayCallDiagnostics keeps the MCP broker's gateway call diagnostics.
+// gatewayCallDiagnostics keeps the MCP broker's gateway call diagnostics,
+// and those of the scheduled-run catalogues it installs.
 type gatewayCallDiagnostics struct {
-	mu    sync.Mutex
-	calls []map[string]string
+	mu         sync.Mutex
+	calls      []map[string]string
+	catalogues []map[string]string
 }
 
 func (d *gatewayCallDiagnostics) Log(_ context.Context, _ port.Level, msg string, args ...any) {
-	if msg != "mcp broker gateway call" {
+	if msg != "mcp broker gateway call" && msg != "mcp broker scheduled run catalogue" {
 		return
 	}
 	fields := make(map[string]string, len(args)/2)
@@ -1429,7 +1388,40 @@ func (d *gatewayCallDiagnostics) Log(_ context.Context, _ port.Level, msg string
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.calls = append(d.calls, fields)
+	if msg == "mcp broker gateway call" {
+		d.calls = append(d.calls, fields)
+		return
+	}
+	d.catalogues = append(d.catalogues, fields)
+}
+
+// catalogue returns the fields of the one scheduled-run catalogue logged for
+// sessionID, or nil unless exactly one was.
+func (d *gatewayCallDiagnostics) catalogue(sessionID string) map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var found map[string]string
+	for _, c := range d.catalogues {
+		if c["session"] == sessionID {
+			if found != nil {
+				return nil
+			}
+			found = c
+		}
+	}
+	return found
+}
+
+// catalogueSessions is the session of each scheduled-run catalogue logged,
+// oldest first.
+func (d *gatewayCallDiagnostics) catalogueSessions() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sessions := make([]string, 0, len(d.catalogues))
+	for _, c := range d.catalogues {
+		sessions = append(sessions, c["session"])
+	}
+	return sessions
 }
 
 func (d *gatewayCallDiagnostics) With(...any) port.Diagnostics { return d }
@@ -1545,6 +1537,8 @@ type identityBrokerServeOptions struct {
 	// edit, when set, changes the application configuration before the
 	// build.
 	edit func(*app.Config)
+	// grpcAddr, when set, receives the gRPC API's address.
+	grpcAddr *string
 }
 
 // serveIdentityBroker builds and serves mecak8s with the identity broker on,
@@ -1617,6 +1611,9 @@ func serveIdentityBroker(t *testing.T, tokens identityBrokerAS1Tokens, as1 *app.
 	})
 	api := "http://" + cfg.httpAddr
 	waitForHTTPStatus(t, http.DefaultClient, api+"/readyz", http.StatusOK)
+	if opts.grpcAddr != nil {
+		*opts.grpcAddr = cfg.grpcAddr
+	}
 	return api, built
 }
 
@@ -1689,18 +1686,24 @@ func createSession(t *testing.T, api, token string) string {
 // it has none.
 func (gw *gatewayServe) toolResult(t *testing.T, id session.SessionID, call session.ToolCallID) session.ToolResult {
 	t.Helper()
-	owner := session.WithPrincipal(t.Context(), &session.Principal{Issuer: gw.h.IdP.Issuer(), Subject: identityharness.Alice, GrantType: session.GrantTypeUser})
-	sess, err := gw.built.Service.GetSession(owner, id)
-	if err != nil {
-		t.Fatalf("GetSession(%s): %v", id, err)
-	}
-	for _, m := range sess.Conversation.Messages {
+	for _, m := range gw.conversation(t, id) {
 		if m.ToolResult != nil && m.ToolResult.CallID == call {
 			return *m.ToolResult
 		}
 	}
 	t.Fatalf("session %s has no result for %s", id, call)
 	return session.ToolResult{}
+}
+
+// conversation returns the messages of Alice's session id.
+func (gw *gatewayServe) conversation(t *testing.T, id session.SessionID) []session.Message {
+	t.Helper()
+	owner := session.WithPrincipal(t.Context(), &session.Principal{Issuer: gw.h.IdP.Issuer(), Subject: identityharness.Alice, GrantType: session.GrantTypeUser})
+	sess, err := gw.built.Service.GetSession(owner, id)
+	if err != nil {
+		t.Fatalf("GetSession(%s): %v", id, err)
+	}
+	return sess.Conversation.Messages
 }
 
 // listSessionOwners maps each listed session to its owner.

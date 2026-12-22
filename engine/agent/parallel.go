@@ -61,6 +61,10 @@ type parallelArgs struct {
 	// Provider and Model form one optional selector applied to every branch.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ReasoningEffort optionally overrides the reasoning effort for every branch
+	// ("auto", "low", "medium", "high", "xhigh", or "max"). Applies to branches
+	// only; the join="judge"/"best" judge stays on the parent's model and effort.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // parallelSchema is the JSON schema the model sees for the Parallel tool's arguments.
@@ -93,6 +97,11 @@ var parallelSchema = json.RawMessage(`{
     "model": {
       "type": "string",
       "description": "Optional model selector applied to every branch. Omit provider and model to retain per-branch automatic routing."
+    },
+    "reasoning_effort": {
+      "type": "string",
+      "enum": ["inherit", "auto", "low", "medium", "high", "xhigh", "max"],
+      "description": "Optional reasoning effort level applied to every branch. 'inherit' (default, same as omitting) keeps the inherited, alias, or routed effort; 'auto' overrides a pinned effort back to the provider default; 'low', 'medium', 'high', 'xhigh', or 'max' requests a specific tier, stepped down automatically (or omitted if the model accepts no effort tiers). When model is omitted, per-branch automatic routing still runs with an explicit effort overriding the routed target's effort. Applies to branches only, not the join='judge'/'best' judge."
     }
   },
   "required": ["tasks"]
@@ -213,7 +222,8 @@ func WithParallelChildLimits(l session.Limits) ParallelOption {
 // WithParallelChildMode sets the permission mode each child branch session runs under.
 // Without it a branch inherits an auto or yolo parent's mode and otherwise runs in
 // session.ModeDefault (see effectiveChildMode); an explicit session.ModeDefault keeps
-// default even under an auto or yolo parent.
+// default even under an auto or yolo parent. A plan-mode parent's branches run in
+// plan mode regardless.
 func WithParallelChildMode(m session.PermissionMode) ParallelOption {
 	return func(t *ParallelTool) { t.childMode = m }
 }
@@ -578,25 +588,27 @@ func (e branchEmitter) start(join string, branchCount int) {
 // the concrete MODEL id this branch ACTUALLY runs on (issue #112), independent
 // of whether the router fired — inherited default or routed. When routed,
 // model == routedModel.
-func (e branchEmitter) branchStart(i int, incarnation session.IncarnationID, goal, routedCategory, routedModel, routingReason, model, provider, explicitRouterCategory string, decision *session.RoutingDecision) {
+func (e branchEmitter) branchStart(i int, incarnation session.IncarnationID, goal, routedCategory, routedModel, routingReason, model, provider, explicitRouterCategory, reasoningEffort, requestedEffort string, decision *session.RoutingDecision) {
 	if !e.active() {
 		return
 	}
 	e.emit(session.Event{Type: session.EvParallelBranch, Parallel: &session.ParallelPayload{
-		ParentCallID:           e.parentCallID,
-		Kind:                   session.ParallelBranchStart,
-		BranchIndex:            i,
-		ChildID:                e.branchChildID(i),
-		ChildIncarnation:       incarnation,
-		BranchLabel:            branchLabel(i),
-		Goal:                   truncateGoal(strings.TrimSpace(goal)),
-		RoutedCategory:         routedCategory,
-		RoutedModel:            routedModel,
-		RoutingReason:          routingReasonPayload(routingReason),
-		RoutingDecision:        cloneRoutingDecision(decision),
-		Model:                  model,
-		Provider:               provider,
-		ExplicitRouterCategory: explicitRouterCategory,
+		ParentCallID:             e.parentCallID,
+		Kind:                     session.ParallelBranchStart,
+		BranchIndex:              i,
+		ChildID:                  e.branchChildID(i),
+		ChildIncarnation:         incarnation,
+		BranchLabel:              branchLabel(i),
+		Goal:                     truncateGoal(strings.TrimSpace(goal)),
+		RoutedCategory:           routedCategory,
+		RoutedModel:              routedModel,
+		RoutingReason:            routingReasonPayload(routingReason),
+		RoutingDecision:          cloneRoutingDecision(decision),
+		Model:                    model,
+		Provider:                 provider,
+		ExplicitRouterCategory:   explicitRouterCategory,
+		ReasoningEffort:          reasoningEffort,
+		RequestedReasoningEffort: requestedEffort,
 	}})
 }
 
@@ -669,8 +681,10 @@ func (e branchEmitter) branchTool(i int) func(session.Event) {
 }
 
 type parallelRunSelection struct {
-	engine   *Engine
-	resolved *ResolvedModelSelector
+	engine              *Engine
+	defaultEffortEngine *Engine
+	resolved            *ResolvedModelSelector
+	effort              string
 }
 
 func (s parallelRunSelection) provider(fallback string) string {
@@ -692,6 +706,11 @@ func (t *ParallelTool) resolveSelector(callID session.ToolCallID, args parallelA
 		res := session.NewToolError(callID, "Parallel: selector values must be valid UTF-8 without control or format characters and at most 512 bytes")
 		return parallelRunSelection{}, &res
 	}
+	effort, effortOK := normalizeDelegationReasoningEffort(args.ReasoningEffort)
+	if !effortOK {
+		res := session.NewToolError(callID, delegationEffortError("Parallel", args.ReasoningEffort))
+		return parallelRunSelection{}, &res
+	}
 	provider := strings.TrimSpace(args.Provider)
 	model := strings.TrimSpace(args.Model)
 	if provider != "" && model == "" {
@@ -699,7 +718,19 @@ func (t *ParallelTool) resolveSelector(callID session.ToolCallID, args parallelA
 		return parallelRunSelection{}, &res
 	}
 	if model == "" {
-		return parallelRunSelection{}, nil
+		if effort == "" {
+			return parallelRunSelection{}, nil
+		}
+		if t.engineFactory == nil {
+			res := session.NewToolError(callID, "Parallel: per-call `reasoning_effort` override is not supported in this deployment")
+			return parallelRunSelection{}, &res
+		}
+		eng, ok := t.engineFactory(ModelTarget{Provider: t.providerID, Model: t.childEngine.Model(), ReasoningEffort: effort})
+		if !ok || eng == nil {
+			res := session.NewToolError(callID, "Parallel: failed to apply `reasoning_effort` to the branch model")
+			return parallelRunSelection{}, &res
+		}
+		return parallelRunSelection{defaultEffortEngine: eng, effort: effort}, nil
 	}
 	if t.selectorResolver == nil || t.engineFactory == nil {
 		res := session.NewToolError(callID, "Parallel: provider/model selection is not supported in this deployment")
@@ -714,12 +745,15 @@ func (t *ParallelTool) resolveSelector(callID session.ToolCallID, args parallelA
 		res := session.NewToolError(callID, "Parallel: invalid provider/model selector: "+detail)
 		return parallelRunSelection{}, &res
 	}
+	if effort != "" {
+		resolved.Target.ReasoningEffort = effort
+	}
 	eng, ok := t.engineFactory(resolved.Target)
 	if !ok || eng == nil {
 		res := session.NewToolError(callID, "Parallel: resolved provider/model target is unavailable")
 		return parallelRunSelection{}, &res
 	}
-	return parallelRunSelection{engine: eng, resolved: &resolved}, nil
+	return parallelRunSelection{engine: eng, resolved: &resolved, effort: effort}, nil
 }
 
 // run is the shared implementation behind Execute (emit nil) and ExecuteWithParent.
@@ -1005,7 +1039,7 @@ func cancelledBeforeStart(i int, be branchEmitter, clientCancelled bool) branchR
 	if be.skipRoute != nil {
 		decision = be.skipRoute(session.RoutingReasonAborted)
 	}
-	be.branchStart(i, "", "", "", "", session.RoutingReasonAborted, "", "", "", decision)
+	be.branchStart(i, "", "", "", "", session.RoutingReasonAborted, "", "", "", "", "", decision)
 	be.branchEnd(res, session.StopCancelled, session.Usage{}, 0, 0)
 	return res
 }
@@ -1112,6 +1146,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 		}
 	}
 	branchEngine := t.childEngine
+	if selection.defaultEffortEngine != nil {
+		branchEngine = selection.defaultEffortEngine
+	}
 	branchProvider := selection.provider(t.providerID)
 	var routedCategory, routedModel, routingReason string
 	var routingDecision *session.RoutingDecision
@@ -1126,6 +1163,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 		routedModel = routedTarget.Model
 		routedAccepted := false
 		if routedTarget.Model != "" {
+			if selection.effort != "" {
+				routedTarget.ReasoningEffort = selection.effort
+			}
 			var eng *Engine
 			var found bool
 			if t.engineFactory != nil {
@@ -1150,7 +1190,8 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 	// metadata. A fork-failed branch still gets its branch_end so EVERY branch is
 	// represented (no missing event).
 	childIncarnation := session.NewIncarnationID()
-	be.branchStart(i, childIncarnation, prompt, routedCategory, routedModel, routingReason, branchEngine.Model(), branchProvider, selection.explicitCategory(), routingDecision)
+	appliedEffort, requestedEffort := branchEngine.delegationReasoningEffort()
+	be.branchStart(i, childIncarnation, prompt, routedCategory, routedModel, routingReason, branchEngine.Model(), branchProvider, selection.explicitCategory(), appliedEffort, requestedEffort, routingDecision)
 	start := branchEngine.now()
 
 	// The Parallel branch forker is force-copy (copyTree carries the parent's dirty
@@ -1204,6 +1245,9 @@ func (t *ParallelTool) runBranch(ctx context.Context, callID session.ToolCallID,
 	res.childIncarnation = childSess.Incarnation()
 	childSess.ProviderID = branchProvider
 	childSess.ModelID = branchEngine.Model()
+	if effort := strings.TrimSpace(branchEngine.ReasoningEffort()); effort != "" {
+		childSess.ReasoningEffort = effort
+	}
 	// The branch is attributed to the PARENT session's owner,
 	// or carries delegated authority when the parent run is authority-bound.
 	if caps.authorityBound {
@@ -1320,7 +1364,7 @@ func (t *ParallelTool) maybeRouteBranchModel(ctx context.Context, caps parentCap
 	}
 	routed := caps.routeConfigured(ctx, prompt)
 	if routed.ok {
-		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model)}, "", routed.decision
+		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model), ReasoningEffort: strings.TrimSpace(routed.reasoningEffort)}, "", routed.decision
 	}
 	return "", ModelTarget{}, routed.reason, routed.decision
 }

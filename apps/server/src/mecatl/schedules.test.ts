@@ -542,6 +542,21 @@ describe("Mecatl schedule trigger immutability", () => {
     });
   });
 
+  it("names the version it read, so a changed schedule is refused rather than reverted", async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValue({ schedule: { spec: cronSpec, state: {}, version: "1:read" } });
+    const update = vi.fn().mockResolvedValue({ schedule: { spec: cronSpec, state: {} } });
+    const service = createMecatlScheduleService(
+      { schedules: { get, update } } as unknown as Client,
+      true,
+    );
+
+    await service.update("s", { ...baseWriteRequest(), prompt: "new prompt" });
+
+    expect(update.mock.calls[0]?.[0].expectedVersion).toBe("1:read");
+  });
+
   it("applies a non-trigger edit to a recurring schedule", async () => {
     const { service, update } = serviceOver(cronSpec);
 

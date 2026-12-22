@@ -1,0 +1,16 @@
+repo     identitybroker/contract
+contract contracts/gen/go/mecatl/v1  # #3190: served by the contracts module
+contract contracts/sessionaffinity  # #3190: served by the contracts module
+module   buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go
+module   github.com/goccy/go-yaml
+module   github.com/golang-jwt/jwt/v5
+module   github.com/robfig/cron/v3
+module   golang.org/x/net
+module   golang.org/x/sync
+module   golang.org/x/sys
+module   golang.org/x/text
+module   golang.org/x/time
+module   google.golang.org/genproto/googleapis/rpc
+module   google.golang.org/grpc
+module   google.golang.org/protobuf
+module   mvdan.cc/sh/v3

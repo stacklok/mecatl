@@ -2,6 +2,9 @@ fullnameOverride: ""
 provider:
   image: ""
   imagePullPolicy: IfNotPresent
+  # Digest-pinned mecatl-executor image from the same release as `image`,
+  # mounted read-only at /.mecatl in executor Pods.
+  executorImage: ""
   imagePullSecrets: []
   replicas: 2
   securitySecretName: ""
@@ -23,8 +26,12 @@ provider:
     # spiffe://example.org/mecatl-execution/provider.
     uri: ""
     # Secret holding the CA bundle executors verify the provider against, for
-    # example a trust-manager Bundle target. It must not be secretName: nodes
-    # can read every Secret their Pods reference.
+    # example a trust-manager Bundle target. Nodes can read every Secret their
+    # Pods reference, so it must not hold private key material; the provider
+    # logs a warning if it does but still starts executors. Extra truststore
+    # entries, such as JKS or PKCS12 formats, are fine. It may be the securitySources
+    # entry that projects only caKey to the manifest's clientCAFile, such as
+    # provider-client-roots above, so one bundle serves both roles.
     caSecretName: ""
     caKey: ca.crt
   securityReloadInterval: 2s
@@ -59,6 +66,7 @@ networkPolicy:
   apiServerPorts: [443]
   workloadProfiles: {}
 resourceGovernance:
+  # false renders no ResourceQuota or LimitRange; the namespace's limits are then the operator's.
   enabled: true
   # Required operator-owned namespace budgets when governance is enabled.
   # Example for 1000 1Gi/100m/128Mi environments plus provider headroom.
@@ -113,7 +121,9 @@ maintenance:
 #         # Delete (default) reclaims the workspace after its last reference; Retain keeps it.
 #         workspaceRetention: Delete
 #         execution:
-#           image: registry.example/workload@sha256:<image digest>
+#           # Default environment image: copy the image line of
+#           # deploy/execution-templates/recipes.example.yaml.
+#           image: ghcr.io/stacklok/brood-box/base:latest@sha256:<IMAGE_DIGEST>
 #           storageClass: standard
 #           storageSize: 2Gi
 #           cpuRequest: 100m

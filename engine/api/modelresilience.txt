@@ -1,0 +1,13 @@
+    ifacemethod func (Clock).Now() time.Time
+    ifacemethod func (Clock).Wait(ctx context.Context, until time.Time) error
+    method func (*Invoker).Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error)
+    method func (BreakerConfig).Validate() error
+    method func (Config).Validate() error
+func NewBreaker(cfg BreakerConfig) (*Breaker, error)
+func Wrap(inner modelexec.Invoker, cfg Config) (*Invoker, error)
+type Breaker struct{}
+type BreakerConfig struct{Threshold int; Cooldown time.Duration; Clock Clock}
+type Clock interface{Now() time.Time; Wait(ctx context.Context, until time.Time) error}
+type Config struct{Clock Clock; MaxAttempts int; RecoveryBudget time.Duration; BaseBackoff time.Duration; MaxBackoff time.Duration; PerAttemptTimeout time.Duration; StreamIdleTimeout time.Duration; SlowFirstByteThreshold time.Duration; SilentStallThreshold time.Duration; Breaker *Breaker; Rand func() float64}
+type Invoker struct{}
+var ErrInvalidConfig error

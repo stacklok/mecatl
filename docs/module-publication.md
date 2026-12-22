@@ -11,8 +11,11 @@ annotated `vX.Y.Z` tags. Create module tags through the workflow, not by hand.
 ## Select the release
 
 1. Follow each selected module's compatibility and changelog policy, including the
-   [engine](../engine/COMPATIBILITY.md) or [adapter](../adapters/COMPATIBILITY.md)
-   policy where applicable. Obtain approval for the exact module versions.
+   [engine](../engine/COMPATIBILITY.md), [adapter](../adapters/COMPATIBILITY.md) or
+   [session](../serverkit/COMPATIBILITY.md) policy where applicable. Obtain approval
+   for the exact module versions. The serverkit module depends on `engine` and
+   `contracts`: when it needs an API of theirs that is not published yet, select
+   all three in one run, which publishes them in that order.
 2. Choose the full SHA of a reviewed commit reachable from `main` as `source`.
    Supply a `versions` JSON object mapping module directories to exact versions,
    for example `{"engine":"v0.12.0","provider/openai":"v0.8.0"}`. Only listed
@@ -60,6 +63,13 @@ publish. Monitor the run through the adoption PR:
   dependency versions across the workspace and opens one metadata-only adoption
   PR. Sync can update modules with no direct dependency on the selected releases;
   it preserves explicit sibling-pin policy. No additional modules receive tags.
+  On a module's first publication, this raises consumers' `v0.0.0` placeholder
+  requirements to the new version and keeps their local replacements.
+
+Root application releases refuse a root `go.mod` that requires any sibling module
+at a version without a published module tag, including a `v0.0.0` placeholder:
+hosts that import the tagged root cannot resolve it. Publish the module and merge
+its adoption PR before cutting the release.
 
 Preparation and reconciliation can add indirect requirements, remove obsolete
 requirements, and update Go/toolchain directives. Review those changes in adoption.

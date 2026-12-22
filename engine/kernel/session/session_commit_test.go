@@ -86,15 +86,15 @@ func batchRun(t testing.TB, b *session.SessionCommit) session.RunID {
 }
 func submitBatch(t testing.TB, s *session.Session, b *session.SessionCommit) history.CommitRef {
 	t.Helper()
-	ref, err := s.SubmitCommit(context.Background(), b)
-	if err != nil || ref == (history.CommitRef{}) {
-		t.Fatalf("SubmitCommit = %v, %v", ref, err)
+	result, err := s.SubmitCommit(context.Background(), b)
+	if err != nil || result.Proposal == (history.CommitRef{}) || !result.Accepted || result.Head != result.Proposal || result.ReloadRequired {
+		t.Fatalf("SubmitCommit = %+v, %v", result, err)
 	}
-	return ref
+	return result.Proposal
 }
 
 func TestSessionCommitHappyPathOwnershipAndNumbering(t *testing.T) {
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	h := newLifecycleHistory(t, backend)
 	policy := sessionPolicy()
 	s := boundSession(t, h, policy)
@@ -153,7 +153,7 @@ func TestSessionCommitHappyPathOwnershipAndNumbering(t *testing.T) {
 }
 
 func TestSessionCommitOrderedProvisionalInterruption(t *testing.T) {
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -177,15 +177,15 @@ func TestSessionCommitOrderedProvisionalInterruption(t *testing.T) {
 func TestSessionCommitRecordAdmissionFailureIsAtomic(t *testing.T) {
 	p := sessionPolicy()
 	p.MaxRecordsPerCommit = 2
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), p)
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	run := batchRun(t, b)
 	batchInput(t, b, run, nil)
 	before := captureRejectedSnapshot(s.Snapshot())
-	if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) {
-		t.Fatalf("submission count rejection: %v, %v", ref, err)
+	if ref, err := s.SubmitCommit(context.Background(), b); ref != (session.CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) {
+		t.Fatalf("submission count rejection: %+v, %v", ref, err)
 	}
 	if len(backend.attempts) != 0 || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) {
 		t.Fatal("rejected aggregate appended or published")
@@ -286,10 +286,52 @@ func TestSessionCommitHandlesDiscardAndFailedAdditions(t *testing.T) {
 	}
 }
 
+// TestSessionCommitResultUnavailableHandles covers rejections before any
+// preparation: nil/foreign handles report nothing, while closed handles report
+// only whether the Session already requires a fresh Load.
+func TestSessionCommitResultUnavailableHandles(t *testing.T) {
+	s := boundSession(t, newSessionHistory(t), sessionPolicy())
+	other := boundSession(t, newSessionHistory(t), sessionPolicy())
+	b := beginBatch(t, s)
+	for name, handle := range map[string]*session.SessionCommit{"nil": nil, "zero": {}, "foreign": b} {
+		submitter := s
+		if name == "foreign" {
+			submitter = other
+		}
+		if res, err := submitter.SubmitCommit(context.Background(), handle); res != (session.CommitResult{}) || !errors.Is(err, session.ErrBatch) {
+			t.Fatalf("%s handle: %+v, %v", name, res, err)
+		}
+	}
+	mustBatch(t, b.Discard())
+	if res, err := s.SubmitCommit(context.Background(), b); res != (session.CommitResult{}) || !errors.Is(err, session.ErrBatch) {
+		t.Fatalf("discarded handle: %+v, %v", res, err)
+	}
+
+	// A conflict makes the Session reload-required; closed handles then say so.
+	h := newLifecycleHistory(t, mem.NewUnfenced())
+	base := boundSession(t, h, sessionPolicy())
+	first := beginBatch(t, base)
+	mustBatch(t, first.Create())
+	submitBatch(t, base, first)
+	stale, err := session.Load(context.Background(), h, base.Snapshot().SessionID(), testConfigFor(sessionPolicy()))
+	mustBatch(t, err)
+	winner := beginBatch(t, base)
+	batchRun(t, winner)
+	submitBatch(t, base, winner)
+	loser := beginBatch(t, stale)
+	batchInput(t, loser, batchRun(t, loser), []byte("loser")) // Differs from the winner's commit bytes.
+	if _, err := stale.SubmitCommit(context.Background(), loser); !errors.Is(err, session.ErrConflict) {
+		t.Fatalf("conflict setup: %v", err)
+	}
+	if res, err := stale.SubmitCommit(context.Background(), loser); res != (session.CommitResult{ReloadRequired: true}) || !errors.Is(err, session.ErrBatch) {
+		t.Fatalf("closed handle on reload-required Session: %+v, %v", res, err)
+	}
+}
+
 func TestSessionCommitInvalidPreflightNoAppend(t *testing.T) {
 	for _, name := range []string{"empty", "reserve", "commit codec"} {
 		t.Run(name, func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			p := sessionPolicy()
 			if name == "reserve" {
 				p.MaxRetainedRecords = 3
@@ -306,8 +348,8 @@ func TestSessionCommitInvalidPreflightNoAppend(t *testing.T) {
 				batchInput(t, b, run, nil)
 			}
 			before := s.Snapshot()
-			if ref, err := s.SubmitCommit(context.Background(), b); err == nil || ref != (history.CommitRef{}) {
-				t.Fatalf("preflight: %v, %v", ref, err)
+			if ref, err := s.SubmitCommit(context.Background(), b); err == nil || ref != (session.CommitResult{}) {
+				t.Fatalf("preflight: %+v, %v", ref, err)
 			}
 			if len(backend.attempts) != 0 || !reflect.DeepEqual(before, s.Snapshot()) {
 				t.Fatal("preflight wrote or published")
@@ -334,7 +376,7 @@ func TestSessionCommitUncertainIdenticalExplicitRetry(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgment"}[accepted], func(t *testing.T) {
 			cause := errors.New("untrusted backend payload must not render")
-			backend := &batchBackend{Backend: mem.New(), fail: cause, accept: accepted}
+			backend := &batchBackend{Backend: mem.NewUnfenced(), fail: cause, accept: accepted}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -343,9 +385,9 @@ func TestSessionCommitUncertainIdenticalExplicitRetry(t *testing.T) {
 			batchInput(t, b, run, content)
 			clear(content)
 			before := s.Snapshot()
-			ref, err := s.SubmitCommit(context.Background(), b)
-			if ref != (history.CommitRef{}) || !errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) {
-				t.Fatalf("uncertain: %v, %v", ref, err)
+			unknown, err := s.SubmitCommit(context.Background(), b)
+			if unknown.Proposal == (history.CommitRef{}) || unknown.Accepted || unknown.Head != (history.CommitRef{}) || unknown.ReloadRequired || !errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) {
+				t.Fatalf("uncertain: %+v, %v", unknown, err)
 			}
 			if len(backend.attempts) != 1 || !reflect.DeepEqual(before, s.Snapshot()) {
 				t.Fatal("hidden retry/publication")
@@ -362,8 +404,8 @@ func TestSessionCommitUncertainIdenticalExplicitRetry(t *testing.T) {
 			if err := b.EndRun(session.RunEndedInterrupted); !errors.Is(err, session.ErrBatch) {
 				t.Fatal("frozen interruption")
 			}
-			ref = submitBatch(t, s, b)
-			if len(backend.attempts) != 2 || !reflect.DeepEqual(backend.attempts[0], backend.attempts[1]) || ref != backend.attempts[0].commit.Ref {
+			ref := submitBatch(t, s, b)
+			if len(backend.attempts) != 2 || !reflect.DeepEqual(backend.attempts[0], backend.attempts[1]) || ref != backend.attempts[0].commit.Ref || unknown.Proposal != ref {
 				t.Fatal("retry changed identity/bytes/parent")
 			}
 			if got := s.Snapshot(); got.RunCount() != 1 || !userInputsMatch(got, got.RunAt(0).ID(), 1) || string(inputBytes(lookupInput(t, got, run, 1))) != "original" {
@@ -380,7 +422,7 @@ func TestSessionCommitUncertainSuccessorIdenticalExplicitRetry(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgment"}[accepted], func(t *testing.T) {
 			cause := errors.New("private backend cause")
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			first := beginBatch(t, s)
 			mustBatch(t, first.Create())
@@ -401,9 +443,9 @@ func TestSessionCommitUncertainSuccessorIdenticalExplicitRetry(t *testing.T) {
 			if input != allocatedInput(t, run, 1) || run != allocatedRun(t, testSessionID(t), 2) {
 				t.Fatal("successor ordinals")
 			}
-			ref, err := s.SubmitCommit(context.Background(), next)
-			if ref != (history.CommitRef{}) || !errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) {
-				t.Fatalf("uncertain successor: %v, %v", ref, err)
+			unknown, err := s.SubmitCommit(context.Background(), next)
+			if unknown.Proposal == (history.CommitRef{}) || unknown.Accepted || unknown.Head != (history.CommitRef{}) || unknown.ReloadRequired || !errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) {
+				t.Fatalf("uncertain successor: %+v, %v", unknown, err)
 			}
 			if len(backend.attempts) != 3 || !reflect.DeepEqual(parent, s.Snapshot()) {
 				t.Fatal("hidden retry/publication")
@@ -412,7 +454,7 @@ func TestSessionCommitUncertainSuccessorIdenticalExplicitRetry(t *testing.T) {
 			if original.id != testSessionID(t).ResourceID() || original.expected != parent.Head() || original.commit.Ref.Sequence != parent.Head().Sequence+1 || len(original.commit.Bytes) == 0 {
 				t.Fatal("lost nonzero parent")
 			}
-			if got := submitBatch(t, s, next); got != original.commit.Ref {
+			if got := submitBatch(t, s, next); got != original.commit.Ref || unknown.Proposal != got {
 				t.Fatal("retry ref")
 			}
 			if len(backend.attempts) != 4 || !reflect.DeepEqual(original, backend.attempts[3]) {
@@ -439,7 +481,7 @@ func TestSessionCommitPayloadLimitRejectsBeforeAllocation(t *testing.T) {
 	policy.PayloadLimits.MaxByteStringBytes = 64
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pending", true: "accepted"}[accepted], func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), policy)
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -488,14 +530,14 @@ func TestSessionCommitPayloadLimitRejectsBeforeAllocation(t *testing.T) {
 }
 
 func TestSessionCommitCanceledContextRetry(t *testing.T) {
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if ref, err := s.SubmitCommit(ctx, b); !errors.Is(err, context.Canceled) || ref != (history.CommitRef{}) || len(backend.attempts) != 0 {
-		t.Fatalf("canceled submit: %v, %v", ref, err)
+	if res, err := s.SubmitCommit(ctx, b); !errors.Is(err, context.Canceled) || res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || len(backend.attempts) != 0 {
+		t.Fatalf("canceled submit: %+v, %v", res, err)
 	}
 	if err := b.Discard(); !errors.Is(err, session.ErrBatch) {
 		t.Fatal("cancellation assumed rollback")
@@ -508,13 +550,13 @@ func TestSessionCommitCanceledContextRetry(t *testing.T) {
 func TestSessionCommitLateAcceptanceCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	backend := &batchBackend{Backend: mem.New(), fail: context.Canceled, accept: true, cancel: cancel}
+	backend := &batchBackend{Backend: mem.NewUnfenced(), fail: context.Canceled, accept: true, cancel: cancel}
 	h := newLifecycleHistory(t, backend)
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
-	if ref, err := s.SubmitCommit(ctx, b); ref != (history.CommitRef{}) || !errors.Is(err, context.Canceled) || ctx.Err() == nil {
-		t.Fatalf("late cancellation: %v, %v", ref, err)
+	if res, err := s.SubmitCommit(ctx, b); res.Proposal != backend.attempts[0].commit.Ref || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, context.Canceled) || ctx.Err() == nil {
+		t.Fatalf("late cancellation: %+v, %v", res, err)
 	}
 	assertHistoryHead(t, h, backend.attempts[0].commit.Ref)
 	if s.Snapshot().Created() {
@@ -535,7 +577,7 @@ func TestSessionCommitFailedByteAdmissionIsAtomic(t *testing.T) {
 	largestEnding := encodeFixture(t, sessionformat.KindRunEnded, sessionformat.RunEnded{RunID: 1, Reason: sessionformat.RunEndedCaptureFailed, BulkToolCloseout: true})
 	p.MaxPayloadBytes = uint64(len(createdRecord(t).MutableClone().Payload) + len(startRecord(t, 1).MutableClone().Payload) + 2*len(empty.MutableClone().Payload) + len(largestEnding.MutableClone().Payload))
 	p.SoftMaxPayloadBytes = p.MaxPayloadBytes
-	backend := &batchBackend{Backend: mem.New()}
+	backend := &batchBackend{Backend: mem.NewUnfenced()}
 	s := boundSession(t, newLifecycleHistory(t, backend), p)
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -545,8 +587,8 @@ func TestSessionCommitFailedByteAdmissionIsAtomic(t *testing.T) {
 		t.Fatal("aggregate capacity rejected a locally valid addition")
 	}
 	before := captureRejectedSnapshot(s.Snapshot())
-	if ref, err := s.SubmitCommit(context.Background(), b); ref != (history.CommitRef{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("aggregate rejection: %v, %v", ref, err)
+	if ref, err := s.SubmitCommit(context.Background(), b); ref != (session.CommitResult{}) || !errors.Is(err, codec.ErrLimitExceeded) || errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("aggregate rejection: %+v, %v", ref, err)
 	}
 	if len(backend.attempts) != 0 || !reflect.DeepEqual(before, captureRejectedSnapshot(s.Snapshot())) {
 		t.Fatal("rejection appended or published")
@@ -569,7 +611,7 @@ func TestSessionCommitFailedByteAdmissionIsAtomic(t *testing.T) {
 func TestSessionCommitConflictExpiryAndNewerHead(t *testing.T) {
 	for _, name := range []string{"conflict", "expiry", "accepted newer head"} {
 		t.Run(name, func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			hp := history.Policy{CommitLimits: testLimits(), RetryWindow: 1, MaxPageBytes: testLimits().MaxBytes, MaxPageCommits: 2}
 			if name == "accepted newer head" {
 				hp.RetryWindow = 16
@@ -583,12 +625,13 @@ func TestSessionCommitConflictExpiryAndNewerHead(t *testing.T) {
 			batchInput(t, b, run, []byte("ours"))
 			view := captureCommit(t, b)
 			winner := boundSession(t, h, sessionPolicy())
+			var winnerHead history.CommitRef
 			if name == "conflict" {
 				w := beginBatch(t, winner)
 				mustBatch(t, w.Create())
 				r := batchRun(t, w)
 				batchInput(t, w, r, []byte("winner"))
-				submitBatch(t, winner, w)
+				winnerHead = submitBatch(t, winner, w)
 			} else {
 				backend.fail, backend.accept = errors.New("lost ack"), true
 				if _, err := s.SubmitCommit(context.Background(), b); err == nil {
@@ -602,22 +645,23 @@ func TestSessionCommitConflictExpiryAndNewerHead(t *testing.T) {
 				}
 				w := beginBatch(t, winner)
 				batchInput(t, w, run, []byte("later"))
-				submitBatch(t, winner, w)
+				winnerHead = submitBatch(t, winner, w)
 			}
 			before := s.Snapshot()
-			ref, err := s.SubmitCommit(context.Background(), b)
+			res, err := s.SubmitCommit(context.Background(), b)
+			ours := backend.attempts[len(backend.attempts)-1].commit.Ref // The shared backend also recorded the winner.
 			switch name {
 			case "conflict":
-				if ref != (history.CommitRef{}) || !errors.Is(err, session.ErrConflict) {
-					t.Fatalf("conflict: %v, %v", ref, err)
+				if res != (session.CommitResult{Proposal: ours, Head: winnerHead, ReloadRequired: true}) || !errors.Is(err, session.ErrConflict) {
+					t.Fatalf("conflict: %+v, %v", res, err)
 				}
 			case "expiry":
-				if ref != (history.CommitRef{}) || !errors.Is(err, session.ErrRetryExpired) || errors.Is(err, session.ErrConflict) {
-					t.Fatalf("expiry: %v, %v", ref, err)
+				if res != (session.CommitResult{Proposal: ours, Head: winnerHead, ReloadRequired: true}) || !errors.Is(err, session.ErrRetryExpired) || errors.Is(err, session.ErrConflict) {
+					t.Fatalf("expiry: %+v, %v", res, err)
 				}
 			case "accepted newer head":
-				if err != nil || ref != backend.attempts[0].commit.Ref || s.Snapshot().Head() != ref || !userInputsMatch(s.Snapshot(), run, 1) {
-					t.Fatalf("newer head: %v, %v", ref, err)
+				if err != nil || res != (session.CommitResult{Proposal: ours, Accepted: true, Head: winnerHead, ReloadRequired: true}) || s.Snapshot().Head() != ours || !userInputsMatch(s.Snapshot(), run, 1) {
+					t.Fatalf("newer head: %+v, %v", res, err)
 				}
 			}
 			if view.RecordCount() != 3 || view.ActiveRun() != run {
@@ -636,9 +680,77 @@ func TestSessionCommitConflictExpiryAndNewerHead(t *testing.T) {
 			if _, err := s.BeginCommit(); !errors.Is(err, session.ErrReloadRequired) {
 				t.Fatal("reload barrier")
 			}
-			if _, err := s.SubmitCommit(context.Background(), b); !errors.Is(err, session.ErrBatch) {
-				t.Fatal("terminal retry")
+			if again, err := s.SubmitCommit(context.Background(), b); !errors.Is(err, session.ErrBatch) || again != (session.CommitResult{ReloadRequired: true}) {
+				t.Fatalf("terminal retry: %+v, %v", again, err)
 			}
 		})
 	}
+}
+
+func TestSubmitCommitDetectsHeadRegression(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		obs  func(root history.CommitRef) history.Observation
+	}{
+		{
+			name: "regressed-to-empty",
+			obs:  func(history.CommitRef) history.Observation { return history.Observation{} },
+		},
+		{
+			name: "regressed-to-earlier-sequence",
+			obs:  func(root history.CommitRef) history.Observation { return history.Observation{Head: root} },
+		},
+		{
+			name: "rewritten-known-head",
+			obs: func(root history.CommitRef) history.Observation {
+				alt := root
+				alt.Sequence = 2
+				return history.Observation{Head: alt}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := mem.NewUnfenced()
+			var override *history.Observation
+			backend := &regressingBackend{Backend: base, override: &override}
+			hp := history.Policy{CommitLimits: testLimits(), RetryWindow: 16, MaxPageBytes: testLimits().MaxBytes, MaxPageCommits: 2}
+			h, err := history.New(backend, hp)
+			mustBatch(t, err)
+			s := boundSession(t, h, sessionPolicy())
+			b1 := beginBatch(t, s)
+			mustBatch(t, b1.Create())
+			run := batchRun(t, b1)
+			root := submitBatch(t, s, b1)
+			b2 := beginBatch(t, s)
+			batchInput(t, b2, run, []byte("acknowledged"))
+			known := submitBatch(t, s, b2)
+
+			b3 := beginBatch(t, s)
+			batchInput(t, b3, run, []byte("next"))
+			obs := tc.obs(root)
+			override = &obs
+
+			res, err := s.SubmitCommit(context.Background(), b3)
+			if !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, history.ErrCorrupt) || res.Accepted || res.ReloadRequired || res.Proposal.Sequence != known.Sequence+1 {
+				t.Fatalf("SubmitCommit on regressed head = %+v, %v; want ErrAcceptanceUnknown wrapping history.ErrCorrupt", res, err)
+			}
+			if s.Snapshot().Head() != known {
+				t.Fatalf("head mutated to %v; want %v", s.Snapshot().Head(), known)
+			}
+		})
+	}
+}
+
+type regressingBackend struct {
+	history.Backend
+	override **history.Observation
+}
+
+func (b *regressingBackend) Append(ctx context.Context, id resourceid.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
+	if *b.override != nil {
+		obs := **b.override
+		*b.override = nil
+		return obs, nil
+	}
+	return b.Backend.Append(ctx, id, expected, c)
 }

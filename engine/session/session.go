@@ -284,7 +284,30 @@ const (
 	ApprovalOriginPermission    ApprovalOrigin = "permission"
 	ApprovalOriginHookGuardrail ApprovalOrigin = "hook_guardrail"
 	ApprovalOriginPlan          ApprovalOrigin = "plan"
+	// ApprovalOriginScheduleSetup is an ask the Schedule tool raises after it
+	// creates a schedule, asking the owner to set the schedule up. The verdict
+	// records the owner's answer; it never sets the schedule up itself.
+	ApprovalOriginScheduleSetup ApprovalOrigin = "schedule_setup"
 )
+
+// Ordinary reports whether an ask of origin o is answered through the ordinary
+// ask controls (ResolveRunAsk, ResumeApproval): a permission ask, or a
+// schedule-setup ask, whose verdict only reports the owner's answer. Plan and
+// hook-guardrail asks have their own controls.
+func (o ApprovalOrigin) Ordinary() bool {
+	return o == ApprovalOriginPermission || o == ApprovalOriginScheduleSetup
+}
+
+// ScheduleSetupPendingScope names the schedule a schedule-setup ask is about:
+// the owner's client sets up the schedule Name, as it digests to Digest, and
+// then answers the ask.
+type ScheduleSetupPendingScope struct {
+	// Name is the schedule the agent created.
+	Name string `json:"name"`
+	// Digest is the schedule's setup digest when the ask was raised; the
+	// client sends it as the expected digest when it sets the schedule up.
+	Digest string `json:"digest"`
+}
 
 // PendingAsk describes a permission prompt the loop is blocked on while in
 // StateAwaiting. It is surfaced to the client via a permission.ask Event and
@@ -304,6 +327,9 @@ type PendingAsk struct {
 	Guardrail *GuardrailPendingScope `json:"guardrail,omitempty"`
 	// Origin is serialized approval provenance. Unknown is fail-closed.
 	Origin ApprovalOrigin `json:"origin,omitempty"`
+	// ScheduleSetup names the schedule a schedule-setup ask is about; set
+	// exactly when Origin is ApprovalOriginScheduleSetup.
+	ScheduleSetup *ScheduleSetupPendingScope `json:"schedule_setup,omitempty"`
 	// AskProvenance is the run-local deterministic policy provenance.
 	AskProvenance governance.AskProvenance `json:"-"`
 }
@@ -405,9 +431,9 @@ type Session struct {
 	// them — the ProviderSelector type and all resolution stay in composition; only
 	// these two opaque strings cross into the domain. Persisting them lets a
 	// restarted process re-derive the same per-session engine via the factory
-	// instead of falling to the default-provider floor. They are write-once
-	// creation labels set by composition after New (no mutator). The empty pair
-	// means "server default".
+	// instead of falling to the default-provider floor. They are set by composition
+	// after New and replaced between turns only through SetModelSelection. The
+	// empty pair means "server default".
 	ProviderID string
 	ModelID    string
 	// ReasoningEffort is the opaque neutral reasoning-effort token this
@@ -416,8 +442,8 @@ type Session struct {
 	// clamp, and adapter re-mint all live in composition; only this opaque string
 	// crosses into the domain (the same inert-label posture as ProviderID/ModelID).
 	// Persisting it lets a restarted process re-mint the SAME per-session engine via
-	// the factory instead of falling to the operator default. Write-once creation
-	// label set by the composition root after New (no mutator).
+	// the factory instead of falling to the operator default. Set by the composition
+	// root after New and replaced between turns only through SetModelSelection.
 	ReasoningEffort string
 	// DebugMCPServers and DebugMCPTools are inert, durable labels for a debug
 	// session's explicitly selected server-global MCP mount. DebugMCPTools is the
@@ -1264,6 +1290,22 @@ func (s *Session) SetMode(mode PermissionMode) error {
 		return fmt.Errorf("%w: SetMode from %q", ErrIllegalTransition, s.State)
 	}
 	s.Mode = mode
+	return nil
+}
+
+// SetModelSelection replaces the opaque provider, model and reasoning-effort
+// labels the session is bound to. Like SetMode it is the intention-revealing seam
+// for an out-of-band control, and it is legal only while the session is not
+// progressing a turn: from StateRunning, StateAwaiting and StateAuthorizing it is
+// rejected with ErrIllegalTransition and nothing changes. The labels are opaque
+// here; the host validates and resolves them before calling, and a restarted
+// process rebuilds the same per-session engine from them. Setting the values the
+// session already has is a no-op success.
+func (s *Session) SetModelSelection(providerID, modelID, reasoningEffort string) error {
+	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
+		return fmt.Errorf("%w: SetModelSelection from %q", ErrIllegalTransition, s.State)
+	}
+	s.ProviderID, s.ModelID, s.ReasoningEffort = providerID, modelID, reasoningEffort
 	return nil
 }
 

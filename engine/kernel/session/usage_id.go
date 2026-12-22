@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"strconv"
 
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 )
@@ -47,3 +48,14 @@ func (v UsageID) Validate() error {
 
 // Equal reports whether both Session-scoped occurrences are identical.
 func (v UsageID) Equal(other UsageID) bool { return v == other }
+
+// String returns "<session>:usage:<n>" for diagnostics and logs, or "" for a
+// zero or invalid UsageID. The text is neither a wire or persistence format nor
+// parseable back into an ID, and it implies no allocation, membership, or
+// authority.
+func (v UsageID) String() string {
+	if v.Validate() != nil {
+		return ""
+	}
+	return v.sessionID.String() + ":usage:" + strconv.FormatUint(v.usageOrdinal, 10)
+}

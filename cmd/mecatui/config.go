@@ -124,6 +124,7 @@ type config struct {
 	// #93: the type lives in cliconfig so the two mains cannot drift).
 	modelAliases        *cliconfig.KeyValueList
 	modelAliasProviders *cliconfig.KeyValueList
+	modelAliasEfforts   *cliconfig.KeyValueList
 	modelSlots          *cliconfig.KeyValueList
 	// Subagent model router (embedded server
 	// only): the router is ENABLED by an operator-tier models.router: taxonomy in the
@@ -427,12 +428,12 @@ func parseTransportFlags(mode transportMode, out io.Writer, args []string, brows
 	cfg.keymap = new(cliconfig.KeyValueList)
 	fs.Var(cfg.keymap, "keymap", "rebind a key: Action=chord[,chord2] (repeatable). Actions: Agents, ScrollU, ScrollD, ScrollTop, ScrollBottom, ModeSwitch, MCPPanel, Resources, Prompts, Up, Down, Choose, Close, Refresh, Tasks, Findings, JumpTop, JumpEnd, NextTab, CancelChild, Toolcalls, ExpandConversation, Workspace, Help, Effort, Submit, Newline, Cancel, EditBack, Paste, Quit, Allow, AllowAlways, Deny, SetGlobalDefault, RawArgs")
 
-	fs.StringVar(&cfg.model, "model", "", "use MODEL for sessions on the embedded server (default: provider default)")
+	fs.StringVar(&cfg.model, "model", "", "use MODEL (identifier or alias) for sessions on the embedded server (default: provider default)")
 	fs.StringVar(&cfg.defaultProvider, "default-provider", "", "use PROVIDER when a session does not select one; unavailable providers prevent startup")
 	fs.StringVar(&cfg.defaultModel, "default-model", "", "use MODEL as the default for --default-provider; unknown models prevent startup")
 	fs.StringVar(&cfg.subagentModel, "subagent-model", "", "use MODEL for delegated agents that do not select one (default: session model)")
 	// Shared model alias/slot flags (cliconfig); mecatui keeps its own help wording.
-	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{
+	cfg.modelAliases, cfg.modelAliasProviders, cfg.modelAliasEfforts, cfg.modelSlots = cliconfig.RegisterModelFlags(fs, cliconfig.ModelFlagHelp{
 		ModelAlias: "define NAME=MODEL as a reusable model alias (repeatable)",
 		ModelSlot:  "assign SLOT=MODEL_OR_ALIAS for compaction, guardrail, title, or a default tier (repeatable)",
 	})

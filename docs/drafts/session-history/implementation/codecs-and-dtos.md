@@ -1,6 +1,18 @@
 # Persistence codecs and DTO ownership
 
-The selected implementation uses explicit Go persistence DTOs and handwritten
+> **Reconciled implementation note:** The initial prototype used handwritten Atmos
+> codecs under `engine/kernel/history/format`. As DTO count grew, the kernel
+> adopted `internal/dtogen` to generate compositional CBOR codecs, `Clone`/`Equal`,
+> and borrowed `views` over the shared `engine/kernel/codec` runtime (keeping
+> Atmos private behind `codec`). `history` now keys histories by generic
+> `engine/id.ID` (with typed domain wrappers such as `session/id.SessionID` and
+> `resourcegroup/id.GroupID`), `codec.Limits` stays unified, and `history.Read`
+> surfaces `codec.ErrLimitExceeded` separately from `history.ErrCorrupt` for
+> CID- and index-verified commits exceeding current codec field/count policy
+> limits (`CommitLimits.Codec`). See `engine/kernel/README.md`
+> and `internal/dtogen/README.md` for the authoritative current layout.
+
+The selected implementation originally explored explicit Go persistence DTOs and handwritten
 Atmos codecs behind `engine/kernel/history/format`. This keeps the public
 contract independent of a codec library while making canonical encoding and
 ownership reviewable for a small set of types. It is a design boundary, not a

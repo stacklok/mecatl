@@ -25,6 +25,8 @@ type PendingApproval struct {
 	Args      string
 	Reason    string
 	Cursor    string
+	// ScheduleSetup is set for a schedule-setup ask; see ScheduleSetupApprovalScope.
+	ScheduleSetup *ScheduleSetupApprovalScope
 }
 
 // PendingApprovalFailure is a closed, proto-free refusal category.
@@ -269,6 +271,8 @@ func approvalFromEvent(sessionID, cursor string, ev *mecatlv1.Event) (PendingApp
 		Args:      ask.GetArgs(),
 		Reason:    ask.GetReason(),
 		Cursor:    cursor,
+		// A recovered schedule-setup ask stays one.
+		ScheduleSetup: scheduleSetupScope(ask.GetScheduleSetup()),
 	}
 	return approval, ask.GetGuardrail() == nil && ask.GetTool() != "PresentPlan", nil
 }
@@ -299,7 +303,7 @@ func validApprovalEvent(ev *mecatlv1.Event) bool {
 		return false
 	}
 	switch ev.GetApproval().GetOrigin() {
-	case "permission", "hook_guardrail", "plan":
+	case "permission", "hook_guardrail", "plan", "schedule_setup":
 		return true
 	default:
 		return false

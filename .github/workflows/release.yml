@@ -168,9 +168,12 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
+            serverkit/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
             environment/microvm/go.sum
@@ -345,9 +348,12 @@ jobs:
           cache: true
           cache-dependency-path: |
             engine/go.sum
+            serverkit/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             environment/microvm/go.sum
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -622,9 +628,12 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
+            serverkit/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             environment/microvm/go.sum
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Download matching microVM bootstrap defaults
@@ -751,9 +760,12 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
+            serverkit/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
             environment/microvm/go.sum
@@ -920,9 +932,12 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
+            serverkit/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
 
@@ -1061,7 +1076,9 @@ jobs:
       matrix:
         include:
           - {name: provider, dockerfile: build/execution-provider/Dockerfile, image: mecatl-execution-provider}
-          - {name: workload, dockerfile: build/execution-workload/Dockerfile, image: mecatl-execution-workload}
+          - name: executor
+            dockerfile: build/execution-executor/Dockerfile
+            image: mecatl-executor
     env:
       VERSION: ${{ needs.guard.outputs.version }}
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}
@@ -1092,6 +1109,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.guard.outputs.commit }}
+          build-args: |
+            BUILD_ID=${{ env.VERSION }}
       - name: Sign image
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
       - name: Generate SBOM
@@ -1125,7 +1144,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false, fetch-depth: 1, ref: "${{ needs.guard.outputs.commit }}"}
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with: {version: v4.3.2}
+        with: {version: v4.3.3}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
@@ -1473,7 +1492,7 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         if: steps.gate.outputs.publish == 'true'
         with:
-          version: v4.3.2
+          version: v4.3.3
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: steps.gate.outputs.publish == 'true'
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1592,7 +1611,7 @@ jobs:
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -1815,9 +1834,12 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
+            serverkit/go.sum
             internal/adaptersupport/go.sum
+            contracts/go.sum
             contracts/gen/go/mecatl/driver/go.sum
             adapters/go.mod
+            identitybroker/go.sum
             agentdef/go.sum
             authn/oidc/go.sum
 
@@ -1869,6 +1891,35 @@ jobs:
           echo "::add-mask::$key"
           echo "MECATL_METRICS_INGEST_KEY=$key" >> "$GITHUB_ENV"
 
+      # Gates the notarize.macos pipe in .goreleaser.yaml, and warns when the
+      # signing or notarization secrets are absent so unsigned or unnotarized
+      # releases are visible in the log.
+      - name: Determine macOS signing configuration
+        id: macos-signing
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$APPLE_CERTIFICATE" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Apple signing certificate present: darwin binaries will be Developer ID signed"
+            if [[ -z "$APPLE_CERTIFICATE_PASSWORD" ]]; then
+              echo "::warning title=macOS certificate password missing::APPLE_CERTIFICATE is configured but APPLE_CERTIFICATE_PASSWORD is empty, so signing fails unless the .p12 has no password."
+            fi
+            if [[ -n "$APPLE_API_KEY" && -n "$APPLE_KEY_ID" && -n "$APPLE_ISSUER_ID" ]]; then
+              echo "App Store Connect API key present: darwin binaries will be notarized"
+            else
+              echo "::warning title=macOS binaries not notarized::APPLE_API_KEY, APPLE_KEY_ID and APPLE_ISSUER_ID are not all configured, so the darwin binaries are signed but not notarized."
+            fi
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=macOS binaries unsigned::APPLE_CERTIFICATE is not configured, so the darwin binaries ship ad-hoc signed with no Team ID."
+          fi
+
       # `release --clean` wipes dist/, then builds, archives, SBOMs, checksums,
       # signs, creates the Release, uploads, and LAST pushes the cask.
       #
@@ -1882,17 +1933,24 @@ jobs:
       # and the ci.yml validation step.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "v2.20.3"
-          # No --parallelism cap. A cap of 2 was tried and REGRESSED the job into
-          # a 30-minute timeout: the runner has 4 CPUs, so the default is already
-          # 4, and halving it left the build on target 7 of 8 at the deadline.
-          # Peak $WORK usage was the reason to cap, and the reclaim above now
-          # provides 42 GB against a ~10 GB need, so the cap bought nothing.
-          args: release --clean
+          version: "v2.20.6"
+          # Capped for memory, not disk: at the default of 4 concurrent builds,
+          # the darwin mecatui links exhausted the 16 GB runner and it was shut
+          # down mid-build (v0.0.53). Expect ~30 min of builds at this cap.
+          args: release --clean --parallelism 2
         env:
+          GOFLAGS: ${{ env.GOFLAGS }} -p=2
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ steps.homebrew-tap-token.outputs.token }}
           GORELEASER_CURRENT_TAG: ${{ env.VERSION }}
+          # macOS signing and notarization, consumed by the notarize.macos pipe
+          # in .goreleaser.yaml. quill reads the .p12 directly, so no keychain.
+          MACOS_SIGN_ENABLED: ${{ steps.macos-signing.outputs.enabled }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
 
       # GoReleaser has no native GitHub-attestation pipe (unlike sboms/signs), so
       # provenance is a post-step over the artifacts it just wrote. Feeding

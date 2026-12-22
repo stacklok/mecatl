@@ -17,10 +17,18 @@ import (
 )
 
 // ModelTarget is a provider/model target selected for delegated work. An empty
-// Provider preserves the caller's contextual provider.
+// Provider preserves the caller's contextual provider. ReasoningEffort is a
+// composition-applied token forwarded to target engine factories ("" means
+// inherit the parent effort; "auto" pins the provider default; other tokens
+// name a requested effort tier). On named-specialist factories
+// (WithAgentModelEngineFactory, WithAgentWritableModelEngineFactory) and team
+// member factories (MemberSpec.Selector), an effort-only target (Model == ""
+// with ReasoningEffort != "") means "preserve the target's own resolved
+// provider/model and override only its reasoning effort."
 type ModelTarget struct {
-	Provider string
-	Model    string
+	Provider        string
+	Model           string
+	ReasoningEffort string
 }
 
 const maxDelegationSelectorBytes = 512
@@ -37,9 +45,45 @@ func validDelegationSelectorValue(value string) bool {
 	return true
 }
 
+const delegationReasoningEffortValidValues = "inherit, auto, low, medium, high, xhigh, max"
+
+// normalizeDelegationReasoningEffort validates and canonicalizes a model-supplied
+// reasoning_effort tool argument. Empty string and "inherit" mean omitted ("", true).
+// Valid explicit neutral tokens are trimmed and lowercased into {"auto", "low",
+// "medium", "high", "xhigh", "max"}. Any other value returns ("", false).
+func normalizeDelegationReasoningEffort(raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	if !validDelegationSelectorValue(raw) {
+		return "", false
+	}
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	switch norm {
+	case "inherit":
+		return "", true
+	case "auto", "low", "medium", "high", "xhigh", "max":
+		return norm, true
+	default:
+		return "", false
+	}
+}
+
+func delegationEffortError(prefix, raw string) string {
+	clean := sanitizedRoutingText(raw)
+	if clean == "" {
+		return fmt.Sprintf("%s: invalid reasoning_effort; use one of %s", prefix, delegationReasoningEffortValidValues)
+	}
+	return fmt.Sprintf("%s: invalid reasoning_effort %q; use one of %s", prefix, clean, delegationReasoningEffortValidValues)
+}
+
 // ResolvedModelSelector is composition's validated interpretation of one explicit
-// delegation selector. ProviderBearing distinguishes a contextual bare model from
-// a selector that explicitly carries provider intent (including pair aliases).
+// delegation selector, or an engine-constructed effort-only selector for Team
+// member specs. ProviderBearing distinguishes a contextual bare model from a
+// selector that explicitly carries provider intent (including pair aliases).
+// On Team member specs, the engine may construct an effort-only selector
+// (Target.Model == "" with Target.ReasoningEffort != ""), preserving automatic
+// routing or the member's own resolved model while overriding its reasoning effort.
 type ResolvedModelSelector struct {
 	Target                 ModelTarget
 	ActualProvider         string
@@ -54,13 +98,14 @@ type SubagentSelectorResolver func(provider, model string) (ResolvedModelSelecto
 // ModelRouteResult is one backend-neutral classifier result. Category and target are
 // validated candidates even when OK is false; OK alone says whether the route was accepted.
 type ModelRouteResult struct {
-	Category   string
-	Provider   string
-	Model      string
-	Usage      session.AuxiliaryUsage
-	Reason     string
-	OK         bool
-	Confidence *float64
+	Category        string
+	Provider        string
+	Model           string
+	ReasoningEffort string
+	Usage           session.AuxiliaryUsage
+	Reason          string
+	OK              bool
+	Confidence      *float64
 }
 
 // SubagentModelRouter configures delegated-model classification and exposes stable
@@ -73,12 +118,13 @@ type SubagentModelRouter struct {
 }
 
 type modelRoutingResult struct {
-	category string
-	provider string
-	model    string
-	reason   string
-	ok       bool
-	decision *session.RoutingDecision
+	category        string
+	provider        string
+	model           string
+	reasoningEffort string
+	reason          string
+	ok              bool
+	decision        *session.RoutingDecision
 }
 
 func validRoutingScore(score *float64) *float64 {

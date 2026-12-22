@@ -6,14 +6,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/identitybroker"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/agentcredential"
-	"github.com/stacklok/mecatl/internal/identitybroker"
+	"github.com/stacklok/mecatl/serverkit/agentcredential"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 const (
@@ -125,6 +127,15 @@ func (t *sessionTool) executeGateway(ctx context.Context, scope gatewayScope, ca
 	g.log(ctx, code)
 	if err != nil {
 		return session.ToolResult{}, err
+	}
+	// In a scheduled run nobody is present to connect an account or approve
+	// Mecatl, so a lapse ends the run, reported before the result returns,
+	// and the model never sees the connect link. Reporting it cancels the
+	// run, and with it ctx, so the lapse's result is returned as decided:
+	// the cancellation it caused never replaces it.
+	if onLapse := t.attachment.scheduledRunLapse(); onLapse != nil && g.ownerMustConnect() {
+		onLapse(ctx, &contract.ScheduledRunLapse{Server: g.server, Err: fmt.Errorf("%w: a call to server %q was answered with %s: the schedule's owner must reconnect it and set the schedule up again", contract.ErrScheduledRunLapsed, g.server, code)})
+		return outcomeScheduledRunLapsed(g.server, code).result(call.ID), nil
 	}
 	if code != diagnosticCodeCompleted && ctx.Err() != nil {
 		return session.ToolResult{}, ctx.Err()

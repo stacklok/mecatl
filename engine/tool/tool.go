@@ -122,7 +122,7 @@ type FileInfo struct {
 // for the name the Shell tool registers under (used in its Spec().Name) so a
 // consumer can probe the catalog for bash enablement by referencing the constant
 // rather than a local literal that could drift on a rename (see
-// internal/adapter/server.Service.capabilities). It lives in the PORT package
+// serverkit/server.Service.capabilities). It lives in the PORT package
 // (not an adapter) because the permission evaluator special-cases the literal
 // name — a tool named anything else would silently bypass the bash gate — so
 // every Shell implementation must register under exactly this name, and

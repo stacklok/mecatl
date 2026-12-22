@@ -159,7 +159,18 @@ type PermissionAskMsg struct {
 	Reason        string
 	ExpectedRunID string
 	Guardrail     *GuardrailApprovalScope
+	// ScheduleSetup is set when the ask is the Schedule tool asking the owner
+	// to set up a schedule the agent created; see ScheduleSetupApprovalScope.
+	ScheduleSetup *ScheduleSetupApprovalScope
 	Recovery      bool
+}
+
+// ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about. To
+// approve, the client sets Name up with Digest as the expected digest, then
+// answers the ask with allow once; to decline, it answers deny. The answer
+// alone never sets the schedule up.
+type ScheduleSetupApprovalScope struct {
+	Name, Digest string
 }
 
 // GuardrailApprovalScope distinguishes an outbound action approval from release
@@ -274,10 +285,12 @@ type SubagentMsg struct {
 	// regardless of how it was chosen — inherited default, agent-def pin, per-call
 	// override, or the opt-in router (issue #112). When routed, Model ==
 	// RoutedModel. Bare metadata, never child content, so gauntlet #7 holds.
-	Model                  string
-	Provider               string
-	ExplicitRouterCategory string
-	ToolName               string
+	Model                    string
+	Provider                 string
+	ExplicitRouterCategory   string
+	ReasoningEffort          string
+	RequestedReasoningEffort string
+	ToolName                 string
 	// ChildToolCallID pairs child tool.call/tool.result within this child lane;
 	// empty on other events and when reading older servers.
 	ChildToolCallID string
@@ -385,9 +398,11 @@ type TeamMemberSpec struct {
 	// Model is the concrete model id the member's engine ACTUALLY runs on (team.start
 	// roster only), regardless of how it was chosen (issue #112). When routed,
 	// Model == RoutedModel. Bare metadata, never member content, so gauntlet #7 holds.
-	Model                  string
-	Provider               string
-	ExplicitRouterCategory string
+	Model                    string
+	Provider                 string
+	ExplicitRouterCategory   string
+	ReasoningEffort          string
+	RequestedReasoningEffort string
 }
 
 // TeamMsg is the BOUNDED projection of an in-process team's run, as plain data
@@ -506,9 +521,11 @@ type ParallelMsg struct {
 	// Model is the concrete model id the branch ACTUALLY ran on (branch_start only),
 	// regardless of how it was chosen (issue #112). When routed, Model ==
 	// RoutedModel. Bare metadata, never branch content, so gauntlet #7 holds.
-	Model                  string
-	Provider               string
-	ExplicitRouterCategory string
+	Model                    string
+	Provider                 string
+	ExplicitRouterCategory   string
+	ReasoningEffort          string
+	RequestedReasoningEffort string
 	// ToolName / IsError / ToolCount carry per-branch tool activity (branch_tool;
 	// ToolCount is also final on branch_end).
 	ToolName string
@@ -806,7 +823,7 @@ const deliveryNotePrefix = "[scheduled task "
 // body). Detection keys off the fence opener FOLLOWED by the header prefix so a
 // non-delivery user prompt (never fenced) cannot match, and a user who literally
 // typed "[scheduled task …" (un-fenced) is NOT mis-detected. This mirrors the
-// server relay's isDeliveryNoteText (internal/adapter/server/grpc.go) — the two
+// server relay's isDeliveryNoteText (serverkit/server/grpc.go) — the two
 // share the SAME detection contract.
 const deliveryNoteFenceOpener = "<<<UNTRUSTED\n"
 
@@ -1006,29 +1023,31 @@ func childPreviewID(id string) string {
 // point for the three subagent.* event kinds.
 func subagentMsg(kind SubagentKind, s *mecatlv1.Subagent) SubagentMsg {
 	msg := SubagentMsg{
-		Kind:                   kind,
-		ParentCallID:           s.GetParentCallId(),
-		ChildID:                s.GetChildId(),
-		Goal:                   s.GetGoal(),
-		Background:             s.GetBackground(),
-		RoutedCategory:         s.GetRoutedCategory(),
-		RoutedModel:            s.GetRoutedModel(),
-		RoutingReason:          s.GetRoutingReason(),
-		RoutingDecision:        routingDecisionFrom(s.GetRoutingDecision()),
-		Model:                  s.GetModel(),
-		Provider:               s.GetProvider(),
-		ExplicitRouterCategory: s.GetExplicitRouterCategory(),
-		ToolName:               s.GetToolName(),
-		ChildToolCallID:        childPreviewID(s.GetChildToolCallId()),
-		IsError:                s.GetIsError(),
-		InnerKind:              s.GetInnerKind(),
-		Text:                   s.GetText(),
-		Detail:                 s.GetDetail(),
-		ToolCount:              int(s.GetToolCount()),
-		Usage:                  usageFrom(s.GetUsage()),
-		Stop:                   s.GetStop(),
-		Cause:                  s.GetCause(),
-		DurationMs:             s.GetDurationMs(),
+		Kind:                     kind,
+		ParentCallID:             s.GetParentCallId(),
+		ChildID:                  s.GetChildId(),
+		Goal:                     s.GetGoal(),
+		Background:               s.GetBackground(),
+		RoutedCategory:           s.GetRoutedCategory(),
+		RoutedModel:              s.GetRoutedModel(),
+		RoutingReason:            s.GetRoutingReason(),
+		RoutingDecision:          routingDecisionFrom(s.GetRoutingDecision()),
+		Model:                    s.GetModel(),
+		Provider:                 s.GetProvider(),
+		ExplicitRouterCategory:   s.GetExplicitRouterCategory(),
+		ReasoningEffort:          s.GetReasoningEffort(),
+		RequestedReasoningEffort: s.GetRequestedReasoningEffort(),
+		ToolName:                 s.GetToolName(),
+		ChildToolCallID:          childPreviewID(s.GetChildToolCallId()),
+		IsError:                  s.GetIsError(),
+		InnerKind:                s.GetInnerKind(),
+		Text:                     s.GetText(),
+		Detail:                   s.GetDetail(),
+		ToolCount:                int(s.GetToolCount()),
+		Usage:                    usageFrom(s.GetUsage()),
+		Stop:                     s.GetStop(),
+		Cause:                    s.GetCause(),
+		DurationMs:               s.GetDurationMs(),
 	}
 	if s.GetChildToolCallId() != "" && msg.ChildToolCallID == "" {
 		msg.InnerKind, msg.ToolName, msg.Detail = "", "", ""
@@ -1042,33 +1061,35 @@ func subagentMsg(kind SubagentKind, s *mecatlv1.Subagent) SubagentMsg {
 // single translation point for the parallel.* event family.
 func parallelMsg(kind ParallelKind, p *mecatlv1.Parallel) ParallelMsg {
 	msg := ParallelMsg{
-		Kind:                   kind,
-		ParentCallID:           p.GetParentCallId(),
-		Join:                   p.GetJoin(),
-		BranchCount:            int(p.GetBranchCount()),
-		BranchIndex:            int(p.GetBranchIndex()),
-		ChildID:                p.GetChildId(),
-		BranchLabel:            p.GetBranchLabel(),
-		Goal:                   p.GetGoal(),
-		RoutedCategory:         p.GetRoutedCategory(),
-		RoutedModel:            p.GetRoutedModel(),
-		RoutingReason:          p.GetRoutingReason(),
-		RoutingDecision:        routingDecisionFrom(p.GetRoutingDecision()),
-		Model:                  p.GetModel(),
-		Provider:               p.GetProvider(),
-		ExplicitRouterCategory: p.GetExplicitRouterCategory(),
-		ToolName:               p.GetToolName(),
-		ChildToolCallID:        childPreviewID(p.GetChildToolCallId()),
-		IsError:                p.GetIsError(),
-		InnerKind:              p.GetInnerKind(),
-		Text:                   p.GetText(),
-		Detail:                 p.GetDetail(),
-		ToolCount:              int(p.GetToolCount()),
-		Failed:                 p.GetFailed(),
-		Stop:                   p.GetStop(),
-		Usage:                  usageFrom(p.GetUsage()),
-		DurationMs:             p.GetDurationMs(),
-		Winner:                 int(p.GetWinner()),
+		Kind:                     kind,
+		ParentCallID:             p.GetParentCallId(),
+		Join:                     p.GetJoin(),
+		BranchCount:              int(p.GetBranchCount()),
+		BranchIndex:              int(p.GetBranchIndex()),
+		ChildID:                  p.GetChildId(),
+		BranchLabel:              p.GetBranchLabel(),
+		Goal:                     p.GetGoal(),
+		RoutedCategory:           p.GetRoutedCategory(),
+		RoutedModel:              p.GetRoutedModel(),
+		RoutingReason:            p.GetRoutingReason(),
+		RoutingDecision:          routingDecisionFrom(p.GetRoutingDecision()),
+		Model:                    p.GetModel(),
+		Provider:                 p.GetProvider(),
+		ExplicitRouterCategory:   p.GetExplicitRouterCategory(),
+		ReasoningEffort:          p.GetReasoningEffort(),
+		RequestedReasoningEffort: p.GetRequestedReasoningEffort(),
+		ToolName:                 p.GetToolName(),
+		ChildToolCallID:          childPreviewID(p.GetChildToolCallId()),
+		IsError:                  p.GetIsError(),
+		InnerKind:                p.GetInnerKind(),
+		Text:                     p.GetText(),
+		Detail:                   p.GetDetail(),
+		ToolCount:                int(p.GetToolCount()),
+		Failed:                   p.GetFailed(),
+		Stop:                     p.GetStop(),
+		Usage:                    usageFrom(p.GetUsage()),
+		DurationMs:               p.GetDurationMs(),
+		Winner:                   int(p.GetWinner()),
 	}
 	if p.GetChildToolCallId() != "" && msg.ChildToolCallID == "" {
 		msg.InnerKind, msg.ToolName, msg.Detail = "", "", ""
@@ -1119,17 +1140,19 @@ func teamMsg(kind TeamKind, t *mecatlv1.Team) TeamMsg {
 	}
 	for _, r := range t.GetRoster() {
 		msg.Roster = append(msg.Roster, TeamMemberSpec{
-			Name:                   r.GetName(),
-			Role:                   r.GetRole(),
-			Mutating:               r.GetMutating(),
-			Lead:                   r.GetLead(),
-			RoutedCategory:         r.GetRoutedCategory(),
-			RoutedModel:            r.GetRoutedModel(),
-			RoutingReason:          r.GetRoutingReason(),
-			RoutingDecision:        routingDecisionFrom(r.GetRoutingDecision()),
-			Model:                  r.GetModel(),
-			Provider:               r.GetProvider(),
-			ExplicitRouterCategory: r.GetExplicitRouterCategory(),
+			Name:                     r.GetName(),
+			Role:                     r.GetRole(),
+			Mutating:                 r.GetMutating(),
+			Lead:                     r.GetLead(),
+			RoutedCategory:           r.GetRoutedCategory(),
+			RoutedModel:              r.GetRoutedModel(),
+			RoutingReason:            r.GetRoutingReason(),
+			RoutingDecision:          routingDecisionFrom(r.GetRoutingDecision()),
+			Model:                    r.GetModel(),
+			Provider:                 r.GetProvider(),
+			ExplicitRouterCategory:   r.GetExplicitRouterCategory(),
+			ReasoningEffort:          r.GetReasoningEffort(),
+			RequestedReasoningEffort: r.GetRequestedReasoningEffort(),
 		})
 	}
 	for _, tk := range t.GetTasks() {
@@ -1278,7 +1301,17 @@ func permissionAskMsg(ev *mecatlv1.Event) PermissionAskMsg {
 		}
 		msg.Guardrail = &GuardrailApprovalScope{ReviewID: scope.GetReviewId(), Kind: kind, GrantDigest: scope.GetGrantDigest(), SessionOnly: scope.GetSessionOnly(), RepeatAvailable: scope.GetRepeatAvailable()}
 	}
+	msg.ScheduleSetup = scheduleSetupScope(a.GetScheduleSetup())
 	return msg
+}
+
+// scheduleSetupScope maps a schedule-setup ask's schedule, or nil when the ask is
+// not one or names no schedule.
+func scheduleSetupScope(ask *mecatlv1.ScheduleSetupApprovalScope) *ScheduleSetupApprovalScope {
+	if ask == nil || ask.GetName() == "" || ask.GetDigest() == "" {
+		return nil
+	}
+	return &ScheduleSetupApprovalScope{Name: ask.GetName(), Digest: ask.GetDigest()}
 }
 
 func hookMsg(ev *mecatlv1.Event) HookMsg {

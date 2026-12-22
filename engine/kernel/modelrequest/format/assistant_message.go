@@ -8,7 +8,8 @@ import (
 
 // AssistantMessage preserves one response's interleaved items and optional whole
 // private envelope. Zero is valid empty content. Assignment shares storage; Clone
-// detaches it. Provider call IDs must be unique only within this message.
+// detaches it. Nonempty provider call IDs must be unique within this message;
+// multiple empty IDs are allowed.
 //
 //dtogen:validate validateLocal
 type AssistantMessage struct {
@@ -19,7 +20,7 @@ type AssistantMessage struct {
 	Private *sessionformat.OpaqueProviderData `cbor:"p,omitempty"`
 }
 
-// Validate checks children and response-local provider-ID uniqueness.
+// Validate checks children and response-local nonempty provider-ID uniqueness.
 func (v AssistantMessage) Validate() error {
 	for _, item := range v.Items {
 		if err := item.Validate(); err != nil {
@@ -36,10 +37,13 @@ func (v AssistantMessage) Validate() error {
 
 // validateLocal allocates the response-local set only after bounded child checks.
 func (v AssistantMessage) validateLocal() error {
-	seen := make(map[string]struct{})
+	var seen map[string]struct{}
 	for _, item := range v.Items {
-		if item.Call == nil {
+		if item.Call == nil || item.Call.ProviderCallID == "" {
 			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{})
 		}
 		if _, ok := seen[item.Call.ProviderCallID]; ok {
 			return errors.New("duplicate response provider call ID")

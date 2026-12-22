@@ -191,6 +191,9 @@ type MemberSpec struct {
 	// lead's top-level task, or a teammate's role briefing).
 	InitialPrompt string
 	// Selector is the composition-validated explicit target, if one was requested.
+	// It may be effort-only (Target.Model == "" with Target.ReasoningEffort != ""),
+	// preserving automatic routing or the member's own resolved model while
+	// overriding its reasoning effort.
 	Selector *ResolvedModelSelector
 }
 
@@ -274,9 +277,13 @@ type MemberBuild struct {
 // isolated member MAY be given Shell while a base-sharing read-only member must not.
 //
 // routedModel is the OPT-IN router's concrete model for an undefined member.
-// For provider-aware selections (explicit or automatic), spec.Selector carries
+// For provider-aware selections (explicit or automatic) or effort-only overrides
+// (Target.Model == "" with Target.ReasoningEffort != ""), spec.Selector carries
 // the complete target and evidence to the same factory. A defined member without
-// an explicit selector keeps its own model.
+// an explicit model selector keeps its own model, applying any effort override
+// from spec.Selector.Target.ReasoningEffort. A factory that cannot honor an
+// explicit reasoning_effort override fails closed by returning a nil Engine
+// (consistent with Subagent and Parallel target factories).
 type MemberEngine func(spec MemberSpec, routedModel string) MemberBuild
 
 // Supervisor orchestrates one agent team. Build it with NewSupervisor, enrol
@@ -307,8 +314,10 @@ type Supervisor struct {
 	// caps.owner is authoritative there. Same split as rootAuthority.
 	directOwner *session.Principal
 
-	limits      session.Limits
-	mode        session.PermissionMode
+	limits session.Limits
+	mode   session.PermissionMode
+	// modeCeiling, when set, caps every member's mode (withTeamModeCeiling).
+	modeCeiling session.PermissionMode
 	maxRounds   int
 	concurrency int
 	turnBudget  int
@@ -569,6 +578,13 @@ func WithTeamMode(m session.PermissionMode) SupervisorOption {
 	return func(s *Supervisor) { s.mode = m }
 }
 
+// withTeamModeCeiling caps every member's permission mode at m, including a mode
+// pinned by the member's agent definition. The Team tool sets it to plan under a
+// plan-mode parent.
+func withTeamModeCeiling(m session.PermissionMode) SupervisorOption {
+	return func(s *Supervisor) { s.modeCeiling = m }
+}
+
 // WithMaxRounds caps the number of scheduling rounds (default defaultMaxRounds). A
 // non-positive value is ignored.
 func WithMaxRounds(n int) SupervisorOption {
@@ -824,8 +840,13 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// routeTask sees one classification at a time.
 	var routedCategory, routedModel, routingReason string
 	var routingDecision *session.RoutingDecision
-	selected := ResolvedModelSelector{}
+	hasModelSelector := spec.Selector != nil && strings.TrimSpace(spec.Selector.Target.Model) != ""
+	explicitEffort := ""
 	if spec.Selector != nil {
+		explicitEffort = strings.TrimSpace(spec.Selector.Target.ReasoningEffort)
+	}
+	selected := ResolvedModelSelector{}
+	if hasModelSelector {
 		selected = *spec.Selector
 		if selected.ExplicitRouterCategory == "" {
 			routingReason = session.RoutingReasonPinnedModel
@@ -834,6 +855,9 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		var routedTarget ModelTarget
 		routedCategory, routedTarget, routingReason, routingDecision = s.maybeRouteMember(ctx, spec)
 		routedModel = routedTarget.Model
+		if explicitEffort != "" {
+			routedTarget.ReasoningEffort = explicitEffort
+		}
 		selected = ResolvedModelSelector{Target: routedTarget, ActualProvider: routedTarget.Provider}
 	}
 
@@ -843,16 +867,24 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// Pass the selection in the existing member spec, so one factory handles both
 	// explicit provider choices and automatic routed targets.
 	buildSpec := spec
-	if strings.TrimSpace(selected.Target.Model) != "" {
+	if strings.TrimSpace(selected.Target.Model) != "" || strings.TrimSpace(selected.Target.ReasoningEffort) != "" {
 		buildSpec.Selector = &selected
+	} else {
+		buildSpec.Selector = nil
 	}
 	build := s.factory(buildSpec, selected.Target.Model)
 	eng := build.Engine
-	if eng == nil && spec.Selector == nil && routedModel != "" {
+	if eng == nil && !hasModelSelector && routedModel != "" {
 		if build.Close != nil {
 			_ = build.Close()
 		}
-		build = s.factory(spec, "")
+		fallbackSpec := spec
+		if explicitEffort != "" {
+			fallbackSpec.Selector = &ResolvedModelSelector{Target: ModelTarget{ReasoningEffort: explicitEffort}}
+		} else {
+			fallbackSpec.Selector = nil
+		}
+		build = s.factory(fallbackSpec, "")
 		eng = build.Engine
 	}
 	if eng == nil {
@@ -862,7 +894,7 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 		s.team.RemoveMember(spec.Name)
 		return fmt.Errorf("%w for %q", ErrNilEngine, spec.Name)
 	}
-	if spec.Selector == nil {
+	if !hasModelSelector {
 		routeAccepted := strings.TrimSpace(routedModel) == "" ||
 			(eng.Model() == strings.TrimSpace(routedModel) &&
 				(selected.Target.Provider == "" || build.Provider == selected.Target.Provider))
@@ -922,6 +954,11 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	if build.Mode != "" {
 		mode = build.Mode
 	}
+	// A plan-mode parent's team caps every member at plan (withTeamModeCeiling):
+	// a member definition can narrow its mode, never widen it past the parent.
+	if s.modeCeiling != "" && (mode.Rank() == 0 || mode.Rank() > s.modeCeiling.Rank()) {
+		mode = s.modeCeiling
+	}
 	// Per-member limits: a member's agent definition may pin per-round stop conditions
 	// (maxTurns/maxToolCalls) via build.Limits. Each ZERO field falls back to the
 	// team-wide default (s.limits / WithTeamLimits) for that field, exactly as
@@ -930,7 +967,7 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	// unchanged.
 	limits := mergeLimits(s.limits, build.Limits)
 	provider := strings.TrimSpace(build.Provider)
-	if provider == "" && spec.Selector != nil {
+	if provider == "" && hasModelSelector {
 		provider = strings.TrimSpace(selected.ActualProvider)
 	}
 	sess, err := newTeamMemberSessionInEnvironment(s.sessionID(spec.Name), mode, ws, limits, build.Engine.now(), s.teamID, spec.Name, s.caps.parentSessionID, s.caps.parentIncarnation)
@@ -964,6 +1001,9 @@ func (s *Supervisor) AddMember(ctx context.Context, spec MemberSpec) error {
 	}
 	sess.ProviderID = provider
 	sess.ModelID = eng.Model()
+	if effort := strings.TrimSpace(eng.ReasoningEffort()); effort != "" {
+		sess.ReasoningEffort = effort
+	}
 	if err := s.publishMemberSession(ctx, spec.Name, build.DefinitionName, sess, cleanup); err != nil {
 		return err
 	}
@@ -1060,7 +1100,7 @@ func (s *Supervisor) maybeRouteMember(ctx context.Context, spec MemberSpec) (cat
 	}
 	routed := s.caps.routeConfigured(ctx, artifact)
 	if routed.ok {
-		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model)}, "", routed.decision
+		return routed.category, ModelTarget{Provider: strings.TrimSpace(routed.provider), Model: strings.TrimSpace(routed.model), ReasoningEffort: strings.TrimSpace(routed.reasoningEffort)}, "", routed.decision
 	}
 	return "", ModelTarget{}, routed.reason, routed.decision
 }
@@ -1113,6 +1153,13 @@ func (s *Supervisor) MemberModel(name string) string {
 		return m.engine.Model()
 	}
 	return ""
+}
+
+func (s *Supervisor) memberReasoningEffort(name string) (applied, requested string) {
+	if m, ok := s.members[name]; ok {
+		return m.engine.delegationReasoningEffort()
+	}
+	return "", ""
 }
 
 // CancelMember requests cancellation of ONE member by name: it fires the member's

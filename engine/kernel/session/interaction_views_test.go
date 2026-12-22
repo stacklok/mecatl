@@ -43,7 +43,7 @@ func addInteractionRequest(t testing.TB, s *session.Session, run session.RunID, 
 func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		for _, outcome := range []bool{false, true} {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			s := boundSession(t, newLifecycleHistory(t, backend), sessionPolicy())
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
@@ -74,7 +74,7 @@ func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 			backend.accept = accepted
 			backend.fail = codec.ErrLimitExceeded
 			ref, err := s.SubmitCommit(context.Background(), b)
-			if ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, s.Snapshot()) {
+			if ref.Proposal == (history.CommitRef{}) || ref.Accepted || ref.Head != (history.CommitRef{}) || ref.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !errors.Is(err, codec.ErrLimitExceeded) || !reflect.DeepEqual(before, s.Snapshot()) {
 				t.Fatalf("unknown limit-shaped result: %v", err)
 			}
 			if got, err := b.View(); !errors.Is(err, session.ErrBatch) || !reflect.DeepEqual(got, session.CommitView{}) {
@@ -125,11 +125,11 @@ func TestCompleteInteractionTraversal(t *testing.T) {
 					want := interactionTraversal{requests: 3, retries: 1, failures: 1, responses: 1, endings: 2, captures: 1,
 						items: 3 * axis.count, contents: 2 * axis.count, parts: 5 * axis.count, itemCalls: axis.count, calls: axis.count,
 						inlineMedia: axis.count, remoteMedia: axis.count, providerMedia: axis.count,
-						usages: 3, counters: 15, evidence: 3, providers: 4, recipes: 3}
+						usages: 3, counters: 15, labels: 6, evidence: 3, providers: 1, recipes: 3}
 					for _, exports := range []bool{false, true} {
 						want.bytes = 0
 						if exports {
-							want.bytes = (7+3*axis.count)*axis.field + 3*axis.sibling
+							want.bytes = (4+3*axis.count)*axis.field + 3*axis.sibling
 						}
 						for range 2 {
 							if got := traverseCompleteInteraction(snap, exports); got != want {
@@ -220,12 +220,6 @@ func TestInteractionByteExportsCopyOnlyRequestedField(t *testing.T) {
 					snap := s.Snapshot()
 					request, _ := snap.RecordAt(3).ModelRequest()
 					response, _ := snap.RecordAt(6).ModelResponse()
-					failureUsage, _ := snap.RecordAt(11).Usage()
-					responseUsage, _ := snap.RecordAt(12).Usage()
-					captureUsage, _ := snap.RecordAt(13).Usage()
-					failureRaw, _ := failureUsage.Report().Raw()
-					responseRaw, _ := responseUsage.Report().Raw()
-					captureRaw, _ := captureUsage.Report().Raw()
 					private, _ := response.Private()
 					itemCall, _ := response.Items().At(1).Call()
 					content, _ := response.Items().At(0).Content()
@@ -237,8 +231,7 @@ func TestInteractionByteExportsCopyOnlyRequestedField(t *testing.T) {
 						size   int
 					}{
 						{"parameters", request.Recipe().Parameters().Copy, 3, axis.field}, {"check", request.Recipe().Check().Copy, 3, axis.sibling},
-						{"failure-raw", failureRaw.Data().Copy, 11, axis.field}, {"response-raw", responseRaw.Data().Copy, 12, axis.field},
-						{"capture-raw", captureRaw.Data().Copy, 13, axis.field}, {"private", private.Data().Copy, 6, axis.field},
+						{"private", private.Data().Copy, 6, axis.field},
 						{"item-call", itemCall.Arguments().Copy, 6, axis.field}, {"call", response.CallAt(0).Arguments().Copy, 6, axis.field},
 						{"media", func() []byte { return media.InlineData().Copy() }, 6, axis.field},
 					} {
@@ -296,7 +289,6 @@ func TestInteractionNestedHandlesPinnedAcrossAppends(t *testing.T) {
 			failure, _ := old.RecordAt(4).InvocationFailure()
 			usageRecord, _ := old.RecordAt(11).Usage()
 			usage := usageRecord.Report()
-			raw, _ := usage.Raw()
 			evidence, _ := failure.Evidence()
 			response, _ := old.RecordAt(6).ModelResponse()
 			private, _ := response.Private()
@@ -306,7 +298,7 @@ func TestInteractionNestedHandlesPinnedAcrossAppends(t *testing.T) {
 			parts := content.Parts()
 			media, _ := parts.At(1).Media()
 			inlineData := media.InlineData()
-			leaves := []views.Bytes{recipe.Parameters(), recipe.Check(), raw.Data(), private.Data(), itemCall.Arguments(), inlineData}
+			leaves := []views.Bytes{recipe.Parameters(), recipe.Check(), private.Data(), itemCall.Arguments(), inlineData}
 			call := response.CallAt(0)
 			ending, _ := old.RecordAt(10).RunEnded()
 			capture, _ := ending.Capture()
@@ -337,11 +329,10 @@ func TestInteractionNestedHandlesPinnedAcrossAppends(t *testing.T) {
 							t.Error("retained collection bounds changed")
 						}
 						var visits interactionTraversal
-						inspectInteractionUsage(usage, true, true, &visits)
-						inspectInteractionUsage(captureUsage, true, true, &visits)
+						inspectInteractionUsage(usage, true, &visits)
+						inspectInteractionUsage(captureUsage, true, &visits)
 						inspectInteractionEvidence(evidence, true, &visits)
 						inspectInteractionEvidence(captureEvidence, true, &visits)
-						inspectInteractionProvider(raw, "usage", true, &visits)
 						inspectInteractionProvider(private, "private", true, &visits)
 						if traverseCompleteInteraction(old, true) != want || recipe.Algorithm() != "algorithm" || recipe.Version() != 17 || len(recipe.Parameters().Copy()) != 32 || len(recipe.Check().Copy()) != 32 || itemCall.Name() != "call" || len(itemCall.Arguments().Copy()) != 32 || call.Name() != "call" || call.ID().RequestID() != response.RequestID() || capture.RequestID().RunID() != ending.RunID() {
 							t.Error("retained nested handle changed")
@@ -440,8 +431,17 @@ func TestInteractionNestedAggregatePresence(t *testing.T) {
 								t.Fatal("empty usage counter")
 							}
 						}
-						if raw, ok := report.Raw(); ok || raw != (session.OpaqueProviderDataView{}) {
-							t.Fatal("empty raw")
+						if present && report.Buckets().Len() != 1 {
+							t.Fatal("unknown usage bucket")
+						}
+						var bucket session.UsageBucketView
+						if present {
+							bucket = report.Buckets().At(0)
+						}
+						for _, get := range []func() (string, bool){bucket.SelectedRoute, bucket.SelectedModel} {
+							if label, ok := get(); ok || label != "" {
+								t.Fatal("absent usage label")
+							}
 						}
 						if detail, ok := e.Detail(); ok != explicit || detail != "" {
 							t.Fatal("empty detail")
@@ -476,74 +476,40 @@ func TestInteractionEmptyOpaqueProviderDataPresenceAcrossSubmitAndLoad(t *testin
 		if input != nil {
 			name = "empty"
 		}
-		for _, kind := range []string{"failure", "response", "capture"} {
-			t.Run(kind+"/"+name, func(t *testing.T) {
-				h, s, p := newIteratorSession(t)
-				b := beginBatch(t, s)
-				mustBatch(t, b.Create())
-				run := batchRun(t, b)
-				mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
-				submitBatch(t, s, b)
-				id := addInteractionRequest(t, s, run, nil, nil)
-				raw := &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 3, Data: input}
-				b = beginBatch(t, s)
-				switch kind {
-				case "failure":
-					mustBatch(t, b.AddInvocationFailure(id, session.InvocationFailure{Class: session.InvocationFailureLocal}))
-				case "response":
-					mustBatch(t, b.AddModelResponse(id, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: &session.OpaqueProviderData{Producer: "private", Format: "envelope", Version: 4, Data: input}, Items: []session.ResponseItem{
-						{Call: &session.RequestedCall{Arguments: input}},
-						{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: input}}}}},
-					}}))
-				case "capture":
-					mustBatch(t, b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedCaptureFailed, Capture: &session.CaptureFailureEvidence{RequestID: id.RunRelative()}}))
-				}
-				_, err := b.AddUsage(nil, &id, session.UsagePurposeMain, session.UsageReport{State: session.UsageReportActive, Raw: raw})
-				mustBatch(t, err)
-				submitBatch(t, s, b)
-				loaded, err := session.Load(t.Context(), h, s.Snapshot().SessionID(), testConfigFor(p))
-				mustBatch(t, err)
-				for seam, s := range map[string]*session.Session{"Submit": s, "Load": loaded} {
-					t.Run(seam, func(t *testing.T) {
-						record := s.Snapshot().RecordAt(4)
-						usage, ok := s.Snapshot().RecordAt(5).Usage()
-						if !ok {
-							t.Fatal("missing usage record")
-						}
-						provider, present := usage.Report().Raw()
-						switch kind {
-						case "failure":
-							if _, ok := record.InvocationFailure(); !ok {
-								t.Fatal("missing failure")
-							}
-						case "response":
-							response, _ := record.ModelResponse()
-							call, callOK := response.Items().At(0).Call()
-							content, contentOK := response.Items().At(1).Content()
-							media, mediaOK := content.Parts().At(0).Media()
-							inline := media.InlineData()
-							if !callOK || !contentOK || !mediaOK || media.Source() != session.MediaSourceInline || inline.Len() != 0 || inline.Copy() == nil || call.Arguments().Len() != 0 || call.Arguments().Copy() == nil {
-								t.Fatal("present-empty generated collections/byte leaves collapsed")
-							}
-							inline.All()(func(int, byte) bool { t.Fatal("empty inline bytes yielded"); return true })
-							private, privatePresent := response.Private()
-							if !privatePresent || private.Producer() != "private" || private.Format() != "envelope" || private.Version() != 4 || len(private.Data().Copy()) != 0 || !bytes.Equal(private.Data().Copy(), input) {
-								t.Fatal("empty private presence or fields")
-							}
-						case "capture":
-							ending, _ := record.RunEnded()
-							capture, ok := ending.Capture()
-							if !ok || capture.RequestID() != id {
-								t.Fatal("missing capture")
-							}
-						}
-						if !present || provider.Producer() != "producer" || provider.Format() != "format" || provider.Version() != 3 || len(provider.Data().Copy()) != 0 || !bytes.Equal(provider.Data().Copy(), input) {
-							t.Fatal("empty raw presence or fields")
-						}
-					})
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			h, s, p := newIteratorSession(t)
+			b := beginBatch(t, s)
+			mustBatch(t, b.Create())
+			run := batchRun(t, b)
+			mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+			submitBatch(t, s, b)
+			id := addInteractionRequest(t, s, run, nil, nil)
+			b = beginBatch(t, s)
+			mustBatch(t, b.AddModelResponse(id, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: &session.OpaqueProviderData{Producer: "private", Format: "envelope", Version: 4, Data: input}, Items: []session.ResponseItem{
+				{Call: &session.RequestedCall{Name: "tool", Arguments: input}},
+				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: input}}}}},
+			}}))
+			submitBatch(t, s, b)
+			loaded, err := session.Load(t.Context(), h, s.Snapshot().SessionID(), testConfigFor(p))
+			mustBatch(t, err)
+			for seam, s := range map[string]*session.Session{"Submit": s, "Load": loaded} {
+				t.Run(seam, func(t *testing.T) {
+					response, _ := s.Snapshot().RecordAt(4).ModelResponse()
+					call, callOK := response.Items().At(0).Call()
+					content, contentOK := response.Items().At(1).Content()
+					media, mediaOK := content.Parts().At(0).Media()
+					inline := media.InlineData()
+					if !callOK || !contentOK || !mediaOK || media.Source() != session.MediaSourceInline || inline.Len() != 0 || inline.Copy() == nil || call.Arguments().Len() != 0 || call.Arguments().Copy() == nil {
+						t.Fatal("present-empty generated collections/byte leaves collapsed")
+					}
+					inline.All()(func(int, byte) bool { t.Fatal("empty inline bytes yielded"); return true })
+					private, privatePresent := response.Private()
+					if !privatePresent || private.Producer() != "private" || private.Format() != "envelope" || private.Version() != 4 || len(private.Data().Copy()) != 0 || !bytes.Equal(private.Data().Copy(), input) {
+						t.Fatal("empty private presence or fields")
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -607,12 +573,12 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	clear(rv.Recipe().Check().Copy())
 	b = beginBatch(t, s)
 	failure := session.InvocationFailure{Class: session.InvocationFailureTransport, Explanation: new(""), Evidence: &session.ObservedEvidence{Correlation: new("safe observed correlation")}}
-	failureUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0))}}}, Raw: &session.OpaqueProviderData{Producer: "adapter", Format: "usage", Version: 8, Data: []byte{0, 0xff}}}
+	failureUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0))}, SelectedModel: new("adapter model")}}}
 	mustBatch(t, b.AddInvocationFailure(first, failure))
 	_, err = b.AddUsage(nil, &first, session.UsagePurposeMain, failureUsage)
 	mustBatch(t, err)
 	*failureUsage.Buckets[0].Counters.Input = 9
-	clear(failureUsage.Raw.Data)
+	*failureUsage.Buckets[0].SelectedModel = "changed"
 	submitBatch(t, s, b)
 	fv, ok := s.Snapshot().RecordAt(7).InvocationFailure()
 	if !ok || fv.RequestID() != first || fv.Class() != session.InvocationFailureTransport {
@@ -623,17 +589,21 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	}
 	usageRecord, present := s.Snapshot().RecordAt(8).Usage()
 	usage := usageRecord.Report().Buckets().At(0).Counters()
-	raw, rawPresent := usageRecord.Report().Raw()
-	if !present || !rawPresent {
+	if !present {
 		t.Fatal("failure usage presence")
 	}
 	if input, ok := usage.Input(); !ok || input != 0 {
 		t.Fatal("failure input usage")
 	}
-	if _, ok := usage.Output(); ok || !bytes.Equal(raw.Data().Copy(), []byte{0, 0xff}) {
+	if model, ok := usageRecord.Report().Buckets().At(0).SelectedModel(); !ok || model != "adapter model" {
+		t.Fatal("failure usage model")
+	}
+	if _, ok := usage.Output(); ok {
 		t.Fatal("failure usage")
 	}
-	clear(raw.Data().Copy())
+	exported := usageRecord.Report().MutableClone()
+	*exported.Buckets[0].Counters.Input = 9
+	*exported.Buckets[0].SelectedModel = "changed"
 	second := addInteractionRequest(t, s, run, &first, []byte("changed recipe"))
 	if second == first || second.RunID() != first.RunID() {
 		t.Fatal("retry identity")
@@ -645,7 +615,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	response := session.ModelResponse{Terminal: session.ResponseTerminalError, ProviderStopReason: new("unknown/provider/reason"),
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("")}, {Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: []byte{0xff, 0}}}}}},
-			{Call: &session.RequestedCall{Name: "", Arguments: []byte("not JSON")}},
+			{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("not JSON")}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal}},
 			{Call: &session.RequestedCall{Name: "unknown", Arguments: []byte{}}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{}}},
@@ -678,7 +648,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	}
 	items := collectView(view.Items())
 	calls := slices.Collect(view.Calls())
-	if len(items) != 5 || len(calls) != 2 || calls[0].ID().RequestID() != second || calls[0].ID() == calls[1].ID() || calls[1].ID().RequestID() != second || calls[0].Name() != "" || string(calls[0].Arguments().Copy()) != "not JSON" {
+	if len(items) != 5 || len(calls) != 2 || calls[0].ID().RequestID() != second || calls[0].ID() == calls[1].ID() || calls[1].ID().RequestID() != second || calls[0].Name() != "tool" || string(calls[0].Arguments().Copy()) != "not JSON" {
 		t.Fatal("canonical call ordinals or bytes")
 	}
 	if view.CallAt(1) != calls[1] {

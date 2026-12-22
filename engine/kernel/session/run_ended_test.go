@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bytes"
 	"errors"
 	"testing"
 
@@ -35,9 +34,9 @@ func TestCaptureFailureEvidenceViewScopePresenceAndOwnership(t *testing.T) {
 	s := interactionFixture(t, "pending")
 	pending := s.state.view.lifecycle.pending
 	input, output := int64(0), int64(1)
-	data := []byte{0xff, 0}
+	model := "model"
 	interactionSubmit(t, s, func(b *SessionCommit) {
-		usageRecord, err := b.AddUsage(nil, &pending, UsagePurposeMain, UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: &input, Output: &output}}}, Raw: &OpaqueProviderData{Producer: "producer", Format: "format", Version: 2, Data: data}})
+		usageRecord, err := b.AddUsage(nil, &pending, UsagePurposeMain, UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: &input, Output: &output}, SelectedModel: &model}}})
 		interactionCheck(t, err)
 		if usageRecord == (UsageID{}) {
 			t.Fatal("missing usage identity")
@@ -50,7 +49,7 @@ func TestCaptureFailureEvidenceViewScopePresenceAndOwnership(t *testing.T) {
 			},
 		}))
 	})
-	data[0] = 0
+	input, model = 99, "changed"
 	ending, ok := s.Snapshot().RecordAt(s.Snapshot().RecordCount() - 1).RunEnded()
 	if !ok {
 		t.Fatal("missing ending")
@@ -83,14 +82,17 @@ func TestCaptureFailureEvidenceViewScopePresenceAndOwnership(t *testing.T) {
 	if _, ok := usage.CacheRead(); ok {
 		t.Fatal("absent cache read")
 	}
-	raw, ok := usageRecord.Report().Raw()
-	if !ok || raw.Producer() != "producer" || raw.Format() != "format" || raw.Version() != 2 || !bytes.Equal(raw.Data().Copy(), []byte{0xff, 0}) {
-		t.Fatal("raw usage")
+	if got, ok := usageRecord.Report().Buckets().At(0).SelectedModel(); !ok || got != "model" {
+		t.Fatal("usage model")
 	}
-	exported := raw.Data().Copy()
-	exported[0] = 0
-	if !bytes.Equal(raw.Data().Copy(), []byte{0xff, 0}) {
-		t.Fatal("raw byte export aliases")
+	exported := usageRecord.Report().MutableClone()
+	*exported.Buckets[0].Counters.Output = 99
+	*exported.Buckets[0].SelectedModel = "changed"
+	if got, _ := usage.Output(); got != 1 {
+		t.Fatal("usage export aliases counter")
+	}
+	if got, _ := usageRecord.Report().Buckets().At(0).SelectedModel(); got != "model" {
+		t.Fatal("usage export aliases label")
 	}
 
 	interactionSubmit(t, s, func(b *SessionCommit) { _, err := b.StartRun(); interactionCheck(t, err) })

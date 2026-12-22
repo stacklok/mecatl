@@ -46,11 +46,11 @@ func TestListSessionsFromProto(t *testing.T) {
 		{
 			"populated",
 			[]*mecatlv1.SessionSummary{
-				{SessionId: "s1", ModifiedAtUnix: 1700000000, State: "completed", Turns: 5, ModelId: "openai/gpt-4.5", CreatedAtUnix: 1699999000, TitleMetadata: &mecatlv1.SessionTitle{Title: "Fix the CI", Provenance: "operator"}, Capabilities: &mecatlv1.SessionInventoryCapabilities{PublicChat: true, Inspect: true, AuthoritativeTranscript: true, ActivityReplay: true, CopyId: true, ViewTranscript: true, Fork: true, Rename: true, Delete: true}},
+				{SessionId: "s1", ModifiedAtUnix: 1700000000, State: "completed", Turns: 5, ProviderId: "openai", ModelId: "gpt-4.5", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh", CreatedAtUnix: 1699999000, TitleMetadata: &mecatlv1.SessionTitle{Title: "Fix the CI", Provenance: "operator"}, Capabilities: &mecatlv1.SessionInventoryCapabilities{PublicChat: true, Inspect: true, AuthoritativeTranscript: true, ActivityReplay: true, CopyId: true, ViewTranscript: true, Fork: true, Rename: true, Delete: true}},
 				{SessionId: "s2", ModifiedAtUnix: 1700000001, State: "idle", Turns: 0, ModelId: "anthropic/claude-3.5"},
 			},
 			[]SessionListItem{
-				{ID: "s1", ModifiedAt: 1700000000, State: "completed", Turns: 5, ModelID: "openai/gpt-4.5", CreatedAt: 1699999000, Title: "Fix the CI", TitleProvenance: "operator", Capabilities: SessionInventoryCapabilities{PublicChat: true, Inspect: true, AuthoritativeTranscript: true, ActivityReplay: true, CopyID: true, ViewTranscript: true, Fork: true, Rename: true, Delete: true}},
+				{ID: "s1", ModifiedAt: 1700000000, State: "completed", Turns: 5, ProviderID: "openai", ModelID: "gpt-4.5", ReasoningEffort: "high", RequestedReasoningEffort: "xhigh", CreatedAt: 1699999000, Title: "Fix the CI", TitleProvenance: "operator", Capabilities: SessionInventoryCapabilities{PublicChat: true, Inspect: true, AuthoritativeTranscript: true, ActivityReplay: true, CopyID: true, ViewTranscript: true, Fork: true, Rename: true, Delete: true}},
 				{ID: "s2", ModifiedAt: 1700000001, State: "idle", Turns: 0, ModelID: "anthropic/claude-3.5"},
 			},
 		},

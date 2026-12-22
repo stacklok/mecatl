@@ -12,7 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestHarnessBuildLateFailureOwnsEachCleanupOnce(t *testing.T) {
@@ -148,6 +148,53 @@ func TestHarnessCommandBindingConcurrentRetryAndRetirement(t *testing.T) {
 	}
 	if _, _, err := r.Borrow(t.Context(), "s", owner, ""); err == nil {
 		t.Fatal("retired binding admitted new borrower")
+	}
+}
+
+func TestHarnessCommandReleaseDropsBindingWithoutRetiring(t *testing.T) {
+	var calls, closed atomic.Int32
+	source := &hcCommands{values: map[string]string{"x": "body"}}
+	reg := HarnessSourceRegistration[server.CommandSourceBinding]{ID: "a", Scope: HarnessSourceScopePrincipal, Bind: func(context.Context, HarnessSourceScope) (server.CommandSourceBinding, func() error, error) {
+		calls.Add(1)
+		return source, func() error { closed.Add(1); return nil }, nil
+	}}
+	r, err := newHarnessCommandResolver(t.Context(), harnessKindPolicy{sources: []HarnessSourceID{"a"}, mode: harnessModeCombine}, []HarnessSourceRegistration[server.CommandSourceBinding]{reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	owner := &session.Principal{Issuer: "issuer", Subject: "owner"}
+	_, release, err := r.Borrow(t.Context(), "s", owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Release("s")
+	r.Release("s")
+	if closed.Load() != 0 {
+		t.Fatal("release closed a binding that a borrower still holds")
+	}
+	release()
+	if closed.Load() != 1 {
+		t.Fatalf("cleanup calls=%d, want 1 once the last borrower left", closed.Load())
+	}
+	r.mu.Lock()
+	_, kept := r.entries["s"]
+	_, retired := r.retired["s"]
+	r.mu.Unlock()
+	if kept || retired {
+		t.Fatalf("after release: entry kept=%v retired=%v, want neither", kept, retired)
+	}
+	_, again, err := r.Borrow(t.Context(), "s", owner, "")
+	if err != nil {
+		t.Fatalf("borrow after release must rebuild, got %v", err)
+	}
+	again()
+	if calls.Load() != 2 {
+		t.Fatalf("bindings=%d, want a rebuild after release", calls.Load())
+	}
+	r.Retire("s")
+	if _, _, err := r.Borrow(t.Context(), "s", owner, ""); !errors.Is(err, server.ErrCommandBindingRetired) {
+		t.Fatalf("borrow after Retire=%v, want ErrCommandBindingRetired", err)
 	}
 }
 

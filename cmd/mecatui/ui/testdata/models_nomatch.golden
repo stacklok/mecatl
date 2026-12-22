@@ -1,23 +1,23 @@
- mecatui · Golden session · fixture/fixture-model/default · mode default
+ mecatui · Golden session · fixture/fixture-model/default (auto) · mode default
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-                 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-                 ┃                                                               ┃
-                 ┃  Models                                                       ┃
-                 ┃  current: GPT-5 (server default)                              ┃
-                 ┃  > zzzzz                                                      ┃
-                 ┃                                                               ┃
-                 ┃  Switching models is expensive as it clears caches.           ┃
-                 ┃                                                               ┃
-                 ┃  no models match "zzzzz"                                      ┃
-                 ┃                                                               ┃
-                 ┃  [esc Clear filter]                                           ┃
-                 ┃  type to filter · ↑/↓/pgup move                               ┃
-                 ┃  ● current  ★ global default                                  ┃
-                 ┃  reason = emits reasoning · set its effort tier with /effort  ┃
-                 ┃                                                               ┃
-                 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+               ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+               ┃                                                                    ┃
+               ┃  Models                                                            ┃
+               ┃  current: openai/gpt-5 (auto) · server default                     ┃
+               ┃  > zzzzz                                                           ┃
+               ┃  Switching models is expensive as it clears caches.                ┃
+               ┃                                                                    ┃
+               ┃  no models match "zzzzz"                                           ┃
+               ┃                                                                    ┃
+               ┃  [esc Clear filter]                                                ┃
+               ┃  type to filter · ↑/↓/pgup move                                    ┃
+               ┃  ● current  ★ global default · reason = reasoning                  ┃
+               ┃                                                                    ┃
+               ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
 
 
 

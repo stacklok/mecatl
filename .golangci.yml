@@ -105,6 +105,15 @@ linters:
             - '**/mcp/oauthlogin/**.go'
           allow:
             - $gostd
+        # mcpapi is the leaf the serverkit module shares with the MCP adapter; it
+        # must not grow a dependency that the module would then carry.
+        mcpapi-stdlib-only:
+          list-mode: strict
+          files:
+            - '**/serverkit/mcpapi/**.go'
+            - '!$test'
+          allow:
+            - $gostd
         # Governance is the session-free domain leaf; session carries its
         # capability value without granting governance a reverse dependency.
         core-id:
@@ -213,6 +222,7 @@ linters:
             - github.com/stacklok/mecatl/engine/kernel/session/format$
             - github.com/stacklok/mecatl/engine/kernel/views$
             - github.com/stacklok/mecatl/engine/kernel/value$
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
           deny:
             - pkg: os
               desc: 'kernel session values must not access host state'
@@ -271,24 +281,25 @@ linters:
           deny:
             - pkg: os
               desc: 'session identity values must not access host state'
-        core-kernel-sessiongroup:
+        core-kernel-resourcegroup:
           list-mode: strict
           files:
-            - '**/engine/kernel/sessiongroup/**.go'
-            - '!**/engine/kernel/sessiongroup/id/**.go'
+            - '**/engine/kernel/resourcegroup/**.go'
+            - '!**/engine/kernel/resourcegroup/id/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/sessiongroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
+            - github.com/stacklok/mecatl/engine/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
           deny:
             - pkg: os
-              desc: 'session hosting must not access host state'
-        core-kernel-sessiongroup-id:
+              desc: 'resource residency must not access host state'
+        core-kernel-resourcegroup-id:
           list-mode: strict
           files:
-            - '**/engine/kernel/sessiongroup/id/**.go'
+            - '**/engine/kernel/resourcegroup/id/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -297,6 +308,76 @@ linters:
           deny:
             - pkg: os
               desc: 'group identity values must not access host state'
+        core-kernel-groupstorage:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/groupstorage/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+          deny:
+            - pkg: os
+              desc: 'group storage contracts must not access host state'
+        core-kernel-sessiongate:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/sessiongate/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/session/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup$
+          deny:
+            - pkg: os
+              desc: 'session gate must not access host state'
+        core-kernel-modelexec:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/modelexec/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
+          deny:
+            - pkg: os
+              desc: 'model execution boundary must not access host state'
+        core-kernel-modelresilience:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/modelresilience/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+          deny:
+            - pkg: os
+              desc: 'model resilience decorator must not access host state'
+        core-kernel-toolexec:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/toolexec/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
+          deny:
+            - pkg: os
+              desc: 'tool execution boundary must not access host state'
         core-kernel-sessionruntime:
           list-mode: strict
           files:
@@ -304,12 +385,44 @@ linters:
             - '!$test'
           allow:
             - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/toolexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
             - github.com/stacklok/mecatl/engine/kernel/session$
             - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/sessiongroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
           deny:
             - pkg: os
               desc: 'session runtime must not access host state'
+        core-kernel-sessiondebug:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/sessiondebug/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
+          deny:
+            - pkg: os
+              desc: 'opt-in transcript renderer must not access host state'
+        core-kernel-internal-summaryfmt:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/internal/summaryfmt/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+          deny:
+            - pkg: os
+              desc: 'internal summary formatting helper must not access host state'
         core-domain-leaf:
           list-mode: strict
           files:
@@ -481,13 +594,15 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
             - github.com/stacklok/mecatl/engine/kernel/history$
             - github.com/stacklok/mecatl/engine/kernel/history/format$
             - github.com/stacklok/mecatl/engine/kernel/codec$
             - github.com/stacklok/mecatl/engine/kernel/contentid$
           deny:
             - pkg: os
-              desc: 'history conformance exercises the DTO-facing core over byte backends without host state'
+              desc: 'history conformance exercises stores and history protocols through public contracts without host state'
         engine-adapter-history-mem:
           list-mode: strict
           files:
@@ -496,10 +611,12 @@ linters:
           allow:
             - $gostd
             - github.com/stacklok/mecatl/engine/id$
+            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
             - github.com/stacklok/mecatl/engine/kernel/history$
           deny:
             - pkg: os
-              desc: 'history mem is the process-local byte backend; it must not touch the real OS'
+              desc: 'history mem is the process-local reference store and byte backend; it must not touch the real OS'
         engine-adapter-memskill:
           list-mode: strict
           files:
@@ -964,16 +1081,19 @@ linters:
         # nearest deny entry that sorts before it, so a child entry such as
         # os/exec would let siblings such as os/user through. Each parent entry
         # covers all of its subpackages, including net/url.
-        internal-identitybroker:
+        identitybroker:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/**.go'
-            - '!**/internal/identitybroker/conformance/**.go'
-            - '!**/internal/identitybroker/adapter/**.go'
-            - '!**/internal/identitybroker/lineage/**.go'
+            - '**/identitybroker/**.go'
+            - '!**/identitybroker/conformance/**.go'
+            - '!**/identitybroker/adapter/**.go'
+            - '!**/identitybroker/lineage/**.go'
+            - '!**/identitybroker/contract/**.go'
+            - '!**/identitybroker/testutil/**.go'
             - '!$test'
           allow:
             - $gostd
+            - github.com/stacklok/mecatl/identitybroker/contract$
             # Agent credentials are JWT-SVIDs; the library encodes, parses, and
             # verifies them rather than hand-rolled JWS code.
             - github.com/golang-jwt/jwt/v5$
@@ -992,15 +1112,43 @@ linters:
               desc: 'the identity broker core receives explicit inputs; system calls belong in adapters'
             - pkg: testing
               desc: 'the identity broker core has no test helpers; contract tests live in identitybroker/conformance'
-        # The identity broker contract tests drive the abstract Service without host I/O.
-        internal-identitybroker-conformance:
+        # The identity broker contract imports only the standard library and the
+        # JWT library CheckRegistration reads credentials with, so a separate
+        # broker service and its callers can share it. It keeps the core's
+        # host-access bans.
+        identitybroker-contract:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/conformance/**.go'
+            - '**/identitybroker/contract/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/golang-jwt/jwt/v5$
+          deny:
+            - pkg: crypto/tls
+              desc: 'the identity broker contract declares types; TLS connections belong in transport adapters'
+            - pkg: log
+              desc: 'the identity broker contract returns errors and has no logging surface'
+            - pkg: net
+              desc: 'the identity broker contract declares types; network access belongs in adapters'
+            - pkg: os
+              desc: 'the identity broker contract declares types; file, environment, and process access belong in startup adapters'
+            - pkg: plugin
+              desc: 'the identity broker contract never loads code at runtime'
+            - pkg: syscall
+              desc: 'the identity broker contract declares types; system calls belong in adapters'
+            - pkg: testing
+              desc: 'the identity broker contract has no test helpers; contract tests live in identitybroker/conformance'
+        # The identity broker contract tests drive the abstract Service without host I/O.
+        identitybroker-conformance:
+          list-mode: strict
+          files:
+            - '**/identitybroker/conformance/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
           deny:
             - pkg: net
               desc: 'identity broker conformance drives the abstract Service without network access'
@@ -1008,14 +1156,15 @@ linters:
               desc: 'identity broker conformance drives the abstract Service without host I/O'
         # The lineage walk reads the broker's audit records, never its live
         # state; it lives under the broker so the broker moves as one tree.
-        internal-identitybroker-lineage:
+        identitybroker-lineage:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/lineage/**.go'
+            - '**/identitybroker/lineage/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
           deny:
             - pkg: crypto/tls
               desc: 'the lineage walk reads the records it is given; it makes no connections'
@@ -1033,14 +1182,14 @@ linters:
               desc: 'the lineage walk has no test helpers'
         # The agent credential holder keeps credentials in memory for the
         # server and the MCP broker; it calls only the abstract Service.
-        internal-agentcredential:
+        session-agentcredential:
           list-mode: strict
           files:
-            - '**/internal/agentcredential/**.go'
+            - '**/serverkit/agentcredential/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
           deny:
             - pkg: log
               desc: 'the agent credential holder returns errors and has no logging surface'
@@ -1049,54 +1198,57 @@ linters:
             - pkg: os
               desc: 'the agent credential holder receives explicit inputs; host I/O belongs in composition'
         # The identity broker's adapters (network, transport) live under
-        # internal/identitybroker/adapter so the whole broker can move into its
+        # identitybroker/adapter so the whole broker can move into its
         # own service as one tree. They depend on the broker core and the
         # standard library, never on the rest of Mecatl; the definition loader
         # below also uses the separately published engine module's
         # agent-definition parser.
-        internal-identitybroker-adapter:
+        identitybroker-adapter:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/adapter/**.go'
-            - '!**/internal/identitybroker/adapter/as1server/**.go'
-            - '!**/internal/identitybroker/adapter/definitionloader/**.go'
-            - '!**/internal/identitybroker/adapter/auditsink/**.go'
+            - '**/identitybroker/adapter/**.go'
+            - '!**/identitybroker/adapter/as1server/**.go'
+            - '!**/identitybroker/adapter/definitionloader/**.go'
+            - '!**/identitybroker/adapter/auditsink/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
             - github.com/golang-jwt/jwt/v5$
         # The audit sink writes the broker's records through toolhive-core's
         # audit logger, the format every component records in, so the broker
         # still moves into its own service as one tree.
-        internal-identitybroker-adapter-auditsink:
+        identitybroker-adapter-auditsink:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/adapter/auditsink/**.go'
+            - '**/identitybroker/adapter/auditsink/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
             - github.com/stacklok/toolhive-core/audit$
         # The definition loader parses agent definitions with the shared
         # agentdef format module, which imports nothing from Mecatl, so the
         # broker still moves into its own service as one tree.
-        internal-identitybroker-adapter-definitionloader:
+        identitybroker-adapter-definitionloader:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/adapter/definitionloader/**.go'
+            - '**/identitybroker/adapter/definitionloader/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
             - github.com/stacklok/mecatl/agentdef$
         # AS-1 is hosted on ToolHive's embedded authorization server; only the
         # authorization server packages it constructs are allowed.
-        internal-identitybroker-adapter-as1server:
+        identitybroker-adapter-as1server:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/adapter/as1server/**.go'
-            - '!**/internal/identitybroker/adapter/as1server/as1servertest/**.go'
+            - '**/identitybroker/adapter/as1server/**.go'
+            - '!**/identitybroker/adapter/as1server/as1servertest/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1110,49 +1262,53 @@ linters:
             # registry.
             - github.com/stacklok/toolhive/pkg/authserver/authorizationdetails$
             - github.com/stacklok/toolhive/pkg/mcp/toolcalldetails$
-            - github.com/stacklok/mecatl/internal/identitybroker/adapter/inprocesshttp$
+            - github.com/stacklok/mecatl/identitybroker/adapter/inprocesshttp$
             # AS-1's actor-token validator implements ToolHive's interface by
             # calling the broker's CredentialVerifier.
             - github.com/stacklok/toolhive/pkg/authserver/server/tokenexchange$
-            - github.com/stacklok/mecatl/internal/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
         # The real-AS-1 test fixture shared by the broker, authserverclient,
         # app, and mecak8s tests. It reaches AS-1 only through as1server's
         # exported API and never ToolHive directly.
-        internal-identitybroker-adapter-as1server-as1servertest:
+        identitybroker-adapter-as1server-as1servertest:
           list-mode: strict
           files:
-            - '**/internal/identitybroker/adapter/as1server/as1servertest/**.go'
+            - '**/identitybroker/adapter/as1server/as1servertest/**.go'
             - '!$test'
           allow:
             - $gostd
             - github.com/golang-jwt/jwt/v5$
-            - github.com/stacklok/mecatl/internal/identitybroker$
-            - github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server$
-            - github.com/stacklok/mecatl/internal/identitybroker/adapter/authserverclient$
-            - github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest$
-            - github.com/stacklok/mecatl/internal/testutil/identityharness$
+            - github.com/stacklok/mecatl/identitybroker$
+            - github.com/stacklok/mecatl/identitybroker/contract$
+            - github.com/stacklok/mecatl/identitybroker/adapter/as1server$
+            - github.com/stacklok/mecatl/identitybroker/adapter/authserverclient$
+            - github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest$
+            - github.com/stacklok/mecatl/identitybroker/testutil/identityharness$
         # The identity harness stands in for the IdP and the gateway; it
         # never imports the code under test, so a broker bug cannot also bend
         # the stand-in. Its external tests import the harness itself, and it
         # approves consent pages through oauthbrowser, the shared test browser.
-        internal-testutil-identityharness:
+        identitybroker-testutil-identityharness:
           list-mode: lax
           files:
-            - '**/internal/testutil/identityharness/**.go'
+            - '**/identitybroker/testutil/identityharness/**.go'
           allow:
-            - github.com/stacklok/mecatl/internal/testutil/identityharness$
-            - github.com/stacklok/mecatl/internal/testutil/oauthbrowser$
+            - github.com/stacklok/mecatl/identitybroker/testutil/identityharness$
+            - github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser$
           deny:
+            - pkg: github.com/stacklok/mecatl/identitybroker
+              desc: 'the harness is an independent stand-in; it never imports the code under test'
             - pkg: github.com/stacklok/mecatl/internal
               desc: 'the harness is an independent stand-in; it never imports the code under test'
         # The shared test browser approves consent pages for the identity
         # harness and the MCP broker's tests. It imports only the standard
         # library and an HTML parser, so the harness stays independent of the
         # code under test through it too.
-        internal-testutil-oauthbrowser:
+        identitybroker-testutil-oauthbrowser:
           list-mode: strict
           files:
-            - '**/internal/testutil/oauthbrowser/**.go'
+            - '**/identitybroker/testutil/oauthbrowser/**.go'
           allow:
             - $gostd
             - golang.org/x/net/html$
@@ -1193,9 +1349,9 @@ linters:
             - google.golang.org/grpc
             - google.golang.org/protobuf
           deny:
-            - pkg: github.com/stacklok/mecatl/internal/adapter/server
+            - pkg: github.com/stacklok/mecatl/serverkit/server
               desc: 'the execution client is host-neutral; placement goes in kubernetes/placement'
-            - pkg: github.com/stacklok/mecatl/internal/creatediag
+            - pkg: github.com/stacklok/mecatl/serverkit/creatediag
               desc: 'the execution client is host-neutral; diagnostics go in placement'
         internal-adapter-kubernetes-fixture-importers:
           list-mode: lax
@@ -1228,28 +1384,28 @@ linters:
               desc: 'the shim is for outside hosts; use the internal packages'
         # Only the composition root wires the identity broker's adapters; the
         # rest of Mecatl reaches the broker through its authentication boundary.
-        internal-identitybroker-adapter-importers:
+        identitybroker-adapter-importers:
           list-mode: lax
           files:
             - $all
             - '!**/internal/app/**.go'
-            - '!**/internal/identitybroker/**.go'
+            - '!**/identitybroker/**.go'
             - '!$test'
           deny:
-            - pkg: github.com/stacklok/mecatl/internal/identitybroker/adapter
+            - pkg: github.com/stacklok/mecatl/identitybroker/adapter
               desc: 'only internal/app wires the identity broker adapters; use the broker boundary instead'
         # as1servertest and brokerconfigtest are test fixtures; production code
         # never imports them.
-        internal-identitybroker-as1servertest-importers:
+        identitybroker-as1servertest-importers:
           list-mode: lax
           files:
             - '**/internal/app/**.go'
             - '**/cmd/**.go'
             - '!$test'
           deny:
-            - pkg: github.com/stacklok/mecatl/internal/identitybroker/adapter/as1server/as1servertest
+            - pkg: github.com/stacklok/mecatl/identitybroker/adapter/as1server/as1servertest
               desc: 'test fixture; production code never imports it'
-            - pkg: github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest
+            - pkg: github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest
               desc: 'test fixture; production code never imports it'
         # mcpbrokertest starts AS-2 for tests and sets what only tests may;
         # production code never imports it.
@@ -1262,6 +1418,17 @@ linters:
           deny:
             - pkg: github.com/stacklok/mecatl/internal/adapter/mcpbroker/mcpbrokertest
               desc: 'MCP broker test support; production code never imports it'
+        # servertest and its brokerfake sub-package are fixtures for the
+        # session server's tests; only test files import them (#3195).
+        session-server-servertest-importers:
+          list-mode: lax
+          files:
+            - $all
+            - '!$test'
+            - '!**/serverkit/server/servertest/**.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/serverkit/server/servertest
+              desc: 'session server test fixtures; production code never imports them'
         # Only the file that applies the test seam and mcpbrokertest may name
         # its value, so no production code can build a non-zero
         # mcpbroker.TestSeam.
@@ -1276,7 +1443,7 @@ linters:
             - pkg: github.com/stacklok/mecatl/internal/adapter/mcpbroker/internal/testseam
               desc: 'test-only MCP broker settings; set them with mcpbrokertest'
         # Composition and the command roots use the MCP broker contract
-        # (internal/mcpbroker); one file constructs the adapter.
+        # (serverkit/mcpbroker); one file constructs the adapter.
         internal-adapter-mcpbroker-importers:
           list-mode: lax
           files:
@@ -1286,7 +1453,7 @@ linters:
             - '!$test'
           deny:
             - pkg: github.com/stacklok/mecatl/internal/adapter/mcpbroker
-              desc: 'only internal/app/mcp_broker_construction.go constructs the MCP broker adapter; depend on internal/mcpbroker'
+              desc: 'only internal/app/mcp_broker_construction.go constructs the MCP broker adapter; depend on serverkit/mcpbroker'
         # learning: reflection domain; reuses governance's canonical untrusted
         # framing and tool's canonical memory security helpers.
         core-learning:
@@ -1323,6 +1490,30 @@ linters:
           deny:
             - pkg: os
               desc: 'agent (application loop) must not import os (CLAUDE.md layering rule); side effects belong in adapters/composition'
+        # --- serverkit module (#3196) -------------------------------------------
+        # The session server and the packages that moved with it. Outside hosts
+        # import the module without the root module, so its non-test files reach
+        # only the standard library, the module itself, the engine, the contracts
+        # module, the identity broker contract and a few third-party packages;
+        # nothing under the root module (internal/, cmd/, the root path). The module
+        # needs no ToolHive package: resourceurl and server keep the few ToolHive
+        # constants they use locally, and internal/apicheck guards them against drift.
+        serverkit-module:
+          list-mode: strict
+          files:
+            - '**/serverkit/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/serverkit/
+            - github.com/stacklok/mecatl/engine/
+            - github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1$
+            - github.com/stacklok/mecatl/contracts/sessionaffinity$
+            - github.com/stacklok/mecatl/identitybroker/contract$
+            - golang.org/x/time/rate$
+            - google.golang.org/genproto/googleapis/rpc/errdetails$
+            - google.golang.org/grpc
+            - google.golang.org/protobuf/
         # --- agentdef agent definition format module ----------------------------
         # The definition format shared by the identity broker and the harness.
         # It imports nothing from Mecatl, so neither side depends on the other
@@ -1371,7 +1562,7 @@ linters:
             - '!$test'
           allow:
             - $gostd
-            - github.com/openai/openai-go/v3
+            - github.com/openai/openai-go/v4
           deny:
             - pkg: os
               desc: 'ssefilter is the SSE keepalive guard over the openai-go middleware seam; it must not touch os or the root module'
@@ -1394,10 +1585,11 @@ linters:
           list-mode: strict
           files:
             - '**/provider/openai/**.go'
+            - '!**/provider/openai/kernel/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/openai/openai-go/v3
+            - github.com/openai/openai-go/v4
             - github.com/stacklok/mecatl/engine/port
             - github.com/stacklok/mecatl/engine/prompt
             - github.com/stacklok/mecatl/engine/session
@@ -1406,6 +1598,22 @@ linters:
           deny:
             - pkg: os
               desc: 'openai implements port.LLMProvider over the OpenAI Responses API; it must not touch os or the root module'
+        provider-openai-kernel:
+          list-mode: strict
+          files:
+            - '**/provider/openai/kernel/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/openai/openai-go/v4
+            - github.com/stacklok/mecatl/provider/ssefilter$
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+          deny:
+            - pkg: os
+              desc: 'provider/openai/kernel is a provisional modelexec.Invoker over the OpenAI Responses API; it must not touch os, parent provider/openai, legacy engine packages, or the root module'
         provider-openaichat:
           list-mode: strict
           files:
@@ -1413,7 +1621,7 @@ linters:
             - '!$test'
           allow:
             - $gostd
-            - github.com/openai/openai-go/v3
+            - github.com/openai/openai-go/v4
             - github.com/stacklok/mecatl/engine/port
             - github.com/stacklok/mecatl/engine/prompt
             - github.com/stacklok/mecatl/engine/session

@@ -66,6 +66,12 @@ func (s ModelSelection) Matches(m ModelInfo) bool {
 	return s.ProviderID == m.ProviderID && s.ModelID == m.ID
 }
 
+// SameModel reports whether s and other name the same (provider, model) pair,
+// ignoring ReasoningEffort.
+func (s ModelSelection) SameModel(other ModelSelection) bool {
+	return s.ProviderID == other.ProviderID && s.ModelID == other.ModelID
+}
+
 // ProviderStatus is one operator-actionable provider's last live-listing
 // outcome (ToolHive or openai-codex), the proto-free mirror of
 // mecatlv1.ProviderStatus.

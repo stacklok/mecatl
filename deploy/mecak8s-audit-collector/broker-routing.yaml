@@ -1,8 +1,9 @@
 # The identity broker's routing for the reference audit collector
 # (collector.yaml, which pulls it in with @INCLUDE). It sets the broker's
-# session-lived records apart into the longer retention class and its session
-# bucket. Without this file and its @INCLUDE line, the collector sends every
-# record, the broker's included, to the standard bucket.
+# session-lived records apart into the session class and its bucket, and its
+# schedule grant records into the schedule class and its bucket. Without this
+# file and its @INCLUDE line, the collector sends every record, the broker's
+# included, to the standard bucket.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,12 +24,17 @@ data:
         Emitter_Name         audit_broker
         Emitter_Storage.type filesystem
 
-    # The longer class: the broker's records that every per-call record of
-    # a session references for the session's life.
+    # The session class: the broker's records that every per-call record of
+    # a session references for the session's life. The schedule class: a
+    # schedule's grant records (setup and renewal), which every record of
+    # the schedule's runs references until the grant's horizon. The emitter
+    # keeps its name so records it buffered before the schedule class was
+    # added still drain.
     [FILTER]
         Name                 rewrite_tag
         Match                kube.broker
         Rule                 $type ^(mecatl_session_open|mecatl_instance_registered|mecatl_delegation)$ audit.session false
+        Rule                 $type ^(mecatl_schedule_setup)$ audit.schedule false
         Emitter_Name         audit_session
         Emitter_Storage.type filesystem
 
@@ -47,4 +53,20 @@ data:
         upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
         s3_key_format    /records/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
         store_dir        /var/lib/mecatl-audit-collector/s3-session
+        Retry_Limit      1000000
+
+    [OUTPUT]
+        Name             s3
+        Match            audit.schedule
+        bucket           ${AUDIT_SCHEDULE_BUCKET}
+        region           ${AUDIT_STORE_REGION}
+        endpoint         ${AUDIT_STORE_ENDPOINT}
+        tls              ${AUDIT_STORE_TLS}
+        use_put_object   On
+        send_content_md5 On
+        log_key          log
+        total_file_size  1M
+        upload_timeout   ${AUDIT_UPLOAD_TIMEOUT}
+        s3_key_format    /records/${MECAK8S_NAMESPACE}/${MECAK8S_FULLNAME}/%Y/%m/%d/%H%M%S-$UUID.jsonl
+        store_dir        /var/lib/mecatl-audit-collector/s3-schedule
         Retry_Limit      1000000

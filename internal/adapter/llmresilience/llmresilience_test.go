@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	oai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	oai "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 	"golang.org/x/net/http2"
 
 	"github.com/stacklok/mecatl/engine/port"
@@ -44,7 +44,7 @@ func TestEncryptedReasoningFallbackFailureIsNotReplayedByOuterResilience(t *test
 	inner := openaiadapter.New(
 		openaiadapter.WithAPIKey("test-key"),
 		openaiadapter.WithBaseURL(srv.URL+"/v1"),
-		openaiadapter.WithRequestOption(option.WithMaxRetries(0)),
+		openaiadapter.WithRequestOption(option.WithMaxRetries(0), option.WithUnsafeAllowHTTP()),
 	)
 	wrapped := Wrap(inner, Config{
 		MaxAttempts:      4,

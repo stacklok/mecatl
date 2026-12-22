@@ -49,7 +49,7 @@ func Sum(data []byte) CID {
 // and contain no input contents. Work and input ownership are as for Sum.
 // Success proves identity, not schema validity, semantics, or authorization.
 func Verify(data []byte, expected CID) error {
-	if expected == (CID{}) {
+	if expected.IsZero() {
 		return ErrInvalidExpected
 	}
 	if Sum(data) != expected {
@@ -81,10 +81,15 @@ func Parse(s string) (CID, error) {
 	return v, nil
 }
 
+// IsZero reports whether v is the unset zero CID.
+func (v CID) IsZero() bool {
+	return v == (CID{})
+}
+
 // String returns canonical lowercase, unpadded base32 multibase text, or an
 // empty string for an unset CID.
 func (v CID) String() string {
-	if v == (CID{}) {
+	if v.IsZero() {
 		return ""
 	}
 	return "b" + cidEncoding.EncodeToString(v.binary[:])

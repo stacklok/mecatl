@@ -342,6 +342,10 @@ func TestInvariant_subagent_payload_previews_bounded(t *testing.T) {
 		// maxSubagentCausePreview, client-only like Stop/Usage. It is metadata about
 		// HOW the delegation failed, on the same gauntlet-#7 footing as Stop.
 		"Cause": true,
+		// Issue #3211: effective and stepped-down requested reasoning effort tokens
+		// (e.g. "auto", "high", "xhigh") on EvSubagentStart — bare metadata, never
+		// child content.
+		"ReasoningEffort": true, "RequestedReasoningEffort": true,
 	}
 	rt := reflect.TypeOf(session.SubagentPayload{})
 	for i := 0; i < rt.NumField(); i++ {

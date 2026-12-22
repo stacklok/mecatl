@@ -55,14 +55,14 @@ never mix. A failed cycle keeps the last usable runtime and marks it stale, and
 Broker mode (`internal/adapter/mcpbroker`) is one in-process runtime owned by
 `app.Built`, and `app.Build` rejects a configuration that also sets global
 `MCPServers`. One composition file constructs the adapter, and depguard keeps
-the rest of composition and the command roots on the `internal/mcpbroker`
+the rest of composition and the command roots on the `serverkit/mcpbroker`
 contract. ToolHive runs each upstream's OAuth and injects backend tokens;
 Mecatl holds only an opaque outer broker credential. `mecated` and `mecak8s`
 mount the broker's fixed HTTP surface (the contract's `HTTPHandlers`) and an
 operator-configured callback on their primary HTTP mux; see
 [deployment and hardening](deployment-and-hardening.md).
 
-A session gets its catalogue one of three ways:
+A session gets its catalogue one of four ways:
 
 - **Lazy authorization.** Trusted static `tools:` declarations appear at once as
   placeholders. The first call parks while the user authorizes the whole bundle,
@@ -75,6 +75,12 @@ A session gets its catalogue one of three ways:
   identity broker on and gets only the identity broker's gateway routes of the
   servers its definition references, from their static declarations. Gateway
   calls never park, and the session cannot enroll.
+- **Scheduled-run start listing.** Before the model's first turn, a scheduled
+  run's main agent lists, with the schedule's grant, the servers in its root's
+  ceiling that the schedule's tool list names, and keeps only the tools setup
+  recorded, never a sign-in tool. Static gateway declarations are dropped. A
+  run without a grant, or of a named definition, lists nothing and has no
+  gateway tools.
 
 The catalogue stays frozen until the owner explicitly refreshes. Broker state is
 process-local: a persisted binding is never treated as live after a restart, so

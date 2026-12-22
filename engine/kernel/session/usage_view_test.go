@@ -17,7 +17,7 @@ func usageViewFixture(t *testing.T) UsageView {
 	v := sessionformat.Usage{ID: 7, Definition: &UsageDefinition{Purpose: " Future ", RunID: new(uint64(2)), RequestID: new(uint64(3))}, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{
 		{SelectedRoute: new(" Route "), SelectedModel: new("Selected"), Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}},
 		{SelectedModel: new(string(bytes.Repeat([]byte("m"), 8192)))},
-	}, Raw: &OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: bytes.Repeat([]byte{0x80}, 8192)}}}
+	}}}
 	limits := codec.Limits{MaxBytes: 1 << 20, MaxStringBytes: 1 << 16, MaxByteStringBytes: 1 << 16, MaxArrayElements: 1024, MaxMapPairs: 64, MaxDepth: 32, MaxNodes: 10000, MaxCollectionElements: 10000}
 	wire, err := codec.Encode(v, limits)
 	if err != nil {
@@ -94,26 +94,22 @@ func TestUsageViewScopedTraversalAndOwnership(t *testing.T) {
 			t.Fatal("repeat traversal")
 		}
 	}
-	raw, ok := report.Raw()
-	if !ok || raw.Producer() != "p" || raw.Format() != "usage" || raw.Version() != 1 || raw.Data().Len() != 8192 {
-		t.Fatal("raw evidence navigation")
-	}
 	before := v.MutableClone()
-	copyBytes := raw.Data().Copy()
-	clear(copyBytes)
 	clone := v.MutableClone()
 	*clone.Definition.RunID = 99
 	*clone.Report.Buckets[0].Counters.Input = 99
 	*clone.Report.Buckets[0].SelectedRoute = "changed"
-	clear(clone.Report.Raw.Data)
+	clone.Report.Buckets[1] = UsageBucket{}
 	definitionClone := def.MutableClone()
 	*definitionClone.RequestID = 99
 	reportClone := report.MutableClone()
-	clear(reportClone.Raw.Data)
+	*reportClone.Buckets[0].SelectedModel = "changed"
+	reportClone.Buckets[1] = UsageBucket{}
 	bucketClone := report.Buckets().At(0).MutableClone()
 	*bucketClone.Counters.Output = 99
+	*bucketClone.SelectedModel = "changed"
 	if !v.value.Equal(before) {
-		t.Fatal("mutable clones or byte Copy retained backing")
+		t.Fatal("mutable clones retained backing")
 	}
 	update := UsageView{scope: v.scope, value: &sessionformat.Usage{ID: 7, Report: UsageReport{State: UsageReportWithdrawn}}}
 	if d, ok := update.Definition(); ok || d != (UsageDefinitionView{}) || update.ID() != v.ID() {
@@ -135,9 +131,6 @@ func TestUsageViewsZeroAndAbsent(t *testing.T) {
 	}
 	if request, ok := def.RequestID(); ok || request != (ModelRequestID{}) {
 		t.Fatal("zero request")
-	}
-	if raw, ok := v.Report().Raw(); ok || raw != (OpaqueProviderDataView{}) {
-		t.Fatal("zero raw")
 	}
 	bucket := UsageBucketView{}
 	for _, get := range []func() (string, bool){bucket.SelectedRoute, bucket.SelectedModel} {
@@ -164,15 +157,15 @@ func TestUsageViewsZeroAndAbsent(t *testing.T) {
 			t.Fatalf("zero clone: %T", pair[0])
 		}
 	}
-	r := UsageReportView{value: &UsageReport{State: UsageReportActive, Raw: &OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{}}}}
-	if raw, ok := r.Raw(); !ok || raw.Data().Len() != 0 {
-		t.Fatal("present empty raw lost")
+	r := UsageReportView{value: &UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{}}}}
+	if buckets := r.Buckets(); buckets.Len() != 1 || !reflect.DeepEqual(buckets.At(0).MutableClone(), UsageBucket{}) {
+		t.Fatal("present unknown bucket lost")
 	}
 }
 
 var usageViewSink UsageView
 var usageReadSink int64
-var usageByteSink []byte
+var usageBucketSink UsageBucket
 
 func TestUsageViewNavigationAllocations(t *testing.T) {
 	v := usageViewFixture(t)
@@ -188,13 +181,13 @@ func TestUsageViewNavigationAllocations(t *testing.T) {
 			_, _ = bucket.SelectedModel()
 			usageReadSink, _ = bucket.Counters().Input()
 		}
-		raw, _ := v.Report().Raw()
-		usageReadSink = int64(raw.Data().Len())
 	}); n != 0 {
 		t.Fatalf("scalar/presence/traversal cloned siblings: %g allocations", n)
 	}
-	raw, _ := v.Report().Raw()
-	if n := testing.AllocsPerRun(100, func() { usageByteSink = raw.Data().Copy() }); n != 1 {
-		t.Fatalf("leaf Copy allocated %g times, want one detached leaf", n)
+	// Cloning the first bucket detaches its seven present pointers, never the
+	// large sibling label.
+	leaf := v.Report().Buckets().At(0)
+	if n := testing.AllocsPerRun(100, func() { usageBucketSink = leaf.MutableClone() }); n != 7 {
+		t.Fatalf("bucket clone allocated %g times, want seven detached leaves", n)
 	}
 }

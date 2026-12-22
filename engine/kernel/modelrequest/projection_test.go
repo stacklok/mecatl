@@ -69,8 +69,8 @@ func TestConstructCoalescesWithinContentSequences(t *testing.T) {
 				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: parts()}},
 				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: parts()}},
 				{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: parts()}},
-				{Call: &session.RequestedCall{ProviderCallID: "first"}},
-				{Call: &session.RequestedCall{ProviderCallID: "second"}},
+				{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "first"}},
+				{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "second"}},
 			}, nil)
 			for call := range response.Calls() {
 				requireConstruction(t, f.b.AddToolDisposition(call.ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUserDenied}}))
@@ -84,7 +84,7 @@ func TestConstructCoalescesWithinContentSequences(t *testing.T) {
 					{User: &format.UserMessage{Parts: []session.ContentPart{textPart("<supplemental-context>\nab"), media, textPart("ab\n</supplemental-context>")}}},
 					{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
 						{Output: &block}, {Output: &block}, {Refusal: &block},
-						{Call: &format.ToolCall{ProviderCallID: "first"}}, {Call: &format.ToolCall{ProviderCallID: "second"}},
+						{Call: &format.ToolCall{Name: "tool", ProviderCallID: "first"}}, {Call: &format.ToolCall{Name: "tool", ProviderCallID: "second"}},
 					}}},
 					{ToolResult: &format.ToolResult{ProviderCallID: "first", Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},
 					{ToolResult: &format.ToolResult{ProviderCallID: "second", Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},

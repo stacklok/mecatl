@@ -153,6 +153,13 @@ A completed launch call removes that invocation from the in-flight set, but does
 
 ## History identity and textual IDs
 
+> **Reconciled implementation note:** The implemented `engine/kernel/history`
+> package keys histories by the generic `engine/id.ID` (`engine/kernel/history/format/commit.go`)
+> rather than an `HST`-only `kernel/history/id` leaf. Domain layers wrap
+> `engine/id.ID` in typed identities (for example `session/id.SessionID` with
+> `SES` and `resourcegroup/id.GroupID` with `GRP`), keeping `engine/id` as the
+> shared 25-character base58 generator and parser.
+
 The kernel uses a stable `HistoryID` for one linear, append-only history, independently of the kind of state reconstructed from it.
 IDs are server-assigned, never reassigned after deletion, and do not encode a session, run, owner, or process lifetime.
 Accepted heads cannot rewind; no separate history incarnation is needed.

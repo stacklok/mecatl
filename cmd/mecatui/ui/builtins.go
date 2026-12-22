@@ -249,7 +249,7 @@ func builtinCommands(caps client.Capabilities, w wiredCollaborators) []builtin {
 	if caps.ModelSelection && w.Models {
 		out = append(out, builtin{
 			name: "models",
-			desc: "pick the model for the next session",
+			desc: "pick the model (the same session when the server can switch it in place)",
 			run:  Model.runModels,
 		})
 		// /effort picks the reasoning-effort tier. Gated identically to
@@ -257,7 +257,7 @@ func builtinCommands(caps client.Capabilities, w wiredCollaborators) []builtin {
 		// model selection is available — and sits right after it (the natural pairing).
 		out = append(out, builtin{
 			name: "effort",
-			desc: "pick the reasoning-effort tier (restarts the session)",
+			desc: "pick the reasoning-effort tier (the same session when the server can switch it in place)",
 			run:  Model.runEffort,
 		})
 	}

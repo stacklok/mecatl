@@ -11,9 +11,8 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/team"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func testReadLedger() tool.ReadLedger { return memledger.New() }
@@ -68,7 +67,7 @@ func (p appTestPlacementProvider) Reattach(_ context.Context, req server.Placeme
 
 func newTestServerService(cfg server.Config) (*server.Service, error) {
 	if cfg.SessionEngine == nil {
-		cfg.SessionEngine = func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		cfg.SessionEngine = func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: cfg.Engine}, nil
 		}
 	}

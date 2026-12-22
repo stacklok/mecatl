@@ -6,7 +6,38 @@ import (
 	"strings"
 )
 
+func lookupConfiguredAliasTarget(cfg Config, selector string) (ModelTarget, bool) {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return ModelTarget{}, false
+	}
+	if target, ok := cfg.ModelAliasTargets[selector]; ok {
+		return target, true
+	}
+	if model, ok := cfg.ModelAliases[selector]; ok {
+		return ModelTarget{Model: strings.TrimSpace(model)}, true
+	}
+	return ModelTarget{}, false
+}
+
 func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
+	// An explicit --model alias wins the effort and the provider; the --default-model
+	// alias below still resolves to a concrete id so validation sees a real model.
+	modelWins, modelProviderSet := false, false
+	if modelSel := strings.TrimSpace(cfg.Model); modelSel != "" {
+		modelWins = true
+		// An explicit --default-provider is the operator's provider for --model too, so the
+		// --default-model alias must not replace it.
+		modelProviderSet = cfg.DefaultProviderFlagSet
+		if target, ok := lookupConfiguredAliasTarget(cfg, modelSel); ok && strings.TrimSpace(target.Model) != "" {
+			cfg.Model = strings.TrimSpace(target.Model)
+			if target.ProviderID != "" && !cfg.DefaultProviderFlagSet {
+				cfg.DefaultProvider = strings.TrimSpace(target.ProviderID)
+				modelProviderSet = true
+			}
+			cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
+		}
+	}
 	if cfg.defaultModelFromAlias {
 		return cfg, nil // models.default already resolved its alias before registry construction.
 	}
@@ -22,8 +53,15 @@ func applyDeploymentDefaultTarget(cfg Config) (Config, error) {
 		return cfg, fmt.Errorf("default model %q means inherit", selector)
 	}
 	if target.ProviderID != "" {
-		cfg.DefaultProvider = target.ProviderID
+		// A provider chosen by the --model alias stays; otherwise the --default-model
+		// alias provider applies as before. The default model id always follows the alias.
+		if !modelProviderSet {
+			cfg.DefaultProvider = target.ProviderID
+		}
 		cfg.defaultModelFromAlias = true
+	}
+	if !modelWins && strings.TrimSpace(target.Effort) != "" {
+		cfg.defaultAliasEffort = strings.TrimSpace(target.Effort)
 	}
 	cfg.DefaultModel = strings.TrimSpace(target.Model)
 	return cfg, nil

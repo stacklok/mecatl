@@ -400,6 +400,13 @@ func (s stubScheduleLister) ResumeSchedule(_ context.Context, _ string) error { 
 func (s stubScheduleLister) ListFires(_ context.Context, _ string) ([]ScheduleFire, error) {
 	return s.fires, s.err
 }
+func (s stubScheduleLister) UpdateSchedule(_ context.Context, _ ScheduleSpec) (Schedule, error) {
+	return s.sched, s.err
+}
+func (s stubScheduleLister) SetUpSchedule(_ context.Context, _, _ string) (ScheduleSetup, bool, error) {
+	return ScheduleSetup{State: ScheduleSetupSetUp}, true, s.err
+}
+func (s stubScheduleLister) RevokeScheduleGrant(_ context.Context, _ string) error { return s.err }
 
 func TestScheduleCmdsSuccessMsgs(t *testing.T) {
 	ctx := context.Background()
@@ -433,6 +440,15 @@ func TestScheduleCmdsSuccessMsgs(t *testing.T) {
 	if m, ok := ListFiresCmd(ctx, stub, "a")().(ScheduleFiresMsg); !ok || m.Err != nil || len(m.Fires) != 1 {
 		t.Fatalf("ListFiresCmd msg = %+v", m)
 	}
+	if m, ok := UpdateScheduleCmd(ctx, stub, ScheduleSpec{Name: "a"}, false)().(ScheduleMsg); !ok || m.Err != nil || m.Schedule.Spec.Name != "a" {
+		t.Fatalf("UpdateScheduleCmd msg = %+v", m)
+	}
+	if m, ok := SetUpScheduleCmd(ctx, stub, "a", "1:abc")().(ScheduleSetupMsg); !ok || m.Err != nil || m.Name != "a" || !m.Renewal || !m.Setup.IsSetUp() {
+		t.Fatalf("SetUpScheduleCmd msg = %+v", m)
+	}
+	if m, ok := RevokeScheduleGrantCmd(ctx, stub, "a")().(ScheduleActionMsg); !ok || m.Err != nil || m.Action != "revoked" || m.Name != "a" {
+		t.Fatalf("RevokeScheduleGrantCmd msg = %+v", m)
+	}
 }
 
 func TestScheduleCmdsErrorMsgs(t *testing.T) {
@@ -461,6 +477,15 @@ func TestScheduleCmdsErrorMsgs(t *testing.T) {
 	}
 	if m, ok := ListFiresCmd(ctx, stub, "a")().(ScheduleFiresMsg); !ok || m.Err == nil {
 		t.Fatalf("ListFiresCmd error msg = %+v", m)
+	}
+	if m, ok := UpdateScheduleCmd(ctx, stub, ScheduleSpec{}, false)().(ScheduleMsg); !ok || m.Err == nil {
+		t.Fatalf("UpdateScheduleCmd error msg = %+v", m)
+	}
+	if m, ok := SetUpScheduleCmd(ctx, stub, "a", "1:abc")().(ScheduleSetupMsg); !ok || m.Err == nil || m.Name != "a" {
+		t.Fatalf("SetUpScheduleCmd error msg = %+v", m)
+	}
+	if m, ok := RevokeScheduleGrantCmd(ctx, stub, "a")().(ScheduleActionMsg); !ok || m.Err == nil {
+		t.Fatalf("RevokeScheduleGrantCmd error msg = %+v", m)
 	}
 }
 

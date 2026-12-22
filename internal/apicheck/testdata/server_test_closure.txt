@@ -1,0 +1,13 @@
+# Packages of the root module that the tests of serverkit/server reach
+# (`go list -test -deps`, internal and external test packages), outside the server
+# itself and serverkit/server/servertest. Checked by TestServerTestImportClosure
+# in server_test_closure_test.go (#3195). The list only shrinks: each PR that moves a
+# test file out of the server's directory, or swaps what it imports, deletes the lines
+# that became stale (go test ./internal/apicheck -run TestServerTestImportClosure
+# -update does it).
+#
+# Every line must also be listed in server_closure.txt, and the test fails on a
+# line that is not: the server tests reach no root package that the non-test
+# build does not reach. The packages listed here until #3196 moved with the
+# server into the serverkit module, so the file lists none; the serverkit module
+# reaches no root-module package (TestServerkitModuleReachesNoRootPackage).

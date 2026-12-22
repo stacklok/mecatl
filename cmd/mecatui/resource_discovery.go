@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/toolhive-core/networking"
 	"github.com/stacklok/toolhive/pkg/oauthproto"
 
-	"github.com/stacklok/mecatl/internal/adapter/resourceurl"
+	"github.com/stacklok/mecatl/serverkit/resourceurl"
 )
 
 // This is a narrow adaptation of ToolHive's RFC 9728 discovery flow

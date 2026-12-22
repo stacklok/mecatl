@@ -774,3 +774,25 @@ func TestSendPromptCarriesParts(t *testing.T) {
 		t.Errorf("part = %#v, want image/png IMAGE", got[0])
 	}
 }
+
+// TestPermissionAskMsgCarriesTheScheduleSetupScope: the client maps a
+// schedule-setup ask's schedule, and an empty one to none.
+func TestPermissionAskMsgCarriesTheScheduleSetupScope(t *testing.T) {
+	ask := func(scope *mecatlv1.ScheduleSetupApprovalScope) *mecatlv1.Event {
+		return &mecatlv1.Event{Type: "permission.ask", Ask: &mecatlv1.PermissionAsk{AskId: "a1", Tool: "Schedule", Args: "{}", ScheduleSetup: scope}}
+	}
+	got := permissionAskMsg(ask(&mecatlv1.ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"}))
+	if got.ScheduleSetup == nil || *got.ScheduleSetup != (ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"}) {
+		t.Fatalf("mapped ask = %+v", got)
+	}
+	ev := ask(&mecatlv1.ScheduleSetupApprovalScope{Name: "nightly", Digest: "1:abc"})
+	ev.RunId = "r1"
+	if recovered, ordinary, err := approvalFromEvent("s1", "c1", ev); err != nil || !ordinary || recovered.ScheduleSetup == nil || recovered.ScheduleSetup.Digest != "1:abc" {
+		t.Fatalf("recovered ask = %+v, ordinary %v, %v; want the schedule kept", recovered, ordinary, err)
+	}
+	for _, scope := range []*mecatlv1.ScheduleSetupApprovalScope{nil, {}, {Name: "nightly"}} {
+		if got := permissionAskMsg(ask(scope)); got.ScheduleSetup != nil {
+			t.Fatalf("scope %v mapped to %+v", scope, got.ScheduleSetup)
+		}
+	}
+}

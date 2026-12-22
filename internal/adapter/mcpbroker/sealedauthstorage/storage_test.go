@@ -16,6 +16,7 @@ import (
 	"github.com/stacklok/toolhive/pkg/authserver"
 	"github.com/stacklok/toolhive/pkg/authserver/runner"
 	"github.com/stacklok/toolhive/pkg/authserver/storage"
+	"github.com/stacklok/toolhive/pkg/authserver/storage/redisstore"
 	"github.com/stacklok/toolhive/pkg/oauthproto/dcrkey"
 
 	"github.com/stacklok/mecatl/internal/adapter/mcpbroker/credentialenvelope"
@@ -501,7 +502,7 @@ var encryptedStorageTestBackends = map[string]func(*testing.T) storage.Storage{
 	"redis": func(t *testing.T) storage.Storage {
 		t.Helper()
 		client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
-		inner := storage.NewRedisStorageWithClient(client, "test:encrypted:")
+		inner := redisstore.NewRedisStorageWithClient(client, "test:encrypted:")
 		t.Cleanup(func() { _ = inner.Close() })
 		return inner
 	},
@@ -567,7 +568,7 @@ func TestEncryptedAuthStorage_DCRUpdateReturnsAuthoritativeValue(t *testing.T) {
 func TestEncryptedAuthStorage_RedisDCRUpdateTTLAndPresence(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
-	native := storage.NewRedisStorageWithClient(client, "test:dcr-ttl:")
+	native := redisstore.NewRedisStorageWithClient(client, "test:dcr-ttl:")
 	t.Cleanup(func() { _ = native.Close() })
 	decorated, err := New(native, testCredentialKeyRing(t), testNamespace)
 	if err != nil {

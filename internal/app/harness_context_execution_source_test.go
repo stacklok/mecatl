@@ -24,11 +24,10 @@ import (
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 type harnessExecutionProvider struct {
@@ -502,7 +501,7 @@ func testExecutionSourceFailureBoundaries(t *testing.T) {
 			}
 			defer resolver.Close()
 			engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: tool.NewCatalog()})
-			factory := func(factoryCtx context.Context, id session.SessionID, owner *session.Principal, acquire server.ExecutionWorkspaceAcquirer, _ server.ProviderSelector, _ []mcp.ServerConfig, profile server.SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, _ []string, _ session.SessionID) (server.SessionEngineResult, error) {
+			factory := func(factoryCtx context.Context, id session.SessionID, owner *session.Principal, acquire server.ExecutionWorkspaceAcquirer, _ server.ProviderSelector, _ []server.MCPServerSpec, profile server.SessionProfile, _ string, _ session.PermissionMode, _ []tool.Tool, _ []string, _ session.SessionID) (server.SessionEngineResult, error) {
 				_, release, err := resolver.BorrowWithExecutionWorkspace(factoryCtx, id, owner, string(profile), acquire)
 				if err != nil {
 					return server.SessionEngineResult{}, err
@@ -514,7 +513,7 @@ func testExecutionSourceFailureBoundaries(t *testing.T) {
 				return server.SessionEngineResult{Engine: engine, Close: func() error { release(); return nil }}, nil
 			}
 			svc, err := server.NewService(server.Config{Engine: engine, Store: store, Commands: resolver, PlacementProvider: provider, PlacementScope: "test", SharedEngineRoot: "/attempt-files", OwnershipEnforced: true,
-				SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+				SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 					t.Fatal("legacy factory used")
 					return server.SessionEngineResult{}, nil
 				}, SessionContextEngine: factory, OnCloseSession: resolver.Retire})

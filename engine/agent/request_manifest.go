@@ -73,6 +73,10 @@ func (e *Engine) requestToolDecisions(r *Run, sess *session.Session, env tool.En
 	for _, name := range r.extraToolNames {
 		overlays[name] = struct{}{}
 	}
+	// Plan mode with no plan approver withholds PresentPlan (buildRequest).
+	if sess.Mode == session.ModePlan && !e.planApprovalAvailable() {
+		delete(available, presentPlanToolName)
+	}
 	catalogNames := e.deps.Catalog.Names()
 	decisions := make([]session.RequestToolDecision, 0, len(catalogNames)+len(r.extraToolNames))
 	for _, name := range catalogNames {

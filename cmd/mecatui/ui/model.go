@@ -63,9 +63,11 @@ type LifecycleNotifier interface {
 // segment).
 type SessionCreator interface {
 	CreateSession(ctx context.Context, sel client.ModelSelection, mode string) (string, client.Capabilities, client.ResolvedModel, error)
-	// CreateSessionWithCarryover forks the current transcript with optional model
-	// overrides; placement and omitted settings are inherited by the server.
-	CreateSessionWithCarryover(ctx context.Context, sourceSessionID string, sel client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error)
+	// ForkWithCarryover forks the current transcript with the model and/or
+	// reasoning-effort changes in change; placement and omitted settings are
+	// inherited by the server. Setting ResetModel or a pointer to "" in
+	// ReasoningEffort requires Capabilities.SessionModelReset.
+	ForkWithCarryover(ctx context.Context, sourceSessionID string, change client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error)
 	// ClearSession creates an empty-history successor. selector is nil for ordinary
 	// /clear and points only to an opaque ListWorktrees result for a worktree switch.
 	ClearSession(ctx context.Context, sourceSessionID string, selector *client.WorktreeSelector) (string, client.SessionSnapshot, error)
@@ -88,6 +90,12 @@ type SessionCreator interface {
 	// returns the server-confirmed mode. Mid-turn attempts may be rejected; the ui
 	// defers and retries at the next prompt boundary.
 	SetMode(ctx context.Context, id, mode string) (string, error)
+	// SetModel changes the idle session id's model and/or reasoning effort in place
+	// on its own provider and returns the updated snapshot (resolved model and
+	// capabilities of the new model). The /models and /effort handoffs use it when
+	// the server advertises Capabilities.SessionModelSwitch; the session keeps its
+	// id, transcript, usage and server-side state, so nothing is closed or rebound.
+	SetModel(ctx context.Context, id string, change client.ModelChange) (client.SessionSnapshot, error)
 	// ForkSession creates a peer session from srcID's conversation-history snapshot
 	// with an OPTIONAL reasoning-effort override (empty
 	// inherits the source's) and returns the new session id. The /effort fork-resume
@@ -96,6 +104,11 @@ type SessionCreator interface {
 	// and model ALWAYS inherit). The caller owns closing the source session and the
 	// GetSession refetch for the fork's resolved-model echo.
 	ForkSession(ctx context.Context, srcID, reasoningEffort string) (string, error)
+	// ForkSessionResetEffort forks srcID like ForkSession but clears the source's
+	// reasoning-effort override instead of inheriting it, so the successor runs the
+	// server/alias default. A server without session_model_reset treats an empty
+	// ForkSession effort as inherit, so callers gate this on that capability.
+	ForkSessionResetEffort(ctx context.Context, srcID string) (string, error)
 }
 
 // SelectionStore persists + loads the client-side model selection (last-used). It
@@ -543,10 +556,10 @@ func (m Model) workspaceEnrollmentActive() bool {
 // promptRecovery is a text-only prompt that can safely be restored after a run
 // transport outcome. It is tied to the source session and stream generation.
 type promptRecovery struct {
-	text       string
-	sessionID  string
-	streamGen  uint64
-	autoReplay bool
+	text      string
+	sessionID string
+	streamGen uint64
+	blockID   scrollback.BlockID
 }
 
 // Model is the root Elm model. It owns the conversation, the bubbles widgets, the
@@ -581,6 +594,12 @@ type Model struct {
 	// freshSessionBinding is true only for a session created by this UI's initial
 	// create flow or /clear successor, never for adopted, resumed, or handoff bindings.
 	freshSessionBinding bool
+	// sessionSelectionAdopted is true while the bound session was resumed or
+	// continued from a stored session rather than created or switched by this
+	// client run. While true, m.createModelSelection reflects the workspace's
+	// saved preference rather than the resumed session's own overrides, so
+	// /effort and /models never project stale workspace overrides onto it.
+	sessionSelectionAdopted bool
 	// Cleanup job handles outlive the Sessions overlay. Reopening uses them only
 	// to refetch server-owned durable progress; the UI owns no job state.
 	maintenanceCleanupJobID string
@@ -713,8 +732,22 @@ type Model struct {
 	// modelSwitchRequestToken correlates the asynchronous create-and-hydrate handoff.
 	// A stale result must not replace a session selected by a later lifecycle action.
 	modelSwitchRequestToken uint64
+	// resolvedEpoch counts the in-place model switches of the bound session. A
+	// resolved-model refetch carries the value it started with and is dropped when a
+	// switch has landed since, so a reply fetched before the switch cannot put the old
+	// model back (the session id does not change across an in-place switch).
+	resolvedEpoch uint64
 	// createModelSelection is the client selection for future CreateSession calls. Zero uses the server default.
 	createModelSelection client.ModelSelection
+	// liveSessionKeepsClearedPick is true when reconcileSelection cleared
+	// createModelSelection while a session was bound: that session was created with
+	// the cleared pick and still runs it, as does any /clear successor (the server
+	// carries the model over). It is also set when an effort-only switch drops
+	// sessionSelectionAdopted on a resumed session, whose own model the empty pick
+	// does not name. A zero createModelSelection then does not mean the bound
+	// session runs the server default. Cleared when a session is (re)started with
+	// an explicit selector.
+	liveSessionKeepsClearedPick bool
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel
 	// providerRoute is the DOWNSTREAM provider the serving provider routed the LATEST
@@ -886,14 +919,14 @@ type Model struct {
 	// restart sets this); it is never cleared (a restart is one-way for the run).
 	restartedThisRun bool
 
-	// pendingModelSwitchNote is the transient status note armed by chooseModel when the
-	// user picks a model — surfaced on the SessionReadyMsg rebind as "switched to
-	// <model> — conversation kept". It is a one-shot: a single
-	// non-empty value is consumed by applySessionReady and cleared, so a later
-	// connect/reconnect that happens to pass through applySessionReady (e.g. the
-	// startup create) never echoes a stale model-switch note. Empty ⇒ the rebind falls
-	// back to the plain "connected" status.
-	pendingModelSwitchNote string
+	// pendingModelSwitchNote is the transient fallback status note armed by
+	// chooseModel when the user picks or resets a model — surfaced on the
+	// SessionReadyMsg rebind when the server does not echo ResolvedModel, or when
+	// pendingModelSwitchReceipt.kind is switchReceiptNone (verbatim caveat note).
+	// Both fields are one-shot: consumed by applySessionReady and cleared on any
+	// switch failure so a later connect never echoes a stale receipt.
+	pendingModelSwitchNote    string
+	pendingModelSwitchReceipt pendingSwitchReceipt
 
 	// pendingInitialPrompt is the CLI-supplied seed prompt (-p/--prompt +
 	// --prompt-file) awaiting its first session ready. Seeded from
@@ -904,12 +937,21 @@ type Model struct {
 	// applySessionReady but the field is already empty, so the seed never
 	// re-fires. Empty = no seed (the default).
 	pendingInitialPrompt string
+	// promptHeldForEnrollment marks pendingInitialPrompt as a prompt the server
+	// refused while the workspace enrollment was pending, not a -p seed: the
+	// enrollment connecting sends it, and ending without connecting returns it
+	// to the draft.
+	promptHeldForEnrollment bool
+	// resendAfterResult is a refused prompt applyResult asks its caller to send
+	// again, because the enrollment had already connected; resentRefusedPrompt
+	// marks that it was, so a second refusal is reported instead of looping.
+	resendAfterResult   string
+	resentRefusedPrompt bool
 
 	// promptRecovery retains a text-only prompt across a transport outcome. It is
 	// bound to the source session and stream generation so a stale failure cannot
-	// restore or replay text into a successor session. autoReplay is reserved for
-	// the authoritative workspace-enrollment pre-commit rejection; ordinary
-	// transport failures restore a draft and clear the record instead.
+	// restore text into a successor session. The workspace-enrollment refusal
+	// moves the prompt to pendingInitialPrompt instead (promptHeldForEnrollment).
 	promptRecovery *promptRecovery
 
 	// admissionSubmission owns one validated prepared send until SessionInit or disposal.
@@ -1137,7 +1179,10 @@ func New(deps Deps) Model {
 		// surfaces a loud warning (connectFallbackMsg) — connect still completes.
 		createModelSelection: deps.InitialModel,
 		activeMode:           initialActiveMode(deps),
-		modelCatalog:         modelCatalog{active: deps.InitialModel, globalDefault: deps.GlobalDefault},
+		modelCatalog: modelCatalog{
+			active: deps.InitialModel, globalDefault: deps.GlobalDefault,
+			workspaceDefault: deps.WorkspaceDefault, workspaceDefaultSet: deps.WorkspaceDefaultSet,
+		},
 		// Seed the CLI-supplied seed prompt (-p/--prompt + --prompt-file) for
 		// one-shot auto-submit on the FIRST session ready.
 		pendingInitialPrompt: deps.InitialPrompt,
@@ -1192,6 +1237,7 @@ func New(deps Deps) Model {
 		}
 		m.conv = conversationFromTranscript(resume.Transcript.Messages)
 		m.startupAdopted = true
+		m.sessionSelectionAdopted = true
 		m.restartedThisRun = true
 		m.statusMsg = "continuing chat " + terminaltext.Sanitize(resume.Row.Title) + " — type to add a turn"
 		if resume.Pending != nil {
@@ -1282,6 +1328,10 @@ func (m Model) resetSessionDerived() Model {
 	}
 	m.enrollment = workspaceEnrollmentState{}
 	m.workspaceEnrollmentNotice = ""
+	if m.promptHeldForEnrollment {
+		// The held prompt belongs to the session being left.
+		m.pendingInitialPrompt, m.promptHeldForEnrollment = "", false
+	}
 	m.promptRecovery = nil
 	m.providerRoute = ""
 	m.statusContextRoot = ""

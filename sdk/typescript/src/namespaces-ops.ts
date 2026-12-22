@@ -70,6 +70,10 @@ import type {
   PauseScheduleResponse,
   ResumeScheduleRequest,
   ResumeScheduleResponse,
+  RevokeScheduleGrantRequest,
+  RevokeScheduleGrantResponse,
+  SetUpScheduleRequest,
+  SetUpScheduleResponse,
   UpdateScheduleRequest,
   UpdateScheduleResponse,
 } from "./gen/mecatl/v1/schedule_pb.js";
@@ -236,6 +240,23 @@ export interface Schedules {
   getFire(request: GetFireRequest, options?: RequestOptions): Promise<GetFireResponse>;
   /** Lists fires for a schedule. */
   listFires(request: ListFiresRequest, options?: RequestOptions): Promise<ListFiresResponse>;
+  /**
+   * Sets up, or renews, the grant for a schedule's runs, with this request's
+   * access token: refresh the token first, as setup spends it. The request takes `expectedDigest`
+   * from the schedule the owner reviewed (`schedule.setup.digest`); setup is refused with
+   * FAILED_PRECONDITION, before the token is spent, when the schedule changed since.
+   * Requires `schedule_setup`.
+   */
+  setUp(request: SetUpScheduleRequest, options?: RequestOptions): Promise<SetUpScheduleResponse>;
+  /**
+   * Revokes a schedule's grant until it is set up again. Refused with FAILED_PRECONDITION and
+   * the code `schedule_setup_unavailable` where schedule grants cannot be issued.
+   * Requires `schedule_setup`.
+   */
+  revokeGrant(
+    request: RevokeScheduleGrantRequest,
+    options?: RequestOptions,
+  ): Promise<RevokeScheduleGrantResponse>;
 }
 
 /** Storage health and cleanup operations owned by the server. @public */
@@ -455,6 +476,18 @@ export function createOperationalNamespaces(
       resume: (request, options) =>
         operations.unary(
           RPC_CATALOG["ScheduleService.ResumeSchedule"].grpc.descriptor,
+          request,
+          options,
+        ),
+      revokeGrant: (request, options) =>
+        operations.unary(
+          RPC_CATALOG["ScheduleService.RevokeScheduleGrant"].grpc.descriptor,
+          request,
+          options,
+        ),
+      setUp: (request, options) =>
+        operations.unary(
+          RPC_CATALOG["ScheduleService.SetUpSchedule"].grpc.descriptor,
           request,
           options,
         ),

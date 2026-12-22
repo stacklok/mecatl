@@ -18,7 +18,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/providercatalog"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // fakeSink records nothing; it exists only so a test can pass a non-nil EventSink
@@ -173,7 +173,7 @@ func TestSessionEngineFactoryBuildsUsableEngine(t *testing.T) {
 	factory := sessionEngineFactory(cfg, reg, provider, store, policy, hooks, nil, prompt.RootAssembler{}, catalogAssets{}, nil)
 
 	// Zero selector + no specs: the per-session engine binds the DEFAULT provider.
-	res, err := factory(context.Background(), server.ProviderSelector{}, []mcp.ServerConfig{}, server.ProfileDefault, "", session.ModeDefault)
+	res, err := factory(context.Background(), server.ProviderSelector{}, []server.MCPServerSpec{}, server.ProfileDefault, "", session.ModeDefault)
 	if err != nil {
 		t.Fatalf("factory: %v", err)
 	}
@@ -495,7 +495,7 @@ func TestSessionEngineFactorySelectorMCPCoexist(t *testing.T) {
 	// is still built (core tools only) and bound to the SELECTED provider.
 	res, err := factory(context.Background(),
 		server.ProviderSelector{ProviderID: providerOpenRouter},
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://127.0.0.1:0/mcp"}}, server.ProfileDefault, "", session.ModeDefault)
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://127.0.0.1:0/mcp"}}, server.ProfileDefault, "", session.ModeDefault)
 	if err != nil {
 		t.Fatalf("factory(sel+specs): %v", err)
 	}

@@ -1,0 +1,249 @@
+package contract
+
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+)
+
+func TestCeilingAllowsExactPairs(t *testing.T) {
+	c := NewCeiling(CeilingServer{Server: "github", ExceptTools: []string{"merge_pr"}}, CeilingServer{Server: "calendar"})
+	for _, tc := range []struct {
+		server, tool string
+		want         bool
+	}{
+		{"github", "read_pr", true},
+		{"github", "merge_pr", false},
+		{"calendar", "merge_pr", true}, // the same tool name on another server is its own pair
+		{"slack", "read_pr", false},    // a server the ceiling does not grant
+	} {
+		if got := c.Allows(tc.server, tc.tool); got != tc.want {
+			t.Errorf("allows(%q, %q) = %v, want %v", tc.server, tc.tool, got, tc.want)
+		}
+	}
+	if (Ceiling{}).Allows("github", "read_pr") || NewCeiling().GrantsServer("github") {
+		t.Fatal("an empty ceiling allows a call")
+	}
+	if got := c.String(); got != "calendar; github except merge_pr" {
+		t.Fatalf("String = %q", got)
+	}
+	if got := (Ceiling{}).String(); got != "none" {
+		t.Fatalf("empty String = %q", got)
+	}
+}
+
+// TestCeilingMatchesToolNamesExactly keeps tool names as given, as the
+// harness matches a definition's exclusions: case, surrounding spaces, dots,
+// and underscores are part of the name.
+func TestCeilingMatchesToolNamesExactly(t *testing.T) {
+	c := NewCeiling(CeilingServer{Server: " github ", ExceptTools: []string{" merge", "Delete", "pr.merge", "_x"}})
+	for _, tc := range []struct {
+		tool string
+		want bool
+	}{
+		{"merge", true}, // " merge" is another name
+		{" merge", false},
+		{"delete", true}, // case matters
+		{"Delete", false},
+		{"pr.merge", false},
+		{"pr", true},
+		{"_x", false},
+		{"x", true},
+	} {
+		if got := c.Allows("github", tc.tool); got != tc.want {
+			t.Errorf("Allows(github, %q) = %v, want %v", tc.tool, got, tc.want)
+		}
+	}
+}
+
+// TestCeilingStringIsUnambiguous quotes a tool name holding a separator, so
+// a recorded ceiling reads back one way.
+func TestCeilingStringIsUnambiguous(t *testing.T) {
+	c := NewCeiling(
+		CeilingServer{Server: "github", ExceptTools: []string{"a,b", "c; calendar", "x except y", "pr.merge"}},
+		CeilingServer{Server: "calendar"},
+	)
+	want := `calendar; github except "a,b","c; calendar",pr.merge,"x except y"`
+	if got := c.String(); got != want {
+		t.Fatalf("String = %s, want %s", got, want)
+	}
+}
+
+// TestCeilingIntersectionIsWithinBoth is the design's property test: an
+// effective ceiling, a definition's intersected with a parent's, allows a
+// call only when both do, and every call both allow, whichever form each
+// grants a server in; and it grants a server only when it allows a tool on
+// it, so a listing is never allowed where no call is.
+func TestCeilingIntersectionIsWithinBoth(t *testing.T) {
+	servers := []string{"github", "calendar", "slack"}
+	tools := []string{"read", "write", "merge", "delete", GatewaySignInTool}
+	r := rand.New(rand.NewPCG(1, 2))
+	random := func() Ceiling {
+		var grants []CeilingServer
+		for _, s := range servers {
+			if r.IntN(3) == 0 {
+				continue
+			}
+			g := CeilingServer{Server: s}
+			named := r.IntN(2) == 0
+			if named && r.IntN(2) == 0 {
+				g.SignInTool = GatewaySignInTool
+			}
+			for _, tool := range tools {
+				// The gateway reserves the sign-in tool's name, so a list holds it
+				// only as its sign-in tool, never as one of the server's tools.
+				if named && r.IntN(2) == 0 && (tool != GatewaySignInTool || g.SignInTool != "") {
+					g.OnlyTools = append(g.OnlyTools, tool)
+				}
+				if r.IntN(3) == 0 {
+					g.ExceptTools = append(g.ExceptTools, tool)
+				}
+			}
+			grants = append(grants, g)
+		}
+		return NewCeiling(grants...)
+	}
+	for range 500 {
+		definition, parent := random(), random()
+		effective := definition.Intersect(parent)
+		for _, s := range append(servers, "other") {
+			for _, tool := range append(tools, "other") {
+				want := definition.Allows(s, tool) && parent.Allows(s, tool)
+				got := effective.Allows(s, tool)
+				// A server left with no tool of its own drops its sign-in tool
+				// too, so there the effective ceiling may allow less than both.
+				if tool == GatewaySignInTool && !got && want && !slices.ContainsFunc(tools, func(t string) bool { return t != GatewaySignInTool && effective.Allows(s, t) }) {
+					continue
+				}
+				if got != want {
+					t.Fatalf("definition %s, parent %s: effective %s allows(%s, %s) = %v, want %v", definition, parent, effective, s, tool, got, want)
+				}
+			}
+		}
+		for _, s := range effective.Servers() {
+			// The sign-in tool alone does not keep a server granted.
+			if !slices.ContainsFunc(append(tools, "other"), func(tool string) bool { return tool != GatewaySignInTool && effective.Allows(s.Server, tool) }) {
+				t.Fatalf("definition %s, parent %s: effective %s grants %s with no tool", definition, parent, effective, s.Server)
+			}
+		}
+		if !effective.Equal(parent.Intersect(definition)) || !effective.Equal(NewCeiling(effective.Servers()...)) {
+			t.Fatalf("intersection of %s and %s is not symmetric", definition, parent)
+		}
+	}
+}
+
+// TestNewToolListNormalizes: NewToolList merges a server listed twice and
+// ignores blank names and servers left with no tool. Its round trip through
+// Servers is TestScheduleSetupKeepsTheListedTools'.
+func TestNewToolListNormalizes(t *testing.T) {
+	got := NewToolList(
+		ToolListServer{Server: " github ", Tools: []string{"list_issues"}}, ToolListServer{Server: "github", Tools: []string{"create_issue", ""}},
+		ToolListServer{Server: "", Tools: []string{"read"}}, ToolListServer{Server: "calendar"},
+	)
+	if got.String() != "github=create_issue,list_issues" {
+		t.Fatalf("NewToolList = %s, want github's two tools only", got)
+	}
+}
+
+// TestCeilingNamedToolsAllowOnlyThose pins the named form: a server granted
+// a list allows each listed tool, minus the excluded ones, and no other, so a
+// tool the server adds or renames later is outside the ceiling; its record
+// names the list; and a list whose tools are all excluded grants no server.
+func TestCeilingNamedToolsAllowOnlyThose(t *testing.T) {
+	c := NewCeiling(
+		CeilingServer{Server: "github", OnlyTools: []string{"pull_request_list", "pull_request_get", "merge_pr"}, ExceptTools: []string{"merge_pr"}},
+		CeilingServer{Server: "calendar", ExceptTools: []string{"delete"}},
+		CeilingServer{Server: "jira", OnlyTools: []string{"close"}, ExceptTools: []string{"close"}},
+	)
+	for _, tc := range []struct {
+		server, tool string
+		want         bool
+	}{
+		{"github", "pull_request_get", true},
+		{"github", "pull_request_list", true},
+		{"github", "merge_pr", false},            // listed and excluded
+		{"github", "pull_request_create", false}, // added by the server later
+		{"github", "pull_request_read", false},   // pull_request_get, renamed
+		{"calendar", "anything", true},
+		{"calendar", "delete", false},
+		{"jira", "close", false},
+	} {
+		if got := c.Allows(tc.server, tc.tool); got != tc.want {
+			t.Errorf("Allows(%q, %q) = %v, want %v", tc.server, tc.tool, got, tc.want)
+		}
+	}
+	if c.GrantsServer("jira") {
+		t.Error("a list emptied by exclusions still grants its server")
+	}
+	if got, want := c.String(), "calendar except delete; github only pull_request_get,pull_request_list"; got != want {
+		t.Fatalf("String = %q, want %q", got, want)
+	}
+	if got := NewCeiling(CeilingServer{Server: "github", OnlyTools: []string{"a,b", "x only y"}}).String(); got != `github only "a,b","x only y"` {
+		t.Fatalf("String = %s", got)
+	}
+	// A list that names only the empty name names no tool, so it grants
+	// nothing rather than the whole server.
+	if c := NewCeiling(CeilingServer{Server: "github", OnlyTools: []string{""}}); c.GrantsServer("github") || c.Allows("github", "x") {
+		t.Fatalf("a list naming no tool grants %s", c)
+	}
+}
+
+// TestCeilingServerListedTwiceGetsWhatBothAllow pins NewCeiling's rule for a
+// server listed twice: it is granted what every entry allows, in either form.
+func TestCeilingServerListedTwiceGetsWhatBothAllow(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		entries []CeilingServer
+		want    string
+	}{
+		{"two exclusions", []CeilingServer{{Server: "g", ExceptTools: []string{"a"}}, {Server: "g", ExceptTools: []string{"b"}}}, "g except a,b"},
+		{"list and whole", []CeilingServer{{Server: "g", OnlyTools: []string{"a", "b"}}, {Server: "g", ExceptTools: []string{"b"}}}, "g only a"},
+		{"two lists", []CeilingServer{{Server: "g", OnlyTools: []string{"a", "b"}}, {Server: "g", OnlyTools: []string{"b", "c"}}}, "g only b"},
+		{"disjoint lists", []CeilingServer{{Server: "g", OnlyTools: []string{"a"}}, {Server: "g", OnlyTools: []string{"b"}}}, "none"},
+		{"refused stays refused", []CeilingServer{{Server: "g", OnlyTools: []string{"a"}}, {Server: "g", OnlyTools: []string{"b"}}, {Server: "g"}}, "none"},
+	} {
+		if got := NewCeiling(tc.entries...).String(); got != tc.want {
+			t.Errorf("%s: String = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestDefinitionToolsCeiling pins the one rule the broker and the harness
+// share: with no MCP name in Tools, every server is granted whole; with any,
+// Tools lists the only MCP tools allowed, so a server none of whose tools it
+// names gets none; built-in names grant nothing; exclusions subtract in both
+// forms.
+func TestDefinitionToolsCeiling(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		d    DefinitionTools
+		want string
+	}{
+		{"no servers", DefinitionTools{Tools: []string{"mcp__github__read"}}, "none"},
+		{"built-ins only", DefinitionTools{Servers: []string{"github"}, Tools: []string{"Read", "Grep"}}, "github"},
+		// Once tools names an MCP tool, it lists every MCP tool the definition
+		// may call: a server none of whose tools it names gets none.
+		{"named", DefinitionTools{Servers: []string{"github", "calendar"}, Tools: []string{"Read", "mcp__github__read"}}, "github only read"},
+		{"one server named of two", DefinitionTools{Servers: []string{"context7", "github"}, Tools: []string{"Read", "mcp__context7__query-docs"}, SignInTool: GatewaySignInTool}, "context7 only query-docs,sign_in"},
+		{"excluded inside a list", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__read", "mcp__github__merge"}, DisallowedTools: []string{"mcp__github__merge"}}, "github only read"},
+		{"all excluded", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__merge"}, DisallowedTools: []string{"mcp__github__merge"}}, "none"},
+		{"empty name", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__"}}, "none"},
+		{"other server named", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__slack__post"}}, "none"},
+		{"ambiguous name narrows both", DefinitionTools{Servers: []string{"git", "git_"}, Tools: []string{"mcp__git___x"}}, "git only _x; git_ only x"},
+		{"server listed twice", DefinitionTools{Servers: []string{"github", " github "}, Tools: []string{"mcp__github__read"}}, "github only read"},
+		// A gateway server limited to named tools keeps its sign-in tool, its
+		// route to connect, unless excluded; a server granted whole has it
+		// anyway, and a list that allows no tool still grants nothing.
+		{"sign-in kept", DefinitionTools{Servers: []string{"github", "calendar"}, Tools: []string{"mcp__github__read"}, SignInTool: GatewaySignInTool}, "github only read,sign_in"},
+		{"sign-in excluded", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__read"}, DisallowedTools: []string{"mcp__github__sign_in"}, SignInTool: GatewaySignInTool}, "github only read"},
+		{"sign-in named", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__read", "mcp__github__sign_in"}, SignInTool: GatewaySignInTool}, "github only read,sign_in"},
+		{"sign-in with all excluded", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__merge"}, DisallowedTools: []string{"mcp__github__merge"}, SignInTool: GatewaySignInTool}, "none"},
+		{"sign-in with empty name", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__"}, SignInTool: GatewaySignInTool}, "none"},
+		{"sign-in alone", DefinitionTools{Servers: []string{"github"}, Tools: []string{"mcp__github__sign_in"}, SignInTool: GatewaySignInTool}, "none"},
+		{"sign-in whole server", DefinitionTools{Servers: []string{"github"}, DisallowedTools: []string{"mcp__github__merge"}, SignInTool: GatewaySignInTool}, "github except merge"},
+	} {
+		if got := tc.d.Ceiling().String(); got != tc.want {
+			t.Errorf("%s: Ceiling = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

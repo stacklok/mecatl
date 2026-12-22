@@ -1,25 +1,25 @@
- mecatui · Golden session · fixture/fixture-model/default · mode default
+ mecatui · Golden session · fixture/fixture-model/default (auto) · mode default
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-                 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-                 ┃                                                               ┃
-                 ┃  Models  (4)                                                  ┃
-                 ┃  current: GPT-5 (server default)                              ┃
-                 ┃  > filter models…                                             ┃
-                 ┃                                                               ┃
-                 ┃  Switching models is expensive as it clears caches.           ┃
-                 ┃                                                               ┃
-                 ┃  ▶●  openai · GPT-5  image input reason 200K                  ┃
-                 ┃      openai · GPT-5 mini  reason 128K                         ┃
-                 ┃      openai · text-embed                                      ┃
-                 ┃      openrouter · Claude  image input reason 1M               ┃
-                 ┃                                                               ┃
-                 ┃  [enter Use model] [esc Close]                                ┃
-                 ┃  type to filter · ↑/↓/pgup move · ctrl+g set global default   ┃
-                 ┃  ● current  ★ global default                                  ┃
-                 ┃  reason = emits reasoning · set its effort tier with /effort  ┃
-                 ┃                                                               ┃
-                 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-
+               ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+               ┃                                                                    ┃
+               ┃  Models  (4)                                                       ┃
+               ┃  current: openai/gpt-5 (auto) · server default                     ┃
+               ┃  > filter models…                                                  ┃
+               ┃  Switching models is expensive as it clears caches.                ┃
+               ┃                                                                    ┃
+               ┃  ▶   Server default  (use server/alias config)                     ┃
+               ┃   ●  openai · GPT-5  image input reason 200K                       ┃
+               ┃      openai · GPT-5 mini  reason 128K                              ┃
+               ┃      openai · text-embed                                           ┃
+               ┃      openrouter · Claude  image input reason 1M                    ┃
+               ┃                                                                    ┃
+               ┃  Effort: [default] auto low medium high xhigh max                  ┃
+               ┃  clears model and effort overrides (inherits server/alias config)  ┃
+               ┃  [enter Reset] [esc Close]                                         ┃
+               ┃  type to filter · ↑/↓/pgup move · ctrl+g set/clear global default  ┃
+               ┃  ● current  ★ global default · reason = reasoning · tab/←→ effort  ┃
+               ┃                                                                    ┃
+               ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
 │
 │ Ask mecatl to do something…  (enter to send · shift+enter for newline · ? for help)

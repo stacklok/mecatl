@@ -25,7 +25,7 @@ func newIteratorSession(t testing.TB) (*history.History, *session.Session, sessi
 	p := session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 8192,
 		SoftMaxRetainedRecords: 8192, MaxRetainedRecords: 8192, SoftMaxPayloadBytes: 32 << 20, MaxPayloadBytes: 32 << 20,
 		SoftMaxDecodedWork: 1 << 38, MaxDecodedWork: 1 << 38}
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	mustBatch(t, err)
 	return h, boundSession(t, h, p), p
 }

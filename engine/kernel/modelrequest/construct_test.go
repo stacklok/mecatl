@@ -3,7 +3,6 @@ package modelrequest
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ func newConstructionFixtureWithConfig(t *testing.T, config session.Config) *cons
 	t.Helper()
 	limits := testLimits()
 	limits.MaxArrayElements = 16384
-	h, err := history.New(mem.New(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
+	h, err := history.New(mem.NewUnfenced(), history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2})
 	requireConstruction(t, err)
 	id, err := sessionid.ParseSessionID("SES1111111111111111111111")
 	requireConstruction(t, err)
@@ -219,7 +218,7 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	f.submit()
 	requireConstruction(t, f.b.AddModelResponse(originID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
 		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("", "output")}},
-		{Call: &session.RequestedCall{ProviderCallID: "provider/一", Name: "", Arguments: []byte{0xff, '{', 0}}},
+		{Call: &session.RequestedCall{ProviderCallID: "provider/一", Name: "tool", Arguments: []byte{0xff, '{', 0}}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("private reasoning")}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: textParts("refusal")}},
 		{Call: &session.RequestedCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
@@ -251,7 +250,7 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	want.UserInstructions = nil
 	want.Conversation = append(want.Conversation,
 		format.ConversationItem{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
-			{Output: &format.ContentBlock{Parts: textParts("output")}}, {Call: &format.ToolCall{ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}}, {Refusal: &format.ContentBlock{Parts: textParts("refusal")}}, {Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
+			{Output: &format.ContentBlock{Parts: textParts("output")}}, {Call: &format.ToolCall{Name: "tool", ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}}, {Refusal: &format.ContentBlock{Parts: textParts("refusal")}}, {Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
 		}, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 3, Data: privateData}}},
 		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/一", Outcome: format.ToolOutcomeReturnedError, Parts: textParts("Tool returned an error.Tool output is incomplete. {\"x\": 1} \n")}},
 		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/two", Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},
@@ -274,7 +273,10 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 			t.Fatal("logical request disclosed evidence or diagnostics")
 		}
 	}
-	omitted, err := Construct(capture, format.ParametersV1{}, testLimits())
+	if _, err := Construct(capture, format.ParametersV1{}, testLimits()); !errors.Is(err, ErrIncompatiblePrivateReplay) {
+		t.Fatalf("unmatched private without opt-in = %v; want ErrIncompatiblePrivateReplay", err)
+	}
+	omitted, err := Construct(capture, format.ParametersV1{OmitUnmatchedPrivate: true}, testLimits())
 	requireConstruction(t, err)
 	omittedWire, err := codec.Encode(omitted.Request().MutableClone(), testLimits())
 	requireConstruction(t, err)
@@ -334,6 +336,19 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	if got := f.build(parameters).Request().MutableClone(); !got.Equal(want) {
 		t.Fatal("cross-run history was reset")
 	}
+	omittedNext := f.build(format.ParametersV1{OmitUnmatchedPrivate: true})
+	omittedTarget, err := f.b.AddModelRequest(f.run, f.view(), session.ModelRequest{Recipe: omittedNext.Recipe()})
+	requireConstruction(t, err)
+	f.submit()
+	reloaded, err := session.Load(t.Context(), f.h, id, testConfigFor(f.policy))
+	requireConstruction(t, err)
+	for _, snapshot := range []session.Snapshot{f.s.Snapshot(), reloaded.Snapshot()} {
+		got, err := Reconstruct(snapshot, omittedTarget, testLimits())
+		requireConstruction(t, err)
+		if got.CID() != omittedNext.Request().CID() || !got.MutableClone().Equal(omittedNext.Request().MutableClone()) {
+			t.Fatal("Reconstruct failed to preserve OmitUnmatchedPrivate recipe")
+		}
+	}
 	requireConstruction(t, f.b.Discard())
 	if !built.Request().MutableClone().Equal(wantWithoutLastTwo(want)) {
 		t.Fatal("source closure mutated owned construction")
@@ -375,18 +390,25 @@ func TestConstructPrivateReplaySelectionAndEmptyMessages(t *testing.T) {
 			if field == "none" {
 				parameters.PrivateReplay = nil
 			}
-			got := f.build(parameters).Request().MutableClone()
 			if field == "all" {
+				got := f.build(parameters).Request().MutableClone()
 				if len(got.Conversation) != 1 || got.Conversation[0].Assistant.Private == nil || len(got.Conversation[0].Assistant.Items) != 0 {
 					t.Fatal("private-only present-empty envelope dropped")
 				}
-			} else if len(got.Conversation) != 0 {
+				return
+			}
+			if _, err := Construct(f.view(), parameters, testLimits()); !errors.Is(err, ErrIncompatiblePrivateReplay) {
+				t.Fatalf("unmatched private (%s) = %v; want ErrIncompatiblePrivateReplay", field, err)
+			}
+			parameters.OmitUnmatchedPrivate = true
+			got := f.build(parameters).Request().MutableClone()
+			if len(got.Conversation) != 0 {
 				t.Fatal("nonmatching or empty content rendered")
 			}
 		})
 	}
-	first := f.build(format.ParametersV1{})
-	second := f.build(format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "irrelevant", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}})
+	first := f.build(format.ParametersV1{OmitUnmatchedPrivate: true})
+	second := f.build(format.ParametersV1{OmitUnmatchedPrivate: true, PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "irrelevant", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}})
 	if first.Request().CID() != second.Request().CID() || bytes.Equal(first.Recipe().Parameters, second.Recipe().Parameters) {
 		t.Fatal("irrelevant parameters affect request identity")
 	}
@@ -394,30 +416,56 @@ func TestConstructPrivateReplaySelectionAndEmptyMessages(t *testing.T) {
 }
 
 func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T) {
-	for _, ids := range [][]string{{""}, {"same", "same"}, {"valid one", "valid two"}} {
-		t.Run(fmt.Sprint(ids), func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"empty-single", []string{""}},
+		{"empty-multiple", []string{"", ""}},
+		{"mixed-empty-and-nonempty", []string{"", "valid one", "", "valid two"}},
+		{"valid", []string{"valid one", "valid two"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newConstructionFixture(t)
 			var items []session.ResponseItem
-			for _, id := range ids {
-				items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "", Arguments: []byte{0xff, '{'}}})
+			for _, id := range tc.ids {
+				items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "tool", Arguments: []byte{0xff, '{'}}})
 			}
 			response := f.response(items, nil)
 			for call := range response.Calls() {
 				requireConstruction(t, f.b.AddToolDisposition(call.ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedOther}}))
 			}
-			if ids[0] == "" || ids[0] == ids[1] {
-				assertConstructionFailure(t, f.view(), testLimits(), nil)
-			} else {
-				got := f.build(format.ParametersV1{}).Request().MutableClone()
-				if !bytes.Equal(got.Conversation[0].Assistant.Items[0].Call.Arguments, []byte{0xff, '{'}) || got.Conversation[0].Assistant.Items[0].Call.Name != "" {
-					t.Fatal("opaque call was normalized")
+			built := f.build(format.ParametersV1{})
+			got := built.Request().MutableClone()
+			if !bytes.Equal(got.Conversation[0].Assistant.Items[0].Call.Arguments, []byte{0xff, '{'}) || got.Conversation[0].Assistant.Items[0].Call.Name != "tool" {
+				t.Fatal("opaque call was normalized")
+			}
+			for i, wantID := range tc.ids {
+				if gotID := got.Conversation[0].Assistant.Items[i].Call.ProviderCallID; gotID != wantID {
+					t.Fatalf("call[%d] ProviderCallID = %q; want %q", i, gotID, wantID)
 				}
-				f.submit()
-				response = f.response([]session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: ids[0]}}}, nil)
-				requireConstruction(t, f.b.AddToolDisposition(response.CallAt(0).ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedOther}}))
-				if len(f.build(format.ParametersV1{}).Request().MutableClone().Conversation) != 5 {
-					t.Fatal("cross-response provider ID reuse rejected")
+				if gotResultID := got.Conversation[1+i].ToolResult.ProviderCallID; gotResultID != wantID {
+					t.Fatalf("result[%d] ProviderCallID = %q; want %q", i, gotResultID, wantID)
 				}
+			}
+			target, err := f.b.AddModelRequest(f.run, f.view(), session.ModelRequest{Recipe: built.Recipe()})
+			requireConstruction(t, err)
+			f.submit()
+			reconstructed, err := Reconstruct(f.s.Snapshot(), target, testLimits())
+			requireConstruction(t, err)
+			if reconstructed.CID() != built.Request().CID() {
+				t.Fatal("reconstructed pairing CID mismatch")
+			}
+			// Cross-response reuse (both nonempty and empty IDs) remains valid.
+			requireConstruction(t, f.b.AddModelResponse(target, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: tc.ids[0]}}}}))
+			f.submit()
+			v := f.s.Snapshot()
+			lastResp, _ := v.RecordAt(v.RecordCount() - 1).ModelResponse()
+			requireConstruction(t, f.b.AddToolDisposition(lastResp.CallAt(0).ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedOther}}))
+			next := f.build(format.ParametersV1{}).Request().MutableClone()
+			wantConvLen := 1 + len(tc.ids) + 2
+			if len(next.Conversation) != wantConvLen {
+				t.Fatalf("cross-response provider ID reuse conversation len = %d; want %d", len(next.Conversation), wantConvLen)
 			}
 			requireConstruction(t, f.b.Discard())
 		})
@@ -489,6 +537,94 @@ func TestConstructInvalidParametersAndLimits(t *testing.T) {
 		if err == nil || !reflect.DeepEqual(result, ConstructionResult{}) {
 			t.Fatal("invalid parameters returned usable construction")
 		}
+	}
+	requireConstruction(t, f.b.Discard())
+}
+
+// TestConstructChronologicalV1GoldenCID pins the exact RequestV1 CID produced
+// by chronological v1 over wrapper framing (<supplemental-instructions>,
+// <supplemental-context>), retained nonempty and empty ProviderCallIDs, and all
+// per-call ToolNotInvoked, ToolIndeterminate, returned-error, and
+// incomplete/omitted output notice strings. Any incidental wording or framing
+// change breaks Reconstruct on stored history and must fail this test
+// explicitly.
+func TestConstructChronologicalV1GoldenCID(t *testing.T) {
+	f := newConstructionFixture(t)
+	requireConstruction(t, f.b.ReplaceRootInstructions(f.run.SessionID(), session.RootInstructions{Blocks: []session.InstructionBlock{instruction("root")}}))
+	requireConstruction(t, f.b.ReplaceUserInstructions(f.run.SessionID(), session.UserInstructions{Blocks: []session.InstructionBlock{instruction("standing")}}))
+	requireConstruction(t, f.b.ReplaceToolCatalog(f.run.SessionID(), session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "read", Description: "read file", ArgumentSchema: []byte(`{"type":"object"}`)}}}))
+	userID, err := f.b.AddUserInput(f.run, session.UserInput{Parts: textParts("hello")})
+	requireConstruction(t, err)
+	requireConstruction(t, f.b.AddEffectiveInput(f.run, session.EffectiveInput{Inputs: []session.InputItem{
+		{UserInputID: new(userID.RunRelative())},
+		inline(session.PromptInstructions, "follow local rules"),
+		inline(session.PromptContext, "branch main"),
+	}}))
+
+	// Cover retained nonempty ID, multiple empty IDs, and every tool-result
+	// notice/capture path.
+	notInvokedReasons := []session.ToolNotInvokedReason{
+		session.ToolNotInvokedUserDenied,
+		session.ToolNotInvokedPolicyRejected,
+		session.ToolNotInvokedUnavailable,
+		session.ToolNotInvokedPreparationFailed,
+		session.ToolNotInvokedInfrastructureFailed,
+		session.ToolNotInvokedCancelled,
+		session.ToolNotInvokedOther,
+	}
+	items := []session.ResponseItem{
+		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("working")}},
+		{Call: &session.RequestedCall{ProviderCallID: "kept", Name: "read", Arguments: []byte(`{"p":"a"}`)}},
+		{Call: &session.RequestedCall{ProviderCallID: "", Name: "read", Arguments: []byte(`{"p":"b"}`)}},
+		{Call: &session.RequestedCall{ProviderCallID: "", Name: "read", Arguments: []byte(`{"p":"c"}`)}},
+		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: textParts("nope")}},
+	}
+	for i := range notInvokedReasons {
+		items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "ni-" + string(rune('a'+i)), Name: "read", Arguments: []byte(`{}`)}})
+	}
+	resp := f.response(items, &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte("opaque")})
+	// Invoke the first three calls so Returned and Indeterminate are legal.
+	for i := range 3 {
+		requireConstruction(t, f.b.AddToolInvocation(resp.CallAt(i).ID(), session.ToolInvocation{Name: "read"}))
+	}
+	f.submit()
+	// 0: Returned success + Complete empty ("Tool returned no output.")
+	requireConstruction(t, f.b.AddToolDisposition(resp.CallAt(0).ID(), session.ToolDisposition{
+		Returned: &session.ToolReturned{Status: session.ToolReturnSuccess, Output: session.ToolOutput{Capture: session.ToolCaptureComplete}},
+	}))
+	// 1: Returned error + Truncated ("Tool returned an error." + "Tool output is incomplete.")
+	requireConstruction(t, f.b.AddToolDisposition(resp.CallAt(1).ID(), session.ToolDisposition{
+		Returned: &session.ToolReturned{Status: session.ToolReturnError, Output: session.ToolOutput{
+			Capture: session.ToolCaptureTruncated,
+			Parts:   []session.ToolOutputPart{{Content: &session.ContentPart{Text: new("partial")}}},
+		}},
+	}))
+	// 2: Indeterminate + Omitted ("Tool outcome is unknown..." + "Tool output was not retained.")
+	requireConstruction(t, f.b.AddToolDisposition(resp.CallAt(2).ID(), session.ToolDisposition{
+		Indeterminate: &session.ToolIndeterminate{Reason: session.ToolIndeterminateTimeout, Output: session.ToolOutput{Capture: session.ToolCaptureOmitted}},
+	}))
+	// 3..9: Every NotInvoked reason.
+	for i, reason := range notInvokedReasons {
+		requireConstruction(t, f.b.AddToolDisposition(resp.CallAt(3+i).ID(), session.ToolDisposition{
+			NotInvoked: &session.ToolNotInvoked{Reason: reason},
+		}))
+	}
+
+	params := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{
+		SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1,
+	}}}
+	built := f.build(params)
+	const wantCID = "bafyreibazzum366wh2dq6gvcdilkx5en2xvwlmxj5tulwpqedvrmnwa5ci"
+	if got := built.Request().CID().String(); got != wantCID {
+		t.Fatalf("chronological v1 golden CID = %q; want %q", got, wantCID)
+	}
+	target, err := f.b.AddModelRequest(f.run, f.view(), session.ModelRequest{Recipe: built.Recipe()})
+	requireConstruction(t, err)
+	f.submit()
+	reconstructed, err := Reconstruct(f.s.Snapshot(), target, testLimits())
+	requireConstruction(t, err)
+	if got := reconstructed.CID().String(); got != wantCID {
+		t.Fatalf("reconstructed chronological v1 golden CID = %q; want %q", got, wantCID)
 	}
 	requireConstruction(t, f.b.Discard())
 }

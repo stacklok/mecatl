@@ -421,11 +421,11 @@ func (errSession) CreateSession(_ context.Context, _ client.ModelSelection, _ st
 	return "", client.Capabilities{}, client.ResolvedModel{}, context.DeadlineExceeded
 }
 
-// CreateSessionWithCarryover satisfies the SessionCreator carryover seam (issue #20).
-// errSession models a always-failing connect for the fatal-exit proof, so the
+// ForkWithCarryover satisfies the SessionCreator carryover seam (issue #20).
+// errSession models an always-failing connect for the fatal-exit proof, so the
 // carryover variant fails identically — the source id is irrelevant to that path.
-func (errSession) CreateSessionWithCarryover(ctx context.Context, _ string, sel client.ModelSelection) (string, client.Capabilities, client.ResolvedModel, error) {
-	return errSession{}.CreateSession(ctx, sel, "")
+func (errSession) ForkWithCarryover(ctx context.Context, _ string, change client.ModelChange) (string, client.Capabilities, client.ResolvedModel, error) {
+	return errSession{}.CreateSession(ctx, client.ModelSelection{ProviderID: change.ProviderID, ModelID: change.ModelID}, "")
 }
 
 func (errSession) ClearSession(_ context.Context, _ string, _ *client.WorktreeSelector) (string, client.SessionSnapshot, error) {
@@ -440,6 +440,14 @@ func (errSession) GetSession(_ context.Context, _ string) (client.SessionSnapsho
 
 func (errSession) SetMode(_ context.Context, _, mode string) (string, error) { return mode, nil }
 
+func (errSession) SetModel(_ context.Context, _ string, _ client.ModelChange) (client.SessionSnapshot, error) {
+	return client.SessionSnapshot{}, context.DeadlineExceeded
+}
+
 func (errSession) ForkSession(_ context.Context, _, _ string) (string, error) {
+	return "", context.DeadlineExceeded
+}
+
+func (errSession) ForkSessionResetEffort(_ context.Context, _ string) (string, error) {
 	return "", context.DeadlineExceeded
 }

@@ -211,6 +211,7 @@ export function createRawClient(options: RawClientOptions): RawClient;
 
 // @public
 export interface CreateSessionOptions {
+    agentDefinitionName?: string;
     debugMcpServers?: string[];
     debugTargetSessionId?: string;
     execution?: {
@@ -515,6 +516,8 @@ export interface ForkSessionOptions {
     modelId?: string;
     providerId?: string;
     reasoningEffort?: string;
+    resetModel?: boolean;
+    resetReasoningEffort?: boolean;
     title?: string;
     worktreeSelector?: string;
 }
@@ -807,7 +810,7 @@ export interface McpInventory {
 export const MECATL_ATTACH_FILTERED_KINDS: readonly ["approval", "compaction.archive", "network.attempt", "request.manifest", "user_prompt"];
 
 // @public
-export const MECATL_ERROR_CODES: readonly ["activity_gap", "ask_not_pending", "approval_grant_ineligible", "approval_intent_mismatch", "approval_not_pending", "approval_unsupported", "attempt_live_claim_conflict", "attempt_terminal_conflict", "attempt_version_conflict", "bearer_rejected", "child_not_found", "cleanup_backend", "cleanup_plan_stale", "cleanup_unsupported", "client_mcp_unreachable", "client_mcp_unsupported", "conflict", "context_window_unavailable", "cursor_expired", "cursor_malformed", "draining", "dream_apply_failed", "dream_capacity", "dream_conflict", "dream_deadline", "dream_generate_failed", "dream_in_progress", "dream_not_found", "dream_request_failed", "dream_terminal_conflict", "dream_unavailable", "environment_logical_root_unavailable", "execution_templates_disabled", "failed_precondition", "failed_step_retry_ineligible", "fire_now_overlap", "identity_broker_session_refused", "identity_broker_unavailable", "internal", "invalid_argument", "learning_unavailable", "management_unauthorized", "mcp_connector_unavailable", "mcp_authorization_pending", "no_active_run", "no_event_log", "no_mcp_provider", "no_schedule_store", "not_awaiting_plan", "not_found", "placement_binding_invalid", "placement_changed", "placement_selector_invalid", "placement_selector_not_found", "placement_selector_stale", "placement_unavailable", "plan_resolution_required", "proposal_conflict", "reflection_cancelled", "reflection_deadline", "reflection_failed", "reflection_queue_full", "request_too_large", "resource_exhausted", "schedule_disabled", "schedule_exhausted", "schedule_not_found", "schedule_not_leader", "schedule_unsupported", "scheduler_not_running", "session_delete_unsupported", "session_leased_elsewhere", "session_metadata_cursor_restart", "session_metadata_paging_unsupported", "session_not_found", "sign_in_required", "skill_file_not_found", "skill_file_not_text", "skill_file_too_large", "skill_not_found", "stale_run_control", "storage_health_backend", "team_not_found", "team_not_running", "team_running", "teams_disabled", "too_many_session_engines", "too_many_teams", "unauthenticated", "unimplemented", "watch_capacity", "watch_lagging", "watch_unsupported"];
+export const MECATL_ERROR_CODES: readonly ["activity_gap", "ask_not_pending", "approval_grant_ineligible", "approval_intent_mismatch", "approval_not_pending", "approval_unsupported", "attempt_live_claim_conflict", "attempt_terminal_conflict", "attempt_version_conflict", "bearer_rejected", "child_not_found", "cleanup_backend", "cleanup_plan_stale", "cleanup_unsupported", "client_mcp_unreachable", "client_mcp_unsupported", "conflict", "context_window_unavailable", "cursor_expired", "cursor_malformed", "draining", "dream_apply_failed", "dream_capacity", "dream_conflict", "dream_deadline", "dream_generate_failed", "dream_in_progress", "dream_not_found", "dream_request_failed", "dream_terminal_conflict", "dream_unavailable", "environment_logical_root_unavailable", "execution_templates_disabled", "failed_precondition", "failed_step_retry_ineligible", "fire_now_overlap", "identity_broker_session_refused", "identity_broker_unavailable", "internal", "invalid_argument", "learning_unavailable", "management_unauthorized", "mcp_connector_unavailable", "mcp_authorization_pending", "model_reset_requires_fork", "no_active_run", "no_event_log", "no_mcp_provider", "no_schedule_store", "not_awaiting_plan", "not_found", "placement_binding_invalid", "placement_changed", "placement_selector_invalid", "placement_selector_not_found", "placement_selector_stale", "placement_unavailable", "plan_resolution_required", "proposal_conflict", "reflection_cancelled", "reflection_deadline", "reflection_failed", "reflection_queue_full", "request_too_large", "resource_exhausted", "schedule_changed", "schedule_disabled", "schedule_exhausted", "schedule_needs_owner_action", "schedule_not_found", "schedule_not_leader", "schedule_setup_unavailable", "schedule_unsupported", "scheduler_not_running", "session_delete_unsupported", "session_leased_elsewhere", "session_metadata_cursor_restart", "session_metadata_paging_unsupported", "session_not_found", "sign_in_required", "skill_file_not_found", "skill_file_not_text", "skill_file_too_large", "skill_not_found", "stale_run_control", "storage_health_backend", "team_not_found", "team_not_running", "team_running", "teams_disabled", "too_many_session_engines", "too_many_teams", "unauthenticated", "unimplemented", "watch_capacity", "watch_lagging", "watch_unsupported"];
 
 // @public
 export const MECATL_EVENT_KINDS: readonly ["approval", "authorization.required", "authorization.resolved", "compaction", "compaction.archive", "control.refused", "hook", "message.delta", "model.retry", "network.attempt", "no_progress", "parallel.branch", "parallel.end", "parallel.start", "permission.ask", "permission.retract", "plan.continuation_failed", "provider.route", "reasoning.delta", "recover_notice", "request.manifest", "result", "schedule.failed", "schedule.fired", "schedule.skipped", "session.init", "session.title", "steer", "steer.outcome", "subagent.end", "subagent.start", "subagent.tool", "team.end", "team.findings", "team.member", "team.start", "team.tasks", "tool.call", "tool.progress", "tool.result", "tool.result.available", "turn.end", "turn.start", "user_prompt"];
@@ -960,6 +963,7 @@ export interface PermissionAskEventPayload {
     readonly guardrail?: GuardrailApprovalScope | undefined;
     // (undocumented)
     readonly reason: string;
+    readonly scheduleSetup?: ScheduleSetupApprovalScope | undefined;
     // (undocumented)
     readonly tool: string;
 }
@@ -1267,9 +1271,23 @@ export interface Schedules {
     // Warning: (ae-forgotten-export) The symbol "ResumeScheduleRequest" needs to be exported by the entry point deno.d.ts
     // Warning: (ae-forgotten-export) The symbol "ResumeScheduleResponse" needs to be exported by the entry point deno.d.ts
     resume(request: ResumeScheduleRequest, options?: RequestOptions): Promise<ResumeScheduleResponse>;
+    // Warning: (ae-forgotten-export) The symbol "RevokeScheduleGrantRequest" needs to be exported by the entry point deno.d.ts
+    // Warning: (ae-forgotten-export) The symbol "RevokeScheduleGrantResponse" needs to be exported by the entry point deno.d.ts
+    revokeGrant(request: RevokeScheduleGrantRequest, options?: RequestOptions): Promise<RevokeScheduleGrantResponse>;
+    // Warning: (ae-forgotten-export) The symbol "SetUpScheduleRequest" needs to be exported by the entry point deno.d.ts
+    // Warning: (ae-forgotten-export) The symbol "SetUpScheduleResponse" needs to be exported by the entry point deno.d.ts
+    setUp(request: SetUpScheduleRequest, options?: RequestOptions): Promise<SetUpScheduleResponse>;
     // Warning: (ae-forgotten-export) The symbol "UpdateScheduleRequest" needs to be exported by the entry point deno.d.ts
     // Warning: (ae-forgotten-export) The symbol "UpdateScheduleResponse" needs to be exported by the entry point deno.d.ts
     update(request: UpdateScheduleRequest, options?: RequestOptions): Promise<UpdateScheduleResponse>;
+}
+
+// @public
+export interface ScheduleSetupApprovalScope {
+    // (undocumented)
+    readonly digest: string;
+    // (undocumented)
+    readonly name: string;
 }
 
 // @public
@@ -1309,6 +1327,7 @@ export interface ServerCapabilities {
     readonly mcp: boolean;
     // (undocumented)
     readonly mcpConnectorStatus: boolean;
+    readonly mcpRefresh: boolean;
     // (undocumented)
     readonly memory: boolean;
     // (undocumented)
@@ -1376,9 +1395,14 @@ export const ServerFeature: {
     readonly ModelEffortLevels: "model_effort_levels";
     readonly PromptFreeControls: "prompt_free_controls";
     readonly RefusedModeRecovery: "refused_mode_recovery";
+    readonly ScheduleSetup: "schedule_setup";
+    readonly ScheduleSetupCeiling: "schedule_setup_ceiling";
+    readonly ScheduleUpdatePrecondition: "schedule_update_precondition";
     readonly ServerInfo: "server_info";
     readonly SessionActivityInventory: "session_activity_inventory";
     readonly SessionAgentDefinitions: "session_agent_definitions";
+    readonly SessionModelReset: "session_model_reset";
+    readonly SessionModelSwitch: "session_model_switch";
     readonly SessionPermissionModes: "session_permission_modes";
     readonly SkillFiles: "skill_files";
     readonly TranscriptPoint: "transcript_point";
@@ -1436,8 +1460,9 @@ export interface Session {
     retryWorkspaceEnrollment(enrollmentId: string, options?: RequestOptions): Promise<WorkspaceEnrollment>;
     run(prompt: PromptInput, options?: RunOptions, requestOptions?: RequestOptions): Promise<Run>;
     setMode(mode: SessionMode, options?: RequestOptions): Promise<SessionSnapshot>;
+    setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
     snapshot(options?: RequestOptions): Promise<SessionSnapshot>;
-    transcript(options?: RequestOptions): Promise<SessionTranscript>;
+    transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript>;
 }
 
 // @public
@@ -1548,6 +1573,9 @@ export interface SessionResolvedModel {
     readonly contextWindow: bigint;
     // (undocumented)
     readonly modelId: string;
+    readonly overrideModelId?: string;
+    readonly overrideProviderId?: string;
+    readonly overrideReasoningEffort?: string;
     // (undocumented)
     readonly providerId: string;
     readonly reasoningEffort?: string;
@@ -1666,6 +1694,7 @@ export interface SessionTranscript {
     readonly kind: string;
     // (undocumented)
     readonly messages: readonly SessionTranscriptMessage[];
+    readonly point?: SessionTranscriptPoint;
     // (undocumented)
     readonly relationship?: SessionRelationship;
     // (undocumented)
@@ -1684,6 +1713,27 @@ export interface SessionTranscriptMessage {
     readonly toolCalls: readonly ToolCallEventPayload[];
     // (undocumented)
     readonly toolResult?: ToolResultEventPayload;
+}
+
+// @public
+export interface SessionTranscriptOptions extends RequestOptions {
+    incarnation?: string;
+    toolCallId?: string;
+}
+
+// @public
+export interface SessionTranscriptPoint {
+    readonly archivedMessages: readonly SessionTranscriptMessage[];
+    readonly messageIndex: number;
+    readonly status: string;
+    readonly toolCallId?: string;
+}
+
+// @public
+export interface SetModelOptions {
+    modelId?: string;
+    providerId?: string;
+    reasoningEffort?: string;
 }
 
 // @public
@@ -2030,6 +2080,18 @@ export interface ToolResultEventPayload {
     // (undocumented)
     readonly structuredContent: string;
 }
+
+// @public
+export const TranscriptPointStatus: {
+    readonly Transcript: "transcript";
+    readonly CompactionArchive: "compaction_archive";
+    readonly NotKept: "not_kept";
+    readonly OtherIncarnation: "other_incarnation";
+    readonly Ambiguous: "ambiguous";
+};
+
+// @public
+export type TranscriptPointStatus = (typeof TranscriptPointStatus)[keyof typeof TranscriptPointStatus];
 
 export { Transport }
 

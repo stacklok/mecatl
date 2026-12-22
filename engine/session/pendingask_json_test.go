@@ -49,3 +49,37 @@ func TestPendingAskRunLocalPolicyHintsAreNotSerialized(t *testing.T) {
 		t.Fatalf("run-local hints serialized: %s", b)
 	}
 }
+
+// TestPendingAskScheduleSetupScopeRoundTrips pins the persisted key a restored
+// schedule-setup ask is read back from.
+func TestPendingAskScheduleSetupScopeRoundTrips(t *testing.T) {
+	in := PendingAsk{AskID: "a1", Tool: "Schedule", Call: "c1", Origin: ApprovalOriginScheduleSetup, ScheduleSetup: &ScheduleSetupPendingScope{Name: "nightly", Digest: "1:abc"}}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"schedule_setup":{"name":"nightly","digest":"1:abc"}`) || !strings.Contains(string(b), `"origin":"schedule_setup"`) {
+		t.Fatalf("persisted ask = %s", b)
+	}
+	var out PendingAsk
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Origin != ApprovalOriginScheduleSetup || out.ScheduleSetup == nil || *out.ScheduleSetup != *in.ScheduleSetup {
+		t.Fatalf("round trip = %+v", out)
+	}
+	if b, _ := json.Marshal(PendingAsk{AskID: "a2", Origin: ApprovalOriginPermission}); strings.Contains(string(b), "schedule_setup") {
+		t.Fatalf("an ordinary ask persists a schedule: %s", b)
+	}
+}
+
+func TestApprovalOriginOrdinary(t *testing.T) {
+	for origin, want := range map[ApprovalOrigin]bool{
+		ApprovalOriginPermission: true, ApprovalOriginScheduleSetup: true,
+		ApprovalOriginPlan: false, ApprovalOriginHookGuardrail: false, ApprovalOriginUnknown: false, "future": false,
+	} {
+		if got := origin.Ordinary(); got != want {
+			t.Errorf("%q.Ordinary() = %v, want %v", origin, got, want)
+		}
+	}
+}

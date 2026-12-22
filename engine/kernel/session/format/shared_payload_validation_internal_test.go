@@ -19,9 +19,9 @@ func TestContentPartValidationLayers(t *testing.T) {
 }
 
 func TestUsageReportValidationLayers(t *testing.T) {
-	v := UsageReport{State: UsageReportActive, Raw: &OpaqueProviderData{}}
+	v := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: new("")}}}
 	if v.validateLocal() != nil || v.Validate() == nil {
-		t.Fatal("immediate state check must not validate raw evidence; public validation must")
+		t.Fatal("immediate state check must not validate buckets; public validation must")
 	}
 	v.State = "invalid"
 	if v.Validate() == nil {
@@ -86,13 +86,13 @@ func TestCanonicalPayloadValidationLayers(t *testing.T) {
 
 func TestSharedPayloadCodecBoundsPrecedeParentValidation(t *testing.T) {
 	l := codec.Limits{MaxBytes: 1 << 20, MaxStringBytes: 128, MaxByteStringBytes: 4, MaxArrayElements: 32, MaxMapPairs: 32, MaxDepth: 32, MaxNodes: 1024, MaxCollectionElements: 1024}
-	// Each parent is malformed, but an earlier child byte limit must win on both
+	// Each parent is malformed, but an earlier child byte or text limit must win on both
 	// codec paths. Recursive public validation deliberately reports the parent first.
 	media := &Media{Kind: MediaKindImage, Source: MediaSourceInline, MIMEType: "x", InlineData: make([]byte, 5)}
 	part := ContentPart{Text: new(""), Media: media}
 	content := ResponseContent{Kind: "unknown", Parts: []ContentPart{{Media: media}}}
-	item := ResponseItem{Call: &RequestedCall{Arguments: make([]byte, 5)}, Content: &ResponseContent{Kind: ResponseContentOutput}}
-	usage := UsageReport{State: "invalid", Raw: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: make([]byte, 5)}}
+	item := ResponseItem{Call: &RequestedCall{Name: "tool", Arguments: make([]byte, 5)}, Content: &ResponseContent{Kind: ResponseContentOutput}}
+	usage := UsageReport{State: "invalid", Buckets: []UsageBucket{{SelectedModel: new(string(make([]byte, 129)))}}}
 	for _, tc := range []struct {
 		name   string
 		value  codec.Marshaler
@@ -112,6 +112,7 @@ func TestSharedPayloadCodecBoundsPrecedeParentValidation(t *testing.T) {
 			}
 			wide := l
 			wide.MaxByteStringBytes = 5
+			wide.MaxStringBytes = 129
 			if out, err := codec.Encode(tc.value, wide); out != nil || !errors.Is(err, codec.ErrInvalidData) {
 				t.Fatalf("raised limit must expose invalid parent: %x, %v", out, err)
 			}

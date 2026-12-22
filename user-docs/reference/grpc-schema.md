@@ -111,6 +111,7 @@ the bidi Converse stream that drives one agent run.
 | **RPC:** `ConnectWorkspaceServices`<br />**Request:** `WorkspaceEnrollmentConnectRequest`<br />**Response:** `WorkspaceEnrollment` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ConnectWorkspaceServices">Workspace enrollment is a client-owned pre-prompt bundle. These unary controls carry only whole-bundle correlation; no backend selector exists.</GrpcDescription> |
 | **RPC:** `RetryWorkspaceEnrollment`<br />**Request:** `WorkspaceEnrollmentControlRequest`<br />**Response:** `WorkspaceEnrollment` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No |  |
 | **RPC:** `CancelWorkspaceEnrollment`<br />**Request:** `WorkspaceEnrollmentControlRequest`<br />**Response:** `WorkspaceEnrollment` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No |  |
+| **RPC:** `SetModel`<br />**Request:** `SetModelRequest`<br />**Response:** `SetModelResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetModel">SetModel changes an idle session&#39;s model and/or reasoning effort in place, on the session&#39;s own provider. The new engine is built before anything is saved, so a failed call changes nothing. The session keeps its id, incarnation, history, counters, usage and owner. A provider change still uses ForkSession. Advertised by the session_model_switch feature; a client that does not see it forks as before. Clearing model_id to &#34;&#34; resets the session&#39;s explicit provider/model override back to the server&#39;s configured default on the same provider (requires both session_model_switch and session_model_reset; returns model_reset_requires_fork when resetting would change providers).</GrpcDescription> |
 
 </div>
 
@@ -134,11 +135,13 @@ path).
 | **RPC:** `ListSchedules`<br />**Request:** `ListSchedulesRequest`<br />**Response:** `ListSchedulesResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ListSchedules">ListSchedules returns all stored schedules, in no guaranteed order.</GrpcDescription> |
 | **RPC:** `UpdateSchedule`<br />**Request:** `UpdateScheduleRequest`<br />**Response:** `UpdateScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="UpdateSchedule">UpdateSchedule updates an existing schedule&#39;s spec (the state half is preserved on overwrite — call Delete + Create to reset firing progress).</GrpcDescription> |
 | **RPC:** `DeleteSchedule`<br />**Request:** `DeleteScheduleRequest`<br />**Response:** `DeleteScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="DeleteSchedule">DeleteSchedule removes the schedule stored under name. Idempotent: deleting an unknown name is success.</GrpcDescription> |
-| **RPC:** `FireNow`<br />**Request:** `FireNowRequest`<br />**Response:** `FireNowResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="FireNow">FireNow forces an immediate fire of the schedule, returning the per-fire session id (fire_id) the caller may poll via GetFire / the session APIs. It bypasses the due check but STILL claims the slot (at-most-once): a concurrent FireNow on the same schedule is serialised by the caller.</GrpcDescription> |
+| **RPC:** `FireNow`<br />**Request:** `FireNowRequest`<br />**Response:** `FireNowResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="FireNow">FireNow forces an immediate fire of the schedule, returning the per-fire session id (fire_id) the caller may poll via GetFire / the session APIs. It bypasses the due check but STILL claims the slot (at-most-once): a concurrent FireNow on the same schedule is serialised by the caller. Where schedule grants are on, a schedule whose owner must set it up again does not run: FAILED_PRECONDITION with the code schedule_needs_owner_action.</GrpcDescription> |
 | **RPC:** `PauseSchedule`<br />**Request:** `PauseScheduleRequest`<br />**Response:** `PauseScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="PauseSchedule">PauseSchedule disables a schedule without deleting it (Enabled=false). A disabled schedule is excluded from Due even if NextFireAt is in the past.</GrpcDescription> |
 | **RPC:** `ResumeSchedule`<br />**Request:** `ResumeScheduleRequest`<br />**Response:** `ResumeScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ResumeSchedule">ResumeSchedule re-enables a paused schedule (Enabled=true). It does NOT recompute NextFireAt — a schedule paused past its next fire resumes via the misfire policy on the next tick.</GrpcDescription> |
 | **RPC:** `GetFire`<br />**Request:** `GetFireRequest`<br />**Response:** `GetFireResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="GetFire">GetFire returns the fire record stored under fire_id (the pull-only result-delivery read path for v1).</GrpcDescription> |
 | **RPC:** `ListFires`<br />**Request:** `ListFiresRequest`<br />**Response:** `ListFiresResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="ListFires">ListFires returns the fire records for a schedule, in no guaranteed order.</GrpcDescription> |
+| **RPC:** `SetUpSchedule`<br />**Request:** `SetUpScheduleRequest`<br />**Response:** `SetUpScheduleResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="SetUpSchedule">SetUpSchedule sets up the grant for the schedule&#39;s runs, from its owner&#39;s client, with the request&#39;s own access token: the client refreshes the token first, and the server converts it, so it is spent whether or not setup succeeds. Setup is a step on a schedule that exists, apart from creating it: a failed setup leaves the schedule without a grant, and the client retries the setup, not the create. It lists the gateway servers the schedule&#39;s agent may use while the owner is present; a server whose provider the owner has not connected is left out, and the owner can connect it and set the schedule up again. Setting up a schedule set up before renews its grant. Needs the identity broker; a server that lacks it, or issues no schedule grants, refuses with FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature schedule_setup. The request names the digest of the schedule as its owner reviewed it, and setup is refused, before the access token is converted, when the schedule has changed since.</GrpcDescription> |
+| **RPC:** `RevokeScheduleGrant`<br />**Request:** `RevokeScheduleGrantRequest`<br />**Response:** `RevokeScheduleGrantResponse` | <span className="grpc-mobile-label">Client streaming</span>No | <span className="grpc-mobile-label">Server streaming</span>No | <span className="grpc-mobile-label">Description</span><GrpcDescription name="RevokeScheduleGrant">RevokeScheduleGrant revokes the grant set up for a schedule, which stays revoked until the schedule is set up again. Deleting a schedule revokes its grant too. Like SetUpSchedule, it needs the identity broker: a server that lacks it, or issues no schedule grants, refuses with FAILED_PRECONDITION and the code schedule_setup_unavailable. Feature schedule_setup.</GrpcDescription> |
 
 </div>
 
@@ -1082,6 +1085,8 @@ ForkSessionRequest names the source session to fork from.
 | `worktree_selector` | `string` | optional |  |  |
 | `provider_id` | `string` |  |  |  |
 | `model_id` | `string` |  |  |  |
+| `reset_model` | `bool` |  |  | reset_model clears the inherited provider_id and model_id overrides back to the server&#39;s configured default. Cannot be combined with provider_id or model_id. Advertised by the session_model_reset feature. |
+| `reset_reasoning_effort` | `bool` |  |  | reset_reasoning_effort clears the inherited reasoning_effort override back to unset (inheriting the server/alias/slot default). Cannot be combined with reasoning_effort. Advertised by the session_model_reset feature. |
 
 
 
@@ -2487,6 +2492,8 @@ Which fields are set depends on the event kind:
 | `child_tool_call_id` | `string` |  |  | Exact branch tool.call/tool.result ID, scoped by branch_index; empty otherwise. |
 | `provider` | `string` |  |  | provider is the concrete provider that actually ran the branch. |
 | `explicit_router_category` | `string` |  |  | explicit_router_category is the requested router category only for an explicit provider:&#34;model-router&#34; selection. Classifier-originated routing leaves it empty. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token the branch runs at (branch_start only), or empty on historical/unspecified events. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the branch model steps down from it (branch_start only); empty otherwise. |
 
 
 
@@ -2505,6 +2512,7 @@ Mirrors session.PendingAsk.
 | `reason` | `string` |  |  | reason explains why approval is required. |
 | `guardrail` | `GuardrailApprovalScope` |  |  |  |
 | `call_id` | `string` | optional |  | call_id is the exact durable tool-call ID for presentation correlation. Absence means no tool-row attachment can be proven. |
+| `schedule_setup` | `ScheduleSetupApprovalScope` |  |  | schedule_setup is set when the ask is the Schedule tool asking the schedule&#39;s owner to set up a schedule the agent just created; absent for every other ask. Approving it is two steps, both the client&#39;s: set the schedule up with SetUpSchedule, sending digest as expected_digest, then answer the ask with ALLOW_ONCE. Declining answers DENY and leaves the schedule not set up. The answer only reports the owner&#39;s decision: the tool reports the schedule&#39;s setup status as it reads it after the answer, so an ask answered without setting the schedule up leaves it not set up. Resolve it like an ordinary permission ask (ResumeApproval or ResolveRunAsk); ALLOW_ALWAYS counts as ALLOW_ONCE and learns no rule. Its Approval event carries origin &#34;schedule_setup&#34;. A client that does not recognise the field shows it as an ordinary ask on the Schedule tool. |
 
 
 
@@ -2863,6 +2871,9 @@ display_name is carried here.
 | `context_window` | `int64` |  |  | context_window is the resolved model&#39;s context window in tokens (0 = unknown). |
 | `reasoning_effort` | `string` |  |  | reasoning_effort is the EFFECTIVE reasoning-effort tier requests for this session&#39;s model carry, enum-as-string (the same neutral vocabulary as CreateSessionRequest.reasoning_effort, NO proto enum): &#34;&#34; when none is sent (Auto, or the model lists no level at or below the requested one, so the provider default applies), else that level, which is lower than the requested one when the model doesn&#39;t list it. The client renders it (e.g. in the model footer) and never recomputes it. |
 | `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the level the session asks for, normalised: &#34;&#34; for Auto, else a level, with the server default applied when the session didn&#39;t choose. It differs from reasoning_effort when the model doesn&#39;t accept the level; a later model that accepts it gets it. Additive (feature model_effort_levels). |
+| `override_provider_id` | `string` |  |  | override_provider_id is the session&#39;s explicit stored provider override, or &#34;&#34; when the session inherits the server&#39;s configured default provider. Agent-bound sessions leave all override_* fields empty because the agent definition owns their model and effort. Additive (feature session_model_reset). |
+| `override_model_id` | `string` |  |  | override_model_id is the session&#39;s explicit stored model override, or &#34;&#34; when the session inherits the server&#39;s configured default model (or is agent-bound). Additive (feature session_model_reset). |
+| `override_reasoning_effort` | `string` |  |  | override_reasoning_effort is the session&#39;s explicit stored reasoning-effort override (&#34;auto&#34; or a tier), or &#34;&#34; when effort is inherited from server, alias, or slot configuration (such as models.default, models.slots.plan, or --reasoning-effort), or when the session is agent-bound. Additive (feature session_model_reset). |
 
 
 
@@ -3004,6 +3015,18 @@ the cycle cleanly.
 
 
 
+#### `mecatl.v1.ScheduleSetupApprovalScope`
+
+ScheduleSetupApprovalScope names the schedule a schedule-setup ask is about.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `name` | `string` |  |  | name is the name of the schedule the agent created, the name the owner&#39;s schedule calls use for it. |
+| `digest` | `string` |  |  | digest is the schedule&#39;s Schedule.setup.digest when the ask was raised. A client shows the schedule as it reads it, and sets it up only when the read&#39;s digest is this one, so the owner approves what the agent created. |
+
+
+
+
 #### `mecatl.v1.SendTeammateMessageRequest`
 
 SendTeammateMessageRequest posts a message into a member&#39;s inbox.
@@ -3032,7 +3055,7 @@ ServerCapabilities reports which optional features this server has ENABLED,
 so a client can present an honest UI (advertise only reachable features, and
 explain an empty inventory as &#34;not enabled&#34; vs &#34;enabled but empty&#34;). Each
 field reflects the BUILT service state (registered tools / wired seams), never
-a static guess — see internal/adapter/server.Service.capabilities(). All
+a static guess — see serverkit/server.Service.capabilities(). All
 fields default false, so a client talking to an OLDER server (no caps field)
 degrades safely to &#34;nothing advertised&#34; rather than over-promising. The set is
 designed to grow additively: a new feature adds a new `bool field = N;` that
@@ -3213,6 +3236,9 @@ from its ListModels inventory by (provider_id, model_id) if it needs one.
 | `title_metadata` | `SessionTitle` |  |  | title_metadata is the canonical bounded, source-free title lifecycle projection. |
 | `token_usage` | `SessionSummary.TokenUsageEntry` | repeated |  | token_usage is the canonical durable session token accounting. Map keys identify usage types; `main` is ordinary main-session agent usage. Other keys are server-defined and are not enumerated here. |
 | `activity_state` | `string` |  |  | activity_state is the content-free persisted-history projection. It is present only when this server advertises session_activity_inventory. |
+| `provider_id` | `string` |  |  | provider_id is the persisted provider id this session ran on (empty for legacy rows or sessions without a provider label). |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token for this session (e.g. &#34;auto&#34;, &#34;low&#34;, ..., &#34;max&#34;), or empty for legacy rows. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the session&#39;s model steps down from it; empty otherwise. |
 
 
 
@@ -3260,6 +3286,37 @@ SetModeRequest changes a session&#39;s permission posture.
 #### `mecatl.v1.SetModeResponse`
 
 SetModeResponse wraps the updated session snapshot returned by SetMode.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `session` | `Session` |  |  | session is the updated session snapshot. |
+
+
+
+
+#### `mecatl.v1.SetModelRequest`
+
+SetModelRequest changes a session&#39;s model and/or reasoning effort in place.
+At least one of model_id and reasoning_effort must be set.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `session_id` | `string` |  |  | session_id is the session to update. |
+| `provider_id` | `string` | optional |  | provider_id, when set, must equal the session&#39;s provider. It lets a client that picked a (provider_id, model_id) pair from ListModels fail clearly instead of switching provider by accident. |
+| `model_id` | `string` | optional |  | model_id is the new model on the session&#39;s provider. Absent keeps the current model. &#34;&#34; clears the session&#39;s explicit provider/model override back to the server&#39;s configured default (which must be on the session&#39;s own provider; a provider change is refused with INVALID_ARGUMENT and uses ForkSession with reset_model). Cannot be combined with a non-empty provider_id. Advertised by the session_model_reset feature. |
+| `reasoning_effort` | `string` | optional |  | reasoning_effort is the new effort tier, with the same vocabulary and meaning as CreateSessionRequest.reasoning_effort. Absent keeps the current effort. &#34;&#34; sets it back to unset: the operator&#39;s alias/slot or reasoning-effort setting applies, if there is one. &#34;auto&#34; is a tier of its own that overrides the operator setting and uses the provider default (no effort is sent), so a client with an &#34;Auto&#34; choice sends &#34;auto&#34;, not &#34;&#34;. |
+
+
+
+
+#### `mecatl.v1.SetModelResponse`
+
+SetModelResponse returns the updated session, as SetModeResponse does for
+SetMode. Its resolved_model and session_capabilities describe the new model.
+Failures use the status codes of SetMode, with FAILED_PRECONDITION for a
+session that is running, awaiting or authorizing, and INVALID_ARGUMENT for a
+different provider, an unknown model, an agent-bound session, or neither
+model_id nor reasoning_effort set.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
@@ -3546,6 +3603,8 @@ Which fields are set depends on the event kind:
 | `child_tool_call_id` | `string` |  |  | Exact child tool.call/tool.result ID, scoped by child_id; empty otherwise. |
 | `provider` | `string` |  |  | provider is the concrete provider that actually ran the child. |
 | `explicit_router_category` | `string` |  |  | explicit_router_category is the requested router category only for an explicit provider:&#34;model-router&#34; selection. Classifier-originated routing leaves it empty. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token the child runs at (subagent.start only), or empty on historical/unspecified events. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the child model steps down from it (subagent.start only); empty otherwise. |
 
 
 
@@ -3670,6 +3729,8 @@ shape — never any member content (no prompt body, no transcript).
 | `routing_decision` | `RoutingDecision` | optional |  | routing_decision is the optional bounded configured-router evidence captured for this member on team.start. Historical roster entries omit it. |
 | `provider` | `string` |  |  | provider is the concrete provider backing the retained member engine. |
 | `explicit_router_category` | `string` |  |  | explicit_router_category is the requested router category only for an explicit provider:&#34;model-router&#34; selection. Classifier-originated routing leaves it empty. |
+| `reasoning_effort` | `string` |  |  | reasoning_effort is the effective reasoning-effort token the member runs at (team.start roster only), or empty on historical/unspecified events. |
+| `requested_reasoning_effort` | `string` |  |  | requested_reasoning_effort is the requested reasoning-effort token when the member model steps down from it (team.start roster only); empty otherwise. |
 
 
 
@@ -4398,6 +4459,25 @@ This message has no fields.
 
 
 
+#### `mecatl.v1.RevokeScheduleGrantRequest`
+
+RevokeScheduleGrantRequest names the schedule whose grant to revoke.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `name` | `string` |  |  | name is the schedule. |
+
+
+
+
+#### `mecatl.v1.RevokeScheduleGrantResponse`
+
+RevokeScheduleGrantResponse is the empty acknowledgement.
+
+This message has no fields.
+
+
+
 #### `mecatl.v1.Schedule`
 
 Schedule is the aggregate value object: the immutable Spec plus the durable
@@ -4407,6 +4487,22 @@ State. Mirrors port.Schedule. Load/List return this.
 |---|---|---|---|---|
 | `spec` | `ScheduleSpec` |  |  | spec is the immutable definition. |
 | `state` | `ScheduleState` |  |  | state is the durable firing state. |
+| `setup` | `ScheduleSetupStatus` |  |  | setup is whether the schedule is set up, and why not if it is not; absent where schedule setup is unavailable: no identity broker, or schedule grants turned off. Feature schedule_setup. |
+| `version` | `string` |  |  | version names the spec this read returned: an opaque string that changes whenever the spec changes. Send it back as UpdateScheduleRequest.expected_version to update only that version. Clients must not parse it. Feature schedule_update_precondition. |
+
+
+
+
+#### `mecatl.v1.ScheduleCeilingServer`
+
+ScheduleCeilingServer is one gateway server a schedule&#39;s runs may call, and
+the tools on it they may call. Feature schedule_setup_ceiling.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `server` | `string` |  |  | server is the gateway server&#39;s name, as ScheduleSetupStatus.left_out names it. |
+| `tools` | `string` | repeated |  | tools, when not empty, are the only tools on server the runs may call, by their name on the server, sorted. Empty means every tool on server except except_tools, including tools the server adds later. |
+| `except_tools` | `string` | repeated |  | except_tools are the tools on server the runs may not call, sorted. Set only when tools is empty. |
 
 
 
@@ -4430,6 +4526,10 @@ error string.
 | `started_at` | `google.protobuf.Timestamp` |  |  | started_at is when the fire&#39;s run actually began (RecordFireStart), distinct from fired_at (the Claim instant). A fire written by RecordFireStart is IN-FLIGHT (stop empty, started_at set); a fire written by RecordFire is terminal. Absent on a terminal-only fire. Issue #386. |
 | `progress_at` | `google.protobuf.Timestamp` |  |  | progress_at is the last observed progress instant for the fire (RecordFireProgress). Absent means &#34;no progress observed&#34;. Issue #386. |
 | `deadline` | `google.protobuf.Timestamp` |  |  | deadline is the fire&#39;s wall-clock deadline (RecordFireStart): start + ScheduleSpec.fire_timeout (or absent when fire_timeout is zero / the deployment default applies). Absent means &#34;no explicit deadline&#34;. Issue #386. |
+| `authority` | `string` |  |  | authority is what the fire&#39;s run acted on at the deployment&#39;s identity broker, or why it did not start: &#34;schedule_grant&#34; (the grant the schedule&#39;s owner set up), &#34;no_grant&#34; (the schedule was never set up, so the run has no gateway tools), &#34;needs_owner_action&#34; (the run did not start because the owner must set the schedule up again, and err says why; a manual fire gets FAILED_PRECONDITION with the code schedule_needs_owner_action), &#34;schedule_ended&#34; (the run did not start: the schedule was deleted), or &#34;open_not_recorded&#34; (the run did not start because the identity broker&#39;s audit sink did not accept the record of its session open; the operator must fix the sink, and a scheduled fire whose misfire policy fires a missed slot is retried once, see retry_of). It does not change once the run starts: ending reports why a run that started ended early. It is an open string; a client treats an unknown value as unknown. Empty where schedule grants are off (no identity broker, or schedule setup unavailable), for a fire that failed before its run&#39;s broker session opened or for a reason other than these, such as the broker being unavailable, and on fires recorded before the field existed. |
+| `missing_tools` | `string` | repeated |  | missing_tools names the tools the schedule&#39;s setup recorded that the run&#39;s listing of the gateway lacked when the run started, such as one renamed upstream, each as &#34;&lt;server&gt;.&lt;tool&gt;&#34;, sorted. The run went on without them; setting the schedule up again takes in what the servers list now. Empty when none was missing, where schedule grants are off, for a run that listed nothing (one without a grant), and on fires recorded before the field existed. |
+| `ending` | `string` |  |  | ending is why the fire&#39;s run, once started, ended before it finished: &#34;needs_owner_action&#34; (the run acted on its schedule&#39;s grant until a gateway call found the owner&#39;s connection to a server it uses lapsed; the owner must set the schedule up again, stop is &#34;error&#34;, and err says why). It is an open string; a client treats an unknown value as unknown. Empty for a run that finished, or failed for another reason, for a run that did not start, and on fires recorded before the field existed. |
+| `retry_of` | `string` |  |  | retry_of is the id of the fire whose slot this fire attempts again: set on the one retry of a scheduled fire whose authority is &#34;open_not_recorded&#34;, which has the same fired_at and its own id, session, and started_at. Empty on every other fire, and on fires recorded before the field existed. |
 
 
 
@@ -4445,6 +4545,22 @@ with no selector).
 |---|---|---|---|---|
 | `provider_id` | `string` |  |  | provider_id is the opaque provider identifier; &#34;&#34; means the deployment default. |
 | `model_id` | `string` |  |  | model_id is the opaque model identifier; &#34;&#34; means the deployment default for the provider. |
+
+
+
+
+#### `mecatl.v1.ScheduleSetupStatus`
+
+ScheduleSetupStatus is whether a schedule is set up: its owner set up a
+grant for its runs, held until its horizon. When it is not, state says why.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `state` | `string` |  |  | state is an open string. A client that does not recognise a value treats the schedule as not set up for its owner: it offers setup and shows the value as-is, and never assumes the schedule is set up. - &#34;not_set_up&#34;: never set up. - &#34;changed_since_setup&#34;: set up, then a field that decides what a run does (not its trigger) changed; set it up again. - &#34;grant_lost&#34;: set up, but the identity broker no longer holds its grant, for example after a restart; set it up again. - &#34;set_up&#34;: set up, until horizon. - &#34;expired&#34;: set up, but its horizon has passed; set it up again. - &#34;revoked&#34;: its owner revoked the grant; set it up again. - &#34;ended&#34;: the identity broker ended its grant because the schedule was deleted. |
+| `horizon` | `google.protobuf.Timestamp` |  |  | horizon is when the grant ends; set for set_up and expired. |
+| `left_out` | `string` | repeated |  | left_out are the gateway servers setup left out, sorted: those that listed no tools, or only their sign-in tool, while the owner was present, usually because the owner had not connected their provider. Set for set_up and expired. |
+| `digest` | `string` |  |  | digest is an opaque string naming the schedule&#39;s current run-defining fields, set in every state. Send it back as expected_digest when setting the schedule up; clients must not parse it. |
+| `ceiling` | `ScheduleCeilingServer` | repeated |  | ceiling is the most the schedule&#39;s runs may use: the gateway servers the agent definition they run allows, sorted, each with the tools on it that the definition allows. Set in every state where the server advertises schedule_setup_ceiling; empty there means the definition allows no gateway server. |
 
 
 
@@ -4503,6 +4619,31 @@ post-fire outcome).
 
 
 
+#### `mecatl.v1.SetUpScheduleRequest`
+
+SetUpScheduleRequest names the schedule to set up or renew. The server
+converts the request&#39;s own access token into the grant, never a field.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `name` | `string` |  |  | name is the schedule to set up. |
+| `expected_digest` | `string` |  |  | expected_digest is the digest of the schedule as its owner reviewed it, from Schedule.setup.digest. Setup is refused with FAILED_PRECONDITION, without converting the access token, when the schedule has changed since. |
+
+
+
+
+#### `mecatl.v1.SetUpScheduleResponse`
+
+SetUpScheduleResponse reports the setup.
+
+| Field | Type | Label | Oneof | Description |
+|---|---|---|---|---|
+| `setup` | `ScheduleSetupStatus` |  |  | setup is the schedule&#39;s status after the setup: set_up, with its horizon and the gateway servers left out. |
+| `renewal` | `bool` |  |  | renewal reports that the setup replaced a grant the schedule held. |
+
+
+
+
 #### `mecatl.v1.TriggerSpec`
 
 TriggerSpec is the sum type for a schedule&#39;s firing trigger. Exactly ONE of
@@ -4530,7 +4671,8 @@ preserved on overwrite.
 
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
-| `spec` | `ScheduleSpec` |  |  | spec is the new schedule definition. spec.name names the schedule to update (an upsert by name). |
+| `spec` | `ScheduleSpec` |  |  | spec is the new schedule definition. spec.name names the schedule to update, which must exist. |
+| `expected_version` | `string` |  |  | expected_version, when set, is the Schedule.version the caller read. The update is refused unless the stored spec is still that version: a mismatch is FAILED_PRECONDITION with reason schedule_changed, and a schedule that no longer exists is NOT_FOUND. Empty updates whatever is stored. Over HTTP it is the expected_version query parameter of PUT /v1/schedules/&#123;name&#125;. Feature schedule_update_precondition. |
 
 
 

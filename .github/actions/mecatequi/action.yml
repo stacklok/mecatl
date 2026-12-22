@@ -311,6 +311,7 @@ runs:
         cache-dependency-path: |
           ${{ github.action_path }}/../../../go.sum
           ${{ github.action_path }}/../../../engine/go.sum
+          ${{ github.action_path }}/../../../session/go.sum
 
     # ── Binary acquisition (build from the action's OWN checkout) ──────────────────
     # ISOLATED on purpose. To swap to a signed/checksum-verified release asset later, drop

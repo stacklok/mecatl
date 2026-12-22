@@ -43,6 +43,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,6 +134,62 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 		}
 		if again.Spec.Owner == nil || again.Spec.Owner.Subject != "alice" {
 			t.Errorf("mutating a loaded Spec.Owner changed the stored record: %+v", again.Spec.Owner)
+		}
+	})
+
+	t.Run("save/load/list round-trips the setup record", func(t *testing.T) {
+		// Setup is host metadata the store only carries: a store that drops
+		// it makes a set-up schedule read as never set up.
+		zone := time.FixedZone("UTC+5:30", 5*3600+30*60)
+		cases := map[string]port.ScheduleSetup{
+			"set up": {
+				Horizon:       time.Date(2031, 3, 4, 5, 6, 7, 123456789, zone),
+				DigestVersion: "1",
+				Digest:        "sha256:abc123",
+				LeftOut:       []string{"alpha", "beta"},
+			},
+			"revoked": {Revoked: true},
+		}
+		for label, setup := range cases {
+			s := newStore(t)
+			name := "conf-sched-setup-" + strings.ReplaceAll(label, " ", "-")
+			in := port.Schedule{
+				Spec: port.ScheduleSpec{
+					Name:      name,
+					Prompt:    "p",
+					Trigger:   port.TriggerSpec{Cron: sampleCron},
+					CreatedAt: time.Unix(1_700_000_000, 0),
+					Setup:     setup,
+				},
+				State: port.ScheduleState{NextFireAt: time.Unix(1_700_000_060, 0), Enabled: true},
+			}
+			if err := s.Save(ctx, in); err != nil {
+				t.Fatalf("%s: Save: %v", label, err)
+			}
+			got, err := s.Load(ctx, name)
+			if err != nil {
+				t.Fatalf("%s: Load: %v", label, err)
+			}
+			assertScheduleEqual(t, label+" Load", got, in)
+			listed, err := s.List(ctx)
+			if err != nil {
+				t.Fatalf("%s: List: %v", label, err)
+			}
+			if len(listed) != 1 {
+				t.Fatalf("%s: List returned %d schedules, want 1", label, len(listed))
+			}
+			assertScheduleEqual(t, label+" List", listed[0], in)
+
+			// LeftOut is a slice: a returned record must not alias the store's.
+			if len(got.Spec.Setup.LeftOut) > 0 {
+				got.Spec.Setup.LeftOut[0] = "mallory"
+				listed[0].Spec.Setup.LeftOut[1] = "mallory"
+				again, err := s.Load(ctx, name)
+				if err != nil {
+					t.Fatalf("%s: Load (isolation): %v", label, err)
+				}
+				assertScheduleEqual(t, label+" after mutating returned LeftOut", again, in)
+			}
 		}
 	})
 
@@ -487,6 +545,10 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 			SessionID:    "real-session-1",
 			FiredAt:      now,
 			Stop:         session.StopEndTurn,
+			Authority:    port.FireAuthorityScheduleGrant,
+			Ending:       port.FireEndingNeedsOwnerAction,
+			MissingTools: []string{"github.list_issues", "github.search"},
+			RetryOf:      "fire-0",
 		}
 		if err := s.RecordFire(ctx, fire); err != nil {
 			t.Fatalf("RecordFire: %v", err)
@@ -518,8 +580,28 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 		if err != nil {
 			t.Fatalf("LoadFire: %v", err)
 		}
-		if loaded.ID != fire.ID || loaded.SessionID != fire.SessionID || loaded.Stop != session.StopEndTurn {
+		if loaded.ID != fire.ID || loaded.SessionID != fire.SessionID || loaded.Stop != session.StopEndTurn || loaded.Authority != port.FireAuthorityScheduleGrant ||
+			loaded.Ending != port.FireEndingNeedsOwnerAction || !slices.Equal(loaded.MissingTools, fire.MissingTools) || loaded.RetryOf != fire.RetryOf {
 			t.Errorf("LoadFire = %+v, want the original fire (StopCompleted, not the idempotent re-record's StopError)", loaded)
+		}
+		// MissingTools is a slice: neither the recorded fire nor a returned
+		// one may alias the store's.
+		fire.MissingTools[0] = "mallory"
+		loaded.MissingTools[1] = "mallory"
+		listed, err := s.ListFires(ctx, name)
+		if err != nil {
+			t.Fatalf("ListFires: %v", err)
+		}
+		if len(listed) != 1 {
+			t.Fatalf("ListFires = %d fires, want 1", len(listed))
+		}
+		listed[0].MissingTools[0] = "mallory"
+		again, err := s.LoadFire(ctx, fire.ID)
+		if err != nil {
+			t.Fatalf("LoadFire after mutating MissingTools: %v", err)
+		}
+		if want := []string{"github.list_issues", "github.search"}; !slices.Equal(again.MissingTools, want) {
+			t.Errorf("LoadFire after mutating MissingTools = %q, want %q: the store shares the slice", again.MissingTools, want)
 		}
 	})
 
@@ -928,6 +1010,61 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 		}
 		if loaded.Stop != session.StopEndTurn {
 			t.Errorf("LoadFire Stop = %q, want %q (terminal)", loaded.Stop, session.StopEndTurn)
+		}
+	})
+
+	t.Run("record fire of another attempt of the slot keeps the in-flight fire's ownership", func(t *testing.T) {
+		s := newStore(t)
+		now := time.Unix(1_700_000_000, 0)
+		const name = "conf-sched-sibling"
+		next, err := cronparse.NextFire(sampleCron, now, time.UTC)
+		if err != nil {
+			t.Fatalf("cronparse.NextFire: %v", err)
+		}
+		if err := s.Save(ctx, port.Schedule{
+			Spec:  port.ScheduleSpec{Name: name, Prompt: "p", Trigger: port.TriggerSpec{Cron: sampleCron}},
+			State: port.ScheduleState{NextFireAt: now, Enabled: true},
+		}); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		if _, err := s.Claim(ctx, name, now, next); err != nil {
+			t.Fatalf("Claim: %v", err)
+		}
+		// The slot's second attempt is in flight when its first is recorded
+		// terminal: the first stays in history, and the second keeps the slot.
+		start := now.Add(time.Minute)
+		if err := s.RecordFireStart(ctx, name, port.ScheduleFire{
+			ID: "fire-second", ScheduleName: name, SessionID: "session-second", FiredAt: now, StartedAt: start, RetryOf: "fire-first",
+		}); err != nil {
+			t.Fatalf("RecordFireStart: %v", err)
+		}
+		first := port.ScheduleFire{ID: "fire-first", ScheduleName: name, SessionID: "session-first", FiredAt: now, Stop: session.StopError, Err: "not started"}
+		if err := s.RecordFire(ctx, first); err != nil {
+			t.Fatalf("RecordFire(first): %v", err)
+		}
+		got, err := s.Load(ctx, name)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got.State.LastFireSessionID != "session-second" || !got.State.LastFireStartedAt.Equal(start) {
+			t.Fatalf("state after the first attempt's record = %+v, want the second attempt still in flight", got.State)
+		}
+		if _, err := s.ClaimNow(ctx, name, now.Add(2*time.Minute), next); !errors.Is(err, port.ErrScheduleNotFound) {
+			t.Fatalf("ClaimNow while the second attempt is in flight = %v, want it refused", err)
+		}
+		if loaded, err := s.LoadFire(ctx, "fire-first"); err != nil || loaded.Stop != session.StopError {
+			t.Fatalf("LoadFire(first) = %+v, %v; want the terminal record in history", loaded, err)
+		}
+		// The second attempt's own record settles the slot.
+		if err := s.RecordFire(ctx, port.ScheduleFire{ID: "fire-second", ScheduleName: name, SessionID: "session-second", FiredAt: now, Stop: session.StopEndTurn, RetryOf: "fire-first"}); err != nil {
+			t.Fatalf("RecordFire(second): %v", err)
+		}
+		got, err = s.Load(ctx, name)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got.State.LastFireSessionID != "session-second" || !got.State.LastFireStartedAt.IsZero() {
+			t.Fatalf("state after the second attempt's record = %+v, want it settled on the second", got.State)
 		}
 	})
 
@@ -1782,6 +1919,15 @@ func run(t *testing.T, newStore func(t *testing.T) port.ScheduleStore, requireCl
 	})
 }
 
+// equalSetup compares two setup records; Horizon is compared as an instant.
+func equalSetup(a, b port.ScheduleSetup) bool {
+	return a.Horizon.Equal(b.Horizon) &&
+		a.DigestVersion == b.DigestVersion &&
+		a.Digest == b.Digest &&
+		a.Revoked == b.Revoked &&
+		slices.Equal(a.LeftOut, b.LeftOut)
+}
+
 // assertScheduleEqual compares the spec + state fields the suite cares about
 // (it does NOT reach into adapter-internal layout — only the port value object).
 func assertScheduleEqual(t *testing.T, label string, got, want port.Schedule) {
@@ -1803,6 +1949,9 @@ func assertScheduleEqual(t *testing.T, label string, got, want port.Schedule) {
 	}
 	if got.Spec.PlacementOwned != want.Spec.PlacementOwned {
 		t.Errorf("%s: Spec.PlacementOwned = %v, want %v", label, got.Spec.PlacementOwned, want.Spec.PlacementOwned)
+	}
+	if !equalSetup(got.Spec.Setup, want.Spec.Setup) {
+		t.Errorf("%s: Spec.Setup = %+v, want %+v", label, got.Spec.Setup, want.Spec.Setup)
 	}
 	if got.Spec.MaxFires != want.Spec.MaxFires {
 		t.Errorf("%s: Spec.MaxFires = %d, want %d", label, got.Spec.MaxFires, want.Spec.MaxFires)

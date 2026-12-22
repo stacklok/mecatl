@@ -57,9 +57,6 @@ func detachedToolAdmission(a admissionContext) admissionContext {
 func TestToolAdmissionCopiedCandidates(t *testing.T) {
 	s, calls := toolAdmissionFixture(t)
 	pinned := s.Snapshot()
-	interactionSubmit(t, s, func(b *SessionCommit) {
-		interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
-	})
 	a := newAdmission(s.Snapshot())
 	before := detachedToolAdmission(a)
 	invocation := interactionRecord(t)(newToolInvocationRecord(ToolInvocation{Name: "A"}, calls[0], s.policy.PayloadLimits))
@@ -76,8 +73,8 @@ func TestToolAdmissionCopiedCandidates(t *testing.T) {
 	// A candidate settlement must not satisfy B's accepted prerequisite. Failure
 	// after a successful earlier mutation must preserve even the copied candidate.
 	prior := detachedToolAdmission(right)
-	returned := interactionRecord(t)(newToolDispositionRecord(toolOutcome("returned"), calls[1], s.policy.PayloadLimits))
-	if err := right.admit(s.Snapshot().SessionID(), returned); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(right, prior) {
+	dependent := interactionRecord(t)(newToolInvocationRecord(ToolInvocation{Name: "B", Prerequisites: []uint64{1}}, calls[1], s.policy.PayloadLimits))
+	if err := right.admit(s.Snapshot().SessionID(), dependent); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(right, prior) {
 		t.Fatalf("failed prerequisite admission mutated candidate: %v", err)
 	}
 	if pinned.lifecycle.tools.calls[1].invocation != nil || s.Snapshot().lifecycle.tools.calls[0].settled {
@@ -150,38 +147,51 @@ func TestToolAdmissionPrerequisiteSettlement(t *testing.T) {
 			for _, accepted := range []bool{false, true} {
 				t.Run(category+"/B="+returned+"/accepted="+boolLabel(accepted), func(t *testing.T) {
 					s, calls := toolAdmissionFixture(t)
-					// Requested A precedes B, but B's invocation may be committed first.
-					interactionSubmit(t, s, func(b *SessionCommit) {
-						interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
-						interactionCheck(t, b.AddToolInvocation(calls[2], ToolInvocation{Name: "C", Prerequisites: []uint64{2, 1}}))
-					})
+					// B declares A as a prerequisite, so B's invocation cannot commit before A settles.
+					b, err := s.BeginCommit()
+					interactionCheck(t, err)
+					before := detachedToolAdmission(b.admission)
+					if err := b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
+						t.Fatalf("unsettled prerequisite allowed invocation: %v", err)
+					}
+					interactionCheck(t, b.Discard())
+
 					interactionSubmit(t, s, func(b *SessionCommit) {
 						interactionCheck(t, b.AddToolInvocation(calls[0], ToolInvocation{Name: "A"}))
 					})
 					if accepted {
 						interactionSubmit(t, s, func(b *SessionCommit) { interactionCheck(t, b.AddToolDisposition(calls[0], toolOutcome(category))) })
 					}
-					b, err := s.BeginCommit()
+					b, err = s.BeginCommit()
 					interactionCheck(t, err)
 					if !accepted {
 						interactionCheck(t, b.AddToolDisposition(calls[0], toolOutcome(category)))
 					}
-					before := detachedToolAdmission(b.admission)
-					err = b.AddToolDisposition(calls[1], toolOutcome(returned))
+					before = detachedToolAdmission(b.admission)
+					err = b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}})
 					if accepted {
 						interactionCheck(t, err)
-						// Even with A accepted and B now candidate-settled, C must wait.
+						// B is not yet settled, so C cannot be invoked even in the same batch.
 						before = detachedToolAdmission(b.admission)
-						if err := b.AddToolDisposition(calls[2], toolOutcome(returned)); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
-							t.Fatalf("candidate B unblocked C: %v", err)
+						if err := b.AddToolInvocation(calls[2], ToolInvocation{Name: "C", Prerequisites: []uint64{2, 1}}); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
+							t.Fatalf("unsettled B allowed C invocation: %v", err)
 						}
-					} else if !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
-						t.Fatalf("candidate prerequisite unblocked return: %v", err)
+						_, err = s.SubmitCommit(context.Background(), b)
+						interactionCheck(t, err)
+						// Now B can settle with returned/error, and C can settle as not invoked without invocation.
+						interactionSubmit(t, s, func(b *SessionCommit) {
+							interactionCheck(t, b.AddToolDisposition(calls[1], toolOutcome(returned)))
+							interactionCheck(t, b.AddToolDisposition(calls[2], toolOutcome("not invoked")))
+						})
+					} else {
+						if !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
+							t.Fatalf("candidate prerequisite unblocked invocation: %v", err)
+						}
+						// NotInvoked can still settle C despite unsettled prerequisites.
+						interactionCheck(t, b.AddToolDisposition(calls[2], toolOutcome("not invoked")))
+						_, err = s.SubmitCommit(context.Background(), b)
+						interactionCheck(t, err)
 					}
-					// Indeterminate can settle despite unaccepted/unsettled prerequisites.
-					interactionCheck(t, b.AddToolDisposition(calls[2], toolOutcome("indeterminate")))
-					_, err = s.SubmitCommit(context.Background(), b)
-					interactionCheck(t, err)
 					interactionReplay(t, s)
 				})
 			}
@@ -193,36 +203,36 @@ func TestToolAdmissionMultiplePrerequisiteSettlement(t *testing.T) {
 	for _, returned := range []string{"returned", "error"} {
 		t.Run(returned, func(t *testing.T) {
 			s, calls := toolAdmissionFixture(t)
+			// B has no prerequisites, so B can run and settle while A is still unsettled.
 			interactionSubmit(t, s, func(b *SessionCommit) {
-				interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
-				interactionCheck(t, b.AddToolInvocation(calls[2], ToolInvocation{Name: "C", Prerequisites: []uint64{2, 1}}))
+				interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B"}))
 			})
-			// B may settle indeterminately without A. It is C's first prerequisite;
-			// its second prerequisite A remains unsettled.
 			interactionSubmit(t, s, func(b *SessionCommit) {
 				interactionCheck(t, b.AddToolDisposition(calls[1], toolOutcome("indeterminate")))
 			})
+			// B is C's first prerequisite; its second prerequisite A remains unsettled.
 			b, err := s.BeginCommit()
 			interactionCheck(t, err)
 			before := detachedToolAdmission(b.admission)
-			if err := b.AddToolDisposition(calls[2], toolOutcome(returned)); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
+			if err := b.AddToolInvocation(calls[2], ToolInvocation{Name: "C", Prerequisites: []uint64{2, 1}}); !errors.Is(err, ErrTransition) || !reflect.DeepEqual(before, b.admission) {
 				t.Fatalf("accepted first prerequisite bypassed unsettled second: %v", err)
 			}
 			interactionCheck(t, b.Discard())
 
-			// A and B are both accepted before C's returned result, so every
-			// Returned status must admit and replay through real history.
+			// A and B are both accepted before C's invocation, so C's invocation and
+			// Returned result must admit and replay through real history.
 			s, calls = toolAdmissionFixture(t)
-			interactionSubmit(t, s, func(b *SessionCommit) {
-				interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
-				interactionCheck(t, b.AddToolInvocation(calls[2], ToolInvocation{Name: "C", Prerequisites: []uint64{2, 1}}))
-				interactionCheck(t, b.AddToolInvocation(calls[0], ToolInvocation{Name: "A"}))
-			})
 			interactionSubmit(t, s, func(b *SessionCommit) {
 				interactionCheck(t, b.AddToolDisposition(calls[0], toolOutcome("not invoked")))
 			})
 			interactionSubmit(t, s, func(b *SessionCommit) {
+				interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
+			})
+			interactionSubmit(t, s, func(b *SessionCommit) {
 				interactionCheck(t, b.AddToolDisposition(calls[1], toolOutcome(returned)))
+			})
+			interactionSubmit(t, s, func(b *SessionCommit) {
+				interactionCheck(t, b.AddToolInvocation(calls[2], ToolInvocation{Name: "C", Prerequisites: []uint64{2, 1}}))
 			})
 			interactionSubmit(t, s, func(b *SessionCommit) {
 				interactionCheck(t, b.AddToolDisposition(calls[2], toolOutcome(returned)))
@@ -265,7 +275,7 @@ func TestToolAdmissionSettlementAdvancement(t *testing.T) {
 }
 
 func TestToolAdmissionRejectedReplayAndPreflight(t *testing.T) {
-	for _, scenario := range []string{"response invocation", "response disposition", "invocation returned", "invocation indeterminate", "candidate prerequisite", "candidate prerequisite error", "duplicate invocation", "duplicate disposition", "invocation after disposition", "partial settlement next request", "absent call", "absent request", "wrong run", "old run"} {
+	for _, scenario := range []string{"response invocation", "response disposition", "invocation returned", "invocation indeterminate", "unsettled prerequisite invocation", "candidate prerequisite invocation", "duplicate invocation", "duplicate disposition", "invocation after disposition", "partial settlement next request", "absent call", "absent request", "wrong run", "old run"} {
 		for _, path := range []string{"builder", "preflight", "apply", "load"} {
 			t.Run(scenario+"/"+path, func(t *testing.T) {
 				s, calls := toolAdmissionFixture(t)
@@ -294,15 +304,10 @@ func TestToolAdmissionRejectedReplayAndPreflight(t *testing.T) {
 						category = "indeterminate"
 					}
 					records = []*materializedRecord{inv(calls[0]), disp(calls[0], category)}
-				case "candidate prerequisite", "candidate prerequisite error":
-					interactionSubmit(t, s, func(b *SessionCommit) {
-						interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
-					})
-					returned := "returned"
-					if scenario == "candidate prerequisite error" {
-						returned = "error"
-					}
-					records = []*materializedRecord{disp(calls[0], "not invoked"), disp(calls[1], returned)}
+				case "unsettled prerequisite invocation":
+					records = []*materializedRecord{inv(calls[1], 1)}
+				case "candidate prerequisite invocation":
+					records = []*materializedRecord{disp(calls[0], "not invoked"), inv(calls[1], 1)}
 				case "partial settlement next request":
 					for _, call := range calls[:len(calls)-1] {
 						records = append(records, disp(call, "not invoked"))
@@ -404,26 +409,19 @@ func TestToolDispositionMalformedStorageLoadIsAtomic(t *testing.T) {
 }
 
 func TestToolAdmissionOptionalPrerequisiteSettlement(t *testing.T) {
-	for _, category := range []string{"indeterminate", "not invoked"} {
-		t.Run(category, func(t *testing.T) {
-			s, calls := toolAdmissionFixture(t)
-			interactionSubmit(t, s, func(b *SessionCommit) {
-				interactionCheck(t, b.AddToolInvocation(calls[1], ToolInvocation{Name: "B", Prerequisites: []uint64{1}}))
-			})
-			interactionSubmit(t, s, func(b *SessionCommit) {
-				// A has neither invocation nor disposition, yet these categories
-				// can settle B. Return A later, independently of response order.
-				interactionCheck(t, b.AddToolDisposition(calls[1], toolOutcome(category)))
-				interactionCheck(t, b.AddToolInvocation(calls[0], ToolInvocation{Name: "A"}))
-			})
-			interactionSubmit(t, s, func(b *SessionCommit) {
-				interactionCheck(t, b.AddToolDisposition(calls[2], toolOutcome("not invoked")))
-				interactionCheck(t, b.AddToolDisposition(calls[0], toolOutcome("returned")))
-				interactionCheck(t, b.EndRun(RunEndedCompleted))
-			})
-			interactionReplay(t, s)
-		})
-	}
+	s, calls := toolAdmissionFixture(t)
+	interactionSubmit(t, s, func(b *SessionCommit) {
+		// NotInvoked requires no ToolInvocation and can settle B while A is still
+		// unsettled; A can be invoked and returned afterward.
+		interactionCheck(t, b.AddToolDisposition(calls[1], toolOutcome("not invoked")))
+		interactionCheck(t, b.AddToolInvocation(calls[0], ToolInvocation{Name: "A"}))
+	})
+	interactionSubmit(t, s, func(b *SessionCommit) {
+		interactionCheck(t, b.AddToolDisposition(calls[2], toolOutcome("not invoked")))
+		interactionCheck(t, b.AddToolDisposition(calls[0], toolOutcome("returned")))
+		interactionCheck(t, b.EndRun(RunEndedCompleted))
+	})
+	interactionReplay(t, s)
 }
 
 func TestToolAdmissionDestinationMembership(t *testing.T) {

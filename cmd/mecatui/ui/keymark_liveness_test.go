@@ -696,7 +696,7 @@ func TestModelsOverlayHintsReflectKeyOverride(t *testing.T) {
 	picker := modelsState{view: modelsPanel, catalog: catalog, filtered: catalog.models, deps: surfaceDeps{theme: th, keys: defaultKeys(), marks: hk, caps: client.Capabilities{ModelSelection: true}}}
 	rendered, _ := picker.Render(200, 30)
 	got := stripANSIstr(rendered)
-	if !strings.Contains(got, "↑/↓/ctrl+f14 move · ctrl+f25 set global default") || !strings.Contains(got, "[ctrl+f17 Use model] [ctrl+f16 Close]") {
+	if !strings.Contains(got, "↑/↓/ctrl+f14 move · ctrl+f25 set/clear global default") || !strings.Contains(got, "[ctrl+f17 Use model] [ctrl+f16 Close]") {
 		t.Errorf("models hint should carry live page/use/set/close: %q", got)
 	}
 	for _, stale := range []string{"↑/↓/pgup move", "enter use · ctrl+g set global default · esc clear filter / close"} {
@@ -747,7 +747,7 @@ func TestScheduleOverlayHintsReflectKeyOverride(t *testing.T) {
 		st := scheduleState{deps: surfaceDeps{theme: th, keys: defaultKeys(), marks: hk}, view: schedulePanel}
 		body, _ := st.Render(200, 30)
 		got := stripANSIstr(body)
-		if !strings.Contains(got, "ctrl+f17: runs  c: create  p: pause  r: resume  f: fire-now  d: delete  /: filter  ctrl+f16: close") {
+		if !strings.Contains(got, "ctrl+f17: runs  c: create  e: edit  p: pause  r: resume  f: fire-now  d: delete  /: filter  ctrl+f16: close") {
 			t.Errorf("schedule panel hint should carry live inspect/close + literal c/p/r/f/d: %q", got)
 		}
 		if strings.Contains(got, "enter: inspect") || strings.Contains(got, "esc: close") {

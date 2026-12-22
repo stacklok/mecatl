@@ -111,6 +111,7 @@
     method func (InvocationFailureClass).CheckCBOR(b *codec.Budget, depth int, fieldMax int) error
     method func (InvocationFailureClass).Clone() InvocationFailureClass
     method func (InvocationFailureClass).Equal(other InvocationFailureClass) bool
+    method func (InvocationFailureClass).Valid() bool
     method func (Media).AppendCBOR(dst []byte) []byte
     method func (Media).CheckCBOR(b *codec.Budget, depth int, fieldMax int) error
     method func (Media).Clone() Media
@@ -320,10 +321,18 @@
     method func (WorkspaceFileSource).Clone() WorkspaceFileSource
     method func (WorkspaceFileSource).Equal(other WorkspaceFileSource) bool
     method func (WorkspaceFileSource).Validate() error
+const InvocationFailureAuth InvocationFailureClass = "auth"
+const InvocationFailureContentPolicy InvocationFailureClass = "content-policy"
+const InvocationFailureContextOverflow InvocationFailureClass = "context-overflow"
+const InvocationFailureInvalidRequest InvocationFailureClass = "invalid-request"
 const InvocationFailureLocal InvocationFailureClass = "local"
+const InvocationFailureNotFound InvocationFailureClass = "not-found"
 const InvocationFailureOther InvocationFailureClass = "other"
+const InvocationFailureQuota InvocationFailureClass = "quota"
+const InvocationFailureRateLimit InvocationFailureClass = "rate-limit"
 const InvocationFailureTimeout InvocationFailureClass = "timeout"
 const InvocationFailureTransport InvocationFailureClass = "transport"
+const InvocationFailureUpstream InvocationFailureClass = "upstream"
 const KindCreated untyped string = "session.created"
 const KindEffectiveInput untyped string = "session.effective_input"
 const KindInvocationFailure untyped string = "session.invocation_failure"
@@ -362,6 +371,7 @@ const RunEndedCompleted RunEndedReason = "completed"
 const RunEndedError RunEndedReason = "error"
 const RunEndedInterrupted RunEndedReason = "interrupted"
 const RunEndedLimit RunEndedReason = "limit"
+const RunEndedRefusal RunEndedReason = "refusal"
 const ToolCaptureComplete ToolCaptureState = "complete"
 const ToolCaptureOmitted ToolCaptureState = "omitted"
 const ToolCaptureTruncated ToolCaptureState = "truncated"
@@ -434,7 +444,7 @@ type Usage struct{ID uint64 "cbor:\"o\" view:\"manual\""; Definition *UsageDefin
 type UsageBucket struct{SelectedRoute *string "cbor:\"r,omitempty\""; SelectedModel *string "cbor:\"m,omitempty\""; Counters UsageCounters "cbor:\"c\""}
 type UsageCounters struct{Input *int64 "cbor:\"i,omitempty\""; Output *int64 "cbor:\"o,omitempty\""; CacheRead *int64 "cbor:\"r,omitempty\""; CacheWrite *int64 "cbor:\"w,omitempty\""; Reasoning *int64 "cbor:\"n,omitempty\""}
 type UsageDefinition struct{Purpose string "cbor:\"p\""; RunID *uint64 "cbor:\"r,omitempty\" view:\"manual\""; RequestID *uint64 "cbor:\"q,omitempty\" view:\"manual\""}
-type UsageReport struct{State UsageReportState "cbor:\"s\""; Buckets []UsageBucket "cbor:\"b\""; Raw *OpaqueProviderData "cbor:\"x,omitempty\""}
+type UsageReport struct{State UsageReportState "cbor:\"s\""; Buckets []UsageBucket "cbor:\"b\""}
 type UsageReportState string
 type UserInput struct{RunID uint64 "cbor:\"r\" view:\"-\""; ID uint64 "cbor:\"i\" view:\"manual\""; Parts []ContentPart "cbor:\"p\""}
 type UserInstructions struct{Blocks []InstructionBlock "cbor:\"b\""}

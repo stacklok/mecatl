@@ -14,7 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 type placementContextKey struct{}
@@ -94,6 +94,46 @@ func TestRemoteDefaultBindHonorsHostOwnerPolicy(t *testing.T) {
 	}
 	if _, err := provider.Bind(t.Context(), server.PlacementBindRequest{Selector: server.DefaultPlacement(), Principal: &session.Principal{Subject: "alice"}, Scope: "test", Operation: server.PlacementOperationCreate}); err != nil || len(remote.calls) != 1 {
 		t.Fatalf("authorized caller did not reach provider: %v", err)
+	}
+}
+
+type awaitingAccessProvider struct {
+	*policyTestAccessProvider
+	awaits []server.ExecutorAwaitRequest
+}
+
+func (p *awaitingAccessProvider) AwaitExecutor(
+	_ context.Context,
+	req server.ExecutorAwaitRequest,
+) error {
+	p.awaits = append(p.awaits, req)
+	return nil
+}
+
+func TestProfilePlacementForwardsAwaitExecutor(t *testing.T) {
+	remote := &awaitingAccessProvider{policyTestAccessProvider: &policyTestAccessProvider{
+		compositionPlacementProvider: &compositionPlacementProvider{},
+	}}
+	provider := &profilePlacementProvider{
+		remote:       remote,
+		local:        &localPlacementProvider{},
+		ownerAllowed: func(p *session.Principal) bool { return p != nil && p.Subject == "alice" },
+	}
+	ref := session.EnvironmentRef{Kind: "kubernetes", ID: "owned", Revision: "rev"}
+	req := server.ExecutorAwaitRequest{Ref: ref, BindingID: "binding"}
+	req.Principal = &session.Principal{Subject: "bob"}
+	err := provider.AwaitExecutor(t.Context(), req)
+	if !errors.Is(err, server.ErrPlacementNotFound) {
+		t.Fatalf("revoked owner awaited: %v", err)
+	}
+	req.Principal = &session.Principal{Subject: "alice"}
+	if err = provider.AwaitExecutor(t.Context(), req); err != nil || len(remote.awaits) != 1 {
+		t.Fatalf("err=%v awaits=%d, want one forwarded await", err, len(remote.awaits))
+	}
+	unsupported := &profilePlacementProvider{remote: remote.policyTestAccessProvider}
+	err = unsupported.AwaitExecutor(t.Context(), req)
+	if !errors.Is(err, server.ErrPlacementUnavailable) {
+		t.Fatalf("provider without AwaitExecutor: %v", err)
 	}
 }
 

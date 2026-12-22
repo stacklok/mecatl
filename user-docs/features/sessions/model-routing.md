@@ -64,21 +64,25 @@ models:
 ```
 
 A scalar alias uses `models.default_provider` (or `--default-provider`) when
-configured; otherwise it uses the current provider. An object alias carries its
-provider/model pair, even when used as `models.default` for a new session. A
-bare literal Subagent model uses the parent's provider. Model IDs are opaque
-and are not live-probed at startup.
+configured; otherwise it uses the current provider. An object alias requires
+`model` and accepts optional `provider` and `effort` fields. Setting `provider`
+pins the alias's provider, even when used as `models.default` for a new session;
+setting `effort` pins the target reasoning effort (see
+[Set effort per alias](./choose-models.md#set-effort-per-alias)). A bare literal
+Subagent model uses the parent's provider. Model IDs are opaque and are not
+live-probed at startup.
 
-For a temporary CLI alias with a provider, use matching flags rather than
-splitting the model ID on `/`:
+For a temporary CLI alias with a provider or reasoning effort, use matching
+flags rather than splitting the model ID on `/`:
 
 ```sh
 mecated serve --model-alias heavy=openai/gpt-5.6-terra \
-  --model-alias-provider heavy=openrouter
+  --model-alias-provider heavy=openrouter \
+  --model-alias-effort heavy=xhigh
 ```
 
-The CLI model replaces the whole lower-tier alias target; its provider does not
-silently inherit from a YAML alias.
+The CLI model replaces the whole lower-tier alias target; its provider and
+effort do not silently inherit from a YAML alias.
 
 The router example uses Jev. Set `TYPESAFE_API_KEY` in the server process:
 eligible delegated task descriptions and category names and descriptions go to
@@ -187,11 +191,13 @@ models:
     plan: planner
 ```
 
-Plan mode uses the `plan` target on the session's persisted provider. After
-approval, subsequent turns use the session default again. A session stays
-provider-bound because its history can contain provider-private replay data.
-If a provider-aware `plan` alias names another provider, Mecatl warns and uses
-the session's ordinary provider/model while keeping plan permissions.
+Plan mode uses the `plan` target on the session's persisted provider, including
+any `effort` bound to the `plan` alias (even when `plan` uses the same model as
+`models.default`). After approval, subsequent turns use the session default
+again. A session stays provider-bound because its history can contain
+provider-private replay data. If a provider-aware `plan` alias names another
+provider, Mecatl warns and uses the session's ordinary provider/model while
+keeping plan permissions.
 
 If `plan` is unset, Mecatl uses the `reasoning` slot when it is configured;
 otherwise plan mode uses the session default model. See
@@ -230,12 +236,29 @@ capability, call `DiscoverModels` and pass an exact provider/model pair:
 
 An unavailable explicit category fails instead of inheriting a model.
 Parallel uses one selector for all branches; each Team member can use its own.
-The Parallel judge stays on the parent model. In a Subagent call, a read-only
-named specialist accepts a model-only override but not a provider-bearing
-selector; a direct-write named specialist uses its definition's resolved model.
-A direct-write generic Subagent can select a model. A named Team member can use
-a model-only override even when mutating. `fork` and `resume` reject selectors;
-resume keeps the original child's actual provider/model.
+The Parallel judge stays on the parent model and effort. In a Subagent call, a
+read-only named specialist accepts a model-only override but not a
+provider-bearing selector; a direct-write named specialist uses its definition's
+resolved model. A direct-write generic Subagent can select a model. A named Team
+member can use a model-only override even when mutating. `fork` and `resume`
+reject `provider` and `model`; `resume` keeps the original child's actual
+provider and model.
+
+Subagent, Parallel, and Team member specs also accept an optional
+`reasoning_effort` (`inherit`, `auto`, `low`, `medium`, `high`, `xhigh`, or
+`max`), either standalone or combined with `provider` and `model`. Leave
+`reasoning_effort` unset (or pass `inherit`) by default to keep inherited,
+specialist, alias, or routed effort. When set to an explicit tier,
+`reasoning_effort` overrides any authored alias or router-category effort,
+including `auto` to reset back to the provider default, and still follows
+per-model `effort_levels` step-down (or omission when `effort_levels` is empty).
+Setting an explicit `reasoning_effort` without `model` keeps automatic routing
+active and applies the requested effort to the routed or default target. It also
+works with named specialists (read-only and direct-write when the definition has
+no inline MCP servers), `fork`, and `resume` (updating and persisting the child
+session's effort). See
+[Choose models](./choose-models.md#configure-reasoning-effort) for effort
+precedence and `effort_levels`.
 
 ## Route OpenRouter models through preferred downstreams
 

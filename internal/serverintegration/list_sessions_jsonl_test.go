@@ -1,0 +1,254 @@
+package serverintegration
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/adapters/jsonlstore"
+	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/serverkit/server"
+	"github.com/stacklok/mecatl/serverkit/server/servertest"
+)
+
+// setSessionMtime locates the physical snapshot by its embedded logical id; the
+// filename codec is private to jsonlstore.
+func setSessionMtime(t *testing.T, dir string, id session.SessionID, mtime time.Time) {
+	t.Helper()
+	for _, scanDir := range []string{dir, filepath.Join(dir, "sid-v1")} {
+		entries, err := os.ReadDir(scanDir)
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".session.json") && !strings.HasSuffix(entry.Name(), ".session.jsonl") {
+				continue
+			}
+			path := filepath.Join(scanDir, entry.Name())
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			var payload []byte
+			var envelope map[string]json.RawMessage
+			if strings.HasSuffix(entry.Name(), ".session.json") {
+				if json.Unmarshal(data, &envelope) != nil || len(envelope["snapshot"]) == 0 {
+					continue
+				}
+				payload = envelope["snapshot"]
+			} else {
+				lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+				if len(lines) == 0 {
+					continue
+				}
+				payload = lines[len(lines)-1]
+			}
+			var head struct {
+				ID session.SessionID `json:"id"`
+			}
+			if json.Unmarshal(payload, &head) != nil || head.ID != id {
+				continue
+			}
+			if envelope != nil {
+				envelope["modified_at"], err = json.Marshal(mtime)
+				if err == nil {
+					data, err = json.Marshal(envelope)
+				}
+				if err != nil {
+					t.Fatalf("marshal logical modified time for %s: %v", path, err)
+				}
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatalf("rewrite logical modified time for %s: %v", path, err)
+				}
+			}
+			if err := os.Chtimes(path, mtime, mtime); err != nil {
+				t.Fatalf("Chtimes %s: %v", path, err)
+			}
+			return
+		}
+	}
+	t.Fatalf("snapshot for %q not found", id)
+}
+
+// TestListSessionsOverJsonlstore seeds 3 fixture sessions (varying mtimes),
+// calls Service.ListSessions, and asserts the rows are sorted most-recent-first
+// and each carries SessionID/ModifiedAtUnix/State/Turns/CreatedAtUnix/ModelID.
+// A corrupt snapshot file still returns a row with zeroed snapshot fields + a
+// valid id/modified_at.
+func TestListSessionsOverJsonlstore(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := jsonlstore.New(dir)
+	if err != nil {
+		t.Fatalf("jsonlstore: %v", err)
+	}
+
+	// Three sessions with distinct creation times, turn counts, and PERSISTED
+	// model ids (each different from the service's DefaultResolvedModel
+	// "test-model" and from each other) — a non-live ListSessions row must report
+	// the session's OWN model, never the default engine's (the M1 regression this
+	// test guards).
+	mkSession := func(id session.SessionID, created time.Time, turns int, modelID string) *session.Session {
+		s := session.New(id, session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, created)
+		s.ModelID = modelID
+		// Bump the turn counter by recording assistant turns.
+		for i := 0; i < turns; i++ {
+			s.BeginTurn()
+			s.RecordAssistant(session.NewAssistantMessage("ok", "", nil))
+		}
+		if err := s.Complete(); err != nil {
+			t.Fatalf("Complete %s: %v", id, err)
+		}
+		if err := st.Save(ctx, s); err != nil {
+			t.Fatalf("Save %s: %v", id, err)
+		}
+		return s
+	}
+	sessA := mkSession("sess-a", time.Unix(1700000000, 0).UTC(), 1, "model-a") // oldest creation
+	sessB := mkSession("sess-b", time.Unix(1700000100, 0).UTC(), 3, "model-b")
+	sessC := mkSession("sess-c", time.Unix(1700000200, 0).UTC(), 2, "model-c")
+
+	// Vary mtimes so the sort order is unambiguous: B newest, then C, then A.
+	// (jsonlstore derives ModifiedAt from the session file's mtime.)
+	setSessionMtime(t, dir, sessA.ID, time.Unix(1800000000, 0).UTC())
+	setSessionMtime(t, dir, sessB.ID, time.Unix(1900000000, 0).UTC())
+	setSessionMtime(t, dir, sessC.ID, time.Unix(1850000000, 0).UTC())
+
+	svc := listSessionsService(t, st)
+	rows, err := svc.ListSessions(ctx)
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("ListSessions returned %d rows, want 3: %+v", len(rows), rows)
+	}
+
+	// Sorted most-recent-first by mtime: B, C, A.
+	wantOrder := []string{string(sessB.ID), string(sessC.ID), string(sessA.ID)}
+	for i, w := range wantOrder {
+		if rows[i].SessionID != w {
+			t.Fatalf("row[%d].SessionID = %q, want %q (full order: %+v)", i, rows[i].SessionID, w, rows)
+		}
+	}
+	// modified_at descending.
+	for i := 1; i < len(rows); i++ {
+		if rows[i].ModifiedAtUnix > rows[i-1].ModifiedAtUnix {
+			t.Fatalf("rows not sorted descending by modified_at: row[%d]=%d > row[%d]=%d", i, rows[i].ModifiedAtUnix, i-1, rows[i-1].ModifiedAtUnix)
+		}
+	}
+
+	// Spot-check the populated rows carry the snapshot fields.
+	byID := make(map[string]server.SessionSummary, len(rows))
+	for _, r := range rows {
+		byID[r.SessionID] = r
+	}
+	for _, c := range []struct {
+		id       string
+		state    string
+		turns    int
+		created  int64
+		modelID  string
+		modified int64
+	}{
+		{string(sessA.ID), string(session.StateCompleted), 1, 1700000000, "model-a", 1800000000},
+		{string(sessB.ID), string(session.StateCompleted), 3, 1700000100, "model-b", 1900000000},
+		{string(sessC.ID), string(session.StateCompleted), 2, 1700000200, "model-c", 1850000000},
+	} {
+		row := byID[c.id]
+		if row.State != c.state {
+			t.Errorf("row %s: State = %q, want %q", c.id, row.State, c.state)
+		}
+		if row.Turns != c.turns {
+			t.Errorf("row %s: Turns = %d, want %d", c.id, row.Turns, c.turns)
+		}
+		if row.CreatedAtUnix != c.created {
+			t.Errorf("row %s: CreatedAtUnix = %d, want %d", c.id, row.CreatedAtUnix, c.created)
+		}
+		if row.ModelID != c.modelID {
+			t.Errorf("row %s: ModelID = %q, want %q", c.id, row.ModelID, c.modelID)
+		}
+		if row.ModifiedAtUnix != c.modified {
+			t.Errorf("row %s: ModifiedAtUnix = %d, want %d", c.id, row.ModifiedAtUnix, c.modified)
+		}
+	}
+}
+
+// TestListSessionsGRPC asserts the unary ListSessions surface over gRPC.
+func TestListSessionsGRPC(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := jsonlstore.New(dir)
+	if err != nil {
+		t.Fatalf("jsonlstore: %v", err)
+	}
+	sA := session.New("ls-a", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1700000000, 0).UTC())
+	if err := st.Save(ctx, sA); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	sB := session.New("ls-b", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1700000100, 0).UTC())
+	// sB used a non-default model at create time; its OWN persisted ModelID must
+	// surface here, never the service's DefaultResolvedModel ("test-model") — the
+	// regression this test guards (a non-live row reporting the default engine's
+	// model for every session, regardless of what it actually ran on).
+	sB.ModelID = "model-b"
+	if err := st.Save(ctx, sB); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	setSessionMtime(t, dir, sA.ID, time.Unix(1800000000, 0).UTC())
+	setSessionMtime(t, dir, sB.ID, time.Unix(1900000000, 0).UTC())
+
+	svc := listSessionsService(t, st)
+	client, cleanup := servertest.DialGRPC(t, svc)
+	defer cleanup()
+
+	resp, err := client.ListSessions(ctx, &mecatlv1.ListSessionsRequest{})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(resp.GetSessions()) != 2 {
+		t.Fatalf("sessions = %d, want 2", len(resp.GetSessions()))
+	}
+	// Most-recent-first: B, then A.
+	if resp.GetSessions()[0].GetSessionId() != "ls-b" || resp.GetSessions()[1].GetSessionId() != "ls-a" {
+		t.Fatalf("order = %s, %s; want ls-b, ls-a", resp.GetSessions()[0].GetSessionId(), resp.GetSessions()[1].GetSessionId())
+	}
+	if resp.GetSessions()[0].GetModelId() != "model-b" {
+		t.Errorf("model_id = %q, want model-b (sB's own persisted model, not the default)", resp.GetSessions()[0].GetModelId())
+	}
+}
+
+// TestListSessionsHTTP asserts the unary ListSessions surface over HTTP.
+func TestListSessionsHTTP(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := jsonlstore.New(dir)
+	if err != nil {
+		t.Fatalf("jsonlstore: %v", err)
+	}
+	s := session.New("ls-http", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1700000000, 0).UTC())
+	if err := st.Save(ctx, s); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	svc := listSessionsService(t, st)
+	srv := httptest.NewServer(server.NewHTTPHandler(svc))
+	defer srv.Close()
+
+	var resp mecatlv1.ListSessionsResponse
+	if code := httpGet(t, srv, "/v1/sessions", &resp); code != 200 {
+		t.Fatalf("GET /v1/sessions status = %d", code)
+	}
+	if len(resp.GetSessions()) != 1 {
+		t.Fatalf("sessions = %d, want 1", len(resp.GetSessions()))
+	}
+	if resp.GetSessions()[0].GetSessionId() != "ls-http" {
+		t.Errorf("session_id = %q, want ls-http", resp.GetSessions()[0].GetSessionId())
+	}
+}

@@ -17,7 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	mcpsource "github.com/stacklok/mecatl/internal/adapter/mcp/source"
-	serveradapter "github.com/stacklok/mecatl/internal/adapter/server"
+	serveradapter "github.com/stacklok/mecatl/serverkit/server"
 )
 
 const (
@@ -151,7 +151,7 @@ func (r *mcpSourceReconciler) statusSnapshot() serveradapter.MCPSourceStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := r.status
-	status.Sources = cloneMCPInventory(status.Sources)
+	status.Sources = cloneServerMCPSources(status.Sources)
 	return status
 }
 
@@ -224,7 +224,7 @@ func (r *mcpSourceReconciler) publishStatus(result mcpReconcileResult) {
 	r.status.Sources = nil
 	r.status.Revision = 0
 	if r.current != nil {
-		r.status.Sources = publishedMCPInventory(r.current.inventory, result.inventory)
+		r.status.Sources = serverMCPSources(publishedMCPInventory(r.current.inventory, result.inventory))
 		r.status.Revision = r.current.generation
 	}
 	r.status.Stale = result.stale

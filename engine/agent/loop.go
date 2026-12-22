@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -252,6 +253,12 @@ type Deps struct {
 
 	// Model is the provider model identifier sent on every request.
 	Model string
+	// ReasoningEffort is the reasoning-effort token bound to this engine (for
+	// example "auto", "low", ..., "max"), or "" when unspecified. The engine
+	// treats it as opaque metadata — child creation stamps it on fresh child
+	// sessions alongside Model so request manifests and resumes preserve the
+	// effort the child started with.
+	ReasoningEffort string
 	// ProviderModel is the exact immutable provider/model identity selected by
 	// composition for this engine's primary LLM calls. Utility-result collection uses
 	// it to attribute this engine's main usage; nested auxiliary usage retains its
@@ -316,9 +323,9 @@ type Deps struct {
 	// PresentPlan gate — a non-plan ask (policy/hook) is still headless-auto-denied.
 	// DEFAULT false (fail-safe: a headless plan ask is auto-denied like every other ask).
 	// It is a plain bool — NOT a port.LLMRequest field and never reaches the model.
-	// Child engines inherit it from the parent (so a Subagent/team child's plan ask also
-	// parks rather than auto-denies), allowing composition to auto-approve at the Service
-	// layer.
+	// Child engines inherit the value but never present a plan: a delegated child
+	// cannot leave plan mode, so its PresentPlan is withheld and refused like a
+	// headless engine's (see planApprovalAvailable).
 	PlanModeAutoApprove bool
 
 	// ChildAskReviewer, when non-nil, reviews a child agent's (subagent / team
@@ -528,6 +535,36 @@ func (e *Engine) ContextWindow() int {
 // emit sites to populate the generic Model field (issue #112).
 func (e *Engine) Model() string { return e.deps.Model }
 
+// ReasoningEffort returns the reasoning-effort token bound to this engine
+// (deps.ReasoningEffort), or "" when unspecified. Child creation sites stamp
+// it onto fresh child sessions alongside Model so request manifests and child
+// resumes stay consistent with the effort the child engine actually runs at.
+func (e *Engine) ReasoningEffort() string { return e.deps.ReasoningEffort }
+
+// delegationReasoningEffort returns the (applied, requested) reasoning-effort
+// pair for delegation start events. When the host wired AppliedReasoningEffort,
+// applied is the effective effort for this engine's model
+// (session.AppliedReasoningEffortNone when none is sent) and requested carries
+// deps.ReasoningEffort only when the model stepped down from it. When
+// AppliedReasoningEffort is nil, applied falls back to deps.ReasoningEffort.
+func (e *Engine) delegationReasoningEffort() (applied, requested string) {
+	if e == nil {
+		return "", ""
+	}
+	req := strings.TrimSpace(e.deps.ReasoningEffort)
+	if e.deps.AppliedReasoningEffort == nil {
+		return req, ""
+	}
+	app := strings.TrimSpace(e.deps.AppliedReasoningEffort(e.deps.Model))
+	if app == "" {
+		app = session.AppliedReasoningEffortNone
+	}
+	if req == "" || req == session.AppliedReasoningEffortNone || req == app {
+		return app, ""
+	}
+	return app, req
+}
+
 // HasTool reports whether a tool with the given registered name is present in
 // the Engine's catalog. It is the read-only seam a surface adapter uses to
 // report capabilities (e.g. memory/skills/bash availability) from the BUILT
@@ -723,6 +760,12 @@ type Run struct {
 	// extraToolNames is the snapshot of overlay registration keys captured at the
 	// same advertisement boundary that builds the provider request.
 	extraToolNames []string
+	// advertisedTools is the tool list the latest provider request advertised,
+	// captured by buildRequest (the request's own slice, so capturing it costs no
+	// allocation). ToolSearch is scoped to it, so a search never returns a tool
+	// the turn withheld. nil before the first request of this run (a resumed
+	// continuation), which leaves it unscoped.
+	advertisedTools []tool.ToolSpec
 	// budgetBaseline is the immutable cumulative main usage captured when this run
 	// starts. Ordinary runs use zero; privileged package-private continuations
 	// (team synthesis and a budget-stopped child cleanup) capture the session's
@@ -1924,7 +1967,6 @@ func (e *Engine) runLoop(ctx context.Context, r *Run, sess *session.Session, env
 				return
 			}
 		}
-		firstIteration = false
 
 		// Step 2: stop conditions BEFORE the model call (limit / cancellation / token
 		// budget). preTurnTerminal owns the precedence and the matching terminate call;
@@ -1937,6 +1979,8 @@ func (e *Engine) runLoop(ctx context.Context, r *Run, sess *session.Session, env
 			e.terminate(ctx, r, sess, session.StopError, lastText, total, err, false)
 			return
 		}
+		e.saveAtFirstTurn(ctx, r, sess, firstIteration)
+		firstIteration = false
 		turnIdx := sess.Counters.Turns - 1
 		port.SetAttemptTurnIndex(ctx, turnIdx)
 		e.emit(r, session.Event{Type: session.EvTurnStart, Turn: turnIdx})
@@ -3065,6 +3109,16 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 		}
 		cfg.Tools = filtered
 	}
+	// Plan mode with no plan approver (a headless engine without plan
+	// auto-approval): surfacePlanAsk would refuse every PresentPlan call, so
+	// withhold the tool and have prompt.Build swap the plan-approval reminder
+	// for an unattended read-only one. The read-only catalogue projection above
+	// is unchanged; only the approval affordance goes.
+	if sess.Mode == session.ModePlan && !e.planApprovalAvailable() {
+		cfg.PlanApprovalUnavailable = true
+		cfg.Tools = slices.DeleteFunc(cfg.Tools, func(ts tool.ToolSpec) bool { return ts.Name == presentPlanToolName })
+	}
+	r.advertisedTools = cfg.Tools
 	cfg.Env.Model = e.deps.Model
 	cfg.Env.Mode = string(sess.Mode)
 	if cfg.Env.Cwd == "" {
@@ -4015,6 +4069,27 @@ func (e *Engine) emitResult(r *Run, _ *session.Session, reason session.StopReaso
 			Progress:    progress,
 		},
 	})
+}
+
+// saveAtFirstTurn persists the session once per run, as soon as the first
+// BeginTurn has made it running: the snapshot then holds the prompt (and any
+// boundary injection) recorded so far. The saves that follow come only after the
+// first model reply or tool result, so without this one a process that dies
+// during the first model call or a long tool call leaves a snapshot with no
+// prompt while the event log has it. A persisted running snapshot is a shape run
+// entry already repairs with Session.Abandon. Every runLoop caller is the tail
+// of a distinct run entry, so the loop's first iteration is the run's first turn.
+// It is a helper only to keep runLoop under the cyclomatic-complexity limit.
+func (e *Engine) saveAtFirstTurn(ctx context.Context, r *Run, sess *session.Session, firstTurn bool) {
+	if !firstTurn {
+		return
+	}
+	// The save is best effort and sits before the first model request, so it is
+	// bounded like the terminal save: a wedged store delays the run by at most
+	// sessionPersistenceTimeout, and a failure only logs a warning.
+	saveCtx, cancel := context.WithTimeout(ctx, sessionPersistenceTimeout)
+	defer cancel()
+	e.save(saveCtx, r, sess)
 }
 
 const sessionPersistenceTimeout = 5 * time.Second

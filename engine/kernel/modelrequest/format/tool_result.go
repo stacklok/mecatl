@@ -33,20 +33,23 @@ func (v ToolOutcome) Validate() error {
 }
 
 // ToolResult is one logical result in requested-call order. RequestV1 checks
-// response-local correlation; assignment shares parts and Clone detaches them.
+// response-local positional correlation; assignment shares parts and Clone detaches them.
 //
 //dtogen:validate validateLocal
 type ToolResult struct {
-	// ProviderCallID is required nonempty exact UTF-8 from the original call.
+	// ProviderCallID is exact UTF-8 from the original call, empty when absent.
 	ProviderCallID string `cbor:"i"`
 	// Outcome is required and closed; it is independent of rendered notices.
 	Outcome ToolOutcome `cbor:"o"`
-	// Parts preserves prepared notices and retained output order. Nil and empty
-	// are equivalent. No diagnostics or execution evidence are embedded here.
+	// Parts preserves prepared notices and retained output order. It must be
+	// non-empty and contain at least one media part or non-empty text part, so every
+	// outcome (including no-output ones) carries model-visible content; nil and
+	// empty are invalid. No diagnostics or execution evidence are embedded here.
 	Parts []sessionformat.ContentPart `cbor:"p"`
 }
 
 // Validate checks ID, outcome and typed content, not enclosing call membership.
+// Parts must be non-empty and include a media part or non-empty text part.
 func (v ToolResult) Validate() error {
 	if err := v.validateLocal(); err != nil {
 		return err
@@ -57,10 +60,15 @@ func (v ToolResult) Validate() error {
 	return (ContentBlock{Parts: v.Parts}).Validate()
 }
 
-// validateLocal checks ID syntax after bounded child traversal.
+// validateLocal checks ID syntax and non-empty Parts after bounded child traversal.
 func (v ToolResult) validateLocal() error {
-	if v.ProviderCallID == "" || !utf8.ValidString(v.ProviderCallID) {
-		return errors.New("result requires a nonempty UTF-8 provider call ID")
+	if !utf8.ValidString(v.ProviderCallID) {
+		return errors.New("result provider call ID must be UTF-8")
 	}
-	return nil
+	for _, p := range v.Parts {
+		if p.Media != nil || (p.Text != nil && *p.Text != "") {
+			return nil
+		}
+	}
+	return errors.New("tool result parts must contain non-empty content")
 }

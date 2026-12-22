@@ -14,7 +14,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/placement"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func qualifyRemoteFileTools(t *testing.T, ctx context.Context, client *kubeclient.Client, owner kubernetes.Owner, binding string, ref kubernetes.EnvironmentRef) {

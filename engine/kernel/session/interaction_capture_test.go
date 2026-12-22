@@ -117,7 +117,7 @@ func TestInteractionManyCallsDoNotEnlargeMinimalEnding(t *testing.T) {
 		})
 		response := ModelResponse{Terminal: ResponseTerminalError}
 		for range count {
-			response.Items = append(response.Items, ResponseItem{Call: &RequestedCall{Arguments: []byte{0xff}}})
+			response.Items = append(response.Items, ResponseItem{Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}})
 		}
 		interactionSubmit(t, s, func(b *SessionCommit) { interactionCheck(t, b.AddModelResponse(pending, response)) })
 		prepared, err := s.prepareEnding(RunEndedLimit)

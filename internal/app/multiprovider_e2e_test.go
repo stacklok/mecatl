@@ -16,7 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/providercatalog"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // TestMultiProviderE2E drives the FULL composition (app.Build → server.Service)
@@ -429,7 +429,7 @@ func TestResolvedModelMCPOnlySessionMatchesDefaultWindow(t *testing.T) {
 	// per-session-engine factory path still runs (the catalog-seed window fix lives
 	// there).
 	mcpSess, err := svc.CreateSessionWithMCP(ctx, session.ModeDefault, defaultLimits(),
-		[]mcp.ServerConfig{{Name: "docs", URL: "https://unreachable.invalid/mcp"}})
+		[]server.MCPServerSpec{mcp.ServerConfig{Name: "docs", URL: "https://unreachable.invalid/mcp"}})
 	if err != nil {
 		t.Fatalf("CreateSessionWithMCP(zero selector + spec): %v", err)
 	}

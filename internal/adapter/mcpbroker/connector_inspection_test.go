@@ -17,7 +17,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/stacklok/mecatl/engine/session"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 func connectorFixture(t *testing.T) (*Runtime, *Attachment, *orderedCapabilityQueries, *atomic.Int32) {

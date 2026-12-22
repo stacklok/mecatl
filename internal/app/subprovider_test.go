@@ -20,9 +20,9 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
-	"github.com/stacklok/mecatl/internal/adapter/server"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
 	"github.com/stacklok/mecatl/internal/adapter/tokenizer"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // --- resolveProviderModel precedence matrix ----------------------------------
@@ -132,17 +132,17 @@ func TestResolveProviderModelFailSafe(t *testing.T) {
 // provider+model's catalogued window (1M for openrouter anthropic/claude-sonnet-4.5),
 // never the default 128k. The inherited-default child now resolves the PARENT's real
 // window via the shared childWindowFor rule (issue #64: a same-model child compacts on
-// the parent's actual window, 400k for gpt-5 — NOT the old hardcoded 128k floor).
+// the parent's actual window, 1.05M for gpt-6.2-sol — NOT the old hardcoded 128k floor).
 func TestSubproviderChildContextWindow(t *testing.T) {
-	reg := twoProviderReg(mockllm.New(), providerOpenAI, "gpt-5", mockllm.New(), providerOpenRouter)
-	cfg := Config{Model: "gpt-5"}
+	reg := twoProviderReg(mockllm.New(), providerOpenAI, "gpt-6.2-sol", mockllm.New(), providerOpenRouter)
+	cfg := Config{Model: "gpt-6.2-sol"}
 
 	// (a) provider-switched def => its catalogued window.
 	switched := agents.NewRegistry([]agents.AgentDef{
 		{Name: "big", Description: "big-context", Provider: providerOpenRouter, Model: "anthropic/claude-sonnet-4.5"},
 	})
 	engines, _, _ := buildAgentSubagentEngines(context.Background(), cfg, reg.entries[providerOpenAI].provider,
-		reg, providerOpenAI, "gpt-5", switched, nil, nil, nil, nil)
+		reg, providerOpenAI, "gpt-6.2-sol", switched, nil, nil, nil, nil)
 	if engines["big"] == nil {
 		t.Fatal("provider-switched def engine not built")
 	}
@@ -151,13 +151,13 @@ func TestSubproviderChildContextWindow(t *testing.T) {
 	}
 
 	// (b) inherited-default def (same provider+model as the parent) => the PARENT's
-	// real catalogued window (400k for openai gpt-5), NOT the 128k floor (issue #64).
-	const gpt5Ctx = 400_000
+	// real catalogued window (1.05M for openai gpt-6.2-sol), NOT the 128k floor (issue #64).
+	const parentCtx = 1_050_000
 	inherit := agents.NewRegistry([]agents.AgentDef{{Name: "plain", Description: "default"}})
 	engines2, _, _ := buildAgentSubagentEngines(context.Background(), cfg, reg.entries[providerOpenAI].provider,
-		reg, providerOpenAI, "gpt-5", inherit, nil, nil, nil, nil)
-	if got := engines2["plain"].ContextWindow(); got != gpt5Ctx {
-		t.Fatalf("inherited-default child ContextWindow = %d, want %d (issue #64: same-model child resolves the parent's real window, not the 128k floor)", got, gpt5Ctx)
+		reg, providerOpenAI, "gpt-6.2-sol", inherit, nil, nil, nil, nil)
+	if got := engines2["plain"].ContextWindow(); got != parentCtx {
+		t.Fatalf("inherited-default child ContextWindow = %d, want %d (issue #64: same-model child resolves the parent's real window, not the 128k floor)", got, parentCtx)
 	}
 
 	// (c) SAME-provider def `model:` => ITS catalogued window (issue-#35 panel fix:

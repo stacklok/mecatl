@@ -55,8 +55,9 @@ func (r *askRegistry) register(askID string) <-chan approval {
 	return r.registerAsk(session.PendingAsk{AskID: askID, Origin: session.ApprovalOriginPermission})
 }
 
-// resolveOrdinary atomically classifies and resolves askID. Any non-permission
-// ask is deliberately left in the registry for its purpose-specific control.
+// resolveOrdinary atomically classifies and resolves askID. Any ask that is not
+// ordinary (session.ApprovalOrigin.Ordinary) is deliberately left in the
+// registry for its purpose-specific control.
 func (r *askRegistry) resolveOrdinary(askID string, v session.ApprovalVerdict) AskResolution {
 	r.mu.Lock()
 	ch, ok := r.pending[askID]
@@ -65,7 +66,7 @@ func (r *askRegistry) resolveOrdinary(askID string, v session.ApprovalVerdict) A
 		r.mu.Unlock()
 		return AskResolutionNotPending
 	}
-	if ask.Origin != session.ApprovalOriginPermission {
+	if !ask.Origin.Ordinary() {
 		r.mu.Unlock()
 		return AskResolutionPlanOriginated
 	}

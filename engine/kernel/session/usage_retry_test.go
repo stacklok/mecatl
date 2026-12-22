@@ -14,7 +14,7 @@ import (
 func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before acceptance", true: "lost acknowledgement"}[accepted], func(t *testing.T) {
-			backend := &batchBackend{Backend: mem.New()}
+			backend := &batchBackend{Backend: mem.NewUnfenced()}
 			h := newLifecycleHistory(t, backend)
 			s := boundSession(t, h, sessionPolicy())
 			b := beginBatch(t, s)
@@ -24,19 +24,20 @@ func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 			submitBatch(t, s, b)
 			before := s.Snapshot()
 			b = beginBatch(t, s)
-			report := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0)), Output: new(int64(5))}}}, Raw: &session.OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff}}}
+			report := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(0)), Output: new(int64(5))}, SelectedModel: new("model")}, {SelectedRoute: new("route")}}}
 			want := report.Clone()
 			mustBatch(t, b.ReplaceUsage(id, report))
 			next, err := b.AddUsage(nil, nil, "aux", session.UsageReport{State: session.UsageReportActive})
 			mustBatch(t, err)
 			captured := captureCommit(t, b)
 			backend.accept, backend.fail = accepted, codec.ErrLimitExceeded
-			if ref, err := s.SubmitCommit(t.Context(), b); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrAcceptanceUnknown) || !reflect.DeepEqual(s.Snapshot(), before) {
-				t.Fatalf("uncertain usage publication: %v", err)
+			if res, err := s.SubmitCommit(t.Context(), b); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != (history.CommitRef{}) || res.ReloadRequired || !errors.Is(err, session.ErrAcceptanceUnknown) || !reflect.DeepEqual(s.Snapshot(), before) {
+				t.Fatalf("uncertain usage publication: %+v, %v", res, err)
 			}
 			attempt := backend.attempts[len(backend.attempts)-1]
 			*report.Buckets[0].Counters.Output = 99
-			clear(report.Raw.Data)
+			*report.Buckets[0].SelectedModel = "changed"
+			report.Buckets[1] = session.UsageBucket{}
 			if err := b.ReplaceUsage(id, session.UsageReport{State: session.UsageReportWithdrawn}); !errors.Is(err, session.ErrBatch) {
 				t.Fatalf("uncertain report changed: %v", err)
 			}
@@ -70,7 +71,7 @@ func TestUsageUncertainAcceptanceFreezesExactReplacement(t *testing.T) {
 }
 
 func TestUsageConflictDoesNotPublishOrMerge(t *testing.T) {
-	h := newLifecycleHistory(t, mem.New())
+	h := newLifecycleHistory(t, mem.NewUnfenced())
 	s := boundSession(t, h, sessionPolicy())
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
@@ -87,8 +88,8 @@ func TestUsageConflictDoesNotPublishOrMerge(t *testing.T) {
 	_, err = loser.AddUsage(nil, nil, "loser", session.UsageReport{State: session.UsageReportActive})
 	mustBatch(t, err)
 	head := submitBatch(t, s, winner)
-	if ref, err := other.SubmitCommit(t.Context(), loser); ref != (history.CommitRef{}) || !errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrAcceptanceUnknown) {
-		t.Fatalf("conflicting accounting: %v", err)
+	if res, err := other.SubmitCommit(t.Context(), loser); res.Proposal == (history.CommitRef{}) || res.Accepted || res.Head != head || !res.ReloadRequired || !errors.Is(err, session.ErrConflict) || errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("conflicting accounting: %+v, %v", res, err)
 	}
 	if !reflect.DeepEqual(before, other.Snapshot()) {
 		t.Fatal("conflict published accounting prefix")

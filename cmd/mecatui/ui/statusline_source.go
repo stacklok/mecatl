@@ -8,6 +8,7 @@ import (
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	customization "github.com/stacklok/mecatl/cmd/mecatui/customization"
+	"github.com/stacklok/mecatl/cmd/mecatui/internal/modeldisplay"
 	"github.com/stacklok/mecatl/cmd/mecatui/internal/renderfmt"
 )
 
@@ -207,7 +208,7 @@ func (m Model) statusLineInput(now time.Time) customization.Input {
 	return customization.Input{
 		Version: customization.ProtocolVersion,
 		Server:  customization.ServerTarget{DisplayTarget: m.deps.Server, ConnectionMode: m.deps.ConnectionMode},
-		Session: customization.Session{Title: m.sessionTitle, Handle: handle, Mode: mode, ReasoningEffort: m.resolvedSessionModel.ReasoningEffort},
+		Session: customization.Session{Title: m.sessionTitle, Handle: handle, Mode: mode, ReasoningEffort: m.resolvedSessionModel.ReasoningEffort, RequestedReasoningEffort: m.resolvedSessionModel.RequestedReasoningEffort},
 		Model:   model,
 		Usage:   customization.Usage{Input: usageAtom(m.usage.InputTokens), Output: usageAtom(m.usage.OutputTokens), CacheRead: usageAtom(m.usage.CacheReadTokens), CacheWrite: usageAtom(m.usage.CacheWriteTokens), CacheReadPercent: cachePercent},
 		Context: customization.Context{Used: contextOccupancyAtom(m.contextTokens, contextKnown, m.contextEstimated), Window: contextAtom(window), Percent: contextPercent, Known: contextKnown, Estimated: m.contextEstimated}, Workspace: workspace,
@@ -226,10 +227,7 @@ func (m Model) statusModel() customization.Model {
 	if rm.ModelID == "" {
 		return model
 	}
-	model.ProviderLabel = rm.ModelID
-	if rm.ProviderID != "" {
-		model.ProviderLabel = rm.ProviderID + "/" + rm.ModelID
-	}
+	model.ProviderLabel = modeldisplay.QualifiedID(rm.ProviderID, rm.ModelID)
 	model.FriendlyName = m.liveModelLabel()
 	return model
 }

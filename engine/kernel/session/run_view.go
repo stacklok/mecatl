@@ -13,10 +13,23 @@ type RunView struct {
 	id      RunID
 	scope   sessionid.SessionID
 	records []*materializedRecord
+	ended   *materializedRecord
 }
 
 // ID returns the scoped run identity, or zero for a zero handle.
 func (v RunView) ID() RunID { return v.id }
+
+// Ended returns this run's accepted terminal fact within the originating snapshot's
+// bounds in O(1), without scanning trailing idle context records. The returned
+// view borrows retained backing and stays pinned across later appends. It returns
+// zero, false for a zero handle or a run that is still active at this snapshot's
+// head.
+func (v RunView) Ended() (RunEndedView, bool) {
+	if v.ended == nil {
+		return RunEndedView{}, false
+	}
+	return RunEndedView{scope: v.scope, value: &v.ended.ended}, true
+}
 
 // RecordCount includes the start, ending, and any following idle context in this
 // snapshot's chronological span, until the next run starts.

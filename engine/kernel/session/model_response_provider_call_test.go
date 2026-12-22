@@ -16,7 +16,7 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 	run := batchRun(t, b)
 	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
 	submitBatch(t, s, b)
-	providerIDs := []string{" exact provider/尾 \n", "duplicate", "duplicate", ""}
+	providerIDs := []string{" exact provider/尾 \n", "", "", "reused-across-responses"}
 	reasons := []session.ToolNotInvokedReason{session.ToolNotInvokedUserDenied, session.ToolNotInvokedUnavailable, session.ToolNotInvokedInfrastructureFailed, session.ToolNotInvokedPolicyRejected}
 	var requests []session.ModelRequestID
 	var responses []int
@@ -25,14 +25,25 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 		request := addInteractionRequest(t, s, run, nil, nil)
 		requests = append(requests, request)
 		b = beginBatch(t, s)
-		// Invalid UTF-8 is rejected, but missing/duplicate provider IDs and malformed
-		// names/arguments are observations retained independently of kernel IDs.
-		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{ProviderCallID: "\xff"}}}}); !errors.Is(err, codec.ErrInvalidData) {
+		// Invalid UTF-8 and response-local duplicate nonempty provider IDs are
+		// rejected; empty provider IDs (including multiple in one response),
+		// cross-response reuse, and malformed names/arguments are retained
+		// observations independent of kernel IDs.
+		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "\xff"}}}}); !errors.Is(err, codec.ErrInvalidData) {
 			t.Fatalf("invalid provider ID: %v", err)
+		}
+		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: ""}}}}); !errors.Is(err, codec.ErrInvalidData) {
+			t.Fatalf("empty call name: %v", err)
+		}
+		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
+			{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "duplicate"}},
+			{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "duplicate"}},
+		}}); !errors.Is(err, codec.ErrInvalidData) {
+			t.Fatalf("duplicate nonempty provider ID: %v", err)
 		}
 		response := session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: richContent()}}}}
 		for _, id := range providerIDs {
-			response.Items = append(response.Items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "", Arguments: []byte{0xff, '{', 0}}})
+			response.Items = append(response.Items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "tool", Arguments: []byte{0xff, '{', 0}}})
 		}
 		mustBatch(t, b.AddModelResponse(request, response))
 		response.Items[1].Call.ProviderCallID = "changed"
@@ -65,7 +76,7 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 				for i, id := range providerIDs {
 					call := response.CallAt(i)
 					data, ok := response.Items().At(i + 1).Call()
-					if !ok || data.ProviderCallID() != id || call.ProviderCallID() != id || call.ID() != calls[r*4+i] || call.ID().RequestID() != requests[r] || call.Name() != "" || !bytes.Equal(call.Arguments().Copy(), []byte{0xff, '{', 0}) {
+					if !ok || data.ProviderCallID() != id || call.ProviderCallID() != id || call.ID() != calls[r*4+i] || call.ID().RequestID() != requests[r] || call.Name() != "tool" || !bytes.Equal(call.Arguments().Copy(), []byte{0xff, '{', 0}) {
 						t.Fatal("provider/kernel call identity or opaque payload changed")
 					}
 					clear(call.Arguments().Copy())

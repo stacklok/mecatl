@@ -22,7 +22,7 @@ import (
 // ReadOnly partition. The injected port.ScheduleManager is satisfied by a
 // deterministic test manager (a scripted in-process fake — the engine module
 // has no Service; the REAL seam parity is pinned by the composition-level tests
-// over internal/adapter/server.Service).
+// over serverkit/server.Service).
 
 // stubScheduleManager is a scripted in-process port.ScheduleManager: a minimal
 // in-memory map backing the verbs, enough to pin the tool's dispatch/render

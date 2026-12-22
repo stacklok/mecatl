@@ -73,18 +73,42 @@ type matchedSpec struct {
 	Schema      json.RawMessage `json:"schema,omitempty"`
 }
 
+// toolSearchScopeKey carries the ToolSearch result scope (WithToolSearchScope).
+type toolSearchScopeKey struct{}
+
+// WithToolSearchScope returns a copy of ctx in which ToolSearch returns only
+// tools whose names keep accepts. The engine scopes each ToolSearch call to the
+// tools it advertised for that turn, so the search never hands the model the
+// schema of a tool the turn withheld (one filtered by mode or authority, or
+// PresentPlan when no one can approve a plan). A nil keep leaves results
+// unscoped.
+func WithToolSearchScope(ctx context.Context, keep func(name string) bool) context.Context {
+	return context.WithValue(ctx, toolSearchScopeKey{}, keep)
+}
+
 // Execute returns the full specs of catalog tools whose name or description
-// contains the query (case-insensitive substring). An empty query returns all
-// tools. ToolSearch never returns itself. Results are ordered by name.
-func (s *Search) Execute(_ context.Context, in session.ToolCall, _ Environment) (session.ToolResult, error) {
+// contains the query (case-insensitive substring), limited to the scope ctx
+// carries (WithToolSearchScope), if any. An empty query returns all tools in
+// scope. ToolSearch never returns itself. Results are ordered by name.
+func (s *Search) Execute(ctx context.Context, in session.ToolCall, _ Environment) (session.ToolResult, error) {
 	var args toolSearchArgs
 	if msg, ok := session.ParseArgs(in, &args); !ok {
 		return session.NewToolError(in.ID, "ToolSearch: "+msg), nil
 	}
 	q := strings.ToLower(strings.TrimSpace(args.Query))
+	keep, _ := ctx.Value(toolSearchScopeKey{}).(func(string) bool)
 
 	var matches []matchedSpec
-	for _, t := range s.cat.Tools() {
+	// Scope by registration key before reading any specification, so a tool
+	// out of scope is never asked for its Spec.
+	for _, name := range s.cat.Names() {
+		if name == ToolSearchName || (keep != nil && !keep(name)) {
+			continue
+		}
+		t, ok := s.cat.Lookup(name)
+		if !ok {
+			continue
+		}
 		spec := t.Spec()
 		if spec.Name == ToolSearchName {
 			continue

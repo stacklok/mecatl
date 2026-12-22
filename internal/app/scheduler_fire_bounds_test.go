@@ -16,9 +16,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/scheduler"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // stalledCall never answers on its own: a call ends when released or when its
@@ -83,7 +82,7 @@ func TestFirePlacementIsBoundedByFireDeadline(t *testing.T) {
 	svc, err := server.NewService(server.Config{
 		Engine: engine, Store: store, PlacementProvider: provider, ExecutionAccess: provider,
 		PlacementScope: "native-test", OwnershipEnforced: true, SessionLease: lease, LeaseOwner: "bounds", LeaseTTL: 30 * time.Second,
-		SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: engine, Close: func() error { return nil }}, nil
 		},
 	})

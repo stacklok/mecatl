@@ -11,7 +11,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	memoryadapter "github.com/stacklok/mecatl/internal/adapter/memory"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 const defaultAttemptDiscoveryInterval = time.Second
@@ -134,8 +134,16 @@ func recoverAttempt(ctx context.Context, cfg Config, reg *providerRegistry, sess
 		workerCfg.Workspace = workspace
 		workerCfg.Model = model
 		workerCfg.LearningMode, workerCfg.LearningSensitivity, workerCfg.SkillActivationPolicy = learningPolicyForWorkspace(cfg, workspace)
+		// Route through the reflection slot like online and explicit reflection
+		// (buildConfiguredReflectionObserver): the slot's target, with its own effort,
+		// replaces the source session's model; reflection otherwise runs at Auto.
+		reflectionProvider := atAuto(entry.provider)
+		if slotProvider, slotProviderID, slotModel, ok := resolveAuxiliarySlotTarget(cfg, reg, slotReflection, reflectionProvider, providerID, model); ok {
+			reflectionProvider, providerID, model = slotProvider, slotProviderID, slotModel
+			workerCfg.Model = model
+		}
 		var err error
-		reflector, err = agent.NewEvidenceReflector(atAuto(entry.provider), session.ProviderModelID{ProviderID: providerID, ModelID: model}, buildTokenCounter(workerCfg), agent.ReflectionLimits{})
+		reflector, err = agent.NewEvidenceReflector(reflectionProvider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, buildTokenCounter(workerCfg), agent.ReflectionLimits{})
 		if err != nil {
 			return errors.Join(errAttemptSetupTransient, err)
 		}
@@ -152,11 +160,7 @@ func recoverAttempt(ctx context.Context, cfg Config, reg *providerRegistry, sess
 				return learning.FailureEvidenceUnavailable, nil
 			}
 			source = loaded
-			reattacher, ok := placements.(server.PlacementReattacher)
-			if !ok {
-				return learning.FailureNone, errAttemptSetupTransient
-			}
-			binding, err := reattacher.Reattach(prepareCtx, server.PlacementReattachRequest{
+			binding, err := placements.Reattach(prepareCtx, server.PlacementReattachRequest{
 				Ref: source.EnvironmentRef, Principal: source.Owner, Scope: placementScope,
 			})
 			if err != nil || binding.Ref != source.EnvironmentRef || binding.Environment.Workspace() == nil {

@@ -158,6 +158,12 @@ export interface SessionMcpServer {
 
 /** Session-creation fields map directly onto CreateSessionRequest. @public */
 export interface CreateSessionOptions {
+  /**
+   * Named AgentDef to bind this session's root to. Requires the
+   * `session_agent_definitions` server feature; the SDK verifies the server
+   * echoes the bound name verbatim.
+   */
+  agentDefinitionName?: string;
   /** Configured server-global MCP servers selected for a diagnostic session. */
   debugMcpServers?: string[];
   /** Existing session ID used to create a separate diagnostic session. */
@@ -186,16 +192,73 @@ export interface ForkSessionOptions {
   providerId?: string;
   /** Requested reasoning-effort tier for the forked session. */
   reasoningEffort?: string;
+  /**
+   * Clear inherited provider/model overrides back to the server default.
+   *
+   * Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws
+   * `UnsupportedFeatureError` rather than letting an older gRPC server silently
+   * drop the field (or an older HTTP server reject it with `400`).
+   */
+  resetModel?: boolean;
+  /**
+   * Clear inherited reasoning-effort override back to unset (server/alias default).
+   *
+   * Requires `ServerFeature.SessionModelReset`; otherwise the SDK throws
+   * `UnsupportedFeatureError` rather than letting an older gRPC server silently
+   * drop the field (or an older HTTP server reject it with `400`).
+   */
+  resetReasoningEffort?: boolean;
   /** Human-readable title for the forked session. */
   title?: string;
   /** Opaque source-scoped selector for an existing worktree. */
   worktreeSelector?: string;
 }
 
+/** Changes accepted by {@link Session.setModel}. Omitted fields keep their current value. @public */
+export interface SetModelOptions {
+  /**
+   * New model on the session's own provider, or `""` to reset the explicit
+   * provider/model override back to the server's configured default on the same
+   * provider. Resetting in place with `""` requires both
+   * `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`.
+   * A provider change is not supported here: fork the session with
+   * `client.sessions.fork` instead.
+   */
+  modelId?: string;
+  /**
+   * The session's provider, when a client that picked a provider and model pair
+   * wants a different provider to fail instead of being switched to by accident.
+   * Must not be non-empty when `modelId` is `""`.
+   */
+  providerId?: string;
+  /**
+   * New reasoning-effort tier, with the vocabulary of
+   * {@link CreateSessionOptions.reasoningEffort}. `""` clears it to unset, so the
+   * operator's alias/slot or reasoning-effort setting applies if there is one.
+   * `"auto"` is a tier of its own that overrides the operator setting and uses
+   * the provider default, so a client with an "Auto" choice sends `"auto"`, not `""`.
+   */
+  reasoningEffort?: string;
+}
+
 /** Optional overrides accepted when clearing a session. @public */
 export interface ClearSessionOptions {
   /** Opaque source-scoped selector for an existing worktree. */
   worktreeSelector?: string;
+}
+
+/** Options accepted by {@link Session.transcript}. @public */
+export interface SessionTranscriptOptions extends RequestOptions {
+  /**
+   * Session incarnation to verify, matching an audit record's agent-instance
+   * reference. Requires the `transcript_point` server feature.
+   */
+  incarnation?: string;
+  /**
+   * Tool-call ID to locate in the transcript or compaction archive. Requires
+   * `incarnation` and the `transcript_point` server feature.
+   */
+  toolCallId?: string;
 }
 
 /** A durable Mecatl session handle. @public */
@@ -324,11 +387,15 @@ export interface Session {
   /**
    * Reads the authoritative model-visible conversation.
    *
-   * @param options - Request headers, cancellation signal, and deadline.
+   * Pass `incarnation` (and optionally `toolCallId`) to verify a session incarnation
+   * or locate a specific tool call; requires `ServerFeature.TranscriptPoint`.
+   *
+   * @param options - Optional transcript-point selector plus request headers, cancellation signal, and deadline.
    * @returns The ordered transcript without provider-private replay fields.
    * @throws `ProtocolError` when the server response is missing or mismatched.
+   * @throws `UnsupportedFeatureError` when `incarnation` or `toolCallId` is set on a server without `transcript_point`.
    */
-  transcript(options?: RequestOptions): Promise<SessionTranscript>;
+  transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript>;
   /**
    * Replaces the title of an eligible session.
    *
@@ -345,6 +412,28 @@ export interface Session {
    * @returns The resulting authoritative snapshot.
    */
   setMode(mode: SessionMode, options?: RequestOptions): Promise<SessionSnapshot>;
+  /**
+   * Changes the model and/or reasoning effort of an idle session in place, on the
+   * session's own provider. The session keeps its identity, history and usage; a
+   * provider change is not supported here and needs `client.sessions.fork`.
+   *
+   * Servers advertise support as `ServerFeature.SessionModelSwitch`; check
+   * `client.server.compatibility()` first and fork when it is absent. Clearing
+   * `modelId` to `""` resets an explicit provider/model override back to the
+   * server default on the same provider (requires both
+   * `ServerFeature.SessionModelSwitch` and `ServerFeature.SessionModelReset`; a
+   * cross-provider reset fails with error code `model_reset_requires_fork`, so
+   * fall back to `client.sessions.fork(id, { resetModel: true })`). Clearing
+   * `reasoningEffort` to `""` clears the explicit effort override back to
+   * server/alias/slot defaults (`fork` accepts `resetReasoningEffort: true` for
+   * the same reset across forks).
+   *
+   * @param change - New model and/or reasoning effort. At least one is required.
+   * @param options - Request headers, cancellation signal, and deadline.
+   * @returns The resulting authoritative snapshot, whose resolved model describes
+   * the new model.
+   */
+  setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot>;
   /**
    * Requests one out-of-band compaction pass.
    *
@@ -760,12 +849,42 @@ class SessionImpl implements Session {
     return this.#snapshot(response.session, "GetSession");
   }
 
-  async transcript(options?: RequestOptions): Promise<SessionTranscript> {
+  async transcript(options?: SessionTranscriptOptions): Promise<SessionTranscript> {
     this.#operations.assertOpen();
+    let requestOptions: RequestOptions | undefined = options;
+    let incarnation: string | undefined;
+    let toolCallId: string | undefined;
+    if (options !== undefined) {
+      ({ incarnation, toolCallId, ...requestOptions } = options);
+    }
+    const hasPointSelector =
+      (incarnation !== undefined && incarnation !== "") ||
+      (toolCallId !== undefined && toolCallId !== "");
+    if (hasPointSelector) {
+      const preflightOptions =
+        requestOptions === undefined
+          ? undefined
+          : (() => {
+              const copy = { ...requestOptions };
+              Reflect.deleteProperty(copy, "onHeader");
+              Reflect.deleteProperty(copy, "onTrailer");
+              return copy;
+            })();
+      const features = await this.#operations.features(preflightOptions);
+      if (!features.has(ServerFeature.TranscriptPoint)) {
+        throw new UnsupportedFeatureError(ServerFeature.TranscriptPoint, {
+          transport: this.#operations.transportKind,
+        });
+      }
+    }
     const response = await this.#operations.unary(
       HarnessService.method.getSessionTranscript,
-      { sessionId: this.id },
-      options,
+      {
+        ...(incarnation !== undefined && incarnation !== "" ? { incarnation } : {}),
+        sessionId: this.id,
+        ...(toolCallId !== undefined && toolCallId !== "" ? { toolCallId } : {}),
+      },
+      requestOptions,
     );
     const transcript = projectSessionTranscript(response, this.id);
     if (transcript === undefined) {
@@ -794,6 +913,21 @@ class SessionImpl implements Session {
       options,
     );
     return this.#snapshot(response.session, "SetMode");
+  }
+
+  async setModel(change: SetModelOptions, options?: RequestOptions): Promise<SessionSnapshot> {
+    this.#operations.assertOpen();
+    const response = await this.#operations.unary(
+      HarnessService.method.setModel,
+      {
+        modelId: change.modelId,
+        providerId: change.providerId,
+        reasoningEffort: change.reasoningEffort,
+        sessionId: this.id,
+      },
+      options,
+    );
+    return this.#snapshot(response.session, "SetModel");
   }
 
   async compact(options?: RequestOptions): Promise<boolean> {
@@ -1175,6 +1309,15 @@ class ClientImpl implements Client {
             };
           }
           const compatibility = await this.#compatibility(requestOptions, false);
+          if (
+            request.agentDefinitionName !== undefined &&
+            request.agentDefinitionName !== "" &&
+            !compatibility.features.has(ServerFeature.SessionAgentDefinitions)
+          ) {
+            throw new UnsupportedFeatureError(ServerFeature.SessionAgentDefinitions, {
+              transport: this.#transportKind,
+            });
+          }
           if (request.execution !== undefined) {
             if (!compatibility.features.has(ServerFeature.ExecutionTemplates)) {
               throw new UnsupportedFeatureError(ServerFeature.ExecutionTemplates, {
@@ -1218,6 +1361,16 @@ class ClientImpl implements Client {
             request,
             createSessionAffinity(input, requestOptions),
           );
+          if (
+            request.agentDefinitionName !== undefined &&
+            request.agentDefinitionName !== "" &&
+            response.resolvedAgentDefinitionName !== request.agentDefinitionName
+          ) {
+            throw new ProtocolError(
+              "CreateSession did not echo the requested agent definition name",
+              { transport: this.#transportKind },
+            );
+          }
           lease?.finish(true);
           return this.#session(
             response.sessionId,
@@ -1230,6 +1383,16 @@ class ClientImpl implements Client {
         }
       },
       fork: async (sourceSessionId, input = {}, requestOptions) => {
+        if (input.resetModel === true || input.resetReasoningEffort === true) {
+          // An older gRPC server drops the unknown reset fields and would keep the
+          // source session's overrides, so refuse instead of succeeding silently.
+          const compatibility = await this.#compatibility(requestOptions, false);
+          if (!compatibility.features.has(ServerFeature.SessionModelReset)) {
+            throw new UnsupportedFeatureError(ServerFeature.SessionModelReset, {
+              transport: this.#transportKind,
+            });
+          }
+        }
         const response = await this.#unary(
           HarnessService.method.forkSession,
           {

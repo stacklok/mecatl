@@ -278,3 +278,90 @@ func TestViewInvalidPolicyNoReplacement(t *testing.T) {
 		})
 	}
 }
+
+const sliceListFixtureSource = `package owner
+type Child struct { Label string }
+type Other struct { Label string }
+type Record struct {
+ Others []Other
+ Children []Child
+ More *[]Child
+}
+type RecordView struct { value *Record }
+type ChildView struct { value *Child }
+type OtherView struct { value *Other }
+`
+
+func TestViewSliceListAliases(t *testing.T) {
+	cfg := viewFixture(t, "view")
+	cfg.Types = []string{"RecordView", "ChildView", "OtherView"}
+	writeFixture(t, filepath.Join(cfg.Dir, "owner.go"), sliceListFixtureSource)
+	if err := Generate(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	first := readFixture(t, filepath.Join(cfg.Dir, cfg.Output))
+	for _, want := range []string{
+		"func (v RecordView) Children() ChildList {\n\tif v.value == nil {\n\t\treturn ChildList{}",
+		"func (v RecordView) More() (ChildList, bool) {",
+		"func (v RecordView) Others() OtherList {",
+		"// ChildList is an immutable slice view over ChildView elements.\ntype ChildList = dtogenViews.SliceView[Child, ChildView]",
+		"// OtherList is an immutable slice view over OtherView elements.\ntype OtherList = dtogenViews.SliceView[Other, OtherView]",
+	} {
+		if !strings.Contains(first, want) {
+			t.Errorf("generated output lacks %q", want)
+		}
+	}
+	// Three accessors, two instantiations: the shared alias is emitted once, in name order.
+	if n := strings.Count(first, "type ChildList ="); n != 1 {
+		t.Errorf("ChildList declared %d times", n)
+	}
+	if strings.Index(first, "type ChildList =") > strings.Index(first, "type OtherList =") {
+		t.Error("aliases are not sorted by name")
+	}
+	if err := Generate(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if first != readFixture(t, filepath.Join(cfg.Dir, cfg.Output)) {
+		t.Fatal("nondeterministic output")
+	}
+	writeFixture(t, filepath.Join(cfg.Dir, "owner_test.go"), `package owner
+import "testing"
+func TestLists(t *testing.T){
+ r:=Record{Children:[]Child{{Label:"a"}}};v:=dtogenViewRecordView(&r)
+ var l ChildList=v.Children();if l.Len()!=1||l.At(0).Label()!="a"{t.Fatal("alias navigation")}
+ var z RecordView;var o OtherList=z.Others();if o.Len()!=0{t.Fatal("zero")}
+}
+`)
+	runOwner(t, cfg, "")
+}
+
+func TestViewSliceListCollisions(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"handwritten declaration", sliceListFixtureSource + "type ChildList int\n", "collides with generated ChildList"},
+		{"distinct children", `package owner
+type A struct { Label string }
+type B struct { Label string }
+type Record struct { As []A; Bs []B }
+type RecordView struct { value *Record }
+type ItemView struct { value *A }
+type Item struct { value *B }
+`, "slice view alias ItemList collides"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := viewFixture(t, "view")
+			cfg.Types = []string{"RecordView", "ChildView", "OtherView"}
+			if tc.name != "handwritten declaration" {
+				cfg.Types = []string{"RecordView", "ItemView", "Item"}
+			}
+			writeFixture(t, filepath.Join(cfg.Dir, "owner.go"), tc.source)
+			before := repositoryState(t, filepath.Dir(cfg.Dir))
+			err := Generate(context.Background(), cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+			if !reflect.DeepEqual(before, repositoryState(t, filepath.Dir(cfg.Dir))) {
+				t.Fatal("failure changed artifacts")
+			}
+		})
+	}
+}

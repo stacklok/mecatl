@@ -1,7 +1,100 @@
-    method func (*SessionRuntime).Cancel(context.Context) error
+    method func (*Authoring).AddUsage(run *session.RunID, request *session.ModelRequestID, purpose string, report session.UsageReport) (session.UsageID, error)
+    method func (*Authoring).ReplaceModelBinding(v session.ModelBinding) error
+    method func (*Authoring).ReplaceRootInstructions(v session.RootInstructions) error
+    method func (*Authoring).ReplaceToolCatalog(v session.ToolCatalog) error
+    method func (*Authoring).ReplaceUsage(id session.UsageID, report session.UsageReport) error
+    method func (*Authoring).ReplaceUserInstructions(v session.UserInstructions) error
+    method func (*Run).Cancel() error
+    method func (*Run).RetryCommit() error
+    method func (*Run).Status() RunStatus
+    method func (*Run).Wait(ctx context.Context) (RunResult, error)
+    method func (*SessionRuntime).ActiveRun() (*Run, bool)
+    method func (*SessionRuntime).Commit(waitCtx context.Context, fn func(*Authoring) error) (session.CommitResult, error)
     method func (*SessionRuntime).GroupID() id.GroupID
-    method func (*SessionRuntime).Run(context.Context, session.UserInput) error
+    method func (*SessionRuntime).ID() id.SessionID
+    method func (*SessionRuntime).Reload(ctx context.Context) error
+    method func (*SessionRuntime).RetryCommit(waitCtx context.Context) (session.CommitResult, error)
     method func (*SessionRuntime).SessionID() id.SessionID
-    method func (*SessionRuntime).Snapshot(context.Context) (session.Snapshot, error)
+    method func (*SessionRuntime).Shutdown(drainCtx context.Context) error
+    method func (*SessionRuntime).Snapshot() (session.Snapshot, error)
+    method func (*SessionRuntime).StartRun(in RunInput) (*Run, error)
+    method func (*SessionRuntime).Subscribe(opts SubscribeOptions) (SubscribeState, *Subscription, error)
+    method func (*SessionRuntime).WaitCommit(waitCtx context.Context) (session.CommitResult, error)
+    method func (*Subscription).Close()
+    method func (*Subscription).Next(ctx context.Context) (Event, error)
+    method func (CommitRetryPolicy).Validate() error
+    method func (CommitSource).String() string
+    method func (CommitStatus).Clone() CommitStatus
+    method func (CommitStatus).Equal(other CommitStatus) bool
+    method func (CommitStatusPhase).String() string
+    method func (CommitStatusPhase).Valid() bool
+    method func (Config).Validate() error
+    method func (Event).Summary() string
+    method func (EventKind).String() string
+    method func (ProvisionalInvocation).Clone() ProvisionalInvocation
+    method func (RunStage).String() string
+    method func (RunState).String() string
+const CommitSourceOutOfBand CommitSource = 0
+const CommitSourceRun CommitSource = 1
+const CommitStatusCleared CommitStatusPhase = 1
+const CommitStatusRetrying CommitStatusPhase = 3
+const CommitStatusWaitingRetry CommitStatusPhase = 2
+const EventCommitStatus EventKind = 8
+const EventCommitted EventKind = 0
+const EventModelProgress EventKind = 2
+const EventProvisionalDiscarded EventKind = 4
+const EventProvisionalTruncated EventKind = 3
+const EventReloaded EventKind = 1
+const EventRunEnded EventKind = 7
+const EventRunPaused EventKind = 6
+const EventRunStage EventKind = 5
+const RunStageAdmission RunStage = 2
+const RunStageCaptureFailed RunStage = 6
+const RunStageCloseout RunStage = 7
+const RunStageCompleted RunStage = 8
+const RunStageInitial RunStage = 0
+const RunStageInvoke RunStage = 3
+const RunStageOutcomeCommit RunStage = 4
+const RunStageRequestCommit RunStage = 1
+const RunStageTools RunStage = 5
+const RunStateDone RunState = 2
+const RunStatePaused RunState = 1
+const RunStateRunning RunState = 0
+func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
+func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
+type Authoring struct{}
+type CommitRetryPolicy struct{BaseBackoff time.Duration; MaxBackoff time.Duration; MaxAttempts int; RecoveryBudget time.Duration; Rand func() float64}
+type CommitSource int
+type CommitStatus struct{Phase CommitStatusPhase; Attempt int; MaxAttempts int; NextAttemptAt time.Time; Proposal history.CommitRef}
+type CommitStatusEvent struct{Source CommitSource; Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage; Status CommitStatus}
+type CommitStatusPhase int
+type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
+type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; CommitRetry CommitRetryPolicy; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor}
+type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent; CommitStatus *CommitStatusEvent}
+type EventKind int
+type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
+type ProvisionalCall struct{ProviderCallID string; Name string; Arguments []byte}
+type ProvisionalContent struct{Kind session.ResponseContentKind; Parts []ProvisionalTextPart}
+type ProvisionalDiscardedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
+type ProvisionalInvocation struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Items []ProvisionalItem; Usage *session.UsageReport; Status *modelexec.InvocationStatus; Truncated bool}
+type ProvisionalItem struct{ItemIndex int; Content *ProvisionalContent; Call *ProvisionalCall}
+type ProvisionalTextPart struct{PartIndex int; Text string}
+type ProvisionalTruncatedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
+type ReloadedEvent struct{Snapshot session.Snapshot}
+type Run struct{}
+type RunEndedEvent struct{Run *Run; RunID session.RunID; Result RunResult; Err error}
+type RunInput struct{UserInput *session.UserInput; EffectiveInput *session.EffectiveInput; Parameters format.ParametersV1; UsagePurpose string; MaxModelSteps int}
+type RunPausedEvent struct{Run *Run; RunID session.RunID; Stage RunStage; Result RunResult; Err error}
+type RunResult struct{Stage RunStage; RunID session.RunID; UserInputID session.UserInputID; ModelSteps int; ToolCalls int; ToolCommit session.CommitResult; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind modelexec.OutcomeKind; OutcomeCommit session.CommitResult; ResponseTerminal session.ResponseTerminalClass; FailureClass session.InvocationFailureClass; FailureMetadata *modelexec.FailureMetadata; RequestedCalls []session.RequestedCallID; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; CloseoutCommit session.CommitResult; EndReason session.RunEndedReason; ReloadRequired bool}
+type RunStage int
+type RunStageEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage}
+type RunState int
+type RunStatus struct{State RunState; Result RunResult; Err error; CommitStatus *CommitStatus}
 type SessionRuntime struct{}
-var ErrNotImplemented error
+type SubscribeOptions struct{Buffer int}
+type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalInvocation; CommitStatus *CommitStatusEvent}
+type Subscription struct{}
+var ErrNoInvoker error
+var ErrRunEnded error
+var ErrSubscriberLagged error
+var ErrSubscriptionClosed error

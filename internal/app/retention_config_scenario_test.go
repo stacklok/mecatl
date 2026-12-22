@@ -8,7 +8,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
-	"github.com/stacklok/mecatl/internal/sessionretention"
+	"github.com/stacklok/mecatl/serverkit/sessionretention"
 )
 
 func TestSessionStorageContinuity_Scenario6_RetentionConfigPrecedence(t *testing.T) {

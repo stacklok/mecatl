@@ -53,6 +53,9 @@ vars:
     - engine
     - agentdef
     - internal/adaptersupport
+    - contracts
+    - identitybroker
+    - serverkit
     - contracts/gen/go/mecatl/driver
     - adapters
     - authn/oidc
@@ -81,6 +84,13 @@ vars:
   GORELEASER_VERSION: v2.16.0
   # -race needs cgo on Linux.
   RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
+  # Root-module packages that test:race:shard runs on CI runners of their own: each
+  # is one long test binary that would otherwise set the length of the whole suite.
+  RACE_SHARD_DTOGEN: ./internal/dtogen
+  RACE_SHARD_TUI: ./cmd/mecatui/ui
+  RACE_SHARD_APP: ./internal/app
+  # The server shard also runs the serverkit module (serverkit/server is its longest test binary).
+  RACE_SHARD_SERVER: ./internal/identitybrokerintegration ./internal/serverintegration
 
 # Release binaries build with CGO_ENABLED=0; test the same configuration.
 # The checkout workspace is the default; an inherited GOWORK (including off) wins.
@@ -116,6 +126,13 @@ tasks:
       # it here keeps the importable-core module compiling alongside the binaries.
       - cd engine && go build ./...
       - cd internal/adaptersupport && go build ./...
+      - cd contracts && go build ./...
+      # The identity broker is its own module so the session server and outside
+      # hosts can embed it without the root module.
+      - cd identitybroker && go build ./...
+      # The serverkit module holds the session server (serverkit/server) and the
+      # packages it needs, so an outside host can serve the Harness API from it.
+      - cd serverkit && go build ./...
       - cd contracts/gen/go/mecatl/driver && go build ./...
       - cd adapters && go build ./...
       # agentdef is the agent definition format shared by the identity broker
@@ -354,9 +371,9 @@ tasks:
       #   3. the generated cask passes Homebrew's own rubocop rules.
       # Note `brew style` is called WITHOUT --cask: that flag requires the
       # file to live in a real tap and rejects a path under dist/.
-      # Cask/StanzaOrder is skipped because .goreleaser.yaml's custom_block puts
-      # postflight_steps at the top of the cask; drop the exception once that
-      # moves to GoReleaser's hooks.post.install_steps.
+      # Cask/StanzaOrder is skipped because GoReleaser emits on_intel/on_arm
+      # inside on_macos/on_linux in an order the cop rejects; drop the exception
+      # once GoReleaser generates them in canonical order.
       - cmd: |
           set -eu
           arch="$(ls dist/mecatl_*_"$(go env GOOS)"_"$(go env GOARCH)".tar.gz)"
@@ -560,6 +577,127 @@ tasks:
       - task: test:_suite
         vars: {RACE: '-race'}
 
+  # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
+  # test binaries of up to 17 minutes under -race, so their top-level tests are
+  # split into parts; app and server run their RACE_SHARD_* packages, and server also runs the
+  # serverkit module; `root` runs every other root package; `modules` runs every other module and
+  # the microvm_dev gates.
+  # Together the shards run exactly test:race.
+  test:race:shard:
+    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, tui1-3, app, server, root, or modules)
+    requires:
+      vars:
+        - name: SHARD
+          enum: [dtogen1, dtogen2, dtogen3, tui1, tui2, tui3, app, server, root, modules]
+    cmds:
+      - task: 'test:_race-shard-{{.SHARD}}'
+
+  # TestTaskGenerationAndFreshness alone takes about a third of dtogen under -race.
+  test:_race-shard-dtogen1:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '1', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-dtogen2:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '2', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-dtogen3:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '3', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+
+  test:_race-shard-tui1:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '1', PARTS: '3'}
+
+  test:_race-shard-tui2:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '2', PARTS: '3'}
+
+  test:_race-shard-tui3:
+    internal: true
+    cmds:
+      - task: test:_race-split
+        vars: {PACKAGE: '{{.RACE_SHARD_TUI}}', PART: '3', PARTS: '3'}
+
+  test:_race-shard-app:
+    internal: true
+    cmds:
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_APP}}'}
+
+  test:_race-shard-server:
+    internal: true
+    cmds:
+      - task: test:_module
+        vars: {MODULE: serverkit, RACE: '-race'}
+      - task: test:_race-packages
+        vars: {PACKAGES: '{{.RACE_SHARD_SERVER}}'}
+
+  test:_race-shard-root:
+    internal: true
+    cmds:
+      - task: test:_race-root-rest
+
+  test:_race-shard-modules:
+    internal: true
+    vars:
+      MODULES: {ref: 'without .GO_MODULES "." "serverkit"'}
+    deps:
+      - for: {var: MODULES}
+        task: test:_module
+        vars: {MODULE: '{{.ITEM}}', RACE: '-race'}
+      - task: test:microvm-dev-tag
+        vars: {RACE: '-race'}
+
+  test:_race-packages:
+    internal: true
+    requires:
+      vars: [PACKAGES]
+    cmds:
+      - '{{.RACE_CGO}} go test -mod=readonly -timeout=20m -race {{.PACKAGES}}'
+
+  # Runs part PART of PARTS of one package's top-level tests, examples, and fuzz
+  # seed corpora. With SOLO, part 1 is that one test and the other parts share the
+  # rest. Listing with -race reuses the objects the run itself needs.
+  test:_race-split:
+    internal: true
+    requires:
+      vars: [PACKAGE, PART, PARTS]
+    vars:
+      SOLO: '{{default "" .SOLO}}'
+    cmds:
+      - |
+        set -eu -o pipefail
+        names="$({{.RACE_CGO}} go test -mod=readonly -race -list '.*' {{.PACKAGE}} | grep -E '^(Test|Example|Fuzz)' | awk -v parts={{.PARTS}} -v part={{.PART}} -v solo={{.SOLO | shellQuote}} '
+          solo == "" { if (NR % parts == part % parts) print; next }
+          $0 == solo { found = 1; if (part == 1) print; next }
+          part > 1 && (n++ % (parts - 1)) == part - 2 { print }
+          END { if (solo != "" && !found) exit 1 }')"
+        # An empty -run pattern would run every test of the package.
+        test -n "$names"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race -run "^($(printf '%s\n' "$names" | paste -sd '|' -))$" {{.PACKAGE}}
+
+  test:_race-root-rest:
+    internal: true
+    cmds:
+      - |
+        set -eu -o pipefail
+        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}} {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}} {{.RACE_SHARD_SERVER}})"
+        packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
+        # An empty list would make go test run only the current directory.
+        test -n "$packages"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race $packages
+
   # Unlike ordinary test tasks, workspace variants explicitly select this checkout.
   test:workspace:
     desc: Run the complete offline workspace test suite against this checkout
@@ -635,14 +773,15 @@ tasks:
       - go test .github/scripts/module-publication-workflow_test.go
 
   test:module-publication:
-    desc: Check releaseable module pins against main and compile the published adapters tag through the public Go proxy without workspace replacements.
+    desc: Check releaseable module pins against main and compile the published adapters and serverkit tags through the public Go proxy without workspace replacements; VERSION checks that tag of MODULE (adapters by default, or session) instead of its pin.
     vars:
-      VERSION: '{{.VERSION | default ""}}'
-    env:
-      MODULE_PUBLICATION_VERSION: '{{.VERSION}}'
+      VERSION: '{{.VERSION | default .MODULE_PUBLICATION_VERSION | default ""}}'
+      MODULE: '{{.MODULE | default .MODULE_PUBLICATION_MODULE | default "adapters"}}'
     cmds:
       - sh .github/scripts/check-module-publication_test.sh
-      - sh .github/scripts/check-module-publication.sh
+      # Inline and quoted, not an env: block: Task lets an exported
+      # MODULE_PUBLICATION_* override env:, which would beat an explicit MODULE= or VERSION=.
+      - MODULE_PUBLICATION_MODULE={{shellQuote .MODULE}} MODULE_PUBLICATION_VERSION={{shellQuote .VERSION}} sh .github/scripts/check-module-publication.sh
 
   test:authn-standalone:
     desc: Prove the opt-in OIDC module builds and tests with GOWORK=off.
@@ -663,6 +802,30 @@ tasks:
     cmds:
       - sh .github/scripts/execution-consumer.sh
 
+  test:server-consumer:
+    desc: Build the session server's import closure in a throwaway module against the published engine and agentdef (needs network; fails on skew).
+    cmds:
+      - sh .github/scripts/server-consumer.sh
+
+  test:serverkit-consumer:
+    desc: Build and run serverkit/testdata/consumer, the reference host, from a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network; last line PASS). SIBLINGS=checkout (default, CI) takes every repository module in the host's graph (engine, contracts, identitybroker, agentdef) from the checkout; SIBLINGS=published takes the versions serverkit/go.mod pins from the proxy (run it when publishing the serverkit module). SERVERKIT_CONSUMER_SIBLINGS in the environment works too.
+    vars:
+      SIBLINGS: '{{.SIBLINGS | default .SERVERKIT_CONSUMER_SIBLINGS | default "checkout"}}'
+    cmds:
+      # Inline and quoted, not an env: block: Task lets an exported
+      # SERVERKIT_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
+      - SERVERKIT_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/serverkit-consumer.sh
+
+  test:server-tests-standalone:
+    desc: Build the serverkit module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
+    cmds:
+      - sh .github/scripts/server-tests-standalone.sh
+
+  server:closure:
+    desc: Check and count what serverkit/server reaches in this repository's modules and third-party modules (#3093).
+    cmds:
+      - go test ./internal/apicheck -run TestServerImportClosure -v -count=1
+
   test:microvm-standalone:
     desc: Prove the opt-in microVM module builds and tests with GOWORK=off.
     cmds:
@@ -674,6 +837,43 @@ tasks:
     cmds:
       - cd integration/microvm && GOWORK=off go test ./...
 
+  test:serverkit-standalone:
+    desc: |
+      Prove the serverkit module builds, vets + tests with NO workspace
+      (GOWORK=off) against the sibling versions serverkit/go.mod pins: it, tests
+      included, never reaches the root module. Its go.mod must not require the
+      root module, its module graph must not hold it, and no package in its
+      `go list -deps -test` closure may belong to it. Until the engine API the
+      server uses is published (#3190, #3197) the build fails on the published
+      engine, so CI does not run this task yet; test:server-tests-standalone
+      runs the same build with the siblings taken from the checkout.
+    cmds:
+      - cmd: |
+          cd serverkit
+          if go mod edit -json | grep -E '"Path": "github\.com/stacklok/mecatl"'; then
+            echo "serverkit/go.mod requires the root module" >&2
+            exit 1
+          fi
+          if go mod edit -json | grep -E '"Replace"'; then
+            echo "serverkit/go.mod has a replace directive; a publishable module has none" >&2
+            exit 1
+          fi
+      - cd serverkit && GOWORK=off go build ./...
+      - cd serverkit && GOWORK=off go vet ./...
+      - cmd: |
+          cd serverkit
+          modules="$(GOWORK=off go list -m all)" || exit 1
+          if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl '; then
+            echo "the serverkit module's graph holds the root module" >&2
+            exit 1
+          fi
+          deps="$(GOWORK=off go list -deps -test -f '{{"{{"}}.ImportPath{{"}}"}} {{"{{"}}with .Module{{"}}"}}{{"{{"}}.Path{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)" || exit 1
+          if printf '%s\n' "$deps" | grep -E ' github\.com/stacklok/mecatl$'; then
+            echo "the serverkit module, tests included, reaches root module packages" >&2
+            exit 1
+          fi
+      - cd serverkit && GOWORK=off go test ./...
+
   test:engine-standalone:
     desc: |
       Prove the engine module builds + tests with NO workspace and NO host-repo
@@ -683,6 +883,36 @@ tasks:
     cmds:
       - cd engine && GOWORK=off go build ./...
       - cd engine && GOWORK=off go test ./...
+
+  test:identitybroker-standalone:
+    desc: |
+      Prove the identity broker module builds, vets + tests with NO workspace
+      (GOWORK=off): it, tests included, never reaches the root module or engine.
+      Its go.mod must not require either, its module graph must not hold either
+      (a require adds it without failing the build), and no package in its
+      `go list -deps -test` closure may belong to either. CI's Build job runs it.
+    cmds:
+      - cmd: |
+          cd identitybroker
+          if go mod edit -json | grep -E '"Path": "github\.com/stacklok/mecatl(/engine)?"'; then
+            echo "identitybroker/go.mod requires the root module or engine" >&2
+            exit 1
+          fi
+      - cd identitybroker && GOWORK=off go build ./...
+      - cd identitybroker && GOWORK=off go vet ./...
+      - cmd: |
+          cd identitybroker
+          modules="$(GOWORK=off go list -m all)" || exit 1
+          if printf '%s\n' "$modules" | grep -E '^github\.com/stacklok/mecatl(/engine)? '; then
+            echo "the identity broker module's graph holds the root module or engine" >&2
+            exit 1
+          fi
+          deps="$(GOWORK=off go list -deps -test -f '{{"{{"}}.ImportPath{{"}}"}} {{"{{"}}with .Module{{"}}"}}{{"{{"}}.Path{{"}}"}}{{"{{"}}end{{"}}"}}' ./...)" || exit 1
+          if printf '%s\n' "$deps" | grep -E ' github\.com/stacklok/mecatl(/engine)?$'; then
+            echo "the identity broker module, tests included, reaches root module or engine packages" >&2
+            exit 1
+          fi
+      - cd identitybroker && GOWORK=off go test ./...
 
   test:provider-standalone:
     desc: |
@@ -702,6 +932,21 @@ tasks:
       - cd provider/openai && GOWORK=off GOPROXY='{{.GOPROXY}}' go test ./...
       - cd provider/openaichat && GOWORK=off GOPROXY='{{.GOPROXY}}' go build ./...
       - cd provider/openaichat && GOWORK=off GOPROXY='{{.GOPROXY}}' go test ./...
+
+  test:kernel:smoke:
+    desc: |
+      Run the opt-in LIVE bounded kernel smoke test (provider/openai/kernel,
+      build tag kernel_live) against OpenRouter or OpenAI with a harmless mock
+      tool. Costs a small amount of real API spend and requires network access;
+      NOT part of `task test`, `task test:provider-standalone`, or CI. Export
+      OPENROUTER_API_KEY or OPENAI_API_KEY in your shell first.
+    preconditions:
+      - sh: test -n "$OPENROUTER_API_KEY" -o -n "$OPENAI_API_KEY"
+        msg: |-
+          Neither OPENROUTER_API_KEY nor OPENAI_API_KEY is set.
+          Export one in your shell first, then re-run `task test:kernel:smoke`.
+    cmds:
+      - cd provider/openai && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./kernel -run TestLiveSmoke
 
   test:actions:
     desc: |
@@ -745,8 +990,9 @@ tasks:
 
   executor:smoke:
     desc: |
-      Build the executor workload image, serve it with throwaway mTLS certificates,
-      and check files, commands, and client authentication through mecaexec. Pass
+      Build the executor image, serve it from /.mecatl in a third-party image with
+      throwaway mTLS certificates, and check files, commands, environment, and client
+      authentication through mecaexec. Pass
       `-- --keep` to leave the container running for manual testing. NOT part of
       `task test`.
     preconditions:
@@ -1205,6 +1451,9 @@ tasks:
       # single source of truth across the module boundary.
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd contracts && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd identitybroker && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd serverkit && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts/gen/go/mecatl/driver && "$GOLANGCI_LINT" run --config ../../../../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd adapters && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1230,24 +1479,35 @@ tasks:
 
       govulncheck has no native allowlist, so the JSON stream is filtered through
       .github/scripts/govulncheck-gate.go (a `go run` filter — no jq/external
-      tool): it fails on any NEW reachable vuln while accepting a documented
-      allowlist. The ROOT module allowlist is EMPTY (the toolhive v0.31.0 bump
-      pulled a fixed docker/docker, clearing GO-2026-4887/4883/5617/5668/5746);
-      the ENGINE module is STRICT (no allowlist). `pipefail` + the gate's
-      fail-closed checks make a govulncheck error a hard fail, never a vacuous
-      pass. Supply-chain hygiene that travels with the engine library when
-      the downstream consumer pins it. See issue #118.
+      tool): it fails on any NEW reachable vuln or EXPIRED allowlist entry while
+      accepting time-boxed `OSV-ID:until=YYYY-MM-DD` entries. The ROOT and
+      identity broker modules temporarily allowlist GO-2026-6810/6812/6813 (go-jose/v3 via
+      toolhive/pkg/authserver -> ory/fosite@v0.49.0, mitigated by ToolHive's
+      fositejose guards; see .github/workflows/ci.yml) until 2027-01-10; the
+      ENGINE and library modules are STRICT (no allowlist). `pipefail` + the
+      gate's fail-closed checks make a govulncheck error a hard fail, never a
+      vacuous pass. Supply-chain hygiene that travels with the engine library
+      when the downstream consumer pins it. See issue #118.
     cmds:
       # `set -o pipefail` per cmd: go-task does NOT enable it, so without it a
       # mid-scan govulncheck crash (after the JSON `config` preamble) would let
       # the gate see zero findings and pass green. pipefail propagates the
       # govulncheck failure, matching the CI job.
-      - cmd: set -o pipefail; go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run .github/scripts/govulncheck-gate.go # v1.8.0 — no allowlist (toolhive v0.31.0 cleared the docker/docker vulns)
+      - cmd: set -o pipefail; go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run .github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # engine/ is a separate module — `./...` from the root does NOT cross the
       # module boundary, so its scan is a second invocation against engine/go.mod.
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # contracts/ is the published module of the generated Harness API code; its own
+      # grpc/protobuf/x/net pins, not the root's selected versions, are what outside clients get.
+      - cmd: set -o pipefail; cd contracts && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The serverkit module is published for outside hosts of the Harness API. go.work
+      # is active, so this scans the workspace-selected versions, not serverkit/go.mod's
+      # own pins; it moves to GOWORK=off once the sibling tags exist (#3197). No allowlist.
+      - cmd: set -o pipefail; cd serverkit && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      # The identity broker carries toolhive/pkg/authserver: the root's allowlist, same expiry.
+      - cmd: set -o pipefail; cd identitybroker && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go GO-2026-6810:until=2027-01-10 GO-2026-6812:until=2027-01-10 GO-2026-6813:until=2027-01-10 # v1.8.0 — go-jose/v3 via toolhive/pkg/authserver -> ory/fosite@v0.49.0 (ory/fosite#892)
       # Opt-in OIDC and microVM modules: independently scan their sensitive closures.
       - cmd: set -o pipefail; cd authn/oidc && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd environment/microvm && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../../.github/scripts/govulncheck-gate.go # v1.8.0
@@ -1270,6 +1530,7 @@ tasks:
       - '"$GOLANGCI_LINT" run --allow-parallel-runners --fix ./...'
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
+      - 'cd serverkit && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd environment/microvm && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd provider/ssefilter && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
@@ -1305,6 +1566,9 @@ tasks:
       - bash .github/scripts/ensure-perf-dashboard-noindex_test.sh
       - bash .github/scripts/deslop-workflow_test.sh
       - bash .github/scripts/microvm-ci-release_test.sh
+      - sh .github/scripts/go-cache-trim_test.sh
+      - sh .github/scripts/server-consumer_test.sh
+      - sh .github/scripts/serverkit-consumer_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py
@@ -1347,9 +1611,9 @@ tasks:
       - cd {{.MODULE | shellQuote}} && GOWORK=off go mod tidy
 
   deps:sync:
-    desc: Synchronize member dependency versions with this checkout's workspace
+    desc: Synchronize member dependency versions and standalone checksums with this checkout's workspace
     cmds:
-      - GOWORK={{.GO_WORKFILE | shellQuote}} go work sync
+      - python3 .github/scripts/deps-sync.py {{.GO_WORKFILE | shellQuote}}
 
   tidy:
     desc: Alias for deps:sync (workspace synchronization, not standalone tidy)

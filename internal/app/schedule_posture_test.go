@@ -19,7 +19,7 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 // schedule_posture_test.go pins the Schedule tool's posture surface:
@@ -282,6 +282,13 @@ func TestFireDelivery_ScheduleToolNoteLands(t *testing.T) {
 	if !strings.Contains(captured.StablePrefix, reportsBack) {
 		t.Errorf("StablePrefix missing the fire-result-delivery reports-back instruction\ngot StablePrefix (first 800):\n%s",
 			firstN(captured.StablePrefix, 800))
+	}
+	// The schedule-setup instruction (#3116) rides the same Role-layer note:
+	// the model must learn that only the owner approves a schedule, and that
+	// it may not call one ready before the create's setup line says so.
+	if !strings.Contains(captured.StablePrefix, scheduleSetupNote) {
+		t.Errorf("StablePrefix missing the schedule-setup instruction\ngot StablePrefix (first 1200):\n%s",
+			firstN(captured.StablePrefix, 1200))
 	}
 }
 

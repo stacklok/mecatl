@@ -34,8 +34,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
-	contract "github.com/stacklok/mecatl/internal/mcpbroker"
-	"github.com/stacklok/mecatl/internal/testutil/oauthbrowser"
+	"github.com/stacklok/mecatl/identitybroker/testutil/oauthbrowser"
+	contract "github.com/stacklok/mecatl/serverkit/mcpbroker"
 )
 
 // registerClientSpy wraps storage.NewMemoryStorage(), recording whether

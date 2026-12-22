@@ -18,8 +18,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/placement"
-	"github.com/stacklok/mecatl/internal/adapter/mcp"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 func TestKindExecutionExpiredRunAllowsFinalReferenceRetireAndDelete(t *testing.T) {
@@ -134,7 +133,7 @@ func TestKindExecutionServiceExplicitIDRetriesReuseOneAllocation(t *testing.T) {
 	store := &kindInitialCreateBarrierStore{Store: memstore.New(), target: id, release: make(chan struct{})}
 	newService := func() *server.Service {
 		engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test"})
-		svc, newErr := server.NewService(server.Config{Engine: engine, Store: store, PlacementProvider: provider, PlacementScope: "kind-explicit-id", OwnershipEnforced: true, SessionEngine: func(context.Context, server.ProviderSelector, []mcp.ServerConfig, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
+		svc, newErr := server.NewService(server.Config{Engine: engine, Store: store, PlacementProvider: provider, PlacementScope: "kind-explicit-id", OwnershipEnforced: true, SessionEngine: func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 			return server.SessionEngineResult{Engine: engine}, nil
 		}})
 		if newErr != nil {

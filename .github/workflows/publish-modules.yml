@@ -128,8 +128,20 @@ jobs:
       branch: ${{ needs.preflight.outputs.branch }}
       parent: ${{ needs.preflight.outputs.source }}
 
-  engine:
+  identitybroker:
     needs: [preflight, agentdef]
+    uses: ./.github/workflows/publish-module.yml
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    with:
+      module: identitybroker
+      source: ${{ needs.preflight.outputs.source }}
+      versions: ${{ needs.preflight.outputs.versions }}
+      branch: ${{ needs.preflight.outputs.branch }}
+      parent: ${{ needs.agentdef.outputs.head }}
+
+  engine:
+    needs: [preflight, identitybroker]
     uses: ./.github/workflows/publish-module.yml
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -138,10 +150,22 @@ jobs:
       source: ${{ needs.preflight.outputs.source }}
       versions: ${{ needs.preflight.outputs.versions }}
       branch: ${{ needs.preflight.outputs.branch }}
-      parent: ${{ needs.agentdef.outputs.head }}
+      parent: ${{ needs.identitybroker.outputs.head }}
+
+  contracts:
+    needs: [preflight, engine]
+    uses: ./.github/workflows/publish-module.yml
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    with:
+      module: contracts
+      source: ${{ needs.preflight.outputs.source }}
+      versions: ${{ needs.preflight.outputs.versions }}
+      branch: ${{ needs.preflight.outputs.branch }}
+      parent: ${{ needs.engine.outputs.head }}
 
   driver:
-    needs: [preflight, engine]
+    needs: [preflight, contracts]
     uses: ./.github/workflows/publish-module.yml
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -150,7 +174,7 @@ jobs:
       source: ${{ needs.preflight.outputs.source }}
       versions: ${{ needs.preflight.outputs.versions }}
       branch: ${{ needs.preflight.outputs.branch }}
-      parent: ${{ needs.engine.outputs.head }}
+      parent: ${{ needs.contracts.outputs.head }}
 
   ssefilter:
     needs: [preflight, driver]
@@ -236,6 +260,18 @@ jobs:
       branch: ${{ needs.preflight.outputs.branch }}
       parent: ${{ needs.openaichat.outputs.head }}
 
+  serverkit:
+    needs: [preflight, adapters]
+    uses: ./.github/workflows/publish-module.yml
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    with:
+      module: serverkit
+      source: ${{ needs.preflight.outputs.source }}
+      versions: ${{ needs.preflight.outputs.versions }}
+      branch: ${{ needs.preflight.outputs.branch }}
+      parent: ${{ needs.adapters.outputs.head }}
+
   # Reached only after every selected module passes public proof. Reconcile all
   # remaining consumers, including root/runtime/test and unselected publishable
   # modules, preserving development replacements. No additional modules are tagged.
@@ -243,7 +279,7 @@ jobs:
   # null represents a deleted sum file. This is a current-run Actions artifact,
   # not a cache or executable patch; adoption-pr validates it on a fresh runner.
   reconcile:
-    needs: [preflight, adapters]
+    needs: [preflight, serverkit]
     if: ${{ !inputs.preflight_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -252,7 +288,7 @@ jobs:
     env:
       SOURCE: ${{ needs.preflight.outputs.source }}
       VERSIONS: ${{ needs.preflight.outputs.versions }}
-      PARENT: ${{ needs.adapters.outputs.head }}
+      PARENT: ${{ needs.serverkit.outputs.head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,7 +297,7 @@ jobs:
           path: tooling
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.adapters.outputs.head }}
+          ref: ${{ needs.serverkit.outputs.head }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
@@ -292,7 +328,7 @@ jobs:
   # merge commit, tags must actually be ancestors of main. Concurrency above does
   # not reserve a release across PR review waits: humans coordinate open adoptions.
   adoption-pr:
-    needs: [preflight, adapters, reconcile]
+    needs: [preflight, serverkit, reconcile]
     if: ${{ !inputs.preflight_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -300,7 +336,7 @@ jobs:
     env:
       SOURCE: ${{ needs.preflight.outputs.source }}
       VERSIONS: ${{ needs.preflight.outputs.versions }}
-      PARENT: ${{ needs.adapters.outputs.head }}
+      PARENT: ${{ needs.serverkit.outputs.head }}
       BRANCH: ${{ needs.preflight.outputs.branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -332,7 +368,7 @@ jobs:
           --branch "$BRANCH" --metadata "$RUNNER_TEMP/prepared/metadata.json"
 
   summary:
-    needs: [preflight, agentdef, engine, driver, ssefilter, adaptersupport, oidc, anthropic, openai, openaichat, adapters, reconcile, adoption-pr]
+    needs: [preflight, agentdef, identitybroker, engine, contracts, driver, ssefilter, adaptersupport, oidc, anthropic, openai, openaichat, adapters, serverkit, reconcile, adoption-pr]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -28,6 +28,16 @@ type fakeScheduleLister struct {
 	lastDeleteName, lastPauseName, lastResumeName, lastFireName, lastFiresName, lastGetname       string
 	created                                                                                       client.ScheduleSpec
 	nextFire                                                                                      time.Time
+	// Setup: createSetup is the status a created or updated schedule reads with;
+	// setUpErrs fail successive setups in order, then setUp answers.
+	createSetup                          *client.ScheduleSetup
+	setUp                                client.ScheduleSetup
+	setUpRenewal                         bool
+	setUpErrs                            []error
+	setUpCalls, revokeCalls, updateCalls int
+	setUpDigests                         []string
+	lastRevokeName                       string
+	updated                              client.ScheduleSpec
 }
 
 func (f *fakeScheduleLister) ListSchedules(context.Context) ([]client.Schedule, error) {
@@ -54,7 +64,7 @@ func (f *fakeScheduleLister) GetSchedule(_ context.Context, name string) (client
 func (f *fakeScheduleLister) CreateSchedule(_ context.Context, spec client.ScheduleSpec) (client.Schedule, error) {
 	f.createCalls++
 	f.created = spec
-	row := client.Schedule{Spec: spec, State: client.ScheduleState{NextFireAt: f.nextFire}}
+	row := client.Schedule{Spec: spec, State: client.ScheduleState{NextFireAt: f.nextFire}, Setup: f.createSetup}
 	if f.err == nil {
 		f.schedules = append(f.schedules, row)
 	}
@@ -78,6 +88,34 @@ func (f *fakeScheduleLister) PauseSchedule(_ context.Context, name string) error
 func (f *fakeScheduleLister) ResumeSchedule(_ context.Context, name string) error {
 	f.resumeCalls++
 	f.lastResumeName = name
+	return f.err
+}
+func (f *fakeScheduleLister) UpdateSchedule(_ context.Context, spec client.ScheduleSpec) (client.Schedule, error) {
+	f.updateCalls++
+	f.updated = spec
+	row := client.Schedule{Spec: spec, State: client.ScheduleState{NextFireAt: f.nextFire}, Setup: f.createSetup}
+	if f.err == nil {
+		for i := range f.schedules {
+			if f.schedules[i].Spec.Name == spec.Name {
+				f.schedules[i] = row
+			}
+		}
+	}
+	return row, f.err
+}
+func (f *fakeScheduleLister) SetUpSchedule(_ context.Context, _, digest string) (client.ScheduleSetup, bool, error) {
+	f.setUpCalls++
+	f.setUpDigests = append(f.setUpDigests, digest)
+	if len(f.setUpErrs) > 0 {
+		err := f.setUpErrs[0]
+		f.setUpErrs = f.setUpErrs[1:]
+		return client.ScheduleSetup{}, false, err
+	}
+	return f.setUp, f.setUpRenewal, f.err
+}
+func (f *fakeScheduleLister) RevokeScheduleGrant(_ context.Context, name string) error {
+	f.revokeCalls++
+	f.lastRevokeName = name
 	return f.err
 }
 func (f *fakeScheduleLister) ListFires(_ context.Context, name string) ([]client.ScheduleFire, error) {

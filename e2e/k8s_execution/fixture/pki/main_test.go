@@ -32,8 +32,7 @@ func TestQualificationTemplateGrant(t *testing.T) {
 	found := false
 	templates := []string{
 		"go",
-		"incompatible-derivative",
-		"operator-utility",
+		"python",
 		"quota-cas",
 		"quota-kube",
 		"workspace-delete",

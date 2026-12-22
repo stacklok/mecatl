@@ -88,11 +88,11 @@ func TestModelResponseViewEmptyAndFailureOutputs(t *testing.T) {
 func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 	s := interactionFixture(t, "pending")
 	id := s.state.view.lifecycle.pending
-	usage := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}}}, Raw: &OpaqueProviderData{Producer: "p", Format: "usage", Version: 1, Data: []byte{0xff, 0}}}
+	usage := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}, SelectedModel: new("model")}, {SelectedRoute: new("route")}}}
 	expectedUsage := usage.Clone()
 	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Evidence: &ObservedEvidence{Detail: new(""), Correlation: new("opaque")}, Private: &OpaqueProviderData{Producer: "p", Format: "unknown", Version: 19, Data: []byte{0xff, 0, 1}}, Items: []ResponseItem{
 		{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Text: new("  exact\n")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/unknown", Source: MediaSourceInline, InlineData: []byte{0xff, 0}}}}}},
-		{Call: &RequestedCall{Name: "", Arguments: []byte{}}},
+		{Call: &RequestedCall{Name: "tool", Arguments: []byte{}}},
 		{Content: &ResponseContent{Kind: ResponseContentReasoning}},
 		{Call: &RequestedCall{Name: "unknown", Arguments: []byte{0xff, 0, '{'}}},
 		{Content: &ResponseContent{Kind: ResponseContentRefusal, Parts: []ContentPart{}}},
@@ -115,7 +115,8 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 	for _, p := range []*int64{counters.Input, counters.Output, counters.CacheRead, counters.CacheWrite, counters.Reasoning} {
 		*p = 99
 	}
-	usage.Raw.Data[0] = 0
+	*usage.Buckets[0].SelectedModel = "changed"
+	usage.Buckets[1] = UsageBucket{}
 	if response.Equal(expected) {
 		t.Fatal("mutation control did not change source")
 	}
@@ -144,9 +145,11 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 				panic("missing usage counter")
 			}
 		}
-		raw, ok := usageReport.Raw()
-		if !ok || raw.Producer() != "p" || raw.Format() != "usage" || raw.Version() != 1 {
-			panic("missing raw usage")
+		if model, ok := usageReport.Buckets().At(0).SelectedModel(); !ok || model != "model" {
+			panic("missing usage model")
+		}
+		if route, ok := usageReport.Buckets().At(1).SelectedRoute(); !ok || route != "route" {
+			panic("missing usage route")
 		}
 		evidence, ok := view.Evidence()
 		if !ok {
@@ -191,26 +194,25 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 			t.Fatalf("usage %s = %d, %t", counter.name, got, ok)
 		}
 	}
-	raw, ok := usageReport.Raw()
-	if !ok || raw.Producer() != "p" || raw.Format() != "usage" || raw.Version() != 1 || !bytes.Equal(raw.Data().Copy(), []byte{0xff, 0}) {
-		t.Fatal("usage raw changed")
+	if !usageReport.MutableClone().Equal(expectedUsage) {
+		t.Fatal("usage changed")
 	}
 	private, _ := view.Private()
 	if private.Producer() != "p" || private.Format() != "unknown" || private.Version() != 19 || !bytes.Equal(private.Data().Copy(), expected.Private.Data) {
 		t.Fatal("private changed")
 	}
-	data := raw.Data().Copy()
-	clear(data)
-	data = private.Data().Copy()
+	exportedUsage := usageReport.MutableClone()
+	*exportedUsage.Buckets[0].SelectedModel = "changed"
+	exportedUsage.Buckets[1] = UsageBucket{}
+	data := private.Data().Copy()
 	clear(data)
 	dto := record.MutableClone()
 	clear(dto.Payload)
 	callValue, _ := view.Items().At(3).Call()
 	clear(callValue.Arguments().Copy())
 	clear(view.CallAt(1).Arguments().Copy())
-	raw, _ = usageReport.Raw()
-	if !bytes.Equal(raw.Data().Copy(), expectedUsage.Raw.Data) {
-		t.Fatal("usage byte export aliases")
+	if !usageReport.MutableClone().Equal(expectedUsage) {
+		t.Fatal("usage export aliases")
 	}
 	evidence, _ = view.Evidence()
 	if detail, ok := evidence.Detail(); !ok || detail != "" {

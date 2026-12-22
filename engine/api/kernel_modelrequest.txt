@@ -7,13 +7,13 @@
     method func (AssistantItemView).MutableClone() format.AssistantItem
     method func (AssistantItemView).Output() (ContentBlockView, bool)
     method func (AssistantItemView).Refusal() (ContentBlockView, bool)
-    method func (AssistantMessageView).Items() views.SliceView[format.AssistantItem, AssistantItemView]
+    method func (AssistantMessageView).Items() AssistantItemList
     method func (AssistantMessageView).MutableClone() format.AssistantMessage
     method func (AssistantMessageView).Private() (OpaqueProviderDataView, bool)
     method func (ConstructionResult).Recipe() session.ConstructionRecipe
     method func (ConstructionResult).Request() Request
     method func (ContentBlockView).MutableClone() format.ContentBlock
-    method func (ContentBlockView).Parts() views.SliceView[format.ContentPart, ContentPartView]
+    method func (ContentBlockView).Parts() ContentPartList
     method func (ContentPartView).Media() (MediaView, bool)
     method func (ContentPartView).MutableClone() format.ContentPart
     method func (ContentPartView).Text() (string, bool)
@@ -43,13 +43,14 @@
     method func (OpaqueProviderDataView).Version() int64
     method func (Request).API() string
     method func (Request).CID() contentid.CID
-    method func (Request).Conversation() views.SliceView[format.ConversationItem, ConversationItemView]
+    method func (Request).Conversation() ConversationItemList
+    method func (Request).IsZero() bool
     method func (Request).Model() string
     method func (Request).MutableClone() format.RequestV1
-    method func (Request).RootInstructions() views.SliceView[format.ContentBlock, ContentBlockView]
+    method func (Request).RootInstructions() ContentBlockList
     method func (Request).Settings() ModelSettingsView
-    method func (Request).Tools() views.SliceView[format.ToolDefinition, ToolDefinitionView]
-    method func (Request).UserInstructions() views.SliceView[format.ContentBlock, ContentBlockView]
+    method func (Request).Tools() ToolDefinitionList
+    method func (Request).UserInstructions() ContentBlockList
     method func (ToolCallView).Arguments() views.Bytes
     method func (ToolCallView).MutableClone() format.ToolCall
     method func (ToolCallView).Name() string
@@ -60,17 +61,21 @@
     method func (ToolDefinitionView).Name() string
     method func (ToolResultView).MutableClone() format.ToolResult
     method func (ToolResultView).Outcome() format.ToolOutcome
-    method func (ToolResultView).Parts() views.SliceView[format.ContentPart, ContentPartView]
+    method func (ToolResultView).Parts() ContentPartList
     method func (ToolResultView).ProviderCallID() string
     method func (UserMessageView).MutableClone() format.UserMessage
-    method func (UserMessageView).Parts() views.SliceView[format.ContentPart, ContentPartView]
+    method func (UserMessageView).Parts() ContentPartList
 func Construct(source Source, parameters format.ParametersV1, limits codec.Limits) (ConstructionResult, error)
 func Reconstruct(snapshot session.Snapshot, requestID session.ModelRequestID, limits codec.Limits) (Request, error)
+type AssistantItemList = views.SliceView[format.AssistantItem, AssistantItemView]
 type AssistantItemView struct{}
 type AssistantMessageView struct{}
 type ConstructionResult struct{}
+type ContentBlockList = views.SliceView[format.ContentBlock, ContentBlockView]
 type ContentBlockView struct{}
+type ContentPartList = views.SliceView[format.ContentPart, ContentPartView]
 type ContentPartView struct{}
+type ConversationItemList = views.SliceView[format.ConversationItem, ConversationItemView]
 type ConversationItemView struct{}
 type MediaView struct{}
 type ModelSettingsView struct{}
@@ -78,6 +83,8 @@ type OpaqueProviderDataView struct{}
 type Request struct{}
 type Source interface{ActiveRun() session.RunID; RecordAt(int) session.RecordView; RecordCount() int; Records() iter.Seq[session.RecordView]; SessionID() id.SessionID}
 type ToolCallView struct{}
+type ToolDefinitionList = views.SliceView[format.ToolDefinition, ToolDefinitionView]
 type ToolDefinitionView struct{}
 type ToolResultView struct{}
 type UserMessageView struct{}
+var ErrIncompatiblePrivateReplay error

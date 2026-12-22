@@ -20,18 +20,20 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	"sigs.k8s.io/yaml"
 
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig"
+	"github.com/stacklok/mecatl/identitybroker/adapter/brokerconfig/brokerconfigtest"
 	mcpadapter "github.com/stacklok/mecatl/internal/adapter/mcp"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/cliconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig"
-	"github.com/stacklok/mecatl/internal/identitybroker/adapter/brokerconfig/brokerconfigtest"
 )
 
 func chartDir(t *testing.T) string {
 	t.Helper()
 	return "."
 }
+
+const fixtureIssuer = "https://oidc-issuer.execution-qualification.svc.cluster.local:8443"
 
 func TestExecutionTemplateClientChartRequiresOwnerGrants(t *testing.T) {
 	base := []string{"template", "qualification", ".", "-f", "../../mecatl-execution-kind/mecak8s-values.yaml", "--set-string", "execution.templateRevision=v1-" + strings.Repeat("a", 64)}
@@ -40,12 +42,25 @@ func TestExecutionTemplateClientChartRequiresOwnerGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := deploymentFromRender(t, rendered).Spec.Template.Spec.Containers[0].Args
-	for _, expected := range []string{"--execution-template-id=go", "--execution-template-revision=v1-" + strings.Repeat("a", 64), "--execution-allowed-subjects=alice"} {
+	for _, expected := range []string{
+		"--execution-template-id=go",
+		"--execution-template-revision=v1-" + strings.Repeat("a", 64),
+		"--execution-allowed-principal=" + fixtureIssuer + "|alice",
+	} {
 		if !slices.Contains(args, expected) {
 			t.Fatalf("client chart omitted %q", expected)
 		}
 	}
-	for _, invalid := range [][]string{{"--set-json", "execution.allowedSubjects=[]"}, {"--set", "execution.profile=go"}, {"--set-json", `execution.allowedSubjects=["alice,anyone"]`}} {
+	for _, invalid := range [][]string{
+		{"--set-json", "execution.allowedPrincipals=[]"},
+		{"--set", "execution.profile=go"},
+		{
+			"--set-json",
+			"execution.allowedPrincipals=[]",
+			"--set-json",
+			`execution.allowedSubjects=["alice,anyone"]`,
+		},
+	} {
 		if output, err := helm(t, append(append([]string{}, base...), invalid...)...); err == nil {
 			t.Fatalf("unsafe execution client values rendered: %s", output)
 		}
@@ -53,7 +68,17 @@ func TestExecutionTemplateClientChartRequiresOwnerGrants(t *testing.T) {
 }
 
 func TestExecutionAllowedPrincipalsChart(t *testing.T) {
-	base := []string{"template", "qualification", ".", "-f", "../../mecatl-execution-kind/mecak8s-values.yaml", "--set-string", "execution.templateRevision=v1-" + strings.Repeat("a", 64), "--set-json", "execution.allowedSubjects=[]"}
+	base := []string{
+		"template",
+		"qualification",
+		".",
+		"-f",
+		"../../mecatl-execution-kind/mecak8s-values.yaml",
+		"--set-string",
+		"execution.templateRevision=v1-" + strings.Repeat("a", 64),
+		"--set-json",
+		"execution.allowedPrincipals=[]",
+	}
 	subID := []string{"--set", "oidc.ownerIdentity=sub_id", "--set", "oidc.acceptedClientIDs={mecatui}"}
 	principals := []string{"--set-json", `execution.allowedPrincipals=[{"issuer":"https://idp.example","subject":"alice"},{"issuer":"https://idp.example","subject":"auth0|bob"},{"issuer":"http://127.0.0.1:5556/dex","subject":"team carol"},{"issuer":"https://idp.example/tenant%2Fa","subject":"dave"}]`}
 	for name, extra := range map[string][]string{"owner identity off": nil, "owner identity sub_id": subID} {

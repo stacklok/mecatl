@@ -46,17 +46,29 @@ on the Go toolchain version that `go.work` declares.
 
 - **`engine`** is the core plus reference adapters. It never imports the root module,
   so a library consumer pulls in only a handful of small dependencies.
-- **The root module** holds the host: heavy adapters, the API server, composition, and
-  the binaries.
+- **The root module** holds the host: heavy adapters, composition, and the binaries.
+  `internal/app` and the `cmd` mains import the API server from `serverkit`.
+- **`serverkit`** is the session layer: the gRPC and HTTP API server (`serverkit/server`)
+  and the packages it needs. It imports `engine`, `contracts`, `identitybroker` and a
+  short list of third-party modules, never the root module, so an outside service can
+  serve the Harness API from it. It is experimental, with no compatibility promise
+  between minor versions.
 - **`provider/*`** modules each pair the engine with one vendor SDK, so an embedder
   fetches only the providers it uses.
 - **`adapters`** publishes the `jsonlstore` and `redisstore` stores and the
   `grpcdriver` remote store client.
 - **Smaller modules** isolate narrow dependencies: `authn/oidc`,
-  `environment/microvm`, `internal/adaptersupport`, the driver contracts, and the
-  `integration/microvm` test harness. `agentdef` holds the agent definition format
+  `environment/microvm`, `internal/adaptersupport`, `contracts` (the Harness and
+  execution protocol code and the session-affinity constants), the driver contracts,
+  and the `integration/microvm` test harness. `agentdef` holds the agent definition format
   that the engine's `agentfs` adapter and the identity broker share, so the broker
   reads definitions without importing the engine.
+- **`identitybroker`** holds the identity broker and its adapters, with its
+  contract in `identitybroker/contract`, which imports only the standard library and
+  `golang-jwt/jwt/v5`. It never imports the root module, so the session server and an
+  outside host can embed the broker. It is published as an experimental module with no
+  compatibility promise; see its
+  [compatibility policy](../identitybroker/COMPATIBILITY.md).
 
 ### How the direction is enforced
 
@@ -108,7 +120,7 @@ sequenceDiagram
   S-->>C: relay public events
 ```
 
-1. The gRPC and HTTP adapters (`internal/adapter/server`) and the ACP adapter
+1. The gRPC and HTTP adapters (`serverkit/server`) and the ACP adapter
    (`internal/adapter/acp`) hand the prompt to the same `server.Service`.
 2. The service loads the session, confirms this process holds its lease, reattaches
    its execution environment, and mints a run ID.
@@ -148,11 +160,21 @@ skips the server and calls `Engine.Run` directly.
 | Path | Contents |
 | --- | --- |
 | `internal/app` | `app.Build`, the shared assembly of engine and service. The `cmd` mains and their shared `internal/cliconfig` wiring import it |
-| `internal/adapter/server` | gRPC, HTTP/SSE, ownership, scheduling, and the run relay |
 | `internal/adapter/*` | Host adapters: file system and shell (`osfs`, `tools`), stores and leases, MCP, telemetry, settings (`permconfig`), provider resilience, compaction (`tokenizer`), memory, and more |
 | `internal/configgen`, `internal/apicheck` | Generators and gates for the configuration reference and API snapshots |
 | `internal/buildinfo` | The build identity stamped into every binary |
 | `contracts/` | Protobuf sources (`proto/`) and generated Go code (`gen/`) for the public, driver, and execution APIs |
+
+### Serverkit module (`serverkit/`)
+
+| Path | Contents |
+| --- | --- |
+| `server` | The API server: gRPC, HTTP/SSE, ownership, scheduling, and the run relay. `server/servertest` holds its test fixtures |
+| `mcpbroker`, `mcpapi` | The MCP broker contract the server consumes, and the MCP value types it shares with the MCP client adapter |
+| `agentcredential` | In-memory identity broker credentials of registered agents |
+| `childstore` | The store wrapper that admits each child session after it is saved and before it runs |
+| `resourceurl` | The canonical protected-resource URL identity |
+| `sessionretention`, `creatediag`, `sysprincipal` | The retention selection policy, remote-create progress records, and the system-principal names the server reads |
 
 ### Binaries (`cmd/`)
 
@@ -250,4 +272,5 @@ Elsewhere: [`tui.md`](tui.md) (mecatui contributor standards),
 - [Contributor instructions in `AGENTS.md`](../AGENTS.md)
 - [Building on Mecatl](../user-docs/building/index.md)
 - [Embed the engine](../user-docs/building/go/embed-engine.md)
+- [Host the session service](../user-docs/building/go/host-session-service.md)
 - [Public documentation](../user-docs/intro.md)

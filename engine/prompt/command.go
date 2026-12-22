@@ -187,15 +187,22 @@ var DefaultCommandDirs = []string{".mecatl/commands", ".claude/commands"}
 //
 // Invocation grammar: an input is a command iff, after trimming leading spaces,
 // it begins with "/" followed by a non-empty command name made of letters,
-// digits, '-', '_', or '.'. The remainder (after the name) is split on
-// whitespace into positional arguments.
+// digits, '-', '_', or '.'. The remainder (after the name) has leading and
+// trailing whitespace trimmed for "$ARGUMENTS" and fallback appending
+// (preserving internal spaces, quotes, and newlines) and is split on whitespace
+// into positional arguments.
 //
 // Template substitution, applied to the command body:
-//   - "$ARGUMENTS" → all arguments joined by a single space (empty if none).
+//   - "$ARGUMENTS" → raw trimmed trailing arguments (empty if none).
 //   - "$1", "$2", … → the corresponding positional argument (1-based); a
 //     reference past the end of the argument list expands to the empty string.
 //   - Any other "$"-prefixed token is left intact, so bodies may contain literal
 //     shell-style variables the model is meant to see.
+//   - Fallback: when trailing arguments are non-empty and no placeholder
+//     received an argument ("$ARGUMENTS" did not appear and no "$N" matched
+//     1 <= N <= len(args)), the trimmed trailing arguments are appended as
+//     "\n\nARGUMENTS: <args>" (or "ARGUMENTS: <args>" when the body is empty or
+//     whitespace-only).
 //
 // Frontmatter: an optional leading YAML frontmatter block (delimited by a "---"
 // line at the very start and a closing "---" line) is stripped before
@@ -234,7 +241,7 @@ func (e *DirCommandExpander) Expand(ctx context.Context, input string) (string, 
 	if e.source == nil {
 		return input, false, nil
 	}
-	name, args, ok := parseCommand(input)
+	name, rawArgs, args, ok := parseCommand(input)
 	if !ok {
 		return input, false, nil
 	}
@@ -248,8 +255,8 @@ func (e *DirCommandExpander) Expand(ctx context.Context, input string) (string, 
 			}
 			return input, false, err
 		}
-		body := stripFrontmatter(string(data))
-		return substitute(body, args), true, nil
+		out, consumed := substitute(stripFrontmatter(string(data)), rawArgs, args)
+		return appendFallbackArguments(out, rawArgs, consumed), true, nil
 	}
 
 	// No matching command file in any directory: not an error, leave unchanged.
@@ -394,14 +401,15 @@ func capRunes(s string, limit int) string {
 }
 
 // parseCommand reports whether input is a command invocation and, if so, returns
-// the command name and the positional arguments. An input is a command iff it
-// begins (after leading whitespace) with "/" immediately followed by a non-empty
-// run of name characters (letters, digits, '-', '_', '.'). The remainder is
-// split on whitespace into args.
-func parseCommand(input string) (name string, args []string, ok bool) {
+// the command name, the trimmed raw argument remainder (preserving internal
+// spacing, quotes, and newlines), and the whitespace-split positional arguments.
+// An input is a command iff it begins (after leading whitespace) with "/"
+// immediately followed by a non-empty run of name characters (letters, digits,
+// '-', '_', '.').
+func parseCommand(input string) (name, rawArgs string, args []string, ok bool) {
 	s := strings.TrimLeft(input, " \t")
 	if !strings.HasPrefix(s, "/") {
-		return "", nil, false
+		return "", "", nil, false
 	}
 	s = s[1:]
 	// Find the end of the command name.
@@ -414,10 +422,11 @@ func parseCommand(input string) (name string, args []string, ok bool) {
 	}
 	name = s[:end]
 	if name == "" {
-		return "", nil, false
+		return "", "", nil, false
 	}
-	args = strings.Fields(s[end:])
-	return name, args, true
+	rawArgs = strings.TrimSpace(s[end:])
+	args = strings.Fields(rawArgs)
+	return name, rawArgs, args, true
 }
 
 // isNameRune reports whether r is allowed in a command name.
@@ -458,10 +467,13 @@ func stripFrontmatter(body string) string {
 }
 
 // substitute applies the placeholder rules ($ARGUMENTS, $1, $2, …) to body,
-// leaving any other "$"-prefixed token intact.
-func substitute(body string, args []string) string {
+// leaving any other "$"-prefixed token intact. consumed reports whether at
+// least one placeholder received an argument ($ARGUMENTS appeared, or a
+// positional $N matched 1 <= N <= len(args)).
+func substitute(body, rawArgs string, args []string) (string, bool) {
 	var b strings.Builder
 	b.Grow(len(body))
+	consumed := false
 	for i := 0; i < len(body); {
 		if body[i] != '$' {
 			b.WriteByte(body[i])
@@ -471,7 +483,8 @@ func substitute(body string, args []string) string {
 		// At a '$': try to match a known placeholder.
 		rest := body[i+1:]
 		if strings.HasPrefix(rest, "ARGUMENTS") {
-			b.WriteString(strings.Join(args, " "))
+			b.WriteString(rawArgs)
+			consumed = true
 			i += 1 + len("ARGUMENTS")
 			continue
 		}
@@ -484,8 +497,9 @@ func substitute(body string, args []string) string {
 			n := atoi(rest[:j])
 			if n >= 1 && n <= len(args) {
 				b.WriteString(args[n-1])
+				consumed = true
 			}
-			// Out-of-range positional expands to empty (placeholder consumed).
+			// Out-of-range positional expands to empty (does not consume args).
 			i += 1 + j
 			continue
 		}
@@ -493,7 +507,22 @@ func substitute(body string, args []string) string {
 		b.WriteByte('$')
 		i++
 	}
-	return b.String()
+	return b.String(), consumed
+}
+
+// appendFallbackArguments attaches raw trailing invocation arguments to an
+// expanded command body when rawArgs is non-empty and no placeholder consumed
+// an argument. When base is empty or whitespace-only it returns
+// "ARGUMENTS: " + rawArgs without leading blank lines; otherwise it trims
+// trailing CR/LF from base and separates the block with a single blank line.
+func appendFallbackArguments(base, rawArgs string, consumed bool) string {
+	if consumed || rawArgs == "" {
+		return base
+	}
+	if strings.TrimSpace(base) == "" {
+		return "ARGUMENTS: " + rawArgs
+	}
+	return strings.TrimRight(base, "\r\n") + "\n\nARGUMENTS: " + rawArgs
 }
 
 // atoi parses a run of ASCII digits into an int. The input is guaranteed by the

@@ -24,7 +24,7 @@ import (
 
 // startBufconnServer stands up an in-memory gRPC server (services registered
 // by register) and returns its listener. No real sockets: the fixture mirrors
-// internal/adapter/server's bufconn tests, tearing itself down via t.Cleanup
+// serverkit/server's bufconn tests, tearing itself down via t.Cleanup
 // (gs.Stop + lis.Close). It mounts the server with the protocol's REQUIRED
 // minimum snapshot capacity (grpc.MaxRecvMsgSize(MaxSnapshotBytes)) — the
 // same posture a conforming driver must take (see server.go) — so the
@@ -496,6 +496,27 @@ func TestDriverStorageCarriesExactPrivateEnvironmentRef(t *testing.T) {
 	got := metadataFromProto(entry, true)
 	if got.EnvironmentRef != want {
 		t.Fatalf("round-tripped environment ref = %+v, want %+v", got.EnvironmentRef, want)
+	}
+}
+
+func TestDriverStorageCarriesSessionModelAndEffortMetadata(t *testing.T) {
+	in := port.SessionDiscoveryMeta{
+		ID:              "s-effort",
+		ProviderID:      "anthropic",
+		ModelID:         "claude-opus-4-5",
+		ReasoningEffort: "xhigh",
+	}
+	entry, err := metadataToProto(in)
+	if err != nil {
+		t.Fatalf("metadataToProto: %v", err)
+	}
+	if entry.GetProviderId() != "anthropic" || entry.GetModelId() != "claude-opus-4-5" || entry.GetReasoningEffort() != "xhigh" {
+		t.Fatalf("driver entry = (%q, %q, %q)", entry.GetProviderId(), entry.GetModelId(), entry.GetReasoningEffort())
+	}
+	got := metadataFromProto(entry, true)
+	if got.ProviderID != in.ProviderID || got.ModelID != in.ModelID || got.ReasoningEffort != in.ReasoningEffort {
+		t.Fatalf("round-tripped meta = (%q, %q, %q), want (%q, %q, %q)",
+			got.ProviderID, got.ModelID, got.ReasoningEffort, in.ProviderID, in.ModelID, in.ReasoningEffort)
 	}
 }
 

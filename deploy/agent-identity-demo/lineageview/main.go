@@ -6,7 +6,7 @@
 // package as `mecak8s lineage`. It only lists and reads objects.
 //
 // `lineageview setup-buckets` is a one-shot admin command that creates the
-// two buckets with object lock and a default COMPLIANCE retention.
+// three buckets with object lock and a default COMPLIANCE retention.
 //
 // It is demo code: delete it with its directory.
 package main
@@ -90,17 +90,17 @@ func serve(ctx context.Context, args []string, getenv func(string) string, log *
 		if err != nil {
 			return err
 		}
-		session, standard := getenv("AUDIT_SESSION_BUCKET"), getenv("AUDIT_STANDARD_BUCKET")
-		if session == "" || standard == "" {
-			return errors.New("AUDIT_SESSION_BUCKET and AUDIT_STANDARD_BUCKET are required (or pass --file)")
+		session, schedule, standard := getenv("AUDIT_SESSION_BUCKET"), getenv("AUDIT_SCHEDULE_BUCKET"), getenv("AUDIT_STANDARD_BUCKET")
+		if session == "" || schedule == "" || standard == "" {
+			return errors.New("AUDIT_SESSION_BUCKET, AUDIT_SCHEDULE_BUCKET, and AUDIT_STANDARD_BUCKET are required (or pass --file)")
 		}
 		if v := getenv("POLL_INTERVAL"); v != "" {
 			if interval, err = time.ParseDuration(v); err != nil || interval <= 0 {
 				return fmt.Errorf("POLL_INTERVAL %q is not a positive duration", v)
 			}
 		}
-		st.source = fmt.Sprintf("s3://%s, s3://%s (object-locked)", session, standard)
-		p := &poller{s3: c, buckets: []string{session, standard}, store: st, log: log}
+		st.source = fmt.Sprintf("s3://%s, s3://%s, s3://%s (object-locked)", session, schedule, standard)
+		p := &poller{s3: c, buckets: []string{session, schedule, standard}, store: st, log: log}
 		poll = p.poll
 	}
 
@@ -167,6 +167,7 @@ func setupBucketsCommand(ctx context.Context, args []string, getenv func(string)
 		def          int
 	}{
 		{"AUDIT_SESSION_BUCKET", "AUDIT_SESSION_RETENTION_DAYS", 2},
+		{"AUDIT_SCHEDULE_BUCKET", "AUDIT_SCHEDULE_RETENTION_DAYS", 3},
 		{"AUDIT_STANDARD_BUCKET", "AUDIT_STANDARD_RETENTION_DAYS", 1},
 	} {
 		name := getenv(b.bucket)

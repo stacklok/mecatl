@@ -17,8 +17,9 @@
 // required [Policy], a caller-chosen nonzero writer-instance ID, and an optional
 // clock. [Session.BeginCommit] opens a [SessionCommit] for ordered provisional facts;
 // [Session.SubmitCommit] submits the batch atomically. [Load] reconstructs accepted
-// state from stored history. SessionCommit and Policy document admission, resource
-// limits, and submission failure handling.
+// state into a bound [Session], and [LoadSnapshot] reconstructs an immutable
+// [Snapshot] without writer configuration or a mutable handle. SessionCommit and
+// Policy document admission, resource limits, and submission failure handling.
 //
 // Records receive signed Unix-nanosecond timestamps on successful local admission;
 // commits receive a separate timestamp at first submission preparation. Frozen

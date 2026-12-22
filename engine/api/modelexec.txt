@@ -1,0 +1,67 @@
+    ifacemethod func (Invoker).Invoke(ctx context.Context, req modelrequest.Request, emit func(Progress)) (Outcome, error)
+    method func (*Interaction).Execute(opCtx context.Context) (Result, error)
+    method func (*Interaction).RetryCommit(opCtx context.Context) (Result, error)
+    method func (FailureMetadata).Clone() FailureMetadata
+    method func (FailureMetadata).Validate() error
+    method func (InvocationStatus).Clone() InvocationStatus
+    method func (InvocationStatus).DefaultSummary() string
+    method func (InvocationStatus).Equal(other InvocationStatus) bool
+    method func (InvocationStatusPhase).String() string
+    method func (InvocationStatusPhase).Valid() bool
+    method func (OutcomeKind).String() string
+    method func (Progress).Clone() Progress
+    method func (Progress).Summary() string
+    method func (RetryDisposition).String() string
+    method func (RetryDisposition).Valid() bool
+    method func (Stage).String() string
+    method func (TransportFailureKind).String() string
+    method func (TransportFailureKind).Valid() bool
+const InvocationStatusCleared InvocationStatusPhase = 1
+const InvocationStatusRetrying InvocationStatusPhase = 3
+const InvocationStatusWaitingBreaker InvocationStatusPhase = 4
+const InvocationStatusWaitingRetry InvocationStatusPhase = 2
+const InvocationStatusWaitingUpstream InvocationStatusPhase = 5
+const MaxInvocationStatusSummaryBytes untyped int = 512
+const OutcomeFailure OutcomeKind = 2
+const OutcomeNone OutcomeKind = 0
+const OutcomeResponse OutcomeKind = 1
+const RetryDispositionPermanent RetryDisposition = 2
+const RetryDispositionRetryable RetryDisposition = 1
+const RetryDispositionUnknown RetryDisposition = 0
+const StageAdmission Stage = 2
+const StageCaptureFailed Stage = 5
+const StageCompleted Stage = 6
+const StageInitial Stage = 0
+const StageInvoke Stage = 3
+const StageOutcomeCommit Stage = 4
+const StageRequestCommit Stage = 1
+const TransportFailureConnect TransportFailureKind = 2
+const TransportFailureConnectionReset TransportFailureKind = 4
+const TransportFailureDNS TransportFailureKind = 1
+const TransportFailureDecode TransportFailureKind = 6
+const TransportFailureNone TransportFailureKind = 0
+const TransportFailureTLS TransportFailureKind = 3
+const TransportFailureUnexpectedEOF TransportFailureKind = 5
+func New(gate sessiongate.Access, invoker Invoker, input StepInput) (*Interaction, error)
+func NewActiveUsageReport(buckets ...session.UsageBucket) *session.UsageReport
+func RequestIDFromContext(ctx context.Context) (session.ModelRequestID, bool)
+func WithRequestID(ctx context.Context, id session.ModelRequestID) context.Context
+type ContentDelta struct{ItemIndex int; PartIndex int; Kind session.ResponseContentKind; Text string}
+type FailureMetadata struct{RetryDisposition RetryDisposition; ProviderUnhealthy bool; RetryAfter time.Duration; HTTPStatus int; TransportKind TransportFailureKind}
+type Interaction struct{}
+type InvocationStatus struct{Phase InvocationStatusPhase; Attempt int; MaxAttempts int; NextAttemptAt time.Time; FailureClass session.InvocationFailureClass; HTTPStatus int; TransportKind TransportFailureKind; Summary string}
+type InvocationStatusPhase int
+type Invoker interface{Invoke(ctx context.Context, req modelrequest.Request, emit func(Progress)) (Outcome, error)}
+type Observer struct{OnStage func(Stage); OnProgress func(Progress)}
+type Outcome struct{Response *session.ModelResponse; Failure *session.InvocationFailure; FailureMetadata *FailureMetadata; Usage *session.UsageReport}
+type OutcomeKind int
+type Progress struct{ContentDelta *ContentDelta; CallDelta *RequestedCallDelta; UsageSnapshot *session.UsageReport; Status *InvocationStatus}
+type RequestedCallDelta struct{ItemIndex int; ProviderCallID string; Name string; Arguments []byte}
+type Result struct{Stage Stage; RunID session.RunID; RequestID session.ModelRequestID; Request modelrequest.Request; RequestCommit session.CommitResult; Invoked bool; OutcomeKind OutcomeKind; OutcomeCommit session.CommitResult; RequestedCalls []session.RequestedCallID; ResponseTerminal session.ResponseTerminalClass; FailureClass session.InvocationFailureClass; FailureMetadata *FailureMetadata; UsageID session.UsageID; UsageErr error; CaptureFailure *session.CaptureFailureEvidence; PendingUsage *session.UsageReport}
+type RetryDisposition int
+type Stage int
+type StepInput struct{Prepare func(*session.SessionCommit) error; Parameters format.ParametersV1; Limits codec.Limits; UsagePurpose string; Observer Observer}
+type TransportFailureKind int
+var ErrCaptureFailed error
+var ErrInteractionComplete error
+var ErrInvalid error

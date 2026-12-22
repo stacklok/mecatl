@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +27,7 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/hookexec"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/server"
+	"github.com/stacklok/mecatl/serverkit/server"
 )
 
 type discoveryResult struct {
@@ -43,13 +45,14 @@ type discoveryProviderResult struct {
 }
 
 type discoveryModel struct {
-	ProviderID   string `json:"provider_id"`
-	ModelID      string `json:"model_id"`
-	DisplayName  string `json:"display_name"`
-	Description  string `json:"description"`
-	Image        bool   `json:"image"`
-	Reasoning    bool   `json:"reasoning"`
-	ContextLimit int64  `json:"context_limit"`
+	ProviderID   string    `json:"provider_id"`
+	ModelID      string    `json:"model_id"`
+	DisplayName  string    `json:"display_name"`
+	Description  string    `json:"description"`
+	Image        bool      `json:"image"`
+	Reasoning    bool      `json:"reasoning"`
+	ContextLimit int64     `json:"context_limit"`
+	EffortLevels *[]string `json:"effort_levels,omitempty"`
 }
 
 func executeDiscovery(t *testing.T, inventory server.ModelInventory, args string) (session.ToolResult, discoveryResult) {
@@ -81,13 +84,15 @@ func fixtureModels() []*mecatlv1.ModelInfo {
 
 func copyDiscoveryModelInfo(model *mecatlv1.ModelInfo) mecatlv1.ModelInfo {
 	return mecatlv1.ModelInfo{
-		Id:           model.GetId(),
-		ProviderId:   model.GetProviderId(),
-		DisplayName:  model.GetDisplayName(),
-		Image:        model.GetImage(),
-		Reasoning:    model.GetReasoning(),
-		ContextLimit: model.GetContextLimit(),
-		PromptCached: model.GetPromptCached(),
+		Id:                model.GetId(),
+		ProviderId:        model.GetProviderId(),
+		DisplayName:       model.GetDisplayName(),
+		Image:             model.GetImage(),
+		Reasoning:         model.GetReasoning(),
+		ContextLimit:      model.GetContextLimit(),
+		PromptCached:      model.GetPromptCached(),
+		EffortLevels:      slices.Clone(model.GetEffortLevels()),
+		EffortLevelsKnown: model.GetEffortLevelsKnown(),
 	}
 }
 
@@ -335,7 +340,7 @@ func TestInvariant_agent_model_discovery_Scenario3_InventoryBoundCursor(t *testi
 		"addition": append(append([]*mecatlv1.ModelInfo(nil), original...), &mecatlv1.ModelInfo{ProviderId: "zeta", Id: "added"}),
 		"removal":  original[:2],
 	}
-	for _, field := range []string{"provider_id", "model_id", "display_name", "image", "reasoning", "context_limit"} {
+	for _, field := range []string{"provider_id", "model_id", "display_name", "image", "reasoning", "context_limit", "effort_levels_known_empty", "effort_levels"} {
 		changed := append([]*mecatlv1.ModelInfo(nil), original...)
 		modelCopy := copyDiscoveryModelInfo(original[0])
 		changed[0] = &modelCopy
@@ -352,6 +357,12 @@ func TestInvariant_agent_model_discovery_Scenario3_InventoryBoundCursor(t *testi
 			changed[0].Reasoning = !changed[0].Reasoning
 		case "context_limit":
 			changed[0].ContextLimit++
+		case "effort_levels_known_empty":
+			changed[0].EffortLevelsKnown = true
+			changed[0].EffortLevels = nil
+		case "effort_levels":
+			changed[0].EffortLevelsKnown = true
+			changed[0].EffortLevels = []string{"low", "high"}
 		}
 		variants[field] = changed
 	}
@@ -361,6 +372,23 @@ func TestInvariant_agent_model_discovery_Scenario3_InventoryBoundCursor(t *testi
 		if !stale.IsError || !strings.Contains(stale.Content, "restart without a cursor") || strings.Contains(stale.Content, first.NextCursor) {
 			t.Errorf("%s did not produce fixed restart error: %+v", name, stale)
 		}
+	}
+
+	// Changing effort_levels on an already-known model must also invalidate the cursor.
+	knownBase := []*mecatlv1.ModelInfo{
+		{ProviderId: "alpha", Id: "m1", DisplayName: "M1", EffortLevelsKnown: true, EffortLevels: []string{"low"}},
+		{ProviderId: "beta", Id: "m2", DisplayName: "M2", EffortLevelsKnown: true, EffortLevels: []string{"low"}},
+	}
+	knownInv := newTestModelInventory(knownBase)
+	_, knownFirst := executeDiscovery(t, knownInv, `{"limit":1}`)
+	knownChanged := []*mecatlv1.ModelInfo{
+		{ProviderId: "alpha", Id: "m1", DisplayName: "M1", EffortLevelsKnown: true, EffortLevels: []string{"low", "high"}},
+		knownBase[1],
+	}
+	knownInv.publish(knownChanged)
+	staleKnown, _ := executeDiscovery(t, knownInv, fmt.Sprintf(`{"cursor":%q}`, knownFirst.NextCursor))
+	if !staleKnown.IsError || !strings.Contains(staleKnown.Content, "restart without a cursor") {
+		t.Errorf("levels-only change on known model did not invalidate cursor: %+v", staleKnown)
 	}
 }
 
@@ -584,7 +612,7 @@ func TestADR_0369_Scenario2_RouterDiscovery(t *testing.T) {
 		{ProviderID: "model-router", ModelID: "fast", Description: "Quick mechanical work"},
 		{ProviderID: "openai", ModelID: "gpt-5", DisplayName: "GPT-5"},
 	}
-	if fmt.Sprint(got.Models) != fmt.Sprint(want) {
+	if !reflect.DeepEqual(got.Models, want) {
 		t.Fatalf("models = %+v, want %+v", got.Models, want)
 	}
 	if fmt.Sprint(got.Providers) != fmt.Sprint([]discoveryProviderResult{{ProviderID: "model-router", ModelCount: 2}, {ProviderID: "openai", ModelCount: 1}}) {
@@ -843,7 +871,7 @@ func TestADR_0369_Scenario5_ToolSpecification(t *testing.T) {
 	const poisonAlias = "poison-alias"
 	spec := newAgentModelDiscoveryTool(newTestModelInventory(nil), []permconfig.RouterCategory{{Name: poisonCategory, Description: "poison description", Model: poisonAlias}}).Spec()
 	for _, clause := range []string{
-		"model-router", "delegation categories", "description", "literal search", "bounded", "never probes", "never selects", "never changes the current session",
+		"model-router", "delegation categories", "description", "effort_levels", "literal search", "bounded", "never probes", "never selects", "never changes the current session",
 	} {
 		if !strings.Contains(spec.Description, clause) {
 			t.Errorf("DiscoverModels specification missing contract clause %q: %s", clause, spec.Description)
@@ -853,5 +881,102 @@ func TestADR_0369_Scenario5_ToolSpecification(t *testing.T) {
 		if strings.Contains(spec.Description, forbidden) || strings.Contains(string(spec.Schema), forbidden) {
 			t.Errorf("DiscoverModels static specification embeds configured taxonomy value %q", forbidden)
 		}
+	}
+}
+
+func TestDiscoverModelsExposesEffortLevelsAndOmitsOnRouterRows(t *testing.T) {
+	inventory := newTestModelInventory([]*mecatlv1.ModelInfo{
+		{ProviderId: "anthropic", Id: "claude-opus", DisplayName: "Opus", Reasoning: true, EffortLevels: []string{"low", "medium", "high", "xhigh", "max"}, EffortLevelsKnown: true},
+		{ProviderId: "openai", Id: "gpt-plain", DisplayName: "Plain", Reasoning: false, EffortLevels: nil, EffortLevelsKnown: true},
+		{ProviderId: "openrouter", Id: "mystery", DisplayName: "Mystery", Reasoning: true, EffortLevels: nil, EffortLevelsKnown: false},
+	})
+	categories := []permconfig.RouterCategory{
+		{Name: "deep", Description: "Hard architecture work", Model: "opus-alias"},
+	}
+	call := session.ToolCall{ID: "call-effort", Name: agentModelDiscoveryToolName, Args: json.RawMessage(`{}`)}
+	res, err := newAgentModelDiscoveryTool(inventory, categories).Execute(context.Background(), call, tool.Environment{})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	requireSuccess(t, res)
+
+	var raw struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(res.Content), &raw); err != nil {
+		t.Fatalf("unmarshal raw: %v\n%s", err, res.Content)
+	}
+	byKey := map[string]map[string]any{}
+	for _, m := range raw.Models {
+		byKey[m["provider_id"].(string)+"/"+m["model_id"].(string)] = m
+	}
+
+	// 1. Known non-empty levels: effort_levels present, effort_levels_known omitted.
+	opus := byKey["anthropic/claude-opus"]
+	if _, present := opus["effort_levels_known"]; present {
+		t.Fatalf("anthropic/claude-opus must omit effort_levels_known, got %#v", opus)
+	}
+	wantLevels := []any{"low", "medium", "high", "xhigh", "max"}
+	if fmt.Sprint(opus["effort_levels"]) != fmt.Sprint(wantLevels) {
+		t.Fatalf("anthropic/claude-opus effort_levels = %v, want %v", opus["effort_levels"], wantLevels)
+	}
+
+	// 2. Known empty levels: effort_levels=[] (present, empty array, not null).
+	plain := byKey["openai/gpt-plain"]
+	if _, present := plain["effort_levels_known"]; present {
+		t.Fatalf("openai/gpt-plain must omit effort_levels_known, got %#v", plain)
+	}
+	plainLevels, ok := plain["effort_levels"].([]any)
+	if !ok || len(plainLevels) != 0 {
+		t.Fatalf("openai/gpt-plain effort_levels = %#v, want empty JSON array []", plain["effort_levels"])
+	}
+
+	// 3. Unknown levels: effort_levels omitted.
+	mystery := byKey["openrouter/mystery"]
+	if _, present := mystery["effort_levels_known"]; present {
+		t.Fatalf("openrouter/mystery must omit effort_levels_known, got %#v", mystery)
+	}
+	if _, present := mystery["effort_levels"]; present {
+		t.Fatalf("openrouter/mystery must omit effort_levels when unknown, got %#v", mystery["effort_levels"])
+	}
+
+	// 4. model-router category row: omits effort_levels and effort_levels_known.
+	routerRow := byKey["model-router/deep"]
+	if _, present := routerRow["effort_levels_known"]; present {
+		t.Fatalf("model-router row must omit effort_levels_known, got %#v", routerRow)
+	}
+	if _, present := routerRow["effort_levels"]; present {
+		t.Fatalf("model-router row must omit effort_levels, got %#v", routerRow)
+	}
+
+	// 5. query search does NOT match effort_levels tokens.
+	queryCall := session.ToolCall{ID: "call-q", Name: agentModelDiscoveryToolName, Args: json.RawMessage(`{"query":"xhigh"}`)}
+	qRes, err := newAgentModelDiscoveryTool(inventory, categories).Execute(context.Background(), queryCall, tool.Environment{})
+	if err != nil {
+		t.Fatalf("query Execute: %v", err)
+	}
+	requireSuccess(t, qRes)
+	var qDecoded discoveryResult
+	if err := json.Unmarshal([]byte(qRes.Content), &qDecoded); err != nil {
+		t.Fatalf("decode query: %v", err)
+	}
+	if len(qDecoded.Models) != 0 {
+		t.Fatalf("query 'xhigh' matched effort_levels instead of text fields: %+v", qDecoded.Models)
+	}
+
+	// 6. Deterministic sort tie-breaking on effort_levels (nil < [] < ["high"] < ["low","medium"]).
+	tieModels := []*mecatlv1.ModelInfo{
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: true, EffortLevels: []string{"low", "medium"}},
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: false},
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: true, EffortLevels: []string{"high"}},
+		{ProviderId: "p", Id: "m", DisplayName: "M", EffortLevelsKnown: true, EffortLevels: nil},
+	}
+	projected := discoveryProjection(tieModels, nil)
+	if len(projected) != 4 ||
+		projected[0].EffortLevels != nil ||
+		projected[1].EffortLevels == nil || len(*projected[1].EffortLevels) != 0 ||
+		!slices.Equal(*projected[2].EffortLevels, []string{"high"}) ||
+		!slices.Equal(*projected[3].EffortLevels, []string{"low", "medium"}) {
+		t.Fatalf("effort sort tie-breaking not deterministic: %+v", projected)
 	}
 }

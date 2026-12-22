@@ -113,8 +113,14 @@ run "module publication: engine sums run" module_publication true engine/go.sum
 run "module publication: adapter manifest runs" module_publication true adapters/go.mod adapters/go.sum
 run "module publication: root and integration pins run" module_publication true go.mod integration/microvm/go.mod
 run "module publication: support and driver manifests run" module_publication true internal/adaptersupport/go.mod contracts/gen/go/mecatl/driver/go.mod
+run "module publication: contracts manifest runs" module_publication true contracts/go.mod
+run "module publication: contracts sums run" module_publication true contracts/go.sum
+run "module publication: identitybroker manifest runs" module_publication true identitybroker/go.mod
+run "module publication: identitybroker sums run" module_publication true identitybroker/go.sum
+run "module publication: session manifest runs" module_publication true serverkit/go.mod
+run "module publication: session sums run" module_publication true serverkit/go.sum
 run "module publication: check recipe and CI wiring run" module_publication true Taskfile.yml .github/workflows/ci.yml .github/scripts/check-module-publication.sh .github/scripts/relevant-changes.sh
-run "module publication: Go source alone skips" module_publication false engine/agent/loop.go adapters/jsonlstore/store.go
+run "module publication: Go source alone skips" module_publication false engine/agent/loop.go adapters/jsonlstore/store.go serverkit/server/service.go
 run "module publication: docs and site skip" module_publication false docs/intro.md user-docs/building/extension-points/session-store.md website/src/index.tsx
 run "module publication: unrelated module metadata skips" module_publication false provider/openai/go.mod environment/microvm/go.sum
 run "module publication: mixed manifest and code runs" module_publication true cmd/mecated/main.go adapters/go.mod
@@ -128,6 +134,7 @@ run "microvm: engine replacement runs" microvm true engine/session/session.go
 run "microvm: root integration runs" microvm true internal/adapter/microvm/production_e2e_test.go internal/app/build.go cmd/mecated/main.go cmd/mecatui/main.go
 run "microvm: workspace and CI control run" microvm true go.mod go.sum go.work Taskfile.yml .golangci.yml .github/workflows/ci.yml .github/workflows/microvm-e2e.yml .github/scripts/install-microvm-release.sh
 run "microvm: unrelated components skip" microvm false docs/intro.md user-docs/intro.md website/src/index.tsx sdk/typescript/src/client.ts apps/web/src/main.tsx authn/oidc/main.go provider/openai/client.go contracts/proto/mecatl/v1/agent.proto deploy/helm/mecak8s/values.yaml examples/first-agent/main.go perf/scenarios/loop_bench_test.go cmd/mecademo/main.go cmd/mecak8s/main.go cmd/mecatequi/main.go internal/adapter/osfs/osfs.go internal/apicheck/check.go
+run "microvm: serverkit module skips" microvm false serverkit/server/service.go serverkit/mcpbroker/broker.go serverkit/go.mod
 run "microvm: mixed change runs" microvm true docs/intro.md internal/adapter/microvm/production_e2e_test.go
 run "microvm: unknown path fails closed to run" microvm true new-component/entry.go
 
@@ -135,7 +142,8 @@ run "microvm: unknown path fails closed to run" microvm true new-component/entry
 for path in execution/execution.go internal/adapter/kubernetes/types.go \
   internal/adapter/kubernetes/client/client.go internal/executor/client/runner.go \
   contracts/gen/go/mecatl/execution/v1/execution.pb.go \
-  contracts/gen/go/mecatl/executor/v1/executor.pb.go go.mod go.sum Taskfile.yml \
+  contracts/gen/go/mecatl/executor/v1/executor.pb.go contracts/go.mod contracts/go.sum \
+  go.mod go.sum Taskfile.yml \
   .github/workflows/ci.yml .github/scripts/execution-consumer.sh \
   .github/scripts/relevant-changes.sh; do
   run "execution shim: $path runs" execution_shim true "$path"
@@ -144,8 +152,25 @@ run "execution shim: engine source alone skips" execution_shim false engine/tool
 run "execution shim: unrelated code and docs skip" execution_shim false \
   internal/app/build.go cmd/mecated/main.go docs/intro.md
 
+# --- server_skew category: server closure build against the published engine ---
+for path in serverkit/server/server.go serverkit/childstore/childstore.go \
+  serverkit/agentcredential/holder.go serverkit/go.mod contracts/gen/go/mecatl/v1/mecatl.pb.go \
+  mcp/oauthlogin/login.go go.mod go.sum go.work Taskfile.yml \
+  .github/workflows/ci.yml .github/scripts/server-consumer.sh \
+  .github/scripts/server-consumer_test.sh .github/scripts/relevant-changes.sh; do
+  run "server skew: $path runs" server_skew true "$path"
+done
+# The check builds against the published engine, so engine source cannot change it.
+run "server skew: engine source alone skips" server_skew false engine/session/session.go
+run "server skew: engine files alone skip" server_skew false \
+  engine/port/port.go engine/go.mod engine/CHANGELOG.md
+run "server skew: engine plus a server file runs" server_skew true \
+  engine/port/port.go serverkit/server/server.go
+run "server skew: unrelated code and docs skip" server_skew false \
+  cmd/mecated/main.go execution/execution.go docs/intro.md sdk/typescript/src/client.ts
+
 # --- fail-closed / safety across categories ------------------------------------
-for cat in go sdk site studio module_publication microvm execution_shim; do
+for cat in go sdk site studio module_publication microvm execution_shim server_skew; do
   run_raw "$cat: empty input fails closed to RUN" "$cat" true ''
   run_raw "$cat: unterminated input fails closed to RUN" "$cat" true 'docs/x.md'
   run "$cat: empty NUL record fails closed to RUN" "$cat" true ''

@@ -52,10 +52,18 @@ func TestModelsCardGeometryStableWhileBrowsing(t *testing.T) {
 					}
 				}
 			}
-			chosen, _ := s.chosen()
+			chosen, hasModel := s.chosen()
 			m, cmd := clickFrameHit(m, modelsMouseControl(t, m, true), false)
-			if cmd == nil || m.modal != nil || m.createModelSelection != (client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}) {
+			if cmd == nil || m.modal != nil {
 				t.Fatal("footer click after resize did not activate the selected model")
+			}
+			if !hasModel {
+				m = feedCmd(t, m, cmd)
+			} else {
+				m = feedModelSwitchBusiness(t, m, cmd)
+			}
+			if m.createModelSelection != (client.ModelSelection{ProviderID: chosen.ProviderID, ModelID: chosen.ID}) {
+				t.Fatal("footer click after resize did not commit the selected model")
 			}
 		})
 	}
@@ -276,9 +284,9 @@ func TestModelsBoundedItemsExposeCurrentAndDefaultStatusCells(t *testing.T) {
 		active:        client.ModelSelection{ProviderID: "p", ModelID: "current"},
 		globalDefault: client.ModelSelection{ProviderID: "p", ModelID: "default"},
 	}
-	items := modelsBoundedItems(catalog, models)
+	items := modelsBoundedItems(catalog, models, false)
 	catalog.active, catalog.globalDefault = client.ModelSelection{ProviderID: "p", ModelID: "both"}, client.ModelSelection{ProviderID: "p", ModelID: "both"}
-	items = append(items, modelsBoundedItems(catalog, models[3:])...)
+	items = append(items, modelsBoundedItems(catalog, models[3:], false)...)
 	want := [][2]string{{}, {"●", ""}, {"", "★"}, {}, {"●", "★"}}
 	for i := range items {
 		if items[i].StatusCells != want[i] {
@@ -329,7 +337,7 @@ func TestModelsSurfaceRefreshPreservesStableCursorAndTopAnchor(t *testing.T) {
 	s := modelsSurface(t, m)
 	_, _ = s.Render(40, 15)
 
-	s.list.SetCursor(5)
+	s.list.SetCursor(6)
 	s.list.Scroll(bounded.LineDown)
 	beforeTop := s.list.View().Rows[0]
 	if s.list.CursorID() != aggregateScopedID("provider", "model-5") || beforeTop.ID == "" {
@@ -410,7 +418,7 @@ func TestModelsStaleHitResolvesIdentityAfterReorderAndFilterRefresh(t *testing.T
 	}
 	_, handled, shouldClose := s.HandleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	intent, ok := s.intent.(modelsSelectIntent)
-	if !handled || !shouldClose || !ok || intent.selection.ProviderID != first.ProviderID || intent.selection.ModelID != first.ID {
+	if !handled || !shouldClose || !ok || intent.change.ProviderID != first.ProviderID || intent.change.ModelID != first.ID {
 		t.Fatalf("Enter after stale click intent=%#v handled=%v close=%v, want provider/first", s.intent, handled, shouldClose)
 	}
 }

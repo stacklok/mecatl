@@ -10,7 +10,167 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-17
+
 ### Added
+
+- **Session inventory and delegation model/effort metadata**: adds additive
+  `ProviderID` and `ReasoningEffort` fields to `port.SessionDiscoveryMeta`, and
+  adds additive `ReasoningEffort` and `RequestedReasoningEffort` bare-metadata
+  fields to `session.SubagentPayload`, `session.ParallelPayload`, and
+  `session.TeamMemberSpec` (populated on start events from the
+  child/branch/member engine's `AppliedReasoningEffort` and `ReasoningEffort`).
+  Added (minor).
+
+- **Opt-in omission of unmatched private replay data**: adds
+  `ParametersV1.OmitUnmatchedPrivate` and the `ErrIncompatiblePrivateReplay`
+  sentinel to `kernel/modelrequest`. Added (minor).
+
+### Changed
+
+- **`kernel/modelrequest.Construct` refuses unmatched private replay data**: a
+  retained `ModelResponse.Private` envelope that matches no
+  `ParametersV1.PrivateReplay` selector now fails construction with
+  `ErrIncompatiblePrivateReplay`, where it was silently left out before. Set
+  `OmitUnmatchedPrivate` to keep the previous behavior. Changed (breaking,
+  pre-v1 minor).
+
+## [0.5.1 – 0.20.0]
+
+These entries accumulated under Unreleased while engine v0.5.1 through v0.20.0
+were published, so they are not split by release. Each was released in one of
+those versions; the `engine/vX.Y.Z` tags give the exact contents.
+
+### Added
+
+- **Call-level delegation reasoning effort**: adds the optional
+  `ReasoningEffort` field (`json:"reasoning_effort,omitempty"`) to
+  `agent.TeamMemberArg`, plus `reasoning_effort` tool parameters on `Subagent`,
+  `Parallel`, and `Team` accepting the neutral effort vocabulary (`inherit`,
+  `auto`, `low`, `medium`, `high`, `xhigh`, `max`, where `inherit` is a no-op
+  equivalent to omitting), standalone or combined with `model`, `agent`,
+  `mode:"read-write"`, `fork`, and `resume`. Explicit call-level effort
+  overrides alias and router category effort, keeps automatic routing active
+  when `model` is omitted, and fails closed when a deployment cannot apply it
+  (factory returns `(nil, false)` or nil `Engine`). Added (minor).
+
+- **Delegated target reasoning effort**: adds the inert `ReasoningEffort`
+  string field to `agent.ModelTarget`, `agent.ModelRouteResult`, and
+  `agent.Deps`, plus `(*agent.Engine).ReasoningEffort()`, so composition-
+  resolved alias efforts survive routing, explicit subagent/parallel/team target
+  selection, and child session creation/resume without coupling `engine/agent`
+  to effort semantics (empty means inherit, `"auto"` pins the provider default,
+  and non-empty tokens pass through to target engine factories; subagent,
+  parallel, and team child creation stamp `engine.ReasoningEffort()` alongside
+  `engine.Model()`). Added (minor).
+
+- **Deleting a session's event log**: adds the optional `port.EventLogDeleter`
+  (`DeleteEvents(ctx, id) error`, idempotent), discovered by type assertion like
+  `PrunableStore`. A host's server calls it on an event log that is a separate
+  value from the store, after the store deleted the session, so deleting a
+  session no longer leaves that log's events behind. `memstore.EventLog`
+  implements it. The `port` documentation now states the delete contract for a
+  store that is also the log and for a lease (a deleted ID keeps its lease
+  counter), and `storeconformance`, `eventlogconformance` (`RunDeleter`) and
+  `leaseconformance` gain cases for it. A log without the interface keeps its
+  records, as before. The new `SessionLease.Release` documentation (a released
+  id's token strictly increases on the next `Acquire`, by any owner) tightens
+  an implementer contract: `leaseconformance` already required it after a
+  release followed by another owner's `Acquire`, and now checks the releasing
+  owner too. No shipped lease changes.
+  Added (minor).
+
+- **Scheduler rejections a host can recognise**: adds `port.ErrFireNowDisabled`,
+  `port.ErrFireNowExhausted` and `port.ErrFireNowNotLeader`, next to the existing
+  `port.ErrFireNowOverlap`. A scheduler's manual fire returns them (wrapped, matched
+  with `errors.Is`) when the schedule is paused or done, when a one-shot schedule has
+  already fired, and when the replica is not the scheduler leader. A host that may
+  not import the scheduler implementation maps them to its own errors. Also adds
+  `cronparse.LoadLocation`, the time-zone loader for a schedule's cron expression
+  (an empty or invalid name falls back to UTC); the `cronparse` package now links
+  the embedded time-zone database (`time/tzdata`), so a host without a system zone
+  database still resolves names such as `America/New_York`. Added (minor).
+
+- **Replacing a session's model labels between turns**: adds
+  `session.Session.SetModelSelection`, which replaces the opaque provider, model
+  and reasoning-effort labels of an idle session and, like `SetMode`, is refused
+  with `ErrIllegalTransition` while the session is running, awaiting or
+  authorizing. These labels were write-once creation labels before; a host that
+  rebuilds the session's engine for the new selector can now switch model and
+  effort in place instead of forking the session. Added (minor).
+
+- **Scoped ToolSearch results**: adds `tool.WithToolSearchScope`, a context
+  helper that limits `ToolSearch` results to the tool names a predicate
+  accepts, filtering by registration key before reading any specification.
+  The engine scopes each `ToolSearch` call to the tools its latest request
+  advertised, so with progressive disclosure on, a search no longer returns a
+  tool the turn withheld: one filtered out by plan mode or authority, or
+  `PresentPlan` when no one can approve a plan. Without a scope, results are
+  unchanged. Added (minor).
+
+- **Unattended plan mode**: adds `prompt.Config.PlanApprovalUnavailable`. When
+  set in plan mode, `prompt.Build` replaces the plan-approval reminder in the
+  volatile suffix with an unattended read-only instruction: do the read-only
+  work and report, without asking for approval. The engine sets it, and
+  withholds `PresentPlan` from the request's tools, when a plan-mode run has no
+  approver (`Deps.Interactive` and `Deps.PlanModeAutoApprove` both false), the
+  case in which it already refuses every `PresentPlan` call. Plan mode's
+  read-only tool projection is unchanged. A host-supplied `PromptBuilder`
+  receives the field and may ignore it. Added (minor).
+
+- **Retrying a fire whose open was not recorded**: adds
+  `port.FireAuthorityOpenNotRecorded`, a scheduled fire's run that did not
+  start because the identity broker's audit sink did not accept the record of
+  its session open, and `port.ScheduleFire.RetryOf`, the ID of the fire whose
+  slot a fire attempts again. Stores round-trip it with the rest of the fire;
+  a record written before it decodes empty. Added (minor).
+
+- **Schedule-setup asks**: adds `session.ApprovalOriginScheduleSetup`,
+  `session.ScheduleSetupPendingScope` and `session.PendingAsk.ScheduleSetup`
+  (persisted under the optional `"schedule_setup"` key),
+  `session.ApprovalOrigin.Ordinary` (whether an origin is answered through the
+  ordinary ask controls: permission and schedule-setup asks), and the optional
+  `port.ScheduleSetupReader` seam with `port.ScheduleSetupStatus` and
+  `port.ScheduleSetupSetUp`. When a `ScheduleManager` implements the reader
+  and reports setup available, the Schedule tool's create asks the owner,
+  through the ordinary ask controls, to set the new schedule up, waits for the
+  answer, and reports the schedule's setup status as it reads it afterwards.
+  The verdict never sets anything up. Only a main run with
+  `RunRequest.CanPresentAuthorization` asks, on a headless engine too; a child
+  or another run does not ask, and the result says the schedule is not set
+  up. A restored ask resolves without running the create again. Managers
+  without the reader behave as before. Added (minor).
+
+- **Adopting a broker catalogue**: adds `(*session.Session).AdoptBrokerCatalogue`,
+  which replaces an idle, broker-bound session's exact broker-tool authority
+  with the tools of a catalogue its host installed, as a scheduled run's
+  listing at its start does. It applies the ceiling and ledger checks that
+  completing a workspace enrollment applies, and rejects atomically. Added
+  (minor).
+
+- **Missing tools on a fire**: adds `port.ScheduleFire.MissingTools`, the
+  tools a schedule's setup recorded that its run's gateway listing lacked
+  when the run started, each as `<server>.<tool>`, sorted. Stores round-trip
+  it with the rest of the fire; a record written before it decodes empty.
+  Added (minor).
+
+- **Fire authority and ending**: adds `port.ScheduleFire.Authority` and
+  `port.FireAuthority`, what a scheduled fire's run acted on at the host's
+  identity broker (the schedule's grant, or none) or why it did not start
+  (its owner must set it up again, or it was deleted), and
+  `port.ScheduleFire.Ending` and `port.FireEnding`, why a run that started
+  ended early (its owner must set it up again). A run's authority does not
+  change once it starts. Stores round-trip both with the rest of the fire; a
+  record written before them decodes the zero values, unknown. Added
+  (minor).
+
+- **Schedule setup record**: adds `port.ScheduleSpec.Setup` and
+  `port.ScheduleSetup`, the host's record that a schedule's owner set up the
+  grant its unattended runs act on (its horizon, the digest and digest version
+  of the schedule as set up, and the gateway servers left out) or revoked it.
+  Stores round-trip it with the rest of the spec; a record written before it
+  decodes the zero value, a schedule never set up. `memschedulestore` copies
+  `LeftOut` on read and write. Added (minor).
 
 - **Tool call ID check**: adds `session.ValidToolCallID` and
   `session.MaxToolCallIDBytes`. A tool call ID passes when it can name a call
@@ -494,6 +654,41 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Fixed
 
+- **The session is saved when a run starts, so the prompt survives a crash** —
+  the engine now makes one more `Store.Save` per run, right after the first
+  `BeginTurn`. Before, the first save came only after the first model reply or
+  tool result, so a process that died during the first model call or a long tool
+  call left a snapshot without the prompt while the event log already held it.
+  The snapshot saved at run start has state `running` and contains the prompt
+  (and any boundary injection recorded before the first turn); a crash then
+  leaves the persisted `running` shape that `Session.Abandon` already repairs. A
+  run that resumes from `awaiting` (an approved ask) saves the same way: its
+  stored snapshot becomes `running` when the resumed run starts, where before it
+  stayed `awaiting` until the next save, so a crash in that window is repaired
+  by `Abandon` like any other `running` snapshot. A store sees one extra `Save`
+  per run, and it runs before the first model request. That save is best effort
+  and bounded by a 5-second timeout, the same bound the terminal save gets after
+  cancellation, so a wedged store delays the first model request by at most that
+  long, and a failure logs a warning once per run. The snapshot format and the
+  recorded events are unchanged. Fixed (patch); no exported signatures changed.
+
+- **Delegation can no longer get around plan mode** — a child of a plan-mode
+  parent (`Subagent`, `Parallel` branches, resumed children, and team members,
+  including a member whose agent definition pins a wider mode) now runs in
+  plan mode, where it previously ran in default. While the parent is in plan
+  mode, a call that would write to the parent workspace through a delegate (a
+  `Subagent` `mode:"read-write"` call, or a `Parallel` call that merges its
+  branch back) is refused with a plan-mode tool error. A child engine
+  (`Deps.Role` set) is never offered `PresentPlan`, even when it inherits
+  `Deps.PlanModeAutoApprove`, so a delegated child cannot leave plan mode. The
+  per-request tool manifest reports a withheld `PresentPlan` as
+  `mode_filtered`. Fixed (patch); no exported signatures changed.
+
+- **`session.ValidateMediaParts` rejects a non-finite `Priority`** — a content
+  part whose `Priority` is NaN or infinite now fails with `ErrInvalidContent`
+  instead of failing later at save in a JSON-encoding store. Fixed (patch); no
+  exported signatures changed.
+
 - **A cancelled read batch no longer saves the session without a bound** —
   when a cancelled tool dispatch had results to record, the run saved the
   session with a cancel-detached context, which skipped the
@@ -523,6 +718,34 @@ API snapshots live in [`engine/api/`](./api/).
 - **`port.SessionLease.Renew` doc comment narrowed (issue #1333)** — clarifies that bare expiry of the caller's own owner/token, with nothing else having taken the lease over, is not by itself one of the definitive-loss conditions `ErrLeaseHeld` documents; loss is specifically a holder or token change. An implementation that can prove no one else could have raced it (e.g. a single-host backend re-checking its own durable record under its stable transition lock) may reclaim instead of declaring loss — `internal/adapter/flocklease.Lease.Renew` now does exactly this. This narrows, never widens, when `ErrLeaseHeld` may be returned, so it is a documentation clarification, not a contract change; no exported signature changed. No `task api:update` needed.
 
 ### Changed
+
+- **Effort-only delegation factory inputs and resumed-child effort handling**:
+  named-specialist factories (`WithAgentModelEngineFactory`,
+  `WithAgentWritableModelEngineFactory`) and team member factories
+  (`MemberEngine`, `TeamMemberEngineFactory`) may now receive effort-only
+  targets (`Model == ""` with `ReasoningEffort != ""`) meaning "keep the
+  target's resolved provider/model and override only its reasoning effort", and
+  the engine may construct effort-only `ResolvedModelSelector` values on
+  `MemberSpec.Selector` (embedders implementing these factories should handle
+  empty `Model` values when `ReasoningEffort` is set, and return `(nil, false)`
+  or a nil `Engine` to fail closed if unsupported). On `Subagent` `resume`, an
+  explicit `reasoning_effort` updates and persists the child session's effort
+  via `Session.SetModelSelection`, and resuming a legacy provider-less child
+  session that has a persisted `ReasoningEffort` now rebuilds the child engine
+  on the current default target at that persisted effort when a factory is
+  wired (falling back to the prebuilt engine if the factory declines and no
+  explicit `reasoning_effort` was requested). Changed (breaking, pre-v1 minor).
+
+- **Only an in-flight fire's own record settles its slot**:
+  `ScheduleStore.RecordFire` now settles a schedule's state only when no fire
+  is in flight (`LastFireStartedAt` zero) or the record is of the in-flight
+  fire's session (`ScheduleFire.SessionID == LastFireSessionID`), on top of
+  the existing check on the claimed slot. A terminal record of another
+  attempt of the same slot goes to history only, so a fire handed to a retry
+  stays claimed until the retry's own record arrives. Callers that record
+  only the fire they claimed see no difference. Implementations outside this
+  module must apply the same rule; `scheduleconformance` checks it. Changed
+  (breaking, pre-v1 minor); no wire or stored-data change.
 
 - **Minimum Go toolchain**: the engine now requires Go 1.27.3, inherited from
   Atmos v0.8.0. This minimum applies to every engine consumer, including those
