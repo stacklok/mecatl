@@ -538861,6 +538861,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797962810496,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8a168a247b07a97a99fe14dd90658466f48a9686",
+          "message": "fix(provider/anthropic): recover when the prompt prefix changes after a thinking block (#3422)\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T20:24:16+01:00",
+          "tree_id": "b7b81321709a70386e9b9c10d14435e554af6ba5",
+          "url": "https://github.com/stacklok/mecatl/commit/8a168a247b07a97a99fe14dd90658466f48a9686"
+        },
+        "date": 1797968245331,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13171,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12880,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -700209,6 +700248,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797968237803,
+  "lastUpdate": 1797968246203,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
