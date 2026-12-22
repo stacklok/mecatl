@@ -31,13 +31,12 @@ type Config struct {
 	// successive calls chain prev to the prior next until an explicit Reload
 	// installs a new snapshot without notification.
 	//
-	// It runs without the gate's control lock but while the storage slot is
-	// still held: Snapshot reads proceed (and already return next), while
-	// competing Commit, Retry, and Reload calls fail with ErrBusy and Shutdown
-	// waits for it, so notifications are strictly ordered with acceptance. It
-	// must not call Commit, Retry, Reload, or Shutdown on the same gate. A
-	// panic propagates to the Commit or Retry caller after the slot is
-	// released; it does not mark the gate reload-required.
+	// While it runs, Snapshot reads proceed and already return next, competing
+	// Commit, Retry, and Reload calls fail with ErrBusy, and Shutdown waits for
+	// it, so notifications are strictly ordered with acceptance. It must not
+	// call Commit, Retry, Reload, or Shutdown on the same gate. A panic
+	// propagates to the Commit or Retry caller after the slot is released and
+	// does not mark the gate reload-required.
 	OnCommit func(prev, next session.Snapshot, res session.CommitResult)
 }
 

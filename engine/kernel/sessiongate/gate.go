@@ -13,14 +13,8 @@ import (
 var _ resourcegroup.Resource = (*Gate)(nil)
 
 // Gate serializes live access to one Session owned by a resource group. Obtain
-// it from New; the zero Gate is unusable and it must not be copied after use.
-// It is safe for concurrent use and implements resourcegroup.Resource.
-//
-// mu is a short control lock: it guards slot state and the cached snapshot and
-// is never held across authoring, Reload, storage I/O, or admitted execution.
-// The Session itself is touched only by the goroutine holding the slot
-// (Commit, Retry, or Reload caller), so slot exclusivity, not mu, serializes
-// Session access.
+// it from New; the zero Gate is unusable and must not be copied after use. It
+// is safe for concurrent use and implements Access and resourcegroup.Resource.
 type Gate struct {
 	handle    *resourcegroup.Handle
 	cfg       Config
@@ -30,8 +24,13 @@ type Gate struct {
 	// Session cannot produce on demand.
 	submitCommit func(*session.Session, context.Context, *session.SessionCommit) (session.CommitResult, error)
 
+	// mu is a short control lock guarding slot state and the cached snapshot; it
+	// is never held across authoring, Reload, storage I/O, OnCommit, or admitted
+	// execution.
 	mu sync.Mutex
-	// sess is replaced only by Reload while it holds the slot.
+	// sess is touched only by the goroutine holding the slot (Commit, Retry, or
+	// Reload) and replaced only by Reload, so slot exclusivity — not mu —
+	// serializes Session access.
 	sess *session.Session
 	// snapshot is the latest locally applied accepted state.
 	snapshot session.Snapshot
@@ -206,11 +205,8 @@ func (g *Gate) writableLocked() error {
 	return nil
 }
 
-// authorBatch runs author on a new batch while the caller holds the authoring
-// slot, then transitions directly into the storage slot. It returns a nil
-// attempt when no storage I/O starts; the slot is then released, the batch
-// discarded, and res carries ReloadRequired. A panic in author takes the same
-// cleanup path.
+// authorBatch runs author under the held authoring slot and either transitions
+// directly into the storage slot or releases the slot and discards the batch.
 func (g *Gate) authorBatch(sess *session.Session, author func(*session.SessionCommit) error) (sa *submitAttempt, res session.CommitResult, err error) {
 	var b *session.SessionCommit
 	defer func() {
@@ -257,14 +253,8 @@ func (g *Gate) beginSubmitLocked(b *session.SessionCommit) *submitAttempt {
 	return &submitAttempt{batch: b, ctx: ctx, cancel: cancel, stop: stop}
 }
 
-// submit runs sess.SubmitCommit synchronously for sa and resolves the slot
-// under mu: it records sticky reload, refreshes the cached snapshot on clean
-// acceptance, and either retains the frozen batch as pending (acceptance
-// unknown) or clears pending. On clean acceptance it then calls
-// Config.OnCommit with mu released but the storage slot still held, so
-// notifications cannot be overtaken by another commit. The slot is released
-// even if SubmitCommit or OnCommit panics; only a SubmitCommit panic fails
-// closed, because a callback panic leaves Session state intact.
+// submit runs one storage attempt under the held storage slot, updates gate
+// state, notifies OnCommit on clean acceptance, and releases the slot.
 func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (session.CommitResult, error) {
 	completed := false
 	defer func() {
@@ -274,7 +264,9 @@ func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (session.CommitR
 		}
 		g.mu.Lock()
 		if !completed {
-			// Fail closed if SubmitCommit panics: Session state may be torn.
+			// Fail closed on a SubmitCommit panic (Session state may be torn),
+			// but not an OnCommit panic, which runs after completed is set and
+			// leaves Session state intact.
 			g.reloadRequired = true
 			g.pending = nil
 		}
@@ -306,6 +298,9 @@ func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (session.CommitR
 	g.submitCancel = nil
 	g.mu.Unlock()
 	if notify {
+		// Run OnCommit with mu released while g.submitting is still true so
+		// Snapshot reads proceed and notifications stay strictly ordered with
+		// acceptance.
 		g.cfg.OnCommit(prev, next, res)
 	}
 	return res, err
