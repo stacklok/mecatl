@@ -118,14 +118,12 @@ func (c *Call) pause(err error) (Result, error) {
 // Once a disposition is chosen it is committed: a live-context Prepare error
 // settles ToolNotInvokedInfrastructureFailed, a valid invocation rejected for
 // limits before append settles ToolNotInvokedPreparationFailed, a
-// cancellation-caused admission refusal settles ToolNotInvokedInterrupted, and
-// an Execute error settles ToolIndeterminate with omitted output (reason
-// ToolIndeterminateExecutorLost after opCtx ends). An opCtx whose cause
-// matches ErrCancelled records ToolNotInvokedCancelled and
-// ToolIndeterminateCancelled instead. After that disposition is accepted,
-// Execute returns the causing Prepare, opCtx, or Executor error, or nil for
-// the Executor's own disposition. Any other admission refusal is returned as
-// is without writing.
+// cancellation-caused admission refusal settles NotInvoked, and an Execute
+// error settles Indeterminate with omitted output (ToolIndeterminateOther for
+// a live opCtx, or the cancellation reasons documented on ErrCancelled after
+// opCtx ends). After that disposition is accepted, Execute returns the causing
+// Prepare, opCtx, or Executor error, or nil for the Executor's own
+// disposition. Any other admission refusal is returned as is without writing.
 //
 // A commit error matching session.ErrAcceptanceUnknown pauses the Call for
 // RetryCommit. An accepted commit that leaves the gate reload-required returns
@@ -208,14 +206,11 @@ func (c *Call) RetryCommit(opCtx context.Context) (Result, error) {
 	return c.afterDispositionCommit(res, err)
 }
 
-// requestedCall returns the requested call only if it belongs to the active
-// run's latest accepted ModelResponse and has no accepted invocation or
-// disposition; otherwise session.ErrTransition. It scans backward from the
-// newest record and stops at that response or the first earlier lifecycle
-// boundary, so it costs O(records since the response) and never reads earlier
-// turns. Records that do not end a response's tool phase, such as usage or
-// replacements, are skipped. The Session still enforces membership when the
-// invocation or disposition is authored.
+// requestedCall returns the unsettled requested call from the active run's
+// latest accepted ModelResponse, or session.ErrTransition. Scanning backward
+// to the response or first phase boundary keeps the check O(records since
+// response) while skipping non-boundary records; Session still enforces
+// membership when authoring.
 func (c *Call) requestedCall(snap session.Snapshot) (session.RequestedCallView, error) {
 	if c.callID.RequestID().RunID() != snap.ActiveRun() {
 		return session.RequestedCallView{}, session.ErrTransition
