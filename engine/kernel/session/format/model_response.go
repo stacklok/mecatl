@@ -9,8 +9,6 @@ import (
 // values are rejected.
 type ResponseContentKind string
 
-// ResponseContent.Kind values form a closed vocabulary; empty and unknown kinds
-// are rejected.
 const (
 	// ResponseContentOutput encodes ordinary model output.
 	ResponseContentOutput ResponseContentKind = "output"
@@ -24,8 +22,6 @@ const (
 // and unknown values are rejected, unlike the provider-owned stop reason.
 type ResponseTerminalClass string
 
-// Normalized ModelResponse.Terminal classes form a closed vocabulary. Empty and
-// unknown classes are rejected; ProviderStopReason remains provider-owned.
 const (
 	// ResponseTerminalNormal encodes a normal terminal response.
 	ResponseTerminalNormal ResponseTerminalClass = "normal"
@@ -44,10 +40,8 @@ const (
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 //dtogen:validate Validate
 //dtogen:include

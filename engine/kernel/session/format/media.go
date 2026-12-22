@@ -9,7 +9,6 @@ import (
 // MediaKind is a closed content category, not a provider capability.
 type MediaKind string
 
-// Closed media kinds classify content, not provider capabilities.
 const (
 	// MediaKindImage selects image media.
 	MediaKindImage MediaKind = "image"
@@ -22,7 +21,6 @@ const (
 // MediaSourceKind selects a closed storage variant, not an access capability.
 type MediaSourceKind string
 
-// Closed media sources select the retained storage binding, not access rights.
 const (
 	// MediaSourceInline selects InlineData, including empty bytes, with a required MIME type.
 	MediaSourceInline MediaSourceKind = "inline"

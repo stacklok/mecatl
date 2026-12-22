@@ -14,21 +14,18 @@ import (
 //
 //dtogen:validate validateLocal
 type InstructionBlock struct {
-	// Key is required even for empty contributions: 1..256 UTF-8 bytes, valid
-	// UTF-8, with no unicode.IsSpace or unicode.IsControl rune. Exact bytes are
-	// preserved without trimming, normalization, or case folding. The vocabulary
-	// is open, with no reserved prefixes; examples include harness/core,
-	// operator/persona, and workspace/root-guidance. Producers conventionally keep
-	// keys stable across source or text changes. Keys are bookkeeping only: they
-	// confer no trust, authority, precedence, or refresh behavior and are omitted
-	// from logical request content and its CID. The enclosing whole replacement
-	// checks uniqueness; there is no cross-collection, history, or lifetime registry.
+	// Key is required even for empty contributions: 1..256 valid UTF-8 bytes with
+	// no unicode.IsSpace or unicode.IsControl runes, preserved exact without
+	// trimming, normalization, or case folding. The vocabulary is open with no
+	// reserved prefixes. Keys are bookkeeping only (omitted from logical request
+	// content and its CID); the enclosing whole replacement checks uniqueness,
+	// with no cross-collection or lifetime registry.
 	Key string `cbor:"k" cborlimit:"bytes=256"`
 	// Parts preserves exact instruction order, including duplicates. Nil and empty
 	// are equivalent valid empty contributions; codec traversal validates children.
 	Parts []ContentPart `cbor:"c"`
-	// Source is required provenance even for an empty block; it does not confer
-	// authority. Codec traversal validates the source and its children.
+	// Source is required provenance even for an empty block. Codec traversal
+	// validates the source and its children.
 	Source ContentSource `cbor:"s"`
 }
 

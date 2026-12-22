@@ -26,8 +26,6 @@ import (
 // durable distinction that cannot be expressed cleanly here.
 type InvocationFailureClass string
 
-// InvocationFailure.Class values form a closed vocabulary; empty and unknown
-// classes are rejected.
 const (
 	// InvocationFailureRateLimit encodes provider or gateway request throttling.
 	InvocationFailureRateLimit InvocationFailureClass = "rate-limit"

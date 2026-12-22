@@ -63,8 +63,7 @@ const (
 	ToolNotInvokedPreparationFailed ToolNotInvokedReason = "preparation-failed"
 	// ToolNotInvokedCancelled reports explicit user cancellation before invocation.
 	ToolNotInvokedCancelled ToolNotInvokedReason = "cancelled"
-	// ToolNotInvokedInterrupted reports host or executor interruption before
-	// invocation, distinct from explicit user cancellation.
+	// ToolNotInvokedInterrupted reports host or executor interruption before invocation.
 	ToolNotInvokedInterrupted ToolNotInvokedReason = "interrupted"
 	// ToolNotInvokedOther reports another known non-invocation reason.
 	ToolNotInvokedOther ToolNotInvokedReason = "other"
@@ -173,13 +172,11 @@ type ToolDisposition struct {
 	// Indeterminate optionally retains uncertain outcome, exclusive with other branches.
 	Indeterminate *ToolIndeterminate `cbor:"i,omitempty"`
 	// Diagnostic is optional human-readable context, at most 16384 UTF-8 bytes.
-	// For example: "required argument 'path' is missing" or "executor disconnected
-	// before a terminal result was observed; execution may have occurred".
 	// Nil is absent; present-empty survives. It supplements the reason, not tool
 	// output or lifecycle facts; returned tool errors belong in Output. Producers
-	// must scrub and approve it for retention before capture. Retention grants no
-	// model disclosure permission. Structured supporting observations remain deferred
-	// to typed ancillary records rather than an extension bag.
+	// must scrub and approve it for retention before capture; retention grants no
+	// model disclosure permission. Structured observations remain deferred to typed
+	// ancillary records rather than an extension bag.
 	Diagnostic *string `cbor:"d,omitempty" cborlimit:"bytes=16384"`
 }
 

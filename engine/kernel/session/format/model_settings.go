@@ -10,9 +10,8 @@ import (
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 //
 //dtogen:include
 //dtogen:validate Validate

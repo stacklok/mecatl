@@ -11,11 +11,8 @@ import (
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 //dtogen:validate Validate
 //dtogen:include
@@ -56,11 +53,8 @@ func (v OpaqueProviderData) Validate() error {
 // sanitization and proves neither safety to display nor remote processing, spend,
 // execution, or replay.
 //
-// Design status: the current retention, UTF-8 validation, encoding, and ownership
-// contract is normative. The usefulness and vocabulary of Detail and Correlation
-// are provisional pending adapter usage; future consumers must reassess them rather
-// than treating their semantics as settled precedent. This does not permit silently
-// reinterpreting persisted values or bypassing compatibility review.
+// Provisional: the usefulness and vocabulary of Detail and Correlation may be
+// revisited as additional adapters adopt this type.
 //
 //dtogen:validate Validate
 //dtogen:include

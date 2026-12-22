@@ -11,8 +11,6 @@ import (
 // cancellation or absence of processing or spend.
 type RunEndedReason string
 
-// RunEnded.Reason values form a closed vocabulary; empty and unknown labels are
-// rejected along with labels exceeding MaxRunEndedReasonBytes.
 const (
 	// RunEndedCompleted encodes clean completed termination.
 	RunEndedCompleted RunEndedReason = "completed"
@@ -22,13 +20,10 @@ const (
 	RunEndedLimit RunEndedReason = "limit"
 	// RunEndedRefusal encodes termination because the model declined to answer.
 	RunEndedRefusal RunEndedReason = "refusal"
-	// RunEndedCancelled encodes explicit user-initiated run cancellation. It does
-	// not prove remote cancellation or absence of processing or spend.
+	// RunEndedCancelled encodes explicit user-initiated run cancellation.
 	RunEndedCancelled RunEndedReason = "cancelled"
 	// RunEndedInterrupted encodes host or crash interruption, or provider-reported
-	// cancellation without a local user cancel. It is distinct from
-	// RunEndedCancelled and does not prove remote cancellation or absence of
-	// processing or spend.
+	// cancellation without a local user cancel.
 	RunEndedInterrupted RunEndedReason = "interrupted"
 	// RunEndedCaptureFailed encodes inability to retain an admissible model response
 	// or tool outcome, including a single oversized result. Truncation or omission
@@ -90,11 +85,8 @@ type RunEnded struct {
 	// RunID is the required positive Session-relative run component; the root
 	// history envelope supplies Session scope. The aggregate checks active ownership.
 	RunID uint64 `cbor:"r" view:"manual"`
-	// Reason is required and uses the closed RunEnded vocabulary; empty and
-	// unknown labels are rejected. Labels must be valid UTF-8, at most
-	// MaxRunEndedReasonBytes bytes. Earlier experimental numeric codes reject.
-	// RunEndedCancelled records explicit user cancellation; RunEndedInterrupted
-	// records host, crash, or provider-initiated interruption.
+	// Reason is required and must be a closed RunEndedReason value (valid UTF-8,
+	// at most MaxRunEndedReasonBytes bytes).
 	Reason RunEndedReason `cbor:"e"`
 	// BulkToolCloseout is optional and defaults to false when omitted. False is
 	// omitted on encoding and means ordinary termination; aggregate admission
