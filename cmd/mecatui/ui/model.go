@@ -123,6 +123,14 @@ type SelectionStore interface {
 	SaveGlobalDefault(sel client.ModelSelection) error
 }
 
+// SwitchLineageStore persists client-observed model/effort switch predecessor
+// -> successor session IDs so /sessions and `mecatui sessions` can distinguish
+// fork predecessors across restarts. nil disables persistence (in-memory
+// tracking still works within the current run).
+type SwitchLineageStore interface {
+	Record(sourceID, targetID string) error
+}
+
 // Converser preserves the original extension seam for raw and test clients.
 type Converser interface {
 	OpenConverse(ctx context.Context) (*client.Stream, error)
@@ -218,7 +226,14 @@ type Deps struct {
 	// SelectionStore persists the picked model (last-used). nil disables persistence
 	// (the pick still applies to the next create this run, just isn't remembered).
 	SelectionStore SelectionStore
-	Learning       LearningSettings // operator mecatl settings.yaml; nil disables /learning
+	// SwitchLineageStore persists model/effort fork predecessor -> successor IDs
+	// so /sessions can badge superseded rows across restarts. nil disables
+	// persistence (in-memory tracking still works within this run).
+	SwitchLineageStore SwitchLineageStore
+	// InitialSuperseded seeds client-known predecessor -> successor session IDs
+	// loaded at launch from SwitchLineageStore.
+	InitialSuperseded map[string]string
+	Learning          LearningSettings // operator mecatl settings.yaml; nil disables /learning
 	// Connect lists public saved remote-target metadata. It cannot authenticate,
 	// launch a browser, or expose credentials; selection exits via ConnectRestartIntent.
 	Connect ConnectController
@@ -748,8 +763,19 @@ type Model struct {
 	// session runs the server default. Cleared when a session is (re)started with
 	// an explicit selector.
 	liveSessionKeepsClearedPick bool
+	// liveSessionKeepsClearedEffort is true when an older server without
+	// session_model_reset could not clear the bound session's active effort
+	// (saved-only effort clear) or when an effort fork failed after mutating
+	// createModelSelection. Until a confirmed switch succeeds, createModelSelection
+	// cannot be trusted to reflect the live session's effort override.
+	liveSessionKeepsClearedEffort bool
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel
+	// supersededSessions maps model/effort-switch predecessor session IDs to
+	// their successor session IDs, seeded from Deps.InitialSuperseded and updated
+	// whenever a fork-based switch (modelSwitchReadyMsg / effortHandoffReadyMsg)
+	// commits.
+	supersededSessions map[string]string
 	// providerRoute is the DOWNSTREAM provider the serving provider routed the LATEST
 	// turn to (issue #480; today only the openrouter entry produces it, as a display
 	// name like "Google"). Updated on each ProviderRouteMsg; the header appends it to
@@ -1178,10 +1204,12 @@ func New(deps Deps) Model {
 		// rejects the create, createSessionCmd's fallback leg retries on the default and
 		// surfaces a loud warning (connectFallbackMsg) — connect still completes.
 		createModelSelection: deps.InitialModel,
+		supersededSessions:   cloneValidSuperseded(deps.InitialSuperseded),
 		activeMode:           initialActiveMode(deps),
 		modelCatalog: modelCatalog{
 			active: deps.InitialModel, globalDefault: deps.GlobalDefault,
 			workspaceDefault: deps.WorkspaceDefault, workspaceDefaultSet: deps.WorkspaceDefaultSet,
+			persistedWorkspace: deps.WorkspaceDefault, persistedWorkspaceSet: deps.WorkspaceDefaultSet,
 		},
 		// Seed the CLI-supplied seed prompt (-p/--prompt + --prompt-file) for
 		// one-shot auto-submit on the FIRST session ready.

@@ -286,9 +286,15 @@ func TestEffortSurfaceExactlyOneRow(t *testing.T) {
 				t.Fatalf("wheel must move only window and survive Render: cursor=%s offset=%d\n%s", s.list.CursorID(), offset, out)
 			}
 			// Enter may apply the selection outside the manually wheeled window.
+			// For "auto" the session already has an explicit "auto" override, so Enter
+			// short-circuits in phaseIdle; inherited "medium"/"max" pin via phaseConnecting.
 			mm, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			m = mm.(Model)
-			if cmd == nil || m.modal != nil || m.phase != phaseConnecting || m.createModelSelection.ReasoningEffort != tier || !m.prompt.Focused() {
+			if tier == effortAuto {
+				if m.modal != nil || m.phase != phaseIdle || m.createModelSelection.ReasoningEffort != tier || !m.prompt.Focused() || !strings.Contains(stripANSIstr(m.statusMsg), "already on") {
+					t.Fatalf("one-row Enter on already-active auto should short-circuit: modal=%v phase=%v focused=%v status=%q", m.modal != nil, m.phase, m.prompt.Focused(), m.statusMsg)
+				}
+			} else if cmd == nil || m.modal != nil || m.phase != phaseConnecting || m.createModelSelection.ReasoningEffort != tier || !m.prompt.Focused() {
 				t.Fatal("one-row Enter must directly apply selected tier with legacy connecting focus")
 			}
 			if s.takeSurfaceIntent() != nil {
@@ -567,6 +573,9 @@ func TestEffortSurfaceRemappedActivationAndClosePrecedence(t *testing.T) {
 	caps := modelsCaps()
 	caps.SessionModelReset = true
 	m := newModelsModel(t, sampleModels(), &fakeStore{}, caps, client.ModelSelection{})
+	// Inherited "high" (OverrideReasoningEffort == "") so cursor opens on "high"
+	// and activating remapped Choose pins it via fork rather than short-circuiting.
+	m.resolvedSessionModel.ReasoningEffort = "high"
 	m.keys = applyKeyOverrides(m.keys, map[string][]string{"Choose": {"a"}, "Close": {"c"}, "Down": {"c"}})
 	mm, _ := m.runEffort()
 	m = mm.(Model)

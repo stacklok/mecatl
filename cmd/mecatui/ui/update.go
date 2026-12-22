@@ -756,8 +756,10 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.sessionTitle = msg.snapshot.Title
 		m.sessionTitleProvenance = msg.snapshot.TitleProvenance
 		m.sessionTitleRevision = msg.snapshot.TitleRevision
+		m.liveSessionKeepsClearedEffort = false
+		lineageCmd := (&m).recordSwitchPredecessor(msg.sourceID, msg.targetID)
 		m.refreshView()
-		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID)), handled
+		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID), lineageCmd), handled
 	case modelSetReadyMsg:
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sessionID {
 			return m, nil, true
@@ -776,7 +778,12 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.resolvedEpoch++
 		(&m).setActiveModelSelection(sel)
-		m.keepAdoptedModelAcrossSelectionClear()
+		if msg.resetModel || sel.ProviderID != "" || sel.ModelID != "" {
+			m.liveSessionKeepsClearedPick = false
+		} else {
+			m.keepAdoptedModelAcrossSelectionClear()
+		}
+		m.liveSessionKeepsClearedEffort = false
 		m.sessionSelectionAdopted = false
 		if msg.resetModel || sel.IsZero() {
 			m.pinWorkspaceToServerDefault()
@@ -811,6 +818,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
+		// forkOnEffort already updated createModelSelection before the fork failed,
+		// so createModelSelection no longer matches the still-live source session.
+		m.liveSessionKeepsClearedEffort = true
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to effort " + pickerEffortLabel(msg.sel.ReasoningEffort) + ": " + terminaltext.Sanitize(msg.err.Error()))
 		focusCmd := m.prompt.Focus()
@@ -835,6 +845,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		(&m).setActiveModelSelection(sel)
 		m.sessionSelectionAdopted = false
 		m.liveSessionKeepsClearedPick = false
+		m.liveSessionKeepsClearedEffort = msg.opts.clearSavedEffort
 		if msg.change.ResetModel || sel.ProviderID == "" && sel.ModelID == "" {
 			m.pinWorkspaceToServerDefault()
 		}
@@ -842,11 +853,12 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.conv = conversationFromTranscript(msg.transcript.Messages)
 		mm, cmd, handled := m.applySessionReady(msg.ready)
 		m = mm.(Model)
+		lineageCmd := (&m).recordSwitchPredecessor(msg.sourceID, msg.ready.SessionID)
 		m.refreshView()
 		// The source close is deliberately scheduled only after the target
 		// projection and metadata are installed. Its best-effort result cannot
 		// roll back the target.
-		return m, tea.Batch(cmd, m.saveSelectionCmd(sel), m.closeSessionCmd(msg.sourceID)), handled
+		return m, tea.Batch(cmd, m.saveSelectionCmd(sel), m.closeSessionCmd(msg.sourceID), lineageCmd), handled
 	case modelSwitchFailedMsg:
 		// The source was deliberately left bound and open. Restore only its live feed;
 		// no reset or rebind is permitted on this path, so its transcript and metadata
@@ -1001,6 +1013,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.createModelSelection = client.ModelSelection{}
 		m.modelCatalog.active = client.ModelSelection{}
 		m.liveSessionKeepsClearedPick = false
+		m.liveSessionKeepsClearedEffort = false
 		notice := "saved model " + modelSelLabel(msg.rejected) +
 			" was rejected by the server (" + terminaltext.Sanitize(msg.err.Error()) +
 			") — using the server default"

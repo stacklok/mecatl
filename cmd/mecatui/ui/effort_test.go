@@ -452,18 +452,19 @@ func TestEffortPickerGolden(t *testing.T) {
 	compareGolden(t, "effort_picker.golden", got)
 }
 
-// TestEffortPickCurrentTierForksToo pins that enter on the ALREADY-CURRENT tier
-// still applies directly (no no-op short-circuit): the fork fires with the current
-// tier's effort. Re-forking at the same tier is cheap + honest (the server may
-// normalise/clamp it), and a silent no-op would read as a dead key.
-func TestEffortPickCurrentTierForksToo(t *testing.T) {
+// TestEffortPickCurrentTierShortCircuits verifies that pressing enter on the
+// already-active effort tier when both stored override and workspace selection
+// match short-circuits client-side without forking or calling SetModel, leaving
+// the session idle with an "already on" note.
+func TestEffortPickCurrentTierShortCircuits(t *testing.T) {
 	store := &fakeStore{}
 	caps := modelsCaps()
 	caps.SessionModelReset = true
 	m := newModelsModel(t, sampleModels(), store, caps, client.ModelSelection{})
+	m.modelCatalog.persistedWorkspaceSet = true
 	conv := m.deps.Session.(*fakeConv)
 	// The cursor opens on the CURRENT tier (unset ⇒ "default", index 0) — enter
-	// WITHOUT moving picks the already-current tier and forks with reset.
+	// WITHOUT moving re-picks the already-active default and short-circuits.
 	mm, _ := m.runEffort()
 	m = mm.(Model)
 	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -472,17 +473,51 @@ func TestEffortPickCurrentTierForksToo(t *testing.T) {
 		t.Fatal("enter on the current tier should be handled")
 	}
 	if m.modal != nil {
-		t.Errorf("the switch should dismiss the effort overlay, view = %v", m.modal)
+		t.Errorf("the pick should dismiss the effort overlay, view = %v", m.modal)
 	}
-	if m.phase != phaseConnecting {
-		t.Errorf("phase = %v, want phaseConnecting (the fork fires even on the current tier)", m.phase)
+	if m.phase != phaseIdle {
+		t.Errorf("phase = %v, want phaseIdle (no-op must not enter phaseConnecting)", m.phase)
+	}
+	if !m.prompt.Focused() {
+		t.Error("prompt should regain focus after short-circuiting")
 	}
 	m = feedCmd(t, m, cmd)
-	if conv.forkCount != 1 || conv.forkResetEffortCount != 1 {
-		t.Fatalf("forkCount = %d, forkResetEffortCount = %d, want 1/1", conv.forkCount, conv.forkResetEffortCount)
+	if conv.forkCount != 0 || conv.forkResetEffortCount != 0 || len(conv.setModelCalls) != 0 {
+		t.Fatalf("forkCount=%d forkResetEffortCount=%d setModelCalls=%d, want 0/0/0", conv.forkCount, conv.forkResetEffortCount, len(conv.setModelCalls))
 	}
-	if conv.forkedEffort != "" {
-		t.Errorf("forkedEffort = %q, want empty (reset to default)", conv.forkedEffort)
+	if store.saves != 0 {
+		t.Fatalf("store.saves = %d, want 0 for a pure no-op", store.saves)
+	}
+	if status := stripANSIstr(m.statusMsg); !strings.Contains(status, "already on") {
+		t.Errorf("status = %q, want an 'already on' note", status)
+	}
+}
+
+// TestEffortDefaultResetForksWithResetFlag verifies that resetting from an
+// explicit effort override back to "default" on a server with SessionModelReset
+// (and without in-place SessionModelSwitch) forks with ForkSessionResetEffort.
+func TestEffortDefaultResetForksWithResetFlag(t *testing.T) {
+	store := &fakeStore{}
+	caps := modelsCaps()
+	caps.SessionModelReset = true
+	m := newModelsModel(t, sampleModels(), store, caps, client.ModelSelection{ReasoningEffort: "high"})
+	m.resolvedSessionModel.ReasoningEffort = "high"
+	m.resolvedSessionModel.RequestedReasoningEffort = "high"
+	m.resolvedSessionModel.OverrideReasoningEffort = "high"
+	conv := m.deps.Session.(*fakeConv)
+
+	mm, _ := m.runEffort()
+	m = mm.(Model)
+	// Cursor starts on "high"; jump to row 0 ("default") and press Enter.
+	m.modal.(*effortState).list.SetCursor(0)
+	mm, cmd, handled := m.onOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !handled {
+		t.Fatal("enter on default tier should be handled")
+	}
+	m = feedCmd(t, mm.(Model), cmd)
+	if conv.forkCount != 1 || conv.forkResetEffortCount != 1 || len(conv.setModelCalls) != 0 {
+		t.Fatalf("forkCount=%d forkResetEffortCount=%d setModelCalls=%d, want 1/1/0",
+			conv.forkCount, conv.forkResetEffortCount, len(conv.setModelCalls))
 	}
 }
 
