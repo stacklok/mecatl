@@ -486882,6 +486882,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797970018542,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "594b8d7e0e178d116c7b4f5106dc52961f43c520",
+          "message": "feat(kernel): add explicit interrupted-run closeout on SessionRuntime (#3412) (#3426)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T22:42:53Z",
+          "tree_id": "78b11b2579ee9bb0bb9e324c954ec772ee82ff44",
+          "url": "https://github.com/stacklok/mecatl/commit/594b8d7e0e178d116c7b4f5106dc52961f43c520"
+        },
+        "date": 1797980168399,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -701197,6 +701231,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797980162845,
+  "lastUpdate": 1797980169484,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
