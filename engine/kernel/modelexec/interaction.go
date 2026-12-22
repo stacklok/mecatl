@@ -232,20 +232,15 @@ func (it *Interaction) admitAndInvoke(opCtx context.Context) (Result, error) {
 	return it.capture(out)
 }
 
-// invoke calls the Invoker under adm, releasing adm even if Invoke panics.
-// The Invoker's context is adm's, stamped with it.res.RequestID through
-// WithRequestID so any caller-supplied value is shadowed.
-//
-// emit is an in-flight barrier: emitMu is held across the open check,
-// validation, and OnProgress, and Invoke's return (or panic) closes emit under
-// emitMu before releasing adm. So OnProgress calls are serialized, none
-// overlaps or follows Invoke's return, and late calls from Invoker-owned
-// goroutines are dropped. emitMu also guards emittedSemantic, set by the first
-// valid ContentDelta or CallDelta; afterwards WaitingRetry, Retrying, and
-// WaitingBreaker statuses are dropped because provisional items cannot be
-// reset for another attempt.
+// invoke calls the Invoker under adm with a request-ID-stamped context and an
+// in-flight emit barrier, releasing adm even if Invoke panics.
 func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 	defer adm.Release()
+	// emitMu serializes OnProgress and forms an in-flight barrier: the defer
+	// closes open under emitMu before adm.Release(), so no OnProgress overlaps
+	// or follows Invoke's return and late Invoker goroutines are dropped.
+	// emittedSemantic locks out retry/breaker statuses after the first valid
+	// content or call delta because provisional items cannot be rewound.
 	var emitMu sync.Mutex
 	open, emittedSemantic := true, false
 	defer func() {

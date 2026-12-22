@@ -17,17 +17,12 @@ import (
 // persisted and never alters the canonical Outcome; consumers must reconcile
 // to the committed ModelResponse and usage once the outcome commit resolves.
 //
-// Status updates may arrive before response emission (retry backoff, retry
-// attempts, circuit-breaker waits) or mid-stream (such as WaitingUpstream on a
-// silent stall), while retries themselves remain pre-emission because
-// provisional response items are append-only with no attempt-reset primitive.
-// Receiving any ContentDelta, CallDelta, or explicit InvocationStatusCleared
-// clears any active trouble status; UsageSnapshot does not.
+// Any ContentDelta, CallDelta, or explicit InvocationStatusCleared clears an
+// active trouble status; UsageSnapshot does not. See InvocationStatus for
+// status phase timing and pre-emission retry rules.
 //
-// Provisional: the branch set and coordinate model are settled for #3262 and
-// #3289 but still need provider and resilience-wrapper usage experience;
-// revisit when real streaming adapters, resilience wrappers, or
-// partial-response capture (#2664) land.
+// Provisional: revisit the branch set and coordinate model once streaming
+// adapters, resilience wrappers, or partial-response capture (#2664) land.
 type Progress struct {
 	// ContentDelta appends text to one provisional content part.
 	ContentDelta *ContentDelta
