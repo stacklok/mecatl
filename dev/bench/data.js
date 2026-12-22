@@ -539655,6 +539655,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797970026164,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "594b8d7e0e178d116c7b4f5106dc52961f43c520",
+          "message": "feat(kernel): add explicit interrupted-run closeout on SessionRuntime (#3412) (#3426)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T22:42:53Z",
+          "tree_id": "78b11b2579ee9bb0bb9e324c954ec772ee82ff44",
+          "url": "https://github.com/stacklok/mecatl/commit/594b8d7e0e178d116c7b4f5106dc52961f43c520"
+        },
+        "date": 1797980174914,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13183.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -701231,6 +701270,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797980169484,
+  "lastUpdate": 1797980176025,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
