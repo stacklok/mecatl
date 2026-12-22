@@ -538067,6 +538067,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797950255306,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "4377202+samuv@users.noreply.github.com",
+            "name": "Samuele V",
+            "username": "samuv"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "55ff978b53aae4b1e4777019137bb4161fa20134",
+          "message": "Merge pull request #3388 from stacklok/renovate/typescript-7.x\n\nchore(deps): update dependency typescript to v7",
+          "timestamp": "2026-12-22T16:01:55+01:00",
+          "tree_id": "4f1192b64da9e7273d326f261671f0da5af28bfc",
+          "url": "https://github.com/stacklok/mecatl/commit/55ff978b53aae4b1e4777019137bb4161fa20134"
+        },
+        "date": 1797952491808,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13167.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12877.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -699187,6 +699226,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797952485669,
+  "lastUpdate": 1797952492714,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
