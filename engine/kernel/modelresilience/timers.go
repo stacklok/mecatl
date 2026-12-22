@@ -94,13 +94,9 @@ func (a *attemptRun) spawn(f func()) {
 	}()
 }
 
-// forward is the emit handed to the inner Invoker for this attempt. It drops
-// updates after close. A ContentDelta, CallDelta, or UsageSnapshot is upstream
-// activity: it establishes the attempt and restarts stream timers. Only a
-// ContentDelta or CallDelta sets emittedSemantic, which forbids retry. A
-// UsageSnapshot arriving while WaitingUpstream is shown is preceded by an
-// explicit Cleared, because consumers clear status on deltas but not on usage.
-// Empty and Status-only updates are forwarded without counting as activity.
+// forward is the emit callback passed to the inner Invoker. It drops updates
+// after close; ContentDelta, CallDelta, and UsageSnapshot count as upstream
+// activity, while only ContentDelta and CallDelta set emittedSemantic.
 func (a *attemptRun) forward(p modelexec.Progress) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -114,6 +110,7 @@ func (a *attemptRun) forward(p modelexec.Progress) {
 			*a.emittedSemantic = true
 			a.upstreamWaiting = false
 		} else if a.upstreamWaiting {
+			// Consumers clear status on deltas but not on usage-only updates.
 			a.upstreamWaiting = false
 			a.emit(newStatus(modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}))
 		}
