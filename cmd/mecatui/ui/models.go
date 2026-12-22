@@ -96,12 +96,25 @@ func selectionFromModelChange(change client.ModelChange) client.ModelSelection {
 	return sel
 }
 
+func (m Model) isKnownAgentBound() bool {
+	return m.sessionID != "" && m.agentBoundSessionID == m.sessionID
+}
+
+func (m Model) hasResolvedEffort() bool {
+	return m.resolvedSessionModel.ReasoningEffort != "" || m.resolvedSessionModel.RequestedReasoningEffort != ""
+}
+
 // knownSessionOverrides returns the bound session's stored (provider, model,
 // reasoning effort) overrides when they are known reliably: from the server's
 // authoritative Override* fields under session_model_reset, or from this
 // client's createModelSelection when this run created or switched the session
-// without a subsequent catalog-reconcile or saved-only effort clear.
+// without a subsequent catalog-reconcile or saved-only effort clear. Returns
+// false for a session known to be agent-bound, where the server intentionally
+// leaves Override* fields empty.
 func (m Model) knownSessionOverrides() (client.ModelSelection, bool) {
+	if m.isKnownAgentBound() {
+		return client.ModelSelection{}, false
+	}
 	if overrides, ok := m.serverReportedOverrides(); ok {
 		return overrides, true
 	}
@@ -161,19 +174,6 @@ func (m Model) sessionMatchesModelSelection(want client.ModelSelection) bool {
 	return true
 }
 
-// workspaceMatchesSelection reports whether the confirmed per-workspace state
-// entry (models.yaml) already reflects sel without needing a save. When no
-// SelectionStore is wired, it checks the in-memory workspace selection instead.
-func (m Model) workspaceMatchesSelection(sel client.ModelSelection) bool {
-	if m.deps.SelectionStore != nil {
-		return m.modelCatalog.persistedWorkspaceSet && m.modelCatalog.persistedWorkspace == sel
-	}
-	if m.sessionSelectionAdopted || m.liveSessionKeepsClearedPick {
-		return false
-	}
-	return m.createModelSelection == sel && m.modelCatalog.active == sel
-}
-
 func (m Model) alreadyOnModelNote(fallbackLabel string) string {
 	if tuple := m.resolvedModelTuple(); tuple != "" {
 		return "already on " + tuple
@@ -203,6 +203,21 @@ func (m Model) shortCircuitModelChange(change client.ModelChange, sel client.Mod
 	if m.sessionID == "" || m.resolvedSessionModel.ProviderID != change.ProviderID || m.resolvedSessionModel.ModelID != change.ModelID {
 		return m, nil, false
 	}
+	if m.isKnownAgentBound() {
+		if change.ReasoningEffort != nil && !m.exactResolvedEffortMatches(*change.ReasoningEffort) {
+			return m, nil, false
+		}
+		want := sel
+		if change.ReasoningEffort == nil {
+			want.ReasoningEffort = m.preservedEffortForModelSwitch(m.resolvedSessionModel, true)
+		}
+		(&m).setActiveModelSelection(want)
+		m.sessionSelectionAdopted = false
+		m.liveSessionKeepsClearedPick = false
+		m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnModelNote(displayLabel))
+		m.refreshView()
+		return m, m.saveSelectionCmd(want), true
+	}
 	overrides, ok := m.knownSessionOverrides()
 	if !ok {
 		return m, nil, false
@@ -217,18 +232,10 @@ func (m Model) shortCircuitModelChange(change client.ModelChange, sel client.Mod
 	if !m.sessionMatchesModelSelection(want) {
 		return m, nil, false
 	}
-	if m.workspaceMatchesSelection(want) {
-		(&m).setActiveModelSelection(want)
-		m.sessionSelectionAdopted = false
-		m.liveSessionKeepsClearedPick = false
-		m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnModelNote(displayLabel))
-		m.refreshView()
-		return m, nil, true
-	}
 	(&m).setActiveModelSelection(want)
 	m.sessionSelectionAdopted = false
 	m.liveSessionKeepsClearedPick = false
-	m.statusMsg = m.deps.Theme.Style("success").Render(m.alreadyOnModelNote(displayLabel))
+	m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnModelNote(displayLabel))
 	m.refreshView()
 	return m, m.saveSelectionCmd(want), true
 }
@@ -240,17 +247,11 @@ func (m Model) modelChangeCarryover(change client.ModelChange, label, displayLab
 		if change.ReasoningEffort == nil {
 			want.ReasoningEffort = m.preservedEffortForModelSwitch(m.resolvedSessionModel, true)
 		}
-		alreadySaved := m.workspaceMatchesSelection(want)
 		(&m).setActiveModelSelection(want)
 		m.sessionSelectionAdopted = false
 		m.liveSessionKeepsClearedPick = false
 		focusCmd := m.prompt.Focus()
-		if alreadySaved {
-			m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnModelNote(displayLabel))
-			m.refreshView()
-			return m, focusCmd, true
-		}
-		m.statusMsg = m.deps.Theme.Style("success").Render(m.alreadyOnModelNote(displayLabel))
+		m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnModelNote(displayLabel))
 		m.refreshView()
 		return m, tea.Batch(focusCmd, m.saveSelectionCmd(want)), true
 	}
@@ -313,6 +314,9 @@ func (m Model) chooseModelChange(change client.ModelChange, label string) (tea.M
 		return m.modelChangeCarryover(change, label, displayLabel, agentBound)
 	}
 	if m.sessionID != "" {
+		if m.isKnownAgentBound() {
+			return carryover(m, true)
+		}
 		if m.canSwitchInPlace(sel) {
 			return m.switchInPlace(sel, change, displayLabel, "switching model…", modelSwitchedInPlaceNote(displayLabel), carryover)
 		}
@@ -345,25 +349,22 @@ func (m Model) resetModelToDefault(effort string) (tea.Model, tea.Cmd, bool) {
 		return "reset to " + label + " — " + suffix
 	}
 	if m.sessionID != "" {
-		if m.sessionMatchesModelSelection(sel) && m.effectiveEffortMatches(effort) {
-			if m.workspaceMatchesSelection(sel) {
-				(&m).setActiveModelSelection(sel)
-				m.sessionSelectionAdopted = false
-				m.liveSessionKeepsClearedPick = false
-				m.pinWorkspaceToServerDefault()
-				m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnServerDefaultNote(label))
-				m.refreshView()
-				return m, nil, true
-			}
+		if !m.sessionSelectionAdopted &&
+			(effort != "" || !m.hasResolvedEffort()) &&
+			m.sessionMatchesModelSelection(sel) && m.effectiveEffortMatches(effort) {
 			(&m).setActiveModelSelection(sel)
 			m.sessionSelectionAdopted = false
 			m.liveSessionKeepsClearedPick = false
 			m.pinWorkspaceToServerDefault()
-			m.statusMsg = m.deps.Theme.Style("success").Render(noteFor("already on server default"))
+			m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnServerDefaultNote(label))
 			m.refreshView()
 			return m, m.saveSelectionCmd(sel), true
 		}
 		if m.caps.SessionModelSwitch && m.caps.SessionModelReset && m.deps.Session != nil {
+			if m.isKnownAgentBound() {
+				(&m).armModelSwitchReceipt(switchReceiptReset, "conversation kept", noteFor("conversation kept"))
+				return m.restartOnModelWithCarryover(change, carryoverOpts{agentBound: true})
+			}
 			return m.switchInPlace(sel, change, label,
 				"resetting to server default…", noteFor("same session"),
 				func(m Model, agentBound bool) (tea.Model, tea.Cmd, bool) {
@@ -373,7 +374,7 @@ func (m Model) resetModelToDefault(effort string) (tea.Model, tea.Cmd, bool) {
 		}
 		if m.caps.SessionModelReset {
 			(&m).armModelSwitchReceipt(switchReceiptReset, "conversation kept", noteFor("conversation kept"))
-			return m.restartOnModelWithCarryover(change, carryoverOpts{})
+			return m.restartOnModelWithCarryover(change, carryoverOpts{agentBound: m.isKnownAgentBound()})
 		}
 		if !m.sessionSelectionAdopted && m.createModelSelection.ProviderID == "" && m.createModelSelection.ModelID == "" &&
 			!m.liveSessionKeepsClearedPick {
@@ -774,14 +775,31 @@ func (m Model) carryoverCmdWithOpts(oldID string, change client.ModelChange, tok
 // flicker on state that re-derives anyway. The fork carries provider/model (only
 // the effort delta rides the call), so capabilities are unchanged across the fork;
 // m.caps is left in place and the new session's SessionReadyMsg re-binds it.
+func (m Model) canShortCircuitEffort(sel client.ModelSelection) bool {
+	if m.sessionID == "" || (sel.ReasoningEffort == "" && m.hasResolvedEffort()) || !m.effectiveEffortMatches(sel.ReasoningEffort) {
+		return false
+	}
+	overrides, ok := m.knownSessionOverrides()
+	if !ok || overrides.ReasoningEffort != sel.ReasoningEffort {
+		return false
+	}
+	if !m.sessionSelectionAdopted {
+		return !m.liveSessionKeepsClearedPick && !m.liveSessionKeepsClearedEffort && m.createModelSelection.ReasoningEffort == sel.ReasoningEffort
+	}
+	// On an adopted session with empty overrides, we cannot tell an ordinary
+	// server-default session from an agent-bound session without probing.
+	return sel.ReasoningEffort != "" || overrides.ProviderID != "" || overrides.ModelID != ""
+}
+
 func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
-	if m.sessionID != "" && m.effectiveEffortMatches(sel.ReasoningEffort) {
-		if overrides, ok := m.knownSessionOverrides(); ok && overrides.ReasoningEffort == sel.ReasoningEffort {
-			matchesNonAdopted := m.sessionSelectionAdopted || (!m.liveSessionKeepsClearedPick && !m.liveSessionKeepsClearedEffort && m.createModelSelection.ReasoningEffort == sel.ReasoningEffort)
-			if matchesNonAdopted {
-				return m.finishNoOpEffort(sel)
-			}
+	if m.isKnownAgentBound() {
+		if m.exactResolvedEffortMatches(sel.ReasoningEffort) {
+			return m.finishNoOpEffort(sel)
 		}
+		return m.forkOrClearEffort(sel)
+	}
+	if m.canShortCircuitEffort(sel) {
+		return m.finishNoOpEffort(sel)
 	}
 	if m.canSwitchInPlace(sel) {
 		// Only the effort changes, and the session's own model stays untouched.
@@ -806,7 +824,6 @@ func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool
 
 func (m Model) finishNoOpEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
 	focusCmd := m.prompt.Focus()
-	alreadySaved := m.workspaceMatchesSelection(sel)
 	(&m).setActiveModelSelection(sel)
 	if sel.ProviderID == "" && sel.ModelID == "" {
 		m.keepAdoptedModelAcrossSelectionClear()
@@ -817,12 +834,7 @@ func (m Model) finishNoOpEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, 
 	if sel.IsZero() {
 		m.pinWorkspaceToServerDefault()
 	}
-	if alreadySaved {
-		m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnEffortNote(sel.ReasoningEffort))
-		m.refreshView()
-		return m, focusCmd, true
-	}
-	m.statusMsg = m.deps.Theme.Style("success").Render(m.alreadyOnEffortNote(sel.ReasoningEffort))
+	m.statusMsg = m.deps.Theme.Style("muted").Render(m.alreadyOnEffortNote(sel.ReasoningEffort))
 	m.refreshView()
 	return m, tea.Batch(focusCmd, m.saveSelectionCmd(sel)), true
 }
@@ -962,18 +974,14 @@ func (m Model) saveSelectionCmd(sel client.ModelSelection) tea.Cmd {
 	ws := m.deps.Workspace
 	return func() tea.Msg {
 		if store == nil {
-			return selectionSavedMsg{workspace: true, sel: sel}
+			return selectionSavedMsg{}
 		}
-		return selectionSavedMsg{workspace: true, sel: sel, err: store.Save(ws, sel)}
+		return selectionSavedMsg{err: store.Save(ws, sel)}
 	}
 }
 
 // selectionSavedMsg is the result of a SelectionStore.Save (nil err on success).
-type selectionSavedMsg struct {
-	workspace bool
-	sel       client.ModelSelection
-	err       error
-}
+type selectionSavedMsg struct{ err error }
 
 // switchLineageSavedMsg is the fail-soft result of a SwitchLineageStore.Record call.
 type switchLineageSavedMsg struct{ err error }

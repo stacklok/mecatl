@@ -44,6 +44,7 @@ const (
 	lineageOK
 	lineageMalformed
 	lineageUnsupportedVersion
+	lineageReadError
 )
 
 type switchLineageEntry struct {
@@ -84,7 +85,7 @@ func (s *switchLineageStore) Load() map[string]string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sf, status := s.readLocked()
+	sf, status, _ := s.readLocked()
 	if status != lineageOK || len(sf.Superseded) == 0 {
 		return nil
 	}
@@ -137,11 +138,19 @@ func (s *switchLineageStore) Record(sourceID, targetID string) (err error) {
 		_ = lock.Close()
 	}()
 
-	sf, status := s.readLocked()
-	if status == lineageUnsupportedVersion {
+	return s.recordLocked(sourceID, targetID)
+}
+
+func (s *switchLineageStore) recordLocked(sourceID, targetID string) error {
+	sf, status, readErr := s.readLocked()
+	switch status {
+	case lineageUnsupportedVersion:
 		return errUnsupportedLineageVersion
-	}
-	if status != lineageOK {
+	case lineageReadError:
+		return readErr
+	case lineageOK:
+		// keep existing entries
+	default:
 		sf = switchLineageFile{}
 	}
 	sf.Version = switchLineageVersion
@@ -198,30 +207,53 @@ func rejectFinalSymlink(path string) error {
 	return nil
 }
 
-func (s *switchLineageStore) readLocked() (switchLineageFile, lineageReadStatus) {
+func (s *switchLineageStore) readLocked() (switchLineageFile, lineageReadStatus, error) {
 	data, err := readStateFile(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return switchLineageFile{}, lineageAbsent
+			return switchLineageFile{}, lineageAbsent, nil
 		}
-		return switchLineageFile{}, lineageMalformed
+		return switchLineageFile{}, lineageReadError, err
 	}
 	if len(data) > maxStateBytes {
-		return switchLineageFile{}, lineageMalformed
+		return switchLineageFile{}, lineageMalformed, nil
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
-		return switchLineageFile{}, lineageAbsent
+		return switchLineageFile{}, lineageAbsent, nil
 	}
 	document, err := yamldiag.ParseSettingsDocument(data)
 	if err != nil {
-		return switchLineageFile{}, lineageMalformed
+		return switchLineageFile{}, lineageMalformed, nil
+	}
+	// Check the version header before decoding superseded so a newer schema
+	// version with a different field shape is preserved instead of clobbered.
+	var header struct {
+		Version any `yaml:"version"`
+	}
+	if err := document.Decode(document.Mapping(), &header); err == nil && header.Version != nil {
+		switch v := header.Version.(type) {
+		case uint64:
+			if v != switchLineageVersion {
+				return switchLineageFile{}, lineageUnsupportedVersion, nil
+			}
+		case int64:
+			if v != switchLineageVersion {
+				return switchLineageFile{}, lineageUnsupportedVersion, nil
+			}
+		case int:
+			if v != switchLineageVersion {
+				return switchLineageFile{}, lineageUnsupportedVersion, nil
+			}
+		default:
+			return switchLineageFile{}, lineageUnsupportedVersion, nil
+		}
 	}
 	var sf switchLineageFile
 	if err := document.Decode(document.Mapping(), &sf); err != nil {
-		return switchLineageFile{}, lineageMalformed
+		return switchLineageFile{}, lineageMalformed, nil
 	}
 	if sf.Version != switchLineageVersion {
-		return switchLineageFile{}, lineageUnsupportedVersion
+		return switchLineageFile{}, lineageUnsupportedVersion, nil
 	}
-	return sf, lineageOK
+	return sf, lineageOK, nil
 }

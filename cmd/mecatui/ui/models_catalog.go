@@ -25,13 +25,6 @@ type modelCatalog struct {
 	// pinWorkspaceToServerDefault so the provenance line follows a reset.
 	workspaceDefault    client.ModelSelection
 	workspaceDefaultSet bool
-	// persistedWorkspace / persistedWorkspaceSet track the last confirmed
-	// per-workspace entry stored in models.yaml (seeded from Deps at launch and
-	// updated only when a workspace SelectionStore.Save succeeds). Unlike
-	// createModelSelection, it never reflects global-default inheritance or an
-	// unconfirmed/failed write.
-	persistedWorkspace    client.ModelSelection
-	persistedWorkspaceSet bool
 }
 
 // pinWorkspaceToServerDefault records that this workspace now explicitly follows
@@ -94,11 +87,6 @@ func (m Model) updateModelsMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if msg.err != nil {
 			m.statusMsg = m.deps.Theme.Style("warning").Render(
 				"model set for this run, but could not persist: " + terminaltext.Sanitize(msg.err.Error()))
-			return m, nil, true
-		}
-		if msg.workspace {
-			m.modelCatalog.persistedWorkspace = msg.sel
-			m.modelCatalog.persistedWorkspaceSet = true
 		}
 		return m, nil, true
 	case switchLineageSavedMsg:

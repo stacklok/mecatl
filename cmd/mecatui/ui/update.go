@@ -733,6 +733,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sourceID {
 			return m, m.closeSessionCmd(msg.targetID), true
 		}
+		sourceAgentBound := m.isKnownAgentBound()
 		caps := mergeSessionCapabilities(m.caps, msg.snapshot.Capabilities)
 		resolved := msg.snapshot.ResolvedModel
 		if resolved == (client.ResolvedModel{}) {
@@ -745,6 +746,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m = m.resetSessionDerived()
 		mm, cmd, handled := m.applySessionReady(ready)
 		m = mm.(Model)
+		if sourceAgentBound {
+			m.agentBoundSessionID = msg.targetID
+		}
 		// setResolvedSessionModel merges a same-model update (it raises the context
 		// window and copies effort fields), so a field the successor snapshot lowers
 		// or clears would survive. Apply the fork's snapshot verbatim instead.
@@ -804,9 +808,13 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.phase = phaseIdle
-		if msg.fallback != nil && (client.IsAgentBoundRefusal(msg.err) || client.IsProviderChangeRefusal(msg.err)) {
+		agentBound := client.IsAgentBoundRefusal(msg.err)
+		if agentBound {
+			m.agentBoundSessionID = m.sessionID
+		}
+		if msg.fallback != nil && (agentBound || client.IsProviderChangeRefusal(msg.err)) {
 			m.statusMsg = ""
-			return msg.fallback(m, client.IsAgentBoundRefusal(msg.err))
+			return msg.fallback(m, agentBound)
 		}
 		m.statusMsg = m.deps.Theme.Style("errorText").Render(
 			"could not switch to " + terminaltext.Sanitize(msg.what) + ": " + terminaltext.Sanitize(client.ServerErrorText(msg.err)))
@@ -833,6 +841,7 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sourceID {
 			return m, nil, true
 		}
+		sourceAgentBound := msg.opts.agentBound || m.isKnownAgentBound()
 		// Adopt target capabilities before resolving preserved effort so
 		// preservedEffortForModelSwitch inspects the target server's contract
 		// while m.sessionSelectionAdopted and m.createModelSelection still hold
@@ -842,10 +851,13 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if !msg.change.ResetModel && msg.change.ReasoningEffort == nil && !msg.opts.clearSavedEffort {
 			sel.ReasoningEffort = m.preservedEffortForModelSwitch(msg.ready.ResolvedModel, msg.opts.agentBound)
 		}
+		keepClearedEffort := msg.opts.clearSavedEffort ||
+			(m.liveSessionKeepsClearedEffort && !m.caps.SessionModelReset &&
+				!msg.change.ResetModel && msg.change.ReasoningEffort == nil && sel.ReasoningEffort == "")
 		(&m).setActiveModelSelection(sel)
 		m.sessionSelectionAdopted = false
 		m.liveSessionKeepsClearedPick = false
-		m.liveSessionKeepsClearedEffort = msg.opts.clearSavedEffort
+		m.liveSessionKeepsClearedEffort = keepClearedEffort
 		if msg.change.ResetModel || sel.ProviderID == "" && sel.ModelID == "" {
 			m.pinWorkspaceToServerDefault()
 		}
@@ -853,6 +865,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.conv = conversationFromTranscript(msg.transcript.Messages)
 		mm, cmd, handled := m.applySessionReady(msg.ready)
 		m = mm.(Model)
+		if sourceAgentBound {
+			m.agentBoundSessionID = msg.ready.SessionID
+		}
 		lineageCmd := (&m).recordSwitchPredecessor(msg.sourceID, msg.ready.SessionID)
 		m.refreshView()
 		// The source close is deliberately scheduled only after the target

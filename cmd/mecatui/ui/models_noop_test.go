@@ -25,22 +25,17 @@ func TestModelsPickAlreadyActiveShortCircuits(t *testing.T) {
 			store := &fakeStore{}
 			initial := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
 			m := newModelsModel(t, sampleModels(), store, tc.caps, initial)
-			m.modelCatalog.persistedWorkspace = initial
-			m.modelCatalog.persistedWorkspaceSet = true
 			m.resolvedSessionModel.ReasoningEffort = "high"
 			m.resolvedSessionModel.RequestedReasoningEffort = "high"
 			m.conv.addUser("kept message")
 			m.queued = []string{"queued follow-up"}
 			conv := m.deps.Session.(*fakeConv)
 
-			// Re-pick the exact same model (untouched effort) -> pure no-op.
+			// Re-pick the exact same model (untouched effort) -> short-circuits RPC, still persists workspace choice.
 			mm, cmd, handled := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
-			m = mm.(Model)
+			m = feedCmd(t, mm.(Model), cmd)
 			if !handled {
 				t.Fatal("chooseModelChange should handle no-op pick")
-			}
-			if cmd != nil {
-				t.Fatalf("pure no-op should return nil cmd, got non-nil")
 			}
 			if m.phase != phaseIdle || m.sessionID != "sess-test-0001" {
 				t.Fatalf("state = phase:%v session:%q, want phaseIdle / sess-test-0001", m.phase, m.sessionID)
@@ -49,8 +44,8 @@ func TestModelsPickAlreadyActiveShortCircuits(t *testing.T) {
 				t.Fatalf("SetModel calls = %+v, want none", conv.setModelCalls)
 			}
 			assertNoSessionCreated(t, conv, 0)
-			if store.saves != 0 {
-				t.Fatalf("store.saves = %d, want 0", store.saves)
+			if store.saves != 1 || store.lastSel != initial {
+				t.Fatalf("store saves=%d lastSel=%+v, want 1 / %+v", store.saves, store.lastSel, initial)
 			}
 			if len(m.queued) != 1 || m.queued[0] != "queued follow-up" {
 				t.Fatalf("queued = %v, want preserved", m.queued)
@@ -63,12 +58,12 @@ func TestModelsPickAlreadyActiveShortCircuits(t *testing.T) {
 				t.Fatalf("status = %q, must not show 'switched to' receipt", status)
 			}
 
-			// Re-pick with explicit same effort ("high") -> also pure no-op.
+			// Re-pick with explicit same effort ("high") -> also short-circuits RPC and persists workspace choice.
 			mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: new("high")}, "GPT-5")
-			m = mm.(Model)
-			if cmd != nil || m.phase != phaseIdle || len(conv.setModelCalls) != 0 || store.saves != 0 {
-				t.Fatalf("explicit same effort did not short-circuit: cmd=%v phase=%v setModels=%d saves=%d",
-					cmd != nil, m.phase, len(conv.setModelCalls), store.saves)
+			m = feedCmd(t, mm.(Model), cmd)
+			if m.phase != phaseIdle || len(conv.setModelCalls) != 0 || store.saves != 2 || store.lastSel != initial {
+				t.Fatalf("explicit same effort did not short-circuit: phase=%v setModels=%d saves=%d lastSel=%+v",
+					m.phase, len(conv.setModelCalls), store.saves, store.lastSel)
 			}
 		})
 	}
@@ -97,12 +92,12 @@ func TestModelsPinningInheritedDefaultIsNotNoOp(t *testing.T) {
 		t.Fatalf("store saves=%d lastSel=%+v, want 1 / %+v", store.saves, store.lastSel, want)
 	}
 
-	// Second pick of openai/gpt-5 now matches both stored override and workspace -> pure no-op.
+	// Second pick of openai/gpt-5 now matches stored override -> skips RPC, still persists workspace choice.
 	mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
-	m = mm.(Model)
-	if cmd != nil || m.phase != phaseIdle || len(conv.setModelCalls) != 1 || store.saves != 1 {
-		t.Fatalf("second pick did not short-circuit: cmd=%v phase=%v setModels=%d saves=%d",
-			cmd != nil, m.phase, len(conv.setModelCalls), store.saves)
+	m = feedCmd(t, mm.(Model), cmd)
+	if m.phase != phaseIdle || len(conv.setModelCalls) != 1 || store.saves != 2 || store.lastSel != want {
+		t.Fatalf("second pick did not short-circuit: phase=%v setModels=%d saves=%d lastSel=%+v",
+			m.phase, len(conv.setModelCalls), store.saves, store.lastSel)
 	}
 	if !strings.Contains(stripANSIstr(m.statusMsg), "already on openai/gpt-5") {
 		t.Fatalf("status = %q, want 'already on openai/gpt-5'", stripANSIstr(m.statusMsg))
@@ -128,12 +123,12 @@ func TestModelsServerDefaultNoOpShortCircuitsOnCurrentServer(t *testing.T) {
 		t.Fatalf("workspaceDefaultSet=%v workspaceDefault=%+v, want pinned zero", m.modelCatalog.workspaceDefaultSet, m.modelCatalog.workspaceDefault)
 	}
 
-	// Second Server default pick is now a pure no-op (zero RPCs and zero saves).
+	// Second Server default pick skips RPC and still persists workspace pin.
 	mm, cmd, _ = m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, serverDefaultLabel)
-	m = mm.(Model)
-	if cmd != nil || m.phase != phaseIdle || len(conv.setModelCalls) != 0 || store.saves != 1 {
-		t.Fatalf("second reset did not pure-short-circuit: cmd=%v phase=%v setModels=%d saves=%d",
-			cmd != nil, m.phase, len(conv.setModelCalls), store.saves)
+	m = feedCmd(t, mm.(Model), cmd)
+	if m.phase != phaseIdle || len(conv.setModelCalls) != 0 || store.saves != 2 || !store.lastSel.IsZero() {
+		t.Fatalf("second reset did not short-circuit: phase=%v setModels=%d saves=%d lastSel=%+v",
+			m.phase, len(conv.setModelCalls), store.saves, store.lastSel)
 	}
 	if status := stripANSIstr(m.statusMsg); !strings.Contains(status, "already on server default") {
 		t.Fatalf("status = %q, want 'already on server default'", status)
@@ -190,8 +185,6 @@ func TestEffortPickAlreadyActiveShortCircuits(t *testing.T) {
 			store := &fakeStore{}
 			initial := client.ModelSelection{ReasoningEffort: tc.effort}
 			m := newModelsModel(t, sampleModels(), store, tc.caps, initial)
-			m.modelCatalog.persistedWorkspace = initial
-			m.modelCatalog.persistedWorkspaceSet = true
 			m.resolvedSessionModel = tc.resolved
 			conv := m.deps.Session.(*fakeConv)
 
@@ -204,8 +197,8 @@ func TestEffortPickAlreadyActiveShortCircuits(t *testing.T) {
 				t.Fatalf("SetModel calls = %+v, want none", conv.setModelCalls)
 			}
 			assertNoSessionCreated(t, conv, 0)
-			if store.saves != 0 {
-				t.Fatalf("store.saves = %d, want 0", store.saves)
+			if store.saves != 1 || store.lastSel != initial {
+				t.Fatalf("store saves=%d lastSel=%+v, want 1 / %+v", store.saves, store.lastSel, initial)
 			}
 			if status := stripANSIstr(m.statusMsg); !strings.Contains(status, "already on") {
 				t.Fatalf("status = %q, want 'already on'", status)
@@ -243,10 +236,10 @@ func TestEffortPinningInheritedAliasTierIsNotNoOp(t *testing.T) {
 		t.Fatalf("store saves=%d lastSel=%+v, want 1 / effort=high", store.saves, store.lastSel)
 	}
 
-	// Re-picking "high" once explicitly pinned short-circuits cleanly.
+	// Re-picking "high" once explicitly pinned short-circuits RPC cleanly and persists workspace choice.
 	mm, cmd, _ = m.switchEffort(m.effortSelection("high"))
 	m = feedCmd(t, mm.(Model), cmd)
-	if len(conv.setModelCalls) != 1 || store.saves != 1 || m.phase != phaseIdle {
+	if len(conv.setModelCalls) != 1 || store.saves != 2 || m.phase != phaseIdle {
 		t.Fatalf("re-pick after pin did not short-circuit: setModels=%d saves=%d phase=%v",
 			len(conv.setModelCalls), store.saves, m.phase)
 	}
@@ -348,11 +341,11 @@ func TestResumedSessionEffortSwitchThenNoOpShortCircuits(t *testing.T) {
 		t.Fatalf("after first switch: setModel=%d saves=%d, want 1/1", len(conv.setModelCalls), store.saves)
 	}
 
-	// Repeating the same effort pick is now a pure client-side no-op.
+	// Repeating the same effort pick now skips the RPC and persists workspace choice.
 	mm, cmd, _ = m.switchEffort(m.effortSelection("high"))
 	m = feedCmd(t, mm.(Model), cmd)
-	if len(conv.setModelCalls) != 1 || store.saves != 1 {
-		t.Fatalf("after repeated pick: setModel=%d saves=%d, want 1/1", len(conv.setModelCalls), store.saves)
+	if len(conv.setModelCalls) != 1 || store.saves != 2 {
+		t.Fatalf("after repeated pick: setModel=%d saves=%d, want 1/2", len(conv.setModelCalls), store.saves)
 	}
 	if m.phase != phaseIdle || !strings.Contains(stripANSIstr(m.statusMsg), "already on openai/gpt-5 (high)") {
 		t.Fatalf("state = phase:%v status:%q, want idle / already on openai/gpt-5 (high)", m.phase, stripANSIstr(m.statusMsg))
@@ -370,8 +363,6 @@ func TestAgentBoundRefusalDoesNotDiscardEffortResetOrSteppedDownChange(t *testin
 		initial := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
 		m.createModelSelection = initial
 		m.modelCatalog.active = initial
-		m.modelCatalog.persistedWorkspace = initial
-		m.modelCatalog.persistedWorkspaceSet = true
 		// Agent-bound session: Override* fields are empty even though workspace has effort "high".
 		m.resolvedSessionModel = client.ResolvedModel{
 			ProviderID: "openai", ModelID: "gpt-5",
@@ -487,53 +478,170 @@ func TestOlderServerSavedOnlyClearAndFailedForkDoNotFakeNoOp(t *testing.T) {
 			t.Fatalf("setModelCalls = %d, want 1 (must not suppress valid SetModel clear)", len(conv.setModelCalls))
 		}
 	})
-}
-
-func TestWorkspaceMatchingGlobalDefaultAdoptedAndFailedSaveRetry(t *testing.T) {
-	t.Run("workspace inheriting global default still persists workspace entry without RPC", func(t *testing.T) {
+	t.Run("saved-only clear survives untouched cross-provider carryover on older server", func(t *testing.T) {
 		store := &fakeStore{}
-		global := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
-		m := newModelsModel(t, sampleModels(), store, resetCaps(), global)
-		m.modelCatalog.globalDefault = global
-		// Workspace has NO entry of its own yet (persistedWorkspaceSet == false).
-		m.resolvedSessionModel.ReasoningEffort = "high"
-		m.resolvedSessionModel.RequestedReasoningEffort = "high"
-		conv := m.deps.Session.(*fakeConv)
+		loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+		m, conv := newModelSwitchHandoff(t, loader)
+		loader.conv = conv
+		m.deps.SelectionStore = store
+		caps := modelsCaps() // SessionModelSwitch=false, SessionModelReset=false
+		m.caps = caps
+		conv.caps = caps
+		m.createModelSelection = client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+		m.modelCatalog.active = m.createModelSelection
+		m.resolvedSessionModel = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+		// Older server does not echo RequestedReasoningEffort on the forked target.
+		conv.resolvedModel = client.ResolvedModel{ProviderID: "openrouter", ModelID: "anthropic/claude"}
 
-		// First explicit pick skips RPC but writes the workspace entry so future global-default changes won't override it.
-		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
+		// First: saved-only effort clear sets liveSessionKeepsClearedEffort.
+		mm, cmd, _ := m.switchEffort(m.effortSelection(""))
 		m = feedCmd(t, mm.(Model), cmd)
-		if len(conv.setModelCalls) != 0 || store.saves != 1 || store.lastSel != global {
-			t.Fatalf("first pick: setModels=%d saves=%d lastSel=%+v, want 0/1/%+v", len(conv.setModelCalls), store.saves, store.lastSel, global)
+		if !m.liveSessionKeepsClearedEffort {
+			t.Fatal("expected liveSessionKeepsClearedEffort=true after saved-only clear")
 		}
 
-		// Second pick after confirmed save is now a pure no-op (0 RPCs, 0 saves).
-		mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
-		m = mm.(Model)
-		if cmd != nil || store.saves != 1 || len(conv.setModelCalls) != 0 {
-			t.Fatalf("second pick: cmd=%v saves=%d setModels=%d, want nil/1/0", cmd != nil, store.saves, len(conv.setModelCalls))
+		// Second: cross-provider carryover with untouched effort keeps the live effort server-side.
+		mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openrouter", ModelID: "anthropic/claude"}, "Claude")
+		m = feedModelSwitchBusiness(t, mm.(Model), cmd)
+		if !m.liveSessionKeepsClearedEffort {
+			t.Fatal("expected liveSessionKeepsClearedEffort=true after untouched older-server carryover")
+		}
+
+		// Third: /effort default must still warn honestly instead of claiming "already on default effort".
+		mm, cmd, _ = m.switchEffort(m.effortSelection(""))
+		m = feedCmd(t, mm.(Model), cmd)
+		status := stripANSIstr(m.statusMsg)
+		if strings.Contains(status, "already on") {
+			t.Fatalf("status = %q, must not claim already on default effort", status)
+		}
+		if !strings.Contains(status, "saved effort override cleared") {
+			t.Fatalf("status = %q, want saved-only clear warning", status)
 		}
 	})
+}
 
-	t.Run("adopted session matching persisted workspace skips both RPC and write", func(t *testing.T) {
+func TestResumedAgentBoundClearAndResetNeverShortCircuit(t *testing.T) {
+	t.Run("resumed agent-bound session /effort default probes and forks with reset", func(t *testing.T) {
 		store := &fakeStore{}
-		ws := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
-		m := newModelsModel(t, sampleModels(), store, resetCaps(), ws)
-		m.modelCatalog.persistedWorkspace = ws
-		m.modelCatalog.persistedWorkspaceSet = true
+		m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{})
 		m.sessionSelectionAdopted = true
 		m.resolvedSessionModel = client.ResolvedModel{
 			ProviderID: "openai", ModelID: "gpt-5",
 			ReasoningEffort: "high", RequestedReasoningEffort: "high",
-			OverrideProviderID: "openai", OverrideModelID: "gpt-5", OverrideReasoningEffort: "high",
 		}
 		conv := m.deps.Session.(*fakeConv)
+		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "sess-test-0001"`)
 
+		mm, cmd, _ := m.switchEffort(m.effortSelection(""))
+		m = feedCmd(t, mm.(Model), cmd)
+
+		if len(conv.setModelCalls) != 1 || conv.forkResetEffortCount != 1 {
+			t.Fatalf("setModelCalls=%d forkResetEffortCount=%d, want 1/1", len(conv.setModelCalls), conv.forkResetEffortCount)
+		}
+	})
+
+	t.Run("resumed agent-bound session Server default probes and carryover-forks", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			resolved client.ResolvedModel
+		}{
+			{
+				name: "with agent effort high",
+				resolved: client.ResolvedModel{
+					ProviderID: "openai", ModelID: "gpt-5",
+					ReasoningEffort: "high", RequestedReasoningEffort: "high",
+				},
+			},
+			{
+				name: "with empty agent effort",
+				resolved: client.ResolvedModel{
+					ProviderID: "openai", ModelID: "gpt-5",
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				loader := &handoffTranscriptLoader{transcript: client.SessionTranscript{SessionID: "sess-test-0002", Complete: true}}
+				m, conv := newModelSwitchHandoff(t, loader)
+				loader.conv = conv
+				m.caps = resetCaps()
+				conv.caps = resetCaps()
+				m.sessionSelectionAdopted = true
+				m.resolvedSessionModel = tc.resolved
+				conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "source"`)
+
+				mm, cmd, _ := m.chooseModelChange(client.ModelChange{ResetModel: true, ReasoningEffort: new("")}, serverDefaultLabel)
+				m = mm.(Model)
+				batch := runCmd(cmd).(tea.BatchMsg)
+				mm, fallbackCmd := m.Update(runCmd(batch[0]))
+				m = feedModelSwitchBusiness(t, mm.(Model), fallbackCmd)
+
+				if len(conv.setModelCalls) != 1 || conv.carryoverCalls() != 1 || conv.resetModelCarryover != 1 {
+					t.Fatalf("setModelCalls=%d carryovers=%d resetCarryover=%d, want 1/1/1",
+						len(conv.setModelCalls), conv.carryoverCalls(), conv.resetModelCarryover)
+				}
+			})
+		}
+	})
+
+	t.Run("re-pick same model on agent-bound session remembers refusal and still forks on /effort default", func(t *testing.T) {
+		store := &fakeStore{}
+		m := newModelsModel(t, sampleModels(), store, resetCaps(), client.ModelSelection{})
+		m.sessionSelectionAdopted = true
+		m.resolvedSessionModel = client.ResolvedModel{
+			ProviderID: "openai", ModelID: "gpt-5",
+			ReasoningEffort: "high", RequestedReasoningEffort: "high",
+		}
+		conv := m.deps.Session.(*fakeConv)
+		conv.setModelErr = grpcstatus.Error(codes.InvalidArgument, `model is fixed for an agent-bound session "sess-test-0001"`)
+
+		// 1. Re-pick same model (untouched effort): probes SetModel once, learns agent-bound, short-circuits without fork.
 		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
-		m = mm.(Model)
-		if cmd != nil || store.saves != 0 || len(conv.setModelCalls) != 0 || m.sessionSelectionAdopted {
-			t.Fatalf("adopted matching pick: cmd=%v saves=%d setModels=%d adopted=%v, want nil/0/0/false",
-				cmd != nil, store.saves, len(conv.setModelCalls), m.sessionSelectionAdopted)
+		m = feedCmd(t, mm.(Model), cmd)
+		if len(conv.setModelCalls) != 1 || conv.forkCount != 0 || m.phase != phaseIdle {
+			t.Fatalf("after first re-pick: setModel=%d forks=%d phase=%v, want 1/0/idle", len(conv.setModelCalls), conv.forkCount, m.phase)
+		}
+
+		// 2. Re-pick same model again: remembers agent-bound and avoids repeat SetModel probe.
+		mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
+		m = feedCmd(t, mm.(Model), cmd)
+		if len(conv.setModelCalls) != 1 || conv.forkCount != 0 || m.phase != phaseIdle {
+			t.Fatalf("after second re-pick: setModel=%d forks=%d phase=%v, want 1/0/idle", len(conv.setModelCalls), conv.forkCount, m.phase)
+		}
+
+		// 3. Now run /effort default: must fork with effort reset instead of falsely saying "already on default effort".
+		mm, cmd, _ = m.switchEffort(m.effortSelection(""))
+		m = feedCmd(t, mm.(Model), cmd)
+		if conv.forkResetEffortCount != 1 {
+			t.Fatalf("forkResetEffortCount = %d, want 1 after /effort default on agent-bound session", conv.forkResetEffortCount)
+		}
+		if len(conv.setModelCalls) != 1 {
+			t.Fatalf("setModelCalls = %d, want 1 (should skip doomed repeat probe on known agent-bound session)", len(conv.setModelCalls))
+		}
+	})
+}
+
+func TestNoOpPickAlwaysPersistsWorkspaceSelection(t *testing.T) {
+	t.Run("repeated no-op picks keep saving so concurrent TUIs stay in sync", func(t *testing.T) {
+		store := &fakeStore{}
+		sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
+		m := newModelsModel(t, sampleModels(), store, resetCaps(), sel)
+		m.resolvedSessionModel.ReasoningEffort = "high"
+		m.resolvedSessionModel.RequestedReasoningEffort = "high"
+		conv := m.deps.Session.(*fakeConv)
+
+		// First no-op pick saves sel with zero RPCs.
+		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
+		m = feedCmd(t, mm.(Model), cmd)
+		if len(conv.setModelCalls) != 0 || store.saves != 1 || store.lastSel != sel {
+			t.Fatalf("first pick: setModels=%d saves=%d lastSel=%+v, want 0/1/%+v", len(conv.setModelCalls), store.saves, store.lastSel, sel)
+		}
+
+		// Simulate another TUI overwriting models.yaml with a different model, then re-pick in this TUI.
+		store.lastSel = client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
+		mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
+		m = feedCmd(t, mm.(Model), cmd)
+		if len(conv.setModelCalls) != 0 || store.saves != 2 || store.lastSel != sel {
+			t.Fatalf("second pick: setModels=%d saves=%d lastSel=%+v, want 0/2/%+v", len(conv.setModelCalls), store.saves, store.lastSel, sel)
 		}
 	})
 
@@ -545,17 +653,17 @@ func TestWorkspaceMatchingGlobalDefaultAdoptedAndFailedSaveRetry(t *testing.T) {
 
 		mm, cmd, _ := m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
 		m = feedCmd(t, mm.(Model), cmd)
-		if store.saves != 1 || m.modelCatalog.persistedWorkspaceSet {
-			t.Fatalf("after failed save: saves=%d persistedSet=%v, want 1/false", store.saves, m.modelCatalog.persistedWorkspaceSet)
+		if store.saves != 1 || !strings.Contains(stripANSIstr(m.statusMsg), "could not persist") {
+			t.Fatalf("after failed save: saves=%d status=%q, want 1 / could not persist", store.saves, stripANSIstr(m.statusMsg))
 		}
 
-		// Clear error and pick again: retries save without RPC, then marks persisted.
+		// Clear error and pick again: retries save without RPC.
 		store.err = nil
 		mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5"}, "GPT-5")
 		m = feedCmd(t, mm.(Model), cmd)
-		if len(conv.setModelCalls) != 0 || store.saves != 2 || !m.modelCatalog.persistedWorkspaceSet {
-			t.Fatalf("after retry: setModels=%d saves=%d persistedSet=%v, want 0/2/true",
-				len(conv.setModelCalls), store.saves, m.modelCatalog.persistedWorkspaceSet)
+		if len(conv.setModelCalls) != 0 || store.saves != 2 || store.lastSel != sel {
+			t.Fatalf("after retry: setModels=%d saves=%d lastSel=%+v, want 0/2/%+v",
+				len(conv.setModelCalls), store.saves, store.lastSel, sel)
 		}
 	})
 }
@@ -577,11 +685,11 @@ func TestReconcileThenExplicitInPlaceSwitchRestoresNoOpShortcut(t *testing.T) {
 		t.Fatalf("after switch: setModels=%d keepsCleared=%v, want 1/false", len(conv.setModelCalls), m.liveSessionKeepsClearedPick)
 	}
 
-	// Picking the same model again now short-circuits cleanly.
+	// Picking the same model again now short-circuits the RPC cleanly.
 	mm, cmd, _ = m.chooseModelChange(client.ModelChange{ProviderID: "openai", ModelID: "gpt-5-mini"}, "GPT-5 mini")
-	m = mm.(Model)
-	if cmd != nil || len(conv.setModelCalls) != 1 || store.saves != 1 {
-		t.Fatalf("repeat pick after reconcile+switch: cmd=%v setModels=%d saves=%d, want nil/1/1",
-			cmd != nil, len(conv.setModelCalls), store.saves)
+	m = feedCmd(t, mm.(Model), cmd)
+	if len(conv.setModelCalls) != 1 || store.saves != 2 || m.phase != phaseIdle {
+		t.Fatalf("repeat pick after reconcile+switch: setModels=%d saves=%d phase=%v, want 1/2/idle",
+			len(conv.setModelCalls), store.saves, m.phase)
 	}
 }

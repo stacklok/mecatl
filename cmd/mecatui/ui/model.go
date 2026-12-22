@@ -769,6 +769,12 @@ type Model struct {
 	// createModelSelection. Until a confirmed switch succeeds, createModelSelection
 	// cannot be trusted to reflect the live session's effort override.
 	liveSessionKeepsClearedEffort bool
+	// agentBoundSessionID records the session ID after the server has refused
+	// SetModel as agent-bound (IsAgentBoundRefusal). On agent-bound sessions the
+	// server intentionally leaves Override* fields empty, so remembering the
+	// refusal prevents empty overrides from being misread as "no override" and
+	// avoids repeat doomed SetModel probes on the same session (and its forks).
+	agentBoundSessionID string
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel
 	// supersededSessions maps model/effort-switch predecessor session IDs to
@@ -1209,7 +1215,6 @@ func New(deps Deps) Model {
 		modelCatalog: modelCatalog{
 			active: deps.InitialModel, globalDefault: deps.GlobalDefault,
 			workspaceDefault: deps.WorkspaceDefault, workspaceDefaultSet: deps.WorkspaceDefaultSet,
-			persistedWorkspace: deps.WorkspaceDefault, persistedWorkspaceSet: deps.WorkspaceDefaultSet,
 		},
 		// Seed the CLI-supplied seed prompt (-p/--prompt + --prompt-file) for
 		// one-shot auto-submit on the FIRST session ready.

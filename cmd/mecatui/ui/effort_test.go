@@ -453,15 +453,14 @@ func TestEffortPickerGolden(t *testing.T) {
 }
 
 // TestEffortPickCurrentTierShortCircuits verifies that pressing enter on the
-// already-active effort tier when both stored override and workspace selection
-// match short-circuits client-side without forking or calling SetModel, leaving
-// the session idle with an "already on" note.
+// already-active effort tier short-circuits client-side without forking or
+// calling SetModel, leaving the session idle with an "already on" note while
+// still persisting the workspace selection.
 func TestEffortPickCurrentTierShortCircuits(t *testing.T) {
 	store := &fakeStore{}
 	caps := modelsCaps()
 	caps.SessionModelReset = true
 	m := newModelsModel(t, sampleModels(), store, caps, client.ModelSelection{})
-	m.modelCatalog.persistedWorkspaceSet = true
 	conv := m.deps.Session.(*fakeConv)
 	// The cursor opens on the CURRENT tier (unset ⇒ "default", index 0) — enter
 	// WITHOUT moving re-picks the already-active default and short-circuits.
@@ -485,8 +484,8 @@ func TestEffortPickCurrentTierShortCircuits(t *testing.T) {
 	if conv.forkCount != 0 || conv.forkResetEffortCount != 0 || len(conv.setModelCalls) != 0 {
 		t.Fatalf("forkCount=%d forkResetEffortCount=%d setModelCalls=%d, want 0/0/0", conv.forkCount, conv.forkResetEffortCount, len(conv.setModelCalls))
 	}
-	if store.saves != 0 {
-		t.Fatalf("store.saves = %d, want 0 for a pure no-op", store.saves)
+	if store.saves != 1 || !store.lastSel.IsZero() {
+		t.Fatalf("store.saves=%d lastSel=%+v, want 1 zero save", store.saves, store.lastSel)
 	}
 	if status := stripANSIstr(m.statusMsg); !strings.Contains(status, "already on") {
 		t.Errorf("status = %q, want an 'already on' note", status)

@@ -103,28 +103,67 @@ func TestSwitchLineageStoreFailSoftAndSymlinkGuard(t *testing.T) {
 	})
 
 	t.Run("unknown version returns nil and is not overwritten by Record", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{name: "same shape v99", body: "version: 99\nsuperseded:\n  a:\n    successorId: b\n"},
+			{name: "changed superseded shape v2", body: "version: 2\nsuperseded:\n  - a\n  - b\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				stateHome := t.TempDir()
+				p := filepath.Join(stateHome, "mecatui", "session_lineage.yaml")
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				orig := []byte(tc.body)
+				if err := os.WriteFile(p, orig, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				store := newSwitchLineageStore(fakeStateEnv(stateHome))
+				if got := store.Load(); got != nil {
+					t.Fatalf("Load on unknown version = %v, want nil", got)
+				}
+				if err := store.Record("x", "y"); !errors.Is(err, errUnsupportedLineageVersion) {
+					t.Fatalf("Record on unknown version err = %v, want %v", err, errUnsupportedLineageVersion)
+				}
+				after, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(after, orig) {
+					t.Fatalf("Record clobbered unsupported-version file: got %q, want %q", after, orig)
+				}
+			})
+		}
+	})
+
+	t.Run("unreadable file fails Record without clobbering history", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses 0000 file permissions")
+		}
 		stateHome := t.TempDir()
-		p := filepath.Join(stateHome, "mecatui", "session_lineage.yaml")
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		orig := []byte("version: 99\nsuperseded:\n  a:\n    successorId: b\n")
-		if err := os.WriteFile(p, orig, 0o600); err != nil {
-			t.Fatal(err)
-		}
 		store := newSwitchLineageStore(fakeStateEnv(stateHome))
-		if got := store.Load(); got != nil {
-			t.Fatalf("Load on unknown version = %v, want nil", got)
+		if err := store.Record("keep-1", "keep-2"); err != nil {
+			t.Fatalf("seed Record: %v", err)
 		}
-		if err := store.Record("x", "y"); !errors.Is(err, errUnsupportedLineageVersion) {
-			t.Fatalf("Record on unknown version err = %v, want %v", err, errUnsupportedLineageVersion)
-		}
-		after, err := os.ReadFile(p)
-		if err != nil {
+		p := filepath.Join(stateHome, "mecatui", "session_lineage.yaml")
+		if err := os.Chmod(p, 0o000); err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(after, orig) {
-			t.Fatalf("Record clobbered unsupported-version file: got %q, want %q", after, orig)
+		t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+
+		if got := store.Load(); got != nil {
+			t.Fatalf("Load on unreadable file = %v, want nil", got)
+		}
+		if err := store.Record("new-1", "new-2"); err == nil {
+			t.Fatal("Record on unreadable file succeeded, want read error")
+		}
+		if err := os.Chmod(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.Load(); len(got) != 1 || got["keep-1"] != "keep-2" {
+			t.Fatalf("history after failed Record = %v, want {keep-1:keep-2}", got)
 		}
 	})
 
