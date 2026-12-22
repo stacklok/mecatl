@@ -538464,6 +538464,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797952491808,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "298025bee0e4ca6d5d81f5d3676665024f61941d",
+          "message": "feat(kernel): split user cancelled from host interrupted endings (#3411) (#3419)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T09:54:20-08:00",
+          "tree_id": "c9036d259524570c0c6f9c5127f4afe246aaa091",
+          "url": "https://github.com/stacklok/mecatl/commit/298025bee0e4ca6d5d81f5d3676665024f61941d"
+        },
+        "date": 1797962810496,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13170.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12880.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -699698,6 +699737,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797962803117,
+  "lastUpdate": 1797962811956,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
