@@ -49,25 +49,22 @@ func (c Concurrency) valid() bool {
 // Batch) supplies the scoped RequestedCallID.
 type Outcome = session.ToolDisposition
 
-// Executor classifies, prepares, and executes requested tool calls. A Call
-// runs one call synchronously without calling Classify, invoking Prepare at
-// most once and Execute at most once, never concurrently. A Batch runs
-// Classify for all calls of a response sequentially on the caller's
-// coordinator goroutine before preparing or committing any call, runs Prepare
-// sequentially on the coordinator goroutine (possibly overlapping Prepare of a
-// later read in a wave with Execute of an already-launched earlier read), and
-// may run Execute concurrently across worker goroutines for
-// ConcurrencyParallelRead calls in the same wave. Both Call and Batch read
-// returned values only while authoring the following commit, during which the
-// Session copies them into owned canonical bytes. Shared Executor state is
-// implementation-owned and must support concurrent Execute calls as well as
-// concurrent Prepare and Execute calls across a read wave.
+// Executor classifies, prepares, and executes requested tool calls. Call never
+// calls Classify and runs Prepare and Execute sequentially, each at most once.
+// Batch runs Classify sequentially for all calls of a response before any
+// Prepare or commit, runs Prepare sequentially, and may run Execute
+// concurrently for ConcurrencyParallelRead calls in the same wave — including
+// concurrently with Prepare of a later read in that wave. Shared Executor
+// state is implementation-owned and must be safe for those concurrent calls.
+//
+// Both drivers read returned values only while authoring the following commit,
+// during which the Session copies them into owned canonical bytes. Unreleased
+// raw tool output must stay memory-only inside the Executor and never appear
+// in an Outcome, Preparation, Diagnostic, or returned error (errors propagate
+// to callers and runtime subscribers).
 //
 // Provisional: hooks, interactive asks, live tool progress, and post-cancel
-// release holds are deferred. Unreleased raw tool output must stay
-// memory-only inside the Executor and never appear in an Outcome, a
-// Preparation, a Diagnostic, or a returned error (errors propagate to callers
-// and runtime subscribers).
+// release holds are deferred.
 type Executor interface {
 	// Classify inspects in.Call and returns its scheduling class. It must be
 	// pure and side-effect-free and must not mutate input backing.

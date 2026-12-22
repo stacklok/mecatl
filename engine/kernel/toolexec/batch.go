@@ -117,26 +117,21 @@ func (e siblingExecuteError) Unwrap() error { return e.err }
 // zero Batch is unusable. It is not safe for concurrent use: Execute and
 // RetryCommit must be serialized by the caller.
 //
-// A single coordinator goroutine (the caller's goroutine) owns all Classify,
-// Prepare, Snapshot, Commit, Retry, and Admit calls plus storage submission
-// and unresolved pause state, while worker goroutines run only Executor.Execute
-// for multi-call ConcurrencyParallelRead waves. Each worker releases its
-// sessiongate.Admission (and on execution or capture failure cancels the active
-// wave context) before sending its detached result to a wave-sized buffered
-// channel so ready outcomes are collected without waiting on storage, running
-// siblings observe failure or cancellation during blocked appends, and
-// inFlight == 0 guarantees zero active Admissions remain. Collected outcomes
-// never imply storage acceptance or authorize dependent waves until their
-// ToolDisposition commits are accepted.
+// Executor.Classify and Executor.Prepare run sequentially on the caller's
+// goroutine; Executor.Execute may run concurrently for multi-call
+// ConcurrencyParallelRead waves (see Executor). Ready read outcomes are
+// committed independently while sibling reads remain in flight, and collected
+// outcomes never authorize dependent waves until their ToolDisposition commits
+// are accepted. Already-admitted sibling read calls continue running across an
+// ErrAcceptanceUnknown pause and buffer their outcomes for RetryCommit.
 //
 // Batch never retries storage automatically, never re-runs Prepare or Execute
 // after a paused commit, and never ends the run.
 //
-// Provisional: Executor.Prepare remains sequential on the coordinator
-// goroutine, read waves are unbounded beyond codec.Limits (using a 1-call
-// bridge wave above 4096 calls), and per-call states cover only
-// synchronous/worker execution (revisit for hooks/asks #2670 and parkable
-// tools #3292).
+// Provisional: Executor.Prepare remains sequential, read waves are unbounded
+// beyond codec.Limits (using a 1-call bridge wave above 4096 calls), and
+// scheduling covers only synchronous/worker execution; revisit for hooks/asks
+// (#2670) and parkable tools (#3292).
 type Batch struct {
 	gate   sessiongate.Access
 	exec   Executor
@@ -147,6 +142,14 @@ type Batch struct {
 	waves []waveSpec
 
 	// Active wave execution state; survives ErrAcceptanceUnknown pauses.
+	// Coordinator invariant: the caller's goroutine owns all Gate, Classify,
+	// Prepare, and Batch-field access; worker goroutines run only
+	// Executor.Execute for multi-call read waves. Each worker releases its
+	// Admission (and cancels waveCtx on execution or capture failure) before
+	// sending its detached result to the wave-sized buffered doneCh, so ready
+	// outcomes collect without waiting on storage, running siblings observe
+	// failure or cancellation during blocked appends, and inFlight == 0
+	// guarantees zero active Admissions remain.
 	waveIdx              int
 	nextLaunch           int
 	inFlight             int
@@ -258,9 +261,7 @@ func (b *Batch) pause(err error) (BatchResult, error) {
 // pass a sticky operation context (for example a run context) rather than a
 // per-call context canceled on return. Storage attempts remain bounded by the
 // gate's ownership context and commit timeout. Calls stopped by opCtx
-// cancellation settle as ToolNotInvokedInterrupted or
-// ToolIndeterminateExecutorLost, or as ToolNotInvokedCancelled and
-// ToolIndeterminateCancelled when opCtx's cause matches ErrCancelled; Execute
+// cancellation settle with the reasons documented on ErrCancelled; Execute
 // still returns opCtx's Err.
 //
 // Execute returns sessiongate.ErrPendingCommit without work while paused and
