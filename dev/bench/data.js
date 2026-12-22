@@ -540052,6 +540052,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797980174914,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "53fb820a7c70a91e0da0c3cd01f88ac8aeb6dede",
+          "message": "test(kernel/sessionruntime): fix WaitCommit scheduling race in commit retry tests (#3428) (#3429)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-22T22:55:33Z",
+          "tree_id": "40b777b6125690a5450732050574ed5759fb7dd3",
+          "url": "https://github.com/stacklok/mecatl/commit/53fb820a7c70a91e0da0c3cd01f88ac8aeb6dede"
+        },
+        "date": 1797980984258,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13184,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12895.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -701742,6 +701781,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797980977940,
+  "lastUpdate": 1797980984944,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
