@@ -151,41 +151,27 @@ func (s *Service) reclaimSessionEngines(force bool) int {
 // one under s.mu at registration (see lockMakingEngineRoom).
 func (s *Service) sessionEnginesFull() bool {
 	s.reclaimSessionEngines(false)
-	s.mu.Lock()
+	s.lockMakingEngineRoom()
 	full := len(s.sessionEngines) >= s.cfg.MaxSessionEngines
 	s.mu.Unlock()
-	if full {
-		s.makeEngineRoom()
-		s.mu.Lock()
-		full = len(s.sessionEngines) >= s.cfg.MaxSessionEngines
-		s.mu.Unlock()
-	}
 	return full
 }
 
 // lockMakingEngineRoom acquires s.mu for an authoritative registration check.
-// If the registry is full it first releases unowned engines with s.mu dropped,
-// so concurrent creates that all passed the pre-check are not refused while
-// releasable engines remain. The caller's own cap check under the returned
-// lock stays authoritative.
+// While the registry is full it drops s.mu and releases unowned engines,
+// retrying if a concurrent registration claims the freed slot before s.mu is
+// re-acquired, until a slot is open under s.mu or no releasable unowned engines
+// remain. The caller's own cap check under the returned lock stays
+// authoritative.
 func (s *Service) lockMakingEngineRoom() {
-	s.mu.Lock()
-	if len(s.sessionEngines) < s.cfg.MaxSessionEngines {
-		return
-	}
-	s.mu.Unlock()
-	s.makeEngineRoom()
-	s.mu.Lock()
-}
-
-// makeEngineRoom releases least recently used unowned engines until the
-// registry is below MaxSessionEngines or none can be released.
-func (s *Service) makeEngineRoom() {
 	for {
 		s.mu.Lock()
-		full := len(s.sessionEngines) >= s.cfg.MaxSessionEngines
+		if len(s.sessionEngines) < s.cfg.MaxSessionEngines {
+			return
+		}
 		s.mu.Unlock()
-		if !full || s.reclaimSessionEngines(true) == 0 {
+		if s.reclaimSessionEngines(true) == 0 {
+			s.mu.Lock()
 			return
 		}
 	}

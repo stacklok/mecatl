@@ -38,6 +38,8 @@ type reclaimReplica struct {
 
 const reclaimIdle = time.Minute
 
+type factoryGateKey struct{}
+
 func newReclaimReplica(t *testing.T, store port.SessionStore, lease port.SessionLease, owner string, maxEngines int, clock *reclaimClock) *reclaimReplica {
 	t.Helper()
 	r := &reclaimReplica{}
@@ -47,7 +49,10 @@ func newReclaimReplica(t *testing.T, store port.SessionStore, lease port.Session
 		Policy:  permpolicy.NewPolicy(nil, nil),
 		Model:   "test-model",
 	})
-	factory := func(_ context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+	factory := func(ctx context.Context, _ server.ProviderSelector, _ []server.MCPServerSpec, _ server.SessionProfile, _ string, _ session.PermissionMode) (server.SessionEngineResult, error) {
+		if gate, ok := ctx.Value(factoryGateKey{}).(func()); ok && gate != nil {
+			gate()
+		}
 		eng := agent.NewEngine(agent.Deps{
 			LLM:     mockllm.New(mockllm.TextTurn("per-session"), mockllm.TextTurn("per-session"), mockllm.TextTurn("per-session")),
 			Catalog: tool.NewCatalog(),
@@ -349,5 +354,69 @@ func TestUnownedReleaseDoesNotRunCloseCallback(t *testing.T) {
 	}
 	if got := c.b.onRelease.Load(); got != 0 {
 		t.Fatalf("OnReleaseSession calls on owner = %d, want 0", got)
+	}
+}
+
+// TestUnownedEngineReclaimRetriesLostSlotRace aligns multiple creates right
+// before authoritative registration while the registry is full of unowned
+// engines (forced batch = 1). A create that frees a slot and loses s.mu to a
+// peer must retry reclamation instead of returning ErrTooManySessionEngines
+// while releasable unowned engines remain.
+func TestUnownedEngineReclaimRetriesLostSlotRace(t *testing.T) {
+	const (
+		maxEngines = 8
+		racers     = 4
+		rounds     = 25
+	)
+	c := newReclaimCluster(t, maxEngines)
+	ctx := context.Background()
+	for range maxEngines {
+		createOn(t, c.a)
+	}
+
+	for round := range rounds {
+		entered := make(chan struct{}, racers)
+		release := make(chan struct{})
+		errs := make(chan error, racers)
+		gateCtx := context.WithValue(ctx, factoryGateKey{}, func() {
+			entered <- struct{}{}
+			<-release
+		})
+
+		var wg sync.WaitGroup
+		for range racers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := c.a.svc.CreateSessionWithProvider(gateCtx, session.ModeDefault, session.Limits{}, reclaimSelector); err != nil {
+					errs <- err
+				}
+			}()
+		}
+
+		for range racers {
+			select {
+			case <-entered:
+			case err := <-errs:
+				close(release)
+				wg.Wait()
+				t.Fatalf("round %d: create failed before factory: %v", round, err)
+			}
+		}
+
+		// Refill to the cap while every racer is past the pre-check, so all
+		// racers collide at authoritative registration against a full registry.
+		for c.a.svc.SessionEngineCountForTest() < maxEngines {
+			createOn(t, c.a)
+		}
+		close(release)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: create failed at registration: %v", round, err)
+		}
+		if n := c.a.svc.SessionEngineCountForTest(); n > maxEngines {
+			t.Fatalf("round %d: creator holds %d engines, cap %d", round, n, maxEngines)
+		}
 	}
 }
