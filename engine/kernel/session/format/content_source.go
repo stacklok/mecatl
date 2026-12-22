@@ -14,8 +14,7 @@ import (
 //dtogen:validate validateLocal
 type ContentSource struct {
 	// Description is a required nonempty exact UTF-8 provenance explanation,
-	// checked locally by Validate. It is not identity, a trust assertion, or an
-	// exact-copy assertion.
+	// checked locally by Validate.
 	Description string `cbor:"d"`
 	// WorkspaceFile optionally names a contributing workspace-relative file. Nil
 	// means no file label; codec traversal validates a present child. It grants no
@@ -48,8 +47,7 @@ func (v ContentSource) validateLocal() error {
 //dtogen:validate Validate
 type WorkspaceFileSource struct {
 	// Path is a required slash-separated file label relative to the originating
-	// workspace, with no empty or dot components. Validate checks path syntax only,
-	// not existence, workspace identity or permission; no file is read on load.
+	// workspace, with no empty or dot components. Validate checks path syntax only.
 	Path string `cbor:"p"`
 }
 

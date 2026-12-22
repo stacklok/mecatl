@@ -14,11 +14,8 @@ package format
 //dtogen:include
 type UserInstructions struct {
 	// Blocks preserves prepared contribution order and boundaries, including
-	// duplicate contents and empty blocks, but never duplicate keys within this
-	// whole replacement. Slice order, not keys, determines order; this is not a
-	// patch API. Nil and empty explicitly clear the instructions.
-	// Child keys and provenance are required even for empty blocks and grant no
-	// authority.
+	// duplicate contents and empty blocks, with unique keys within this whole
+	// replacement. Slice order, not keys, determines order; this is not a patch API.
 	Blocks []InstructionBlock `cbor:"b"`
 }
 

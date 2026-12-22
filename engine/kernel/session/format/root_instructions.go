@@ -24,10 +24,8 @@ func (v RootInstructions) validateLocal() error { return validateInstructionKeys
 //dtogen:include
 type RootInstructions struct {
 	// Blocks preserves instruction contribution order and boundaries, including
-	// duplicate contents and empty blocks, but never duplicate keys within this
-	// whole replacement. Slice order, not keys, determines order; this is not a
-	// patch API. Nil and empty explicitly clear root instructions.
-	// Codec traversal validates children; Session identity is omitted here and
-	// restored from the root history envelope at the domain conversion boundary.
+	// duplicate contents and empty blocks, with unique keys within this whole
+	// replacement. Slice order, not keys, determines order; this is not a patch API.
+	// Codec traversal validates children.
 	Blocks []InstructionBlock `cbor:"b"`
 }

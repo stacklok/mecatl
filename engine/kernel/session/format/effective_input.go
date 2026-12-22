@@ -11,7 +11,6 @@ type Actor string
 // PromptPurpose is the closed semantic intent, independent of origin or trust.
 type PromptPurpose string
 
-// Closed purposes declare intent independently of actor, provider role or trust.
 const (
 	// PromptInstructions declares supplemental instruction content.
 	PromptInstructions PromptPurpose = "instructions"
@@ -69,8 +68,7 @@ type AttributedInput struct {
 	// Parts preserves exact contribution order, including duplicates. Nil and empty
 	// are equivalent valid empty contributions; codec traversal validates children.
 	Parts []ContentPart `cbor:"c"`
-	// Actor is a required nonempty exact UTF-8 logical-origin label. It is open,
-	// not an enum, provider role, authenticated identity or trust claim.
+	// Actor is a required nonempty exact UTF-8 logical-origin label.
 	Actor Actor `cbor:"a"`
 	// Purpose is required: PromptInstructions or PromptContext, independent of Actor.
 	Purpose PromptPurpose `cbor:"p"`
@@ -115,11 +113,10 @@ type EffectiveInput struct {
 	// Conversion restores Session scope from the root history envelope. Validate
 	// checks positivity only; the aggregate checks active-run admission and references.
 	RunID uint64 `cbor:"r" view:"manual"`
-	// Inputs preserves contribution order, boundaries and duplicates. Nil and empty
-	// are equivalent valid empty increments, not clearing or replacement operations.
-	// Codec traversal validates children; the aggregate checks that user references
-	// name earlier submissions (including earlier same-batch facts) in the same
-	// active run and Session.
+	// Inputs preserves contribution order, boundaries and duplicates. Codec
+	// traversal validates children; the aggregate checks that user references name
+	// earlier submissions (including earlier same-batch facts) in the same active
+	// run and Session.
 	Inputs []InputItem `cbor:"i" view:"manual"`
 }
 
