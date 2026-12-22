@@ -756,7 +756,7 @@ func TestStorageWaitSiblingFailureStopsHeldInvocation(t *testing.T) {
 				t.Fatalf("run = %+v, %v; want primary errExecute", out.res, out.err)
 			}
 			requireDisposition(t, s, calls[0], indeterminateDisposition(session.ToolIndeterminateOther))
-			requireDisposition(t, s, calls[1], indeterminateDisposition(session.ToolIndeterminateCancelled))
+			requireDisposition(t, s, calls[1], indeterminateDisposition(session.ToolIndeterminateOther))
 			requireDisposition(t, s, calls[2], notInvokedDisposition(session.ToolNotInvokedOther))
 			requireEnded(t, s, out.res.RunID, session.RunEndedError)
 		})

@@ -873,18 +873,18 @@ func (b *Batch) handleWorkerResult(opCtx context.Context, wr workerResult) (paus
 			b.beginStop(ctxErr, cause, false)
 			return b.commitDisposition(wr.idx, indeterminate(reason))
 		}
-		reason := session.ToolIndeterminateOther
 		primary := wr.err
 		if wr.ctxCanceled {
-			// Sibling failure, gate Shutdown, or lease loss ended the
-			// Admission context without caller cancellation.
-			reason = session.ToolIndeterminateCancelled
+			// Sibling failure ended the Admission context without caller
+			// cancellation: attribute the batch's primary error to the failing
+			// sibling while keeping ToolIndeterminateOther (reserving
+			// ToolIndeterminateCancelled for explicit user cancellation).
 			if sibErr := b.siblingFailure(); sibErr != nil {
 				primary = sibErr
 			}
 		}
 		b.beginStop(primary, nil, false)
-		return b.commitDisposition(wr.idx, indeterminate(reason))
+		return b.commitDisposition(wr.idx, indeterminate(session.ToolIndeterminateOther))
 	}
 	if !validOutcome(wr.out) {
 		b.beginCaptureFailed()

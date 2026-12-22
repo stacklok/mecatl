@@ -60,9 +60,9 @@ const (
 	// shutdown, or crash interruption of an invoked call (the invoked
 	// counterpart of ToolNotInvokedInterrupted).
 	ToolIndeterminateExecutorLost = sessionformat.ToolIndeterminateExecutorLost
-	// ToolIndeterminateCancelled reports explicit user or sibling cancellation
-	// of an invoked call with uncertain outcome, distinct from host
-	// interruption (ToolIndeterminateExecutorLost).
+	// ToolIndeterminateCancelled reports explicit user cancellation of an
+	// invoked call with uncertain outcome, distinct from host interruption
+	// (ToolIndeterminateExecutorLost).
 	ToolIndeterminateCancelled = sessionformat.ToolIndeterminateCancelled
 	// ToolIndeterminateOther reports another uncertainty reason.
 	ToolIndeterminateOther = sessionformat.ToolIndeterminateOther

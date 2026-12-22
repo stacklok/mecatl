@@ -608,7 +608,7 @@ func TestBatchSiblingExecuteErrorDuringHeldInvocationAppend(t *testing.T) {
 	snaps := f.both(t)
 	requireDisposition(t, snaps, heldCall, notInvoked(session.ToolNotInvokedOther))
 	requireDisposition(t, snaps, failing, indeterminate(session.ToolIndeterminateOther))
-	requireDisposition(t, snaps, running, indeterminate(session.ToolIndeterminateCancelled))
+	requireDisposition(t, snaps, running, indeterminate(session.ToolIndeterminateOther))
 }
 
 func TestBatchSiblingCanceledArrivingFirstPreservesPrimaryError(t *testing.T) {
@@ -628,7 +628,7 @@ func TestBatchSiblingCanceledArrivingFirstPreservesPrimaryError(t *testing.T) {
 	}
 	snaps := f.both(t)
 	requireDisposition(t, snaps, failing, indeterminate(session.ToolIndeterminateOther))
-	requireDisposition(t, snaps, running, indeterminate(session.ToolIndeterminateCancelled))
+	requireDisposition(t, snaps, running, indeterminate(session.ToolIndeterminateOther))
 }
 
 func TestBatchSiblingFailureDuringPrepare(t *testing.T) {

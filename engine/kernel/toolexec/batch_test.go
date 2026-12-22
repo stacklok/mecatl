@@ -731,8 +731,8 @@ func TestBatchPrepareErrorCancelsRunningSiblingAndPreservesCleanOutcome(t *testi
 					t.Fatal("expected R1 clean Returned disposition")
 				}
 			} else {
-				if ind, ok := d1.Indeterminate(); !ok || ind.Reason() != session.ToolIndeterminateCancelled {
-					t.Fatalf("R1 disposition = %v (%v), want ToolIndeterminateCancelled", ind.Reason(), ok)
+				if ind, ok := d1.Indeterminate(); !ok || ind.Reason() != session.ToolIndeterminateOther {
+					t.Fatalf("R1 disposition = %v (%v), want ToolIndeterminateOther", ind.Reason(), ok)
 				}
 			}
 		})
@@ -784,8 +784,8 @@ func TestBatchExecuteErrorSignalsSiblingAndDrains(t *testing.T) {
 		t.Fatalf("R1 indeterminate = %v (%v), want Other", ind.Reason(), ok)
 	}
 	d2, _ := dispositionOf(snap, r2)
-	if ind, ok := d2.Indeterminate(); !ok || ind.Reason() != session.ToolIndeterminateCancelled {
-		t.Fatalf("R2 indeterminate = %v (%v), want Cancelled", ind.Reason(), ok)
+	if ind, ok := d2.Indeterminate(); !ok || ind.Reason() != session.ToolIndeterminateOther {
+		t.Fatalf("R2 indeterminate = %v (%v), want Other", ind.Reason(), ok)
 	}
 }
 
