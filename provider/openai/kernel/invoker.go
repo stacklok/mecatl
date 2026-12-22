@@ -123,9 +123,9 @@ func WithRequestOption(opts ...option.RequestOption) Option {
 	return func(c *config) { c.extra = append(c.extra, opts...) }
 }
 
-// New constructs an env-isolated Invoker over responses.NewResponseService
-// (bypassing openai.NewClient and DefaultClientOptions so ambient OPENAI_*
-// environment variables never affect routing, credentials, or headers).
+// New constructs an env-isolated, stateless, single-attempt Invoker. Nil
+// options are ignored; ambient OPENAI_* environment variables never affect
+// routing, credentials, or headers.
 func New(opts ...Option) *Invoker {
 	c := config{
 		baseURL:          defaultBaseURL,
@@ -166,6 +166,8 @@ func New(opts ...Option) *Invoker {
 		clock = time.Now
 	}
 
+	// Construct the service directly (bypassing openai.NewClient and
+	// DefaultClientOptions) so ambient OPENAI_* env vars are never read.
 	return &Invoker{
 		service:       responses.NewResponseService(reqOpts...),
 		selectedRoute: c.selectedRoute,
@@ -173,9 +175,10 @@ func New(opts ...Option) *Invoker {
 	}
 }
 
-// Invoke validates req locally, executes at most one streaming Responses API
-// call, emits display-only Progress sequentially via emit, and returns a
-// detached canonical Outcome or ctx.Err() on caller cancellation.
+// Invoke implements modelexec.Invoker: it validates req locally, executes at
+// most one streaming Responses API call, emits display-only Progress
+// sequentially via emit (if non-nil), and returns a detached canonical Outcome
+// or ctx.Err() on caller cancellation.
 func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return modelexec.Outcome{}, err
