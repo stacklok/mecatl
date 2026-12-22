@@ -26,14 +26,13 @@ production entry points unchanged unless Joe explicitly approves integration.
   omit migrations, backward-compatibility shims, historical-format notes, and
   changelog bookkeeping.
 
-## Code organization and documentation
+## Code organization
 
 These conventions apply to `engine/kernel/` and kernel-specific changes in its
 supporting adapters and tools, including `dtogen`. Apply them to new and changed
 contracts and compare neighboring kernel types for coherence. Record established
 patterns here as they emerge; keep unrelated legacy cleanup out of scope.
 
-- Put the package overview in `doc.go`, not an arbitrary implementation file.
 - Put persistence DTOs, versioned schemas, generated codecs and payload-local
   validation in the owning layer's `format` subpackage, as in `history/format`
   and `session/format`. Keep these packages independent of aggregates and their
@@ -49,12 +48,14 @@ patterns here as they emerge; keep unrelated legacy cleanup out of scope.
   validation, cloning, equality, and encoding/decoding. Avoid capability-wide
   files such as `dto.go` or `validate.go` that scatter each type's implementation.
 - Order each owning-type file from outside in: exported API first, then the
-  package-internal caller surface (unexported types, methods, and functions
-  called by sibling files in the same package), then file-private state and
-  helpers. When a type has a non-trivial package-internal seam (as in
-  `modelresilience/breaker.go`), separate the package-internal caller surface
-  from file-private internals with concise section comments so readers can see
-  what sibling files depend on without scanning the package.
+  package-internal caller surface (unexported declarations intended for sibling
+  files), then file-private state and helpers. Mark those boundaries with
+  concise `// --- ... ---` section comments whenever a file has unexported
+  internals (as in `modelresilience/breaker.go`). Sibling files depend only on
+  a file's exported API and package-internal caller surface; if a sibling needs
+  a file-private helper, explicitly promote and document it into the
+  package-internal surface rather than calling into the file-private section
+  directly.
 - Keep a record DTO's exclusively owned sub-structs in the record's file, with
   their methods and helpers. Put types shared across records in clearly named
   files; generated codec references alone do not constitute sharing. Separate
@@ -62,22 +63,29 @@ patterns here as they emerge; keep unrelated legacy cleanup out of scope.
   method. Do not introduce generic frameworks just to share a few lines.
 - Organize tests by owning type too. Focused codec, malformed-input, or fuzz suites
   may be separate when that makes the cases easier to read.
-- Code and code comments are authoritative for implemented behavior. Kernel design
-  material under `docs/drafts/` is historical rationale, not a specification readers
-  must consult to understand the implementation. Keep current contracts beside
-  the owning code and prove them through tests.
-- Document every public declaration for Godoc. Also document pivotal internal
-  types and functions: responsibility, invariants, ownership, and ordering or
-  failure semantics where relevant. Keep comments concise; explain contracts
-  and non-obvious rationale rather than narrating the code.
-- Persistence DTOs document the current format: each type and field's
-  meaning, identity scope, required/optional status, zero/empty behavior, ordering,
-  and ownership where relevant. Distinguish payload-local validation from checks
-  supplied by the enclosing context or aggregate.
-- Mark speculative semantics beside the affected declaration: state the current
-  guarantees, which design assumptions need usage experience, and when to revisit
-  them. A provisional design note does not relax validation or permit silent
-  reinterpretation of stored data.
+
+## Documentation
+
+- Put the package overview in `doc.go` (not an arbitrary implementation file) to
+  orient callers: why the package exists, its core entry points, and its
+  boundaries. Keep symbol-level contracts on the owning types and methods
+  instead of repeating them in `doc.go`.
+- Write Godoc so callers can use a symbol without reading its body:
+  purpose, preconditions, ownership/aliasing, concurrency, zero-value
+  behavior, and errors callers branch on. Omit internal choreography
+  (locks, goroutines, validation order) and link to contracts owned by
+  other symbols or packages rather than restating them. On edits, revise
+  rather than append.
+- Keep unexported-symbol comments light (a short orienting line, or concise
+  contracts on package-internal seams), never full Godoc-style specs. Capture
+  non-obvious "why" — design rationale, lock ordering, happens-before
+  guarantees, and subtle invariants — beside the unexported fields or code
+  that depend on them rather than in exported Godoc or narrating "what" the
+  code does.
+- Persistence DTOs document wire meaning, identity scope, required/optional,
+  and zero/empty behavior where not self-evident. Keep `Provisional:` notes
+  to what is provisional and when to revisit. `docs/drafts/` is historical
+  rationale, not a spec.
 
 ## Contract and implementation discipline
 
