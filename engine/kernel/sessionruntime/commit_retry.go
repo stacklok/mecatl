@@ -20,29 +20,22 @@ import (
 // commits (session.ErrAcceptanceUnknown) inside one SessionRuntime.
 //
 // The zero policy disables automatic retries so uncertain commits pause
-// immediately for explicit manual RetryCommit (Run.RetryCommit or
-// SessionRuntime.RetryCommit). A positive BaseBackoff enables automatic
-// retries on resident commits — run commits (request, outcome, tool
-// invocation/disposition, and closeout), out-of-band SessionRuntime.Commit,
-// and SessionRuntime.CloseInterruptedRun — while keeping manual RetryCommit and
+// immediately for manual RetryCommit (Run.RetryCommit or
+// SessionRuntime.RetryCommit). A positive BaseBackoff enables automatic retries
+// on resident commits — run commits, out-of-band SessionRuntime.Commit, and
+// SessionRuntime.CloseInterruptedRun — while keeping manual RetryCommit and
 // SessionRuntime.Create strictly single-attempt.
 //
-// Retries resubmit only the existing frozen history.CommitRef proposal without
+// Retries resubmit only the frozen history.CommitRef proposal without
 // re-authoring batches or re-invoking the model or tools. Durations are
 // measured in Config.Clock's domain.
 //
-// Unlike modelresilience.Config, which retries model invocations that may be
-// re-sent, this policy only resubmits an already-frozen storage proposal whose
-// acceptance is unknown, so it has no breaker, timeouts, or RetryAfter and
-// its zero value means "never retry automatically" rather than one attempt.
-//
-// Provisional: the field set and defaults are shaped for #3290; revisit once
-// host retry UX (#2668) and real storage outage behavior tune them.
+// Provisional: field set and defaults are shaped for #3290; revisit once host
+// retry UX (#2668) and real storage outage behavior tune them.
 type CommitRetryPolicy struct {
 	// BaseBackoff is the first retry's backoff ceiling; each later retry doubles
 	// it up to MaxBackoff with full jitter in [0, ceiling). Positive BaseBackoff
-	// enables automatic retries on session.ErrAcceptanceUnknown; the zero policy
-	// disables automatic retry (manual pause mode).
+	// enables automatic retries.
 	BaseBackoff time.Duration
 	// MaxBackoff caps the backoff ceiling. Required (>= BaseBackoff) whenever
 	// BaseBackoff > 0.
@@ -144,12 +137,8 @@ func (p CommitStatusPhase) String() string {
 // Proposal are all zero so live subscribers and late-joining snapshots (which
 // report nil CommitStatus) agree.
 //
-// Unlike modelexec.InvocationStatus (emitted by modelresilience for model
-// invocation retries), this status describes resubmission of one frozen
-// storage proposal and carries no failure class or upstream detail.
-//
-// Provisional: the fields are shaped for #3290's display needs; revisit once
-// host retry UX (#2668) consumes them.
+// Provisional: fields are shaped for #3290; revisit once host retry UX (#2668)
+// consumes them.
 type CommitStatus struct {
 	// Phase is the current retry phase.
 	Phase CommitStatusPhase
@@ -185,10 +174,9 @@ func (s CommitStatus) Equal(other CommitStatus) bool {
 
 // CommitStatusEvent is one ephemeral automatic storage-commit retry status
 // update delivered on EventCommitStatus and snapshotted in
-// SubscribeState.CommitStatus while retry trouble is active. Unread updates in
-// a Subscription's contiguous tail coalesce in place into a single slot, and
-// EventCommitted, EventReloaded, EventRunPaused, and EventRunEnded prune any
-// unread EventCommitStatus slots.
+// SubscribeState.CommitStatus while retry trouble is active. Unread updates
+// coalesce in place and are pruned on structural resolution (see
+// SubscribeOptions).
 type CommitStatusEvent struct {
 	// Source attributes the retrying commit.
 	Source CommitSource
@@ -220,11 +208,8 @@ func (e CommitStatusEvent) clone() CommitStatusEvent {
 	return e
 }
 
-// commitOpGate returns the sessiongate.Access used by a modeCommit operation
-// (out-of-band Commit or CloseInterruptedRun). When Config.CommitRetry is
-// disabled it returns the raw gate directly; otherwise it wraps r.gate so
-// Commit retries uncertain outcomes automatically while Retry stays strictly
-// single-attempt.
+// commitOpGate returns the sessiongate.Access for a modeCommit operation,
+// wrapping r.gate with automatic retry when Config.CommitRetry is enabled.
 func (r *SessionRuntime) commitOpGate(op *commitOp) sessiongate.Access {
 	if !r.cfg.CommitRetry.enabled() {
 		return r.gate
@@ -242,11 +227,8 @@ func (r *SessionRuntime) commitOpGate(op *commitOp) sessiongate.Access {
 	}
 }
 
-// runGate returns the sessiongate.Access owned by one Run launch. When
-// Config.CommitRetry is disabled it returns the raw gate directly; otherwise
-// it wraps r.gate so every run Commit (request, outcome, tool invocation or
-// disposition, and closeout) retries uncertain outcomes automatically while
-// Retry (used by manual Run.RetryCommit) stays strictly single-attempt.
+// runGate returns the sessiongate.Access for one Run, wrapping r.gate with
+// automatic retry when Config.CommitRetry is enabled.
 func (r *SessionRuntime) runGate(run *Run) sessiongate.Access {
 	if !r.cfg.CommitRetry.enabled() {
 		return r.gate
@@ -272,15 +254,10 @@ func (r *SessionRuntime) runGate(run *Run) sessiongate.Access {
 
 // --- File-private retryingGate decorator and helpers ---
 
-// retryingGate is a self-contained sessiongate.Access decorator that
-// automatically retries transient session.ErrAcceptanceUnknown outcomes from
-// Commit by resubmitting the frozen pending batch through base.Retry under
-// policy and clock, without re-invoking the authoring callback. Snapshot,
-// Admit, and Retry delegate directly to base so manual Retry stays strictly
-// single-attempt.
-//
-// It holds only narrow dependencies (no *SessionRuntime pointer) so it can be
-// reasoned about and unit-tested independently of SessionRuntime internals.
+// retryingGate wraps base so Commit automatically retries transient
+// session.ErrAcceptanceUnknown outcomes via base.Retry under policy and clock,
+// while Snapshot, Admit, and manual Retry delegate directly. It intentionally
+// holds narrow dependencies (no *SessionRuntime) for independent testing.
 type retryingGate struct {
 	base   sessiongate.Access
 	policy CommitRetryPolicy
@@ -314,13 +291,9 @@ func (g *retryingGate) Retry() (session.CommitResult, error) {
 	return g.base.Retry()
 }
 
-// Commit invokes base.Commit(author) once and, when policy is enabled and the
-// outcome is a retryable session.ErrAcceptanceUnknown, loops base.Retry() with
-// backoff, wakeups, and status publication until the frozen batch resolves,
-// stops on policy caps or non-transient errors, or aborts on ownership loss or
-// expired Shutdown drain. A pre-attempt ownership/shutdown refusal on base.Retry
-// (zero Proposal, non-ErrAcceptanceUnknown) never overwrites the prior
-// uncertain outcome.
+// Commit submits author once and, on a retryable ErrAcceptanceUnknown, loops
+// base.Retry with backoff until resolved, capped, or stopped. A pre-attempt
+// base.Retry refusal preserves the prior uncertain outcome.
 func (g *retryingGate) Commit(author func(*session.SessionCommit) error) (session.CommitResult, error) {
 	res, err := g.base.Commit(author)
 	if !g.policy.enabled() || !retryableCommitError(err) {
@@ -412,15 +385,10 @@ func (g *retryingGate) stopped() bool {
 	}
 }
 
-// waitBackoff waits in g.clock's domain until wakeAt and reports whether
-// retrying must stop because group ownership ended or Shutdown's drain expired
-// (drainStop), either before or during the wait. The wait derives from
-// ownerCtx, so ownership loss ends it directly; a watcher ends it on drainStop.
-// A live -> canceled transition on runCtx or a running -> shutting-down
-// transition on shutdownWake during this wait wakes Clock.Wait early once
-// without stopping; if either was already active before waitBackoff began, it
-// is not watched so repeated retries do not busy-loop. The watcher exits before
-// waitBackoff returns.
+// waitBackoff waits until wakeAt and reports whether ownership loss or
+// drainStop halted retries. runCtx and shutdownWake wake the wait early only on
+// a live -> signaled transition during this wait, so already-signaled channels
+// never cause busy-looping. The watcher exits before return.
 func (g *retryingGate) waitBackoff(wakeAt time.Time) (stopped bool) {
 	if g.stopped() {
 		return true
@@ -462,11 +430,8 @@ func (g *retryingGate) waitBackoff(wakeAt time.Time) (stopped bool) {
 	return g.stopped()
 }
 
-// retryableCommitError reports whether err is a transient uncertain commit
-// eligible for automatic retry. Backend integrity errors (history.ErrCorrupt)
-// and payload/history limit errors (codec.ErrLimitExceeded) wrapped in
-// ErrAcceptanceUnknown are non-transient and short-circuit immediately so the
-// commit pauses truthfully with ErrAcceptanceUnknown.
+// retryableCommitError reports whether err is a transient uncertain commit;
+// corrupt-history and limit errors are non-transient and pause immediately.
 func retryableCommitError(err error) bool {
 	return errors.Is(err, session.ErrAcceptanceUnknown) &&
 		!errors.Is(err, history.ErrCorrupt) &&

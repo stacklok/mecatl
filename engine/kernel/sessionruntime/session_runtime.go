@@ -32,18 +32,14 @@ const (
 // group. Obtain it from Create or Load; zero is unusable and it must not be
 // copied after use. It is safe for concurrent use.
 //
-// The runtime privately owns one sessiongate.Gate, which owns the passive
-// Session and serializes its commits. Callers get immutable snapshots, never the
-// mutable aggregate or raw storage. Different member runtimes progress
-// concurrently. The runtime lives until its Group shuts it down; callers never
-// retire it themselves.
+// Callers observe immutable snapshots rather than the mutable aggregate or raw
+// storage, and different member runtimes progress concurrently. A runtime lives
+// until its Group shuts it down.
 //
-// At most one mode is active: an out-of-band Commit or CloseInterruptedRun
-// (modeCommit) or one run (modeRun), each owning the gate's single commit slot
-// and any uncertain batch it leaves, so a retry can never resume another
-// operation's batch. Explicit Reload runs only while idle. Work started by
-// Commit, CloseInterruptedRun, StartRun, or a retry runs on a runtime-owned
-// goroutine; canceling a caller's wait never cancels it.
+// At most one operation owns writes at a time — an out-of-band Commit,
+// CloseInterruptedRun, or one Run — including any paused uncertain batch it
+// leaves, so a retry never resumes another operation's batch. Reload runs only
+// while idle. Canceling a caller's wait context never cancels started work.
 type SessionRuntime struct {
 	handle    *resourcegroup.Handle
 	sessionID sessionid.SessionID
@@ -57,14 +53,11 @@ type SessionRuntime struct {
 	mu sync.Mutex
 	// closing is set once by Shutdown and refuses new work.
 	closing bool
-	// shutdownWake is closed once, under mu, when Shutdown first sets closing,
-	// giving any active commit-retry backoff one early wakeup. The field is
-	// never reassigned, so retry loops read it lock-free via channel receives.
+	// shutdownWake is closed once under mu when Shutdown begins; never
+	// reassigned so retry loops read it lock-free.
 	shutdownWake chan struct{}
-	// drainStopped, written under mu, guards closing drainStop once when
-	// Shutdown's drainCtx ends while work remains active. drainStop is closed
-	// under mu and never reassigned; retry loops read it lock-free via channel
-	// receives to abort any active commit-retry backoff.
+	// drainStopped (under mu) guards closing drainStop once when drainCtx ends;
+	// drainStop is never reassigned so retry loops read it lock-free.
 	drainStopped bool
 	drainStop    chan struct{}
 	mode         runtimeMode
@@ -112,12 +105,9 @@ func newRuntime(h *resourcegroup.Handle, id sessionid.SessionID, cfg Config, his
 	return r, nil
 }
 
-// onCommit is the gate's OnCommit: it runs once per locally applied accepted
-// commit, in acceptance order, on the committing goroutine. It advances
-// published, records the active run's accepted request identities, clears the
-// provisional cache once its outcome is accepted, and publishes
-// EventCommitted, pruning progress that commit made obsolete. Its scan is
-// O(records in the commit).
+// onCommit runs once per locally applied accepted commit in acceptance order,
+// advancing published, updating run identities/provisional state, and
+// publishing EventCommitted. O(records in the commit).
 func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.CommitResult) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -187,18 +177,14 @@ func validGroup(g *resourcegroup.Group) bool {
 }
 
 // Create allocates a new Session in g, commits its creation record, and returns
-// the live runtime with its SessionID. Group, config, and ctx are checked before
-// the ID is allocated, so those failures return a zero ID. After that the
-// allocated nonzero ID is returned even on error: it proves neither acceptance
-// nor membership. A failed or uncertain root commit can leave accepted history
-// behind, which is never deleted as rollback, so an abandoned ID can orphan
-// history; a future janitor policy may reclaim initialization-only histories.
-// ctx cancels only this caller's wait, not shared creation; the root append is
-// bounded by Config.CommitTimeout and stays single-attempt even when
-// Config.CommitRetry is enabled (Create runs inside resourcegroup.Create before
-// residency, subscribers, or Shutdown drain exist). A nil or zero g returns
-// resourcegroup.ErrInvalid; other errors come from cfg.Validate,
-// resourcegroup.Create, and the root commit.
+// the live runtime with its SessionID. Group, config, and ctx are validated
+// before ID allocation (returning a zero ID on failure); afterward the
+// allocated nonzero ID is returned even on error, proving neither acceptance
+// nor membership. A failed or uncertain root commit can orphan accepted
+// history. ctx cancels only this caller's wait; the root append is bounded by
+// Config.CommitTimeout and stays single-attempt even when Config.CommitRetry is
+// enabled. Returns resourcegroup.ErrInvalid for a nil/zero g, or errors from
+// cfg.Validate, resourcegroup.Create, and the root commit.
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, sessionid.SessionID, error) {
 	if !validGroup(g) {
 		return nil, sessionid.SessionID{}, resourcegroup.ErrInvalid
@@ -381,28 +367,23 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 }
 
 // Shutdown implements resourcegroup.Resource. It refuses new work (including
-// Run.Cancel), cancels the active run's operation context with a cause
-// matching resourcegroup.ErrGroupShuttingDown (not toolexec.ErrCancelled),
-// wakes any active automatic commit-retry backoff early once, and then, while
-// the gate is still open and the lease still renewed, waits up to drainCtx for
-// the run driver, an out-of-band Commit or CloseInterruptedRun (including
-// automatic commit retries), or Reload to finish, so an interrupted run can
-// RunEndedInterrupted closeout (ToolNotInvokedInterrupted and
-// ToolIndeterminateExecutorLost for unsettled calls) and end with an error
-// matching context.Canceled and resourcegroup.ErrGroupShuttingDown. A run
-// already canceled by Run.Cancel keeps its RunEndedCancelled ending.
-// Subscriptions stay open through that drain and receive its events; afterward
-// their Next drains what is queued and returns
-// resourcegroup.ErrGroupShuttingDown. It then shuts the gate down with
-// drainCtx. If drainCtx ends while work is unresolved, it aborts any active
-// commit-retry backoff immediately and returns an error matching
-// sessiongate.ErrUnresolvedWork and drainCtx's error without claiming that the
-// work or its external effects stopped. A paused uncertain commit or run with
-// no running driver goroutine does not hold up the runtime wait, though
-// Gate.Shutdown still cancels and drains up to drainCtx any already-admitted
-// concurrent tool workers. It is idempotent and returns nil on nil or zero
-// receivers; a nil drainCtx returns resourcegroup.ErrInvalid. Already-captured
-// snapshots remain readable.
+// Run.Cancel), cancels any active run with resourcegroup.ErrGroupShuttingDown
+// (unless Run.Cancel already signaled it), wakes any active commit-retry
+// backoff early once, and waits up to drainCtx for active work (run driver,
+// out-of-band/recovery commit, or Reload) to finish while subscriptions remain
+// open. A paused uncertain commit or run with no active driver does not block
+// this wait, though the gate still drains any admitted tool workers up to
+// drainCtx.
+//
+// Afterward, subscriptions close (their Next drains queued events then returns
+// resourcegroup.ErrGroupShuttingDown) and the gate shuts down with drainCtx. If
+// drainCtx ends with unresolved work, active commit-retry backoff aborts
+// immediately and Shutdown returns an error matching
+// sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming that work
+// or external effects stopped.
+//
+// Shutdown is idempotent and returns nil on nil/zero receivers; a nil drainCtx
+// returns resourcegroup.ErrInvalid. Captured snapshots remain readable.
 func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	if !r.valid() {
 		return nil

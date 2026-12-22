@@ -76,9 +76,7 @@ const (
 	// key). See modelexec.Progress for status-clearing semantics.
 	EventModelProgress
 	// EventProvisionalTruncated reports that the active request's provisional
-	// content/call stream hit PayloadLimits or a branch/kind conflict and froze;
-	// further content/call EventModelProgress updates are suppressed while
-	// UsageSnapshot and Status updates continue (see ProvisionalInvocation).
+	// content/call stream froze (see ProvisionalInvocation.Truncated).
 	EventProvisionalTruncated
 	// EventProvisionalDiscarded reports that the active request's provisional
 	// output was proven not persisted.
@@ -90,8 +88,7 @@ const (
 	// EventRunEnded reports a run launch terminating.
 	EventRunEnded
 	// EventCommitStatus reports ephemeral automatic storage-commit retry status
-	// (coalesced in place in the unread queue tail and pruned on structural
-	// resolution).
+	// (see CommitStatusEvent and SubscribeOptions).
 	EventCommitStatus
 )
 
@@ -177,20 +174,13 @@ type Event struct {
 	CommitStatus *CommitStatusEvent
 }
 
-// Summary returns one line of bounded diagnostic text: the kind label then the
-// action/branch metadata followed by any non-zero scoped IDs on the right (or
-// "payload=missing" when the payload Kind selects is nil; the zero Event reads
-// "committed payload=missing"). When a request ID is present under the event's
-// run, only request=<id> is emitted because it already carries the run prefix.
-// Committed and Reloaded report commit sequence numbers and record counts, never
-// records; model progress is summarized by modelexec.Progress.Summary; commit
-// status reports phase, counters, next-attempt instant, proposal sequence,
-// source, and stage; run events report stage, counters, end reason,
-// failure/terminal classes and accepted IDs. Error values are reduced to
-// err=true because their text is unbounded. Delta text, tool arguments, outputs
-// and all other payloads are omitted. The text is diagnostic-only, neither a
-// wire nor a parseable format. Event deliberately has no String method, so fmt
-// never renders its payloads implicitly.
+// Summary returns one bounded diagnostic line: the kind label, structural
+// metadata (sequences, counts, stages, classes, or modelexec.Progress.Summary),
+// and non-zero scoped IDs (omitting run when request already carries its
+// prefix), or "payload=missing" when Kind's payload is nil. Records, delta
+// text, tool arguments/outputs, and other payloads are omitted, and errors are
+// reduced to err=true. Diagnostic-only, not a wire or parseable format; Event
+// intentionally has no String method so fmt never renders payloads implicitly.
 func (e Event) Summary() string {
 	var w summaryfmt.Writer
 	w.Write(e.Kind.String())
@@ -477,11 +467,8 @@ type ModelProgressEvent struct {
 }
 
 // ProvisionalTruncatedEvent reports that the active request's provisional
-// content/call stream hit Config.Session.Policy.PayloadLimits or a branch/kind
-// conflict and froze. No further content or call EventModelProgress updates
-// arrive for this request; UsageSnapshot and Status updates continue (see
-// ProvisionalInvocation), and the committed ModelResponse supersedes
-// provisional output.
+// content/call stream froze (see ProvisionalInvocation.Truncated); the
+// committed ModelResponse supersedes provisional output.
 type ProvisionalTruncatedEvent struct {
 	// Run is the streaming run handle.
 	Run *Run
@@ -579,15 +566,13 @@ type queuedEvent struct {
 // Subscription is one pull-based, bounded, session-scoped event stream from
 // SessionRuntime.Subscribe. Events arrive in causal FIFO order. It is safe for
 // concurrent use; Close may race Next. A nil or zero Subscription is inert.
-//
-// Lock order is SessionRuntime.mu before mu; mu is a leaf lock and its holder
-// never acquires SessionRuntime.mu.
 type Subscription struct {
 	rt     *SessionRuntime
 	buffer int
 	// notify is 1-buffered so wakeups never block publishers.
 	notify chan struct{}
 
+	// mu is a leaf lock; acquire only after SessionRuntime.mu.
 	mu sync.Mutex
 	// queue is a ring buffer growing up to buffer slots; head is the oldest
 	// unread index and count is the number of live entries.
@@ -826,12 +811,9 @@ func progressKeyFor(p modelexec.Progress) progressKey {
 	}
 }
 
-// enqueueProgressLocked coalesces ev into an existing unread tail slot for the
-// same request and key when possible, or pushes a new subscriber-owned slot.
-// When ev is a ContentDelta or CallDelta, any superseded unread progressStatus
-// slot for the same request is removed first so causal clear ordering cannot
-// invert across coalesced slots. On buffer overflow it marks s lagged and
-// returns remove=true.
+// enqueueProgressLocked coalesces ev into the unread tail or pushes a new slot,
+// removing any superseded unread progressStatus slot for the same request first
+// so clear ordering cannot invert across coalesced slots.
 func (s *Subscription) enqueueProgressLocked(ev Event) (remove bool) {
 	if s.closed || s.lagged || s.shutdown {
 		return false
@@ -960,10 +942,8 @@ func (s *Subscription) enqueueCommitStatusLocked(ev Event) (remove bool) {
 	return false
 }
 
-// enqueueStructuralLocked first prunes progress made obsolete by ev, closes
-// any open progress-coalescing tail, and then queues ev. If ev still does not
-// fit, the subscriber is marked lagged and emptied, and remove reports that the
-// caller must unregister it.
+// enqueueStructuralLocked prunes obsolete ephemeral events, closes the
+// coalescing tail, and queues ev (marking s lagged on overflow).
 func (s *Subscription) enqueueStructuralLocked(ev Event, scope pruneScope, request session.ModelRequestID) (remove bool) {
 	if s.closed || s.lagged || s.shutdown {
 		return false

@@ -80,40 +80,28 @@ func (a *Authoring) ReplaceUsage(id session.UsageID, report session.UsageReport)
 }
 
 // Commit authors and submits one out-of-band batch. fn runs synchronously on
-// the caller's goroutine with an Authoring that is invalidated when fn returns
-// or panics; a panic discards the batch, returns the runtime to idle, and
-// propagates. An fn error or a gate refusal ends the commit without storage
-// I/O, as in sessiongate.Gate.Commit, whose CommitResult and error Commit
-// otherwise returns. An error matching session.ErrAcceptanceUnknown leaves the
-// frozen batch paused for RetryCommit or WaitCommit.
+// the caller's goroutine with an Authoring invalidated on return or panic; a
+// panic discards the batch and propagates. An fn error or gate refusal ends the
+// commit without storage I/O, as in sessiongate.Gate.Commit, whose CommitResult
+// and error Commit otherwise returns.
 //
-// Once authored, the batch is submitted by a runtime goroutine bounded by group
-// ownership and Config.CommitTimeout. When Config.CommitRetry is enabled,
-// transient session.ErrAcceptanceUnknown outcomes are automatically retried
-// using the frozen proposal while the commit stays running (so WaitCommit waits
-// for recovery, Commit and RetryCommit return sessiongate.ErrBusy, and Shutdown
-// drains up to drainCtx); if automatic retrying stops unresolved, the frozen
-// batch pauses for manual RetryCommit or WaitCommit and subscribers receive
-// CommitStatusCleared. If waitCtx ends first, Commit returns a zero result and
-// waitCtx.Err() without canceling the attempt, whose outcome WaitCommit then
-// reports.
+// Once authored, storage submission is bounded by group ownership and
+// Config.CommitTimeout, retrying uncertain commits automatically when
+// Config.CommitRetry is enabled (see CommitRetryPolicy). An unresolved
+// session.ErrAcceptanceUnknown leaves the frozen batch paused for RetryCommit
+// or WaitCommit (and emits CommitStatusCleared if automatic retries ran). If
+// waitCtx ends first, Commit returns a zero result and waitCtx.Err() without
+// canceling the attempt; observe its outcome with WaitCommit. Each accepted
+// commit is published as EventCommitted with CommitSourceOutOfBand.
 //
-// Each accepted commit, including one by RetryCommit, is published to
-// subscriptions as EventCommitted with CommitSourceOutOfBand.
+// Refusals before authoring return resourcegroup.ErrInvalid (nil/zero receiver,
+// nil waitCtx, or nil fn), resourcegroup.ErrGroupShuttingDown (or the ownership
+// context's error), sessiongate.ErrPendingCommit, sessiongate.ErrBusy,
+// waitCtx.Err(), or session.ErrReloadRequired.
 //
-// Provisional: Commit requires an idle runtime, returning sessiongate.ErrBusy
-// during a run, another commit, or Reload, and sessiongate.ErrPendingCommit
-// while an earlier commit is paused. Revisit if records must be authored
-// out of band during an active run. An out-of-band commit's pause stays
-// caller-observed through WaitCommit and RetryCommit rather than a dedicated
-// pause subscription event (active automatic retry trouble and its clearance
-// are surfaced via EventCommitStatus); revisit if subscribers need a pause event.
-//
-// It returns resourcegroup.ErrInvalid for a nil or zero receiver, nil waitCtx,
-// or nil fn, resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership
-// context's error after lease loss, waitCtx.Err() if already ended, and
-// session.ErrReloadRequired before entering modeCommit when the gate requires
-// reload.
+// Provisional: requires an idle runtime and leaves out-of-band pauses
+// caller-observed through WaitCommit/RetryCommit; revisit if runs need
+// concurrent out-of-band authoring or subscribers need a pause event.
 func (r *SessionRuntime) Commit(waitCtx context.Context, fn func(*Authoring) error) (session.CommitResult, error) {
 	if !r.valid() || waitCtx == nil || fn == nil {
 		return session.CommitResult{}, resourcegroup.ErrInvalid

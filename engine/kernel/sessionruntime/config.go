@@ -28,34 +28,19 @@ type Config struct {
 	// CommitTimeout bounds each storage append attempt. Required (> 0).
 	CommitTimeout time.Duration
 	// CommitRetry optionally configures automatic retry on uncertain storage
-	// commits (session.ErrAcceptanceUnknown) for resident run commits,
-	// out-of-band SessionRuntime.Commit, and SessionRuntime.CloseInterruptedRun.
-	// The zero policy disables automatic retry (manual pause mode). It does not
-	// apply to SessionRuntime.Create or manual RetryCommit.
+	// commits; the zero policy disables automatic retry (see CommitRetryPolicy).
 	CommitRetry CommitRetryPolicy
-	// Invoker is optional for Create/Load/Snapshot/Commit/CloseInterruptedRun
-	// and required by StartRun.
-	// As documented on Load, a resident runtime is returned as is without
-	// replacing its configured Invoker. Invoke runs on the runtime's driver
-	// goroutine; panics are not recovered and crash the process. On
+	// Invoker is optional except for StartRun. Panics are not recovered. On
 	// cancellation, ctx.Err() is context.Canceled; inspect context.Cause(ctx)
 	// with errors.Is to distinguish Run.Cancel (toolexec.ErrCancelled) from
 	// Shutdown (resourcegroup.ErrGroupShuttingDown) or lease loss (plain
 	// context.Canceled).
 	Invoker modelexec.Invoker
-	// ToolExecutor optionally classifies, prepares, and executes the tool calls
-	// a run's model responses request through toolexec.Batch. As with Invoker,
-	// a resident runtime returned by Load keeps its configured ToolExecutor.
-	// Consecutive ConcurrencyParallelRead calls may overlap across worker
-	// goroutines while ConcurrencySerial calls run as serial barriers. Classify
-	// and Prepare run on the runtime's driver goroutine and Execute may run on
-	// worker goroutines for concurrent read waves; panics are not recovered and
-	// crash the process. On cancellation, ctx.Err() is context.Canceled;
-	// inspect context.Cause(ctx) with errors.Is to distinguish Run.Cancel
-	// (toolexec.ErrCancelled) from Shutdown (resourcegroup.ErrGroupShuttingDown)
-	// or lease loss (plain context.Canceled). When nil, each requested call is
-	// settled as session.ToolNotInvokedUnavailable and the run continues to its
-	// next model turn.
+	// ToolExecutor optionally classifies, prepares, and executes requested tool
+	// calls via toolexec.Batch. Execute may be called concurrently for parallel
+	// read waves; panics are not recovered, and ctx cancellation carries the
+	// same causes as Invoker. When nil, each requested call is settled as
+	// session.ToolNotInvokedUnavailable and the run continues.
 	ToolExecutor toolexec.Executor
 }
 
