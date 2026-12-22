@@ -27,7 +27,8 @@ var canceledCtx = func() context.Context {
 // waits for its Release, so the gate's Session is never replaced underneath
 // admitted execution. Holding an admission does not block Commit, Retry, or
 // further Admit calls; callers that need exclusive execution serialize above
-// the gate. The zero Admission carries no authority.
+// the gate. The zero Admission carries no authority; Context and Release are
+// safe for concurrent use.
 type Admission struct {
 	gate   *Gate
 	ctx    context.Context
@@ -37,16 +38,16 @@ type Admission struct {
 	once   sync.Once
 }
 
-// Admit grants final execution admission. It checks, in order: Shutdown
-// (resourcegroup.ErrGroupShuttingDown), group ownership (the ownership
-// context's error), opCtx (its error), a required reload
-// (session.ErrReloadRequired), authoring, reloading, or an in-flight commit
-// attempt (ErrBusy), and a retained uncertain batch
-// (ErrPendingCommit). A nil or zero receiver or nil opCtx returns ErrInvalid.
+// Admit grants execution admission for one bounded external call, doing no I/O
+// and providing no acceptance evidence. It fails on a nil or zero receiver or
+// nil opCtx (ErrInvalid), Shutdown (resourcegroup.ErrGroupShuttingDown), lost
+// group ownership (the ownership context's error), an ended opCtx (opCtx's
+// error), a required reload (session.ErrReloadRequired), a busy slot
+// (ErrBusy), or a retained uncertain batch (ErrPendingCommit).
 //
-// The admission's context ends when opCtx ends (with opCtx's cause), when group
-// ownership ends, when Shutdown begins (cause resourcegroup.ErrGroupShuttingDown),
-// or on Release. Admission does no I/O and is not acceptance evidence.
+// The returned Admission's Context ends when opCtx ends (with opCtx's cause),
+// group ownership ends, Shutdown begins (cause
+// resourcegroup.ErrGroupShuttingDown), or Release is called.
 func (g *Gate) Admit(opCtx context.Context) (*Admission, error) {
 	if !g.valid() || opCtx == nil {
 		return nil, ErrInvalid
