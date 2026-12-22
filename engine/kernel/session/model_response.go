@@ -168,10 +168,9 @@ func (v ModelResponseView) Calls() iter.Seq[RequestedCallView] {
 }
 
 // RequestedCallDataView retains immutable call data without a kernel occurrence
-// ID for its lifetime. Zero returns empty provider ID/name and zero Bytes.
-// Reads are O(1); Arguments
-// borrows its leaf and Copy explicitly detaches it. Occurrence identity is
-// deliberately available only through ModelResponseView.Calls and CallAt.
+// ID for its lifetime. Zero returns empty provider ID/name and zero Bytes. Reads
+// are O(1); Arguments borrows its leaf and Copy explicitly detaches it. Occurrence
+// identity is deliberately available only through ModelResponseView.Calls and CallAt.
 //
 //dtogen:include
 type RequestedCallDataView struct {
@@ -193,8 +192,8 @@ type ResponseContentView struct {
 }
 
 // RequestedCallView retains immutable complete-call backing for its lifetime.
-// Zero has zero kernel ID, empty provider ID/name and zero Bytes. Reads are O(1); Arguments borrows
-// its leaf and Copy explicitly detaches it.
+// Zero has zero kernel ID, empty provider ID/name, and zero Bytes. Reads are O(1);
+// Arguments borrows its leaf and Copy explicitly detaches it.
 //
 //dtogen:include
 type RequestedCallView struct {

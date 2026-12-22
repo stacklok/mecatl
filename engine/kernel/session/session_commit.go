@@ -59,17 +59,14 @@ type CommitResult struct {
 
 // SessionCommit is a single-session, single-owner ordered batch. Only the exact
 // pointer returned by BeginCommit is usable: value copies are invalid handles.
-// Additions own encoded bytes and complete decoded facts, not caller slices.
-// Provisional IDs are not accepted until SubmitCommit succeeds. Additions eagerly
-// enforce payload limits and lifecycle legality, but promise no aggregate admission.
-// Typed additions validate the live handle, then explicit destination scope, then
-// zero-only synthesized DTO fields before inspecting or sizing payloads. Only a
-// bounded local DTO copy receives persisted identity; caller backing is not mutated.
-// AddUserInput and AddModelRequest instead require the exact active run first,
+// Additions own encoded bytes and complete decoded facts without mutating caller
+// backing; provisional IDs are not accepted until SubmitCommit succeeds. Additions
+// eagerly enforce payload limits and lifecycle legality, but promise no aggregate
+// admission. AddUserInput and AddModelRequest require the exact active run first,
 // returning ErrTransition on mismatch. Other additions return codec.ErrInvalidData
 // for invalid top-level identities and ErrIdentity for valid foreign Session IDs,
-// even when their payload is malformed or oversized.
-// Complete submission checks commit/cumulative limits and closeout room. Zero is unusable.
+// even when their payload is malformed or oversized. Complete submission checks
+// commit/cumulative limits and closeout room. Zero is unusable.
 type SessionCommit struct { //nolint:revive // Explicit name distinguishes a provisional session batch from history.Commit.
 	owner     *Session
 	records   []*materializedRecord
@@ -120,12 +117,9 @@ func (b *SessionCommit) check(add bool) error {
 	return nil
 }
 
-// add retains owner-validated backing and validates its local transition. Typed
-// callers check explicit destination and synthesized fields before materialization.
-// Aggregate policy
-// is checked only on submission; this trusted in-process builder is not a sandbox.
-// Only after local validation does it sample/stamp; clock failure publishes neither
-// the record nor candidate admission state.
+// add validates r's local transition, then samples/stamps its timestamp and
+// appends it. Aggregate policy is deferred to submission (this in-process builder
+// is not a sandbox); clock failure publishes neither the record nor candidate state.
 func (b *SessionCommit) add(r *materializedRecord, err error) error {
 	if err != nil {
 		return err
@@ -393,7 +387,6 @@ func (b *SessionCommit) AddInvocationFailure(request ModelRequestID, v Invocatio
 
 // AddToolInvocation retains effective committed intent for the named call.
 // Incoming RunID, RequestID and CallID must be zero, even if matching call.
-// Live handle, full destination scope and zero fields precede payload sizing.
 // Failure leaves all earlier additions unchanged and grants no execution authority.
 func (b *SessionCommit) AddToolInvocation(call RequestedCallID, v ToolInvocation) error {
 	if err := b.check(true); err != nil {
@@ -413,7 +406,6 @@ func (b *SessionCommit) AddToolInvocation(call RequestedCallID, v ToolInvocation
 
 // AddToolDisposition retains one explicit outcome for the named requested call.
 // Incoming RunID, RequestID and CallID must be zero, even if matching call.
-// Live handle, full destination scope and zero fields precede payload sizing.
 // Failure retains no partial output and leaves all earlier additions unchanged.
 func (b *SessionCommit) AddToolDisposition(call RequestedCallID, v ToolDisposition) error {
 	if err := b.check(true); err != nil {
@@ -462,26 +454,22 @@ func (appendError) Error() string        { return "session append failed; accept
 func (e appendError) Unwrap() error      { return e.cause }
 func (appendError) Is(target error) bool { return target == ErrAcceptanceUnknown }
 
-// SubmitCommit freezes and preflights a batch, then makes exactly one History
-// Append attempt (none for invalid handles/preflight). Capacity rejection before
-// Append returns a zero CommitResult and releases the slot without publication.
-// Uncertain errors match ErrAcceptanceUnknown and keep the exact owned proposal
-// frozen, including its one sampled preparation timestamp and writer identity,
-// even when cancellation prevents any backend call. This is not storage receipt
-// time. Invoke again on the same handle with a fresh context to retry. No retries
-// or observations occur automatically. A limit cause alone is not rejection proof.
+// SubmitCommit freezes and preflights a batch, then makes at most one
+// History.Append attempt (none for invalid handles or preflight failures).
+// Rejection before Append returns a zero CommitResult and releases the slot
+// without publication. Uncertain errors match ErrAcceptanceUnknown and keep the
+// exact prepared proposal frozen—including its one sampled preparation timestamp
+// and writer identity—even when cancellation prevents any backend call. Invoke
+// again on the same handle with a fresh context to retry; no automatic retries or
+// observations occur. A limit cause alone is not rejection proof.
 //
-// The result is factual, not a verdict: Proposal is set whenever preparation
-// succeeded, including uncertain, conflict and expiry outcomes, and is never
-// acceptance evidence by itself; Accepted is the definitive acceptance signal.
-// Success reports this proposal's reference, not a potentially newer observed
-// head; a newer Head leaves this object reload-required (ReloadRequired is true
-// even with a nil error). If the backend reports a head behind this Session's
-// last accepted sequence or with a different CID at the same sequence,
-// SubmitCommit returns ErrAcceptanceUnknown wrapping history.ErrCorrupt and
-// keeps the proposal frozen. Conflict and expiry close the batch and require
-// fresh load; expiry is not rejection. If accepted application fails, the
-// result has Accepted set and the error is ErrAcceptedApply.
+// See [CommitResult] for Proposal, Accepted, Head, and ReloadRequired semantics.
+// If the backend reports a head behind this Session's last accepted sequence or
+// with a different CID at the same sequence, SubmitCommit returns
+// ErrAcceptanceUnknown wrapping history.ErrCorrupt and keeps the proposal frozen.
+// Conflict (ErrConflict) and retry expiry (ErrRetryExpired; not a rejection) close
+// the batch and require a fresh Load. If local application fails after storage
+// acceptance, SubmitCommit returns ErrAcceptedApply with Accepted set.
 func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (CommitResult, error) {
 	if b == nil || b.owner != s {
 		return CommitResult{}, ErrBatch

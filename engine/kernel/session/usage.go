@@ -19,12 +19,12 @@ const (
 )
 
 // AddUsage allocates a provisional Session-wide identity with an active report.
-// At most one correlation may be supplied; a request supplies its run.
-// Nil/nil denotes Session-level work; non-nil IDs must be valid in this Session.
-// Correlation must precede this addition in
-// accepted history or this batch, but need not be active or have an outcome.
-// Scope is checked before payloads. Failure returns zero and consumes nothing;
-// success owns the report backing but establishes no acceptance until Submit.
+// At most one correlation may be supplied; a request supplies its run. Nil/nil
+// denotes Session-level work; non-nil IDs must be valid in this Session.
+// Correlation must precede this addition in accepted history or this batch, but
+// need not be active or have an outcome. Scope is checked before payloads. Failure
+// returns zero and consumes nothing; success owns the report backing but
+// establishes no acceptance until SubmitCommit succeeds.
 func (b *SessionCommit) AddUsage(run *RunID, request *ModelRequestID, purpose string, report UsageReport) (UsageID, error) {
 	if err := b.check(true); err != nil {
 		return UsageID{}, err

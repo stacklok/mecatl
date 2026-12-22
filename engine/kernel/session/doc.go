@@ -34,11 +34,9 @@
 //
 // [Snapshot] pins accepted state. [CommitView] pins a batch's accepted prefix and
 // provisional additions; inspection does not accept those additions. Both expose
-// chronological records and typed views. Derived inspections, including
-// [Snapshot.Usages], document their own scanning and allocation costs.
-// [RecordView.Timestamp] exposes recording time for accepted and proposed records;
-// [RecordView.Commit] exposes enclosing metadata only for accepted records.
-// Captured proposed views never acquire accepted metadata retroactively.
+// chronological records and typed views; derived inspections such as
+// [Snapshot.Usages] and [RunView.ToolCalls] document their own scanning and
+// allocation costs. See [RecordView] for timestamp and commit-metadata visibility.
 //
 // Callers serialize Session operations and keep inputs stable during calls.
 // Captured views support concurrent readers independently of the session owner

@@ -70,29 +70,20 @@ type lifecycleState struct {
 }
 
 // admissionContext holds a pinned accepted head and source beside an evolving
-// ordered candidate. source and head supply prerequisites that must already be
-// accepted, including execution outcomes and retries; candidate permits earlier
-// same-batch preparation and usage correlation before commitment. Builders copy it
-// before each addition, while preflight and replay use a disposable instance.
-// admit returns an error without changing the context.
+// candidate. source and head enforce prerequisites that must already be accepted
+// (outcomes, retries, anchors); candidate allows earlier same-batch preparation and
+// usage correlation. admit leaves the context unchanged on error.
 //
-// acceptedRequests is a read-only snapshot of final request counts for superseded
-// runs. stagedRequests privately accumulates corresponding counts for candidate
-// successors, append-only after the accepted prefix. Together they make usage-to-
-// request correlation O(1): latest-run counts come from candidate.requests and older
-// runs index their retained final count. Appending staged successor counts is amortized
-// O(1). Snapshot.finalRequests retains a count for every superseded run;
-// lifecycleState.requests retains the latest count even after end.
-// Shallow copies may share existing slice backing only as an immutable prefix; they
-// append after all checks pass and make no promise that independently advanced
-// copies can safely branch and mutate a shared future.
+// acceptedRequests (immutable accepted prefix) and stagedRequests (candidate-only
+// appends) keep usage-to-request correlation O(1) and successor appends amortized
+// O(1), with the latest run's count in candidate.requests. Shallow copies share
+// acceptedRequests as an immutable prefix only; independently advanced copies must
+// not branch and mutate a shared stagedRequests backing.
 //
-// Input gating is admission policy: pending outcomes or unsettled calls prevent new
-// input. Structural integrity separately requires valid scoped identity, membership,
-// and fact pairing; capacity policy separately reserves each actual minimal emergency
-// ending after ordinary writes. Noncompleted endings may retain pending coverage, and
-// only explicit bulk endings may retain unsettled calls; neither asserts that external
-// processing or spend has ceased.
+// Input gating is admission policy (pending outcomes or unsettled calls block new
+// input); capacity policy separately reserves minimal emergency endings. Noncompleted
+// endings may retain pending coverage and explicit bulk endings may retain unsettled
+// calls; neither asserts external processing or spend has ceased.
 type admissionContext struct {
 	// head is the accepted history head against which request source anchors match.
 	head history.CommitRef
@@ -114,13 +105,9 @@ func newAdmission(v Snapshot) admissionContext {
 	return admissionContext{head: v.head, source: v.lifecycle, candidate: v.lifecycle, acceptedRequests: v.finalRequests}
 }
 
-// admit validates a complete locally valid fact in explicit Session scope against
-// the pinned source and ordered candidate. On success it mutates only the
-// receiver's candidate and staged counts; on error the entire context is unchanged.
-// Staged request counts never share accepted backing; successful successor starts
-// append only beyond the preceding staged length. It establishes neither
-// persistence, storage acceptance, nor publication. Outcomes account only their
-// captured frontier.
+// admit validates a locally valid fact in explicit Session scope against source
+// and candidate, leaving the context unchanged on error. Outcomes account only
+// their captured frontier.
 func (a *admissionContext) admit(scope sessionid.SessionID, r *materializedRecord) error {
 	s := &a.candidate
 	if scope != s.activeRun.sessionID && s.activeRun != (RunID{}) {
