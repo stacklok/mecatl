@@ -120,16 +120,20 @@ func (k EventKind) String() string {
 	return "EventKind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// CommitSource attributes an EventCommitted. It is a closed in-memory
-// vocabulary.
+// CommitSource attributes an EventCommitted or EventCommitStatus. It is a
+// closed in-memory vocabulary.
 type CommitSource int
 
 const (
-	// CommitSourceOutOfBand is a commit not made by a run, such as
+	// CommitSourceOutOfBand is a commit not made by a run or recovery, such as
 	// SessionRuntime.Commit or the creation record.
 	CommitSourceOutOfBand CommitSource = iota
 	// CommitSourceRun is a commit made by the run identified by CommittedEvent.Run.
 	CommitSourceRun
+	// CommitSourceRecovery is a commit made by
+	// SessionRuntime.CloseInterruptedRun to close out a foreign active run in
+	// accepted history.
+	CommitSourceRecovery
 )
 
 // String returns a stable lowercase label, or CommitSource(n) for unknown
@@ -140,6 +144,8 @@ func (s CommitSource) String() string {
 		return "out-of-band"
 	case CommitSourceRun:
 		return "run"
+	case CommitSourceRecovery:
+		return "recovery"
 	}
 	return "CommitSource(" + strconv.Itoa(int(s)) + ")"
 }

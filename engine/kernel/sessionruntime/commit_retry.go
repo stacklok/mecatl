@@ -23,9 +23,9 @@ import (
 // immediately for explicit manual RetryCommit (Run.RetryCommit or
 // SessionRuntime.RetryCommit). A positive BaseBackoff enables automatic
 // retries on resident commits — run commits (request, outcome, tool
-// invocation/disposition, and closeout) and out-of-band SessionRuntime.Commit —
-// while keeping manual RetryCommit and SessionRuntime.Create strictly
-// single-attempt.
+// invocation/disposition, and closeout), out-of-band SessionRuntime.Commit,
+// and SessionRuntime.CloseInterruptedRun — while keeping manual RetryCommit and
+// SessionRuntime.Create strictly single-attempt.
 //
 // Retries resubmit only the existing frozen history.CommitRef proposal without
 // re-authoring batches or re-invoking the model or tools. Durations are
@@ -99,9 +99,10 @@ type CommitStatusPhase int
 
 const (
 	// CommitStatusCleared reports that no automatic commit retry is active. It
-	// is emitted on out-of-band commits when automatic retrying stops without
-	// EventCommitted (for example on cap exhaustion, non-transient error,
-	// conflict, ErrAcceptedApply, lease loss, or expired Shutdown drain).
+	// is emitted on out-of-band Commit and CloseInterruptedRun when automatic
+	// retrying stops without EventCommitted (for example on cap exhaustion,
+	// non-transient error, conflict, ErrAcceptedApply, lease loss, or expired
+	// Shutdown drain).
 	CommitStatusCleared CommitStatusPhase = iota + 1
 	// CommitStatusWaitingRetry reports that automatic commit retry is backing
 	// off after an uncertain commit before the next attempt.
@@ -193,14 +194,16 @@ type CommitStatusEvent struct {
 	Source CommitSource
 	// Run is the retrying run handle when Source is CommitSourceRun, else nil.
 	Run *Run
-	// RunID is the accepted run when Source is CommitSourceRun, or zero before
-	// the run's first request commit is accepted (and for CommitSourceOutOfBand).
+	// RunID is the accepted run when Source is CommitSourceRun (or zero before
+	// the run's first request commit is accepted), the recovered foreign run
+	// when Source is CommitSourceRecovery, and zero for CommitSourceOutOfBand.
 	RunID session.RunID
 	// RequestID is the current turn's accepted request when Source is
-	// CommitSourceRun, or zero before acceptance (and for CommitSourceOutOfBand).
+	// CommitSourceRun (or zero before acceptance), and zero for
+	// CommitSourceOutOfBand and CommitSourceRecovery.
 	RequestID session.ModelRequestID
 	// Stage is the committing run stage when Source is CommitSourceRun, and
-	// RunStageInitial for CommitSourceOutOfBand.
+	// RunStageInitial for CommitSourceOutOfBand and CommitSourceRecovery.
 	Stage RunStage
 	// Status is the transient retry status.
 	Status CommitStatus
@@ -217,11 +220,12 @@ func (e CommitStatusEvent) clone() CommitStatusEvent {
 	return e
 }
 
-// outOfBandGate returns the sessiongate.Access used by out-of-band
-// SessionRuntime.Commit. When Config.CommitRetry is disabled it returns the
-// raw gate directly; otherwise it wraps r.gate so Commit retries uncertain
-// outcomes automatically while Retry stays strictly single-attempt.
-func (r *SessionRuntime) outOfBandGate() sessiongate.Access {
+// commitOpGate returns the sessiongate.Access used by a modeCommit operation
+// (out-of-band Commit or CloseInterruptedRun). When Config.CommitRetry is
+// disabled it returns the raw gate directly; otherwise it wraps r.gate so
+// Commit retries uncertain outcomes automatically while Retry stays strictly
+// single-attempt.
+func (r *SessionRuntime) commitOpGate(op *commitOp) sessiongate.Access {
 	if !r.cfg.CommitRetry.enabled() {
 		return r.gate
 	}
@@ -233,7 +237,7 @@ func (r *SessionRuntime) outOfBandGate() sessiongate.Access {
 		drainStop:    r.drainStop,
 		shutdownWake: r.shutdownWake,
 		onStatus: func(status CommitStatus) {
-			r.setOutOfBandCommitStatus(status)
+			r.setCommitOpStatus(op, status)
 		},
 	}
 }
@@ -477,13 +481,15 @@ func (p CommitRetryPolicy) sampleRand() float64 {
 	return rand.Float64() //nolint:gosec // Backoff jitter is not security-sensitive.
 }
 
-// setOutOfBandCommitStatus records live commitStatus for an out-of-band Commit
-// and publishes EventCommitStatus to subscribers.
-func (r *SessionRuntime) setOutOfBandCommitStatus(status CommitStatus) {
+// setCommitOpStatus records live commitStatus for a modeCommit operation
+// (out-of-band Commit or CloseInterruptedRun) and publishes EventCommitStatus
+// to subscribers.
+func (r *SessionRuntime) setCommitOpStatus(op *commitOp, status CommitStatus) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ev := CommitStatusEvent{
-		Source: CommitSourceOutOfBand,
+		Source: op.source,
+		RunID:  op.runID,
 		Stage:  RunStageInitial,
 		Status: status,
 	}

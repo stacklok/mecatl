@@ -28,13 +28,13 @@ type Config struct {
 	// CommitTimeout bounds each storage append attempt. Required (> 0).
 	CommitTimeout time.Duration
 	// CommitRetry optionally configures automatic retry on uncertain storage
-	// commits (session.ErrAcceptanceUnknown) for resident run commits and
-	// out-of-band SessionRuntime.Commit. The zero policy disables automatic
-	// retry (manual pause mode). It does not apply to SessionRuntime.Create or
-	// manual RetryCommit.
+	// commits (session.ErrAcceptanceUnknown) for resident run commits,
+	// out-of-band SessionRuntime.Commit, and SessionRuntime.CloseInterruptedRun.
+	// The zero policy disables automatic retry (manual pause mode). It does not
+	// apply to SessionRuntime.Create or manual RetryCommit.
 	CommitRetry CommitRetryPolicy
-	// Invoker is optional for Create/Load/Snapshot/Commit and required by
-	// StartRun.
+	// Invoker is optional for Create/Load/Snapshot/Commit/CloseInterruptedRun
+	// and required by StartRun.
 	// As documented on Load, a resident runtime is returned as is without
 	// replacing its configured Invoker. Invoke runs on the runtime's driver
 	// goroutine; panics are not recovered and crash the process. On

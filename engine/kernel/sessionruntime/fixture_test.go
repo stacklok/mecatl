@@ -36,7 +36,9 @@ type storage struct {
 	releases   atomic.Int32
 	superseded atomic.Bool
 	failRead   atomic.Bool
-	hook       atomic.Pointer[appendHook]
+	// readBlock, when set, blocks the next History read until released.
+	readBlock atomic.Pointer[barrier]
+	hook      atomic.Pointer[appendHook]
 
 	mu    sync.Mutex
 	bound map[engineid.ID]history.Backend
@@ -122,6 +124,10 @@ func (b *hookHistory) Append(ctx context.Context, rid engineid.ID, expected hist
 func (b *hookHistory) Read(ctx context.Context, rid engineid.ID, req history.ByteReadRequest) ([]history.ByteCommit, error) {
 	if b.s.failRead.Load() {
 		return nil, errStorage
+	}
+	if rb := b.s.readBlock.Swap(nil); rb != nil {
+		close(rb.entered)
+		<-rb.release
 	}
 	return b.Backend.Read(ctx, rid, req)
 }

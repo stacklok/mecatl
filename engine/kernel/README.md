@@ -78,9 +78,10 @@ and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
 `Subscribe` event streams with atomic snapshot and bounded in-RAM
 `ProvisionalInvocation` handoff plus unread progress coalescing and lag handling,
 ephemeral `EventCommitStatus` retry status,
-explicit `Reload`, and ordered `Shutdown` that drains an interrupted run's
-closeout and any admitted tool workers before closing subscriptions and the
-gate. Recovery of runs the runtime does not drive remains deferred (`#2665`).
+explicit `Reload`, explicit `CloseInterruptedRun` closeout of foreign active
+runs present in accepted history (preserving passive `Load`/`Reload`), and ordered
+`Shutdown` that drains an interrupted run's closeout and any admitted tool
+workers before closing subscriptions and the gate.
 The [two-kind example](sessionruntime/example_test.go) demonstrates coexisting
 resource kinds in one Group without registration.
 

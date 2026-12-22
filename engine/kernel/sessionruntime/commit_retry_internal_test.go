@@ -192,7 +192,7 @@ func TestFinishCommitKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
 	r.cfg.CommitRetry = zeroDelayRetry
 
 	r.mu.Lock()
-	op := r.startCommitLocked()
+	op := r.startCommitLocked(CommitSourceOutOfBand, session.RunID{})
 	r.mu.Unlock()
 	prop := history.CommitRef{Sequence: 4}
 	var retries int
@@ -211,7 +211,9 @@ func TestFinishCommitKeepsUncertainOnPreAttemptRefusal(t *testing.T) {
 		ownerCtx:     r.handle.Context(),
 		drainStop:    r.drainStop,
 		shutdownWake: r.shutdownWake,
-		onStatus:     r.setOutOfBandCommitStatus,
+		onStatus: func(status CommitStatus) {
+			r.setCommitOpStatus(op, status)
+		},
 	}
 	r.finishCommit(op, func() (session.CommitResult, error) { return dg.Commit(nil) })
 	if retries != 1 {
@@ -245,7 +247,7 @@ func TestFinishCommitClearsStatusOnErrAcceptedApply(t *testing.T) {
 	defer sub.Close()
 
 	r.mu.Lock()
-	op := r.startCommitLocked()
+	op := r.startCommitLocked(CommitSourceOutOfBand, session.RunID{})
 	r.mu.Unlock()
 	prop := history.CommitRef{Sequence: 4}
 	dg := &retryingGate{
@@ -262,7 +264,9 @@ func TestFinishCommitClearsStatusOnErrAcceptedApply(t *testing.T) {
 		ownerCtx:     r.handle.Context(),
 		drainStop:    r.drainStop,
 		shutdownWake: r.shutdownWake,
-		onStatus:     r.setOutOfBandCommitStatus,
+		onStatus: func(status CommitStatus) {
+			r.setCommitOpStatus(op, status)
+		},
 	}
 	r.finishCommit(op, func() (session.CommitResult, error) { return dg.Commit(nil) })
 	if !errors.Is(op.err, session.ErrAcceptedApply) || !op.res.Accepted {

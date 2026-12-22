@@ -9,6 +9,7 @@
     method func (*Run).Status() RunStatus
     method func (*Run).Wait(ctx context.Context) (RunResult, error)
     method func (*SessionRuntime).ActiveRun() (*Run, bool)
+    method func (*SessionRuntime).CloseInterruptedRun(waitCtx context.Context) (CloseInterruptedRunResult, error)
     method func (*SessionRuntime).Commit(waitCtx context.Context, fn func(*Authoring) error) (session.CommitResult, error)
     method func (*SessionRuntime).GroupID() id.GroupID
     method func (*SessionRuntime).ID() id.SessionID
@@ -35,6 +36,7 @@
     method func (RunStage).String() string
     method func (RunState).String() string
 const CommitSourceOutOfBand CommitSource = 0
+const CommitSourceRecovery CommitSource = 2
 const CommitSourceRun CommitSource = 1
 const CommitStatusCleared CommitStatusPhase = 1
 const CommitStatusRetrying CommitStatusPhase = 3
@@ -63,6 +65,7 @@ const RunStateRunning RunState = 0
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
 type Authoring struct{}
+type CloseInterruptedRunResult struct{RunID session.RunID; Commit session.CommitResult; EndReason session.RunEndedReason}
 type CommitRetryPolicy struct{BaseBackoff time.Duration; MaxBackoff time.Duration; MaxAttempts int; RecoveryBudget time.Duration; Rand func() float64}
 type CommitSource int
 type CommitStatus struct{Phase CommitStatusPhase; Attempt int; MaxAttempts int; NextAttemptAt time.Time; Proposal history.CommitRef}

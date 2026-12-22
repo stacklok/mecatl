@@ -19,10 +19,10 @@ var _ resourcegroup.Resource = (*SessionRuntime)(nil)
 type runtimeMode int
 
 const (
-	// modeIdle admits Commit, StartRun, and Reload.
+	// modeIdle admits Commit, CloseInterruptedRun, StartRun, and Reload.
 	modeIdle runtimeMode = iota
-	// modeCommit owns an out-of-band commit, running or paused on unknown
-	// acceptance, and its WaitCommit/RetryCommit.
+	// modeCommit owns an out-of-band Commit or CloseInterruptedRun, running or
+	// paused on unknown acceptance, and its WaitCommit/RetryCommit.
 	modeCommit
 	// modeRun owns one Run, driven or paused, until it is done.
 	modeRun
@@ -38,12 +38,12 @@ const (
 // concurrently. The runtime lives until its Group shuts it down; callers never
 // retire it themselves.
 //
-// At most one mode is active: an out-of-band commit (modeCommit) or one run
-// (modeRun), each owning the gate's single commit slot and any uncertain batch
-// it leaves, so a retry can never resume another operation's batch. Explicit
-// Reload runs only while idle. Work started by Commit, StartRun, or a retry
-// runs on a runtime-owned goroutine; canceling a caller's wait never cancels
-// it.
+// At most one mode is active: an out-of-band Commit or CloseInterruptedRun
+// (modeCommit) or one run (modeRun), each owning the gate's single commit slot
+// and any uncertain batch it leaves, so a retry can never resume another
+// operation's batch. Explicit Reload runs only while idle. Work started by
+// Commit, CloseInterruptedRun, StartRun, or a retry runs on a runtime-owned
+// goroutine; canceling a caller's wait never cancels it.
 type SessionRuntime struct {
 	handle    *resourcegroup.Handle
 	sessionID sessionid.SessionID
@@ -125,7 +125,9 @@ func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.Commi
 	r.commitStatus = nil
 	ev := &CommittedEvent{PrevHead: prev.Head(), Snapshot: next, ReloadRequired: res.ReloadRequired}
 	scope, cleared := pruneCommitStatus, session.ModelRequestID{}
-	if run := r.run; r.mode == modeRun && run != nil {
+	if r.mode == modeCommit && r.commit != nil {
+		ev.Source = r.commit.source
+	} else if run := r.run; r.mode == modeRun && run != nil {
 		ev.Source, ev.Run = CommitSourceRun, run
 		if recs, err := next.RecordsBetween(prev.Head(), next.Head()); err == nil {
 			for rec := range recs {
@@ -243,8 +245,9 @@ func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRu
 // all are checked before any lookup. ctx cancels only this caller's wait.
 //
 // Loading never starts, resumes, or closes a run. If accepted history holds an
-// active run, a run started by StartRun ends with session.ErrTransition and
-// ActiveRun reports none; recovering such runs is deferred (#2665).
+// active run, ActiveRun reports none and StartRun fails with
+// session.ErrTransition until the caller explicitly closes it out with
+// CloseInterruptedRun.
 func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, cfg Config) (*SessionRuntime, error) {
 	if !validGroup(g) {
 		return nil, resourcegroup.ErrInvalid
@@ -331,8 +334,8 @@ func (r *SessionRuntime) Snapshot() (session.Snapshot, error) {
 // commit outcome and publishes EventReloaded with the reloaded snapshot;
 // subscriptions stay open.
 //
-// A reloaded history may hold an active run this runtime does not drive; see
-// Load for the deferred handling.
+// A reloaded history may hold a foreign active run this runtime does not drive;
+// call CloseInterruptedRun to close it out before starting a new run.
 func (r *SessionRuntime) Reload(ctx context.Context) error {
 	if !r.valid() || ctx == nil {
 		return resourcegroup.ErrInvalid
@@ -382,8 +385,8 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 // matching resourcegroup.ErrGroupShuttingDown (not toolexec.ErrCancelled),
 // wakes any active automatic commit-retry backoff early once, and then, while
 // the gate is still open and the lease still renewed, waits up to drainCtx for
-// the run driver, an out-of-band commit (including automatic commit retries),
-// or Reload to finish, so an interrupted run can record its
+// the run driver, an out-of-band Commit or CloseInterruptedRun (including
+// automatic commit retries), or Reload to finish, so an interrupted run can
 // RunEndedInterrupted closeout (ToolNotInvokedInterrupted and
 // ToolIndeterminateExecutorLost for unsettled calls) and end with an error
 // matching context.Canceled and resourcegroup.ErrGroupShuttingDown. A run

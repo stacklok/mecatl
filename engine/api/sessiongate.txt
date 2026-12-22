@@ -7,6 +7,7 @@
     method func (*Gate).Admit(opCtx context.Context) (*Admission, error)
     method func (*Gate).Commit(author func(*session.SessionCommit) error) (session.CommitResult, error)
     method func (*Gate).Reload(ctx context.Context) error
+    method func (*Gate).ReloadRequired() bool
     method func (*Gate).Retry() (session.CommitResult, error)
     method func (*Gate).Shutdown(drainCtx context.Context) error
     method func (*Gate).ShuttingDown() bool

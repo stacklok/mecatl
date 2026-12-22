@@ -224,6 +224,17 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		Source: sessionruntime.CommitSourceOutOfBand,
 		Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusCleared},
 	}}, "commit-status phase=cleared source=out-of-band")
+	check(sessionruntime.Event{Kind: sessionruntime.EventCommitted, Committed: &sessionruntime.CommittedEvent{Source: sessionruntime.CommitSourceRecovery}},
+		"committed seq=none->none source=recovery records=0")
+	// Recovery reports its full target run and, at RunStageInitial, no stage token.
+	recovering := sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
+		Source: sessionruntime.CommitSourceRecovery, RunID: runID, Stage: sessionruntime.RunStageInitial,
+		Status: sessionruntime.CommitStatus{Phase: sessionruntime.CommitStatusCleared},
+	}}
+	check(recovering, "commit-status phase=cleared source=recovery run="+run1)
+	if strings.Contains(recovering.Summary(), "stage=") {
+		t.Errorf("recovery commit-status summary has a stage token: %q", recovering.Summary())
+	}
 
 	for _, kind := range []sessionruntime.EventKind{sessionruntime.EventCommitted, sessionruntime.EventReloaded, sessionruntime.EventModelProgress,
 		sessionruntime.EventProvisionalTruncated, sessionruntime.EventProvisionalDiscarded, sessionruntime.EventRunStage,
