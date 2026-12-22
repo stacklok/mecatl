@@ -22,7 +22,8 @@ const (
 
 // Invoker is a modelexec.Invoker decorator applying one Config's resilience
 // policy to an inner Invoker. It is safe for concurrent Invoke calls, across
-// sessions, and holds no per-invocation state between calls.
+// sessions, and holds no per-invocation state between calls. The zero value is
+// not usable; create one with Wrap.
 type Invoker struct {
 	inner modelexec.Invoker
 	cfg   Config
@@ -33,15 +34,6 @@ var _ modelexec.Invoker = (*Invoker)(nil)
 // Wrap validates cfg and returns an Invoker decorating inner. Errors wrap
 // ErrInvalidConfig, including for a nil inner. MaxAttempts 0 is normalized to
 // 1 and a nil Rand to math/rand/v2.Float64.
-//
-// The returned Outcome concatenates the active usage buckets of every failed
-// attempt, in attempt order, ahead of the terminal attempt's. Usage is lost
-// when Invoke returns an error, namely on caller cancellation (including
-// during backoff or a breaker wait) and on an unexpected inner error; when an
-// invalid inner Outcome is returned verbatim; when a timed-out attempt's inner
-// Invoke returned an error rather than an Outcome carrying Usage; and when
-// the merged report exceeds codec limits at Interaction capture, which then
-// fails closed.
 func Wrap(inner modelexec.Invoker, cfg Config) (*Invoker, error) {
 	if inner == nil {
 		return nil, fmt.Errorf("%w: inner invoker is required", ErrInvalidConfig)
@@ -84,6 +76,15 @@ func Wrap(inner modelexec.Invoker, cfg Config) (*Invoker, error) {
 //     or misplaced FailureMetadata) is returned verbatim without retry.
 //  6. A Failure is recorded as breaker failure when ProviderUnhealthy, else
 //     neutral, then retried or returned.
+//
+// The returned Outcome concatenates the active usage buckets of every failed
+// attempt, in attempt order, ahead of the terminal attempt's. Usage is lost
+// when Invoke returns an error, namely on caller cancellation (including
+// during backoff or a breaker wait) and on an unexpected inner error; when an
+// invalid inner Outcome is returned verbatim; when a timed-out attempt's inner
+// Invoke returned an error rather than an Outcome carrying Usage; and when
+// the merged report exceeds codec limits at Interaction capture, which then
+// fails closed.
 //
 // Invoke joins every goroutine it starts before returning.
 func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
@@ -173,12 +174,9 @@ func (r *invocation) shouldRetry(out modelexec.Outcome, attempt int) bool {
 		attempt < r.inv.cfg.MaxAttempts
 }
 
-// acquireBreakerLease obtains a breaker lease for attempt, waiting within the
-// recovery budget while the breaker is open or probing. It returns done with a
-// fail-fast Outcome when the wait cannot fit, and ctx.Err() when canceled.
-// Leaving a breaker wait into attempt 1 emits Cleared; later attempts emit
-// Retrying afterward anyway. A nil Breaker returns a nil lease, whose finish
-// is a no-op.
+// acquireBreakerLease obtains a breaker lease for attempt, waiting within
+// RecoveryBudget while open or probing, or returning done with a fail-fast
+// Outcome. A nil Breaker returns a nil lease.
 func (r *invocation) acquireBreakerLease(ctx context.Context, attempt int) (lease *breakerLease, out modelexec.Outcome, done bool, err error) {
 	cfg := &r.inv.cfg
 	if err := ctx.Err(); err != nil {
@@ -192,6 +190,7 @@ func (r *invocation) acquireBreakerLease(ctx context.Context, attempt int) (leas
 		dec := cfg.Breaker.allow(ctx)
 		if dec.lease != nil {
 			if waited && attempt == 1 {
+				// Later attempts emit Retrying right after, which clears WaitingBreaker.
 				r.emit(newStatus(modelexec.InvocationStatus{Phase: modelexec.InvocationStatusCleared}))
 			}
 			return dec.lease, modelexec.Outcome{}, false, nil
@@ -242,16 +241,15 @@ func (r *invocation) waitBreaker(ctx context.Context, until time.Time, changed <
 	return ctx.Err()
 }
 
-// breakerFailFast returns the Outcome for a breaker wait that cannot fit the
-// recovery budget: the latest genuine failure when an attempt already ran,
-// otherwise a synthesized retryable upstream failure. The synthesized failure
-// is never recorded to the Breaker and is not provider-unhealthy, so a
-// short-circuit cannot prolong its own cooldown.
+// breakerFailFast returns the latest genuine failure if an attempt already ran,
+// or a synthesized retryable upstream failure otherwise.
 func (r *invocation) breakerFailFast(dec breakerDecision) modelexec.Outcome {
 	if r.prior.Failure != nil {
 		return r.priorFailure()
 	}
 	explanation := breakerOpenExplanation
+	// Not ProviderUnhealthy and never recorded to Breaker, so short-circuits
+	// cannot prolong their own cooldown.
 	return modelexec.Outcome{
 		Failure: &session.InvocationFailure{Class: session.InvocationFailureUpstream, Explanation: &explanation},
 		FailureMetadata: &modelexec.FailureMetadata{
@@ -278,12 +276,8 @@ func (r *invocation) startWindow(now time.Time) {
 	}
 }
 
-// backoff waits before retrying after the failed attempt r.prior. It reports
-// false without waiting when the delay, which never shrinks RetryAfter,
-// cannot fit the remaining recovery budget (or, without a budget, when a
-// positive RetryAfter exceeds a positive MaxBackoff or MaxBackoff is unset).
-// Durations are compared before any time arithmetic, so a saturated RetryAfter
-// cannot overflow. It returns ctx.Err() if canceled while waiting.
+// backoff waits before retrying after r.prior, or returns false without waiting
+// if the delay cannot fit the remaining budget (or MaxBackoff when unbudgeted).
 func (r *invocation) backoff(ctx context.Context, attempt int) (bool, error) {
 	cfg := &r.inv.cfg
 	meta := r.prior.FailureMetadata
@@ -291,6 +285,7 @@ func (r *invocation) backoff(ctx context.Context, attempt int) (bool, error) {
 	r.startWindow(now)
 	delay := jitter(backoffCeiling(cfg.BaseBackoff, cfg.MaxBackoff, attempt), cfg.Rand())
 	retryAfter := meta.RetryAfter
+	// Compare durations before now.Add so a saturated RetryAfter cannot overflow.
 	if cfg.RecoveryBudget > 0 {
 		remaining := max(r.deadline.Sub(now), 0)
 		if remaining == 0 || retryAfter > remaining || delay > remaining {

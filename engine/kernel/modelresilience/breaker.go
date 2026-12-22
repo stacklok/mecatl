@@ -35,14 +35,12 @@ func (c BreakerConfig) Validate() error {
 	return nil
 }
 
-// Breaker is a circuit breaker shared, concurrently, by every wrapped Invoker
+// Breaker is a circuit breaker shared concurrently by wrapped Invokers
 // targeting the same provider or route. The zero value is not usable; create
 // one with NewBreaker.
 //
-// Every state transition other than counting a closed-state failure advances a
-// private generation. Leases remember the generation they were issued under
-// and are ignored once it has moved on, so an attempt started before the
-// breaker tripped can neither extend the cooldown nor close the breaker early.
+// In-flight attempts started before a state transition cannot extend a later
+// cooldown or close the breaker early.
 type Breaker struct {
 	threshold int
 	cooldown  time.Duration
@@ -52,7 +50,10 @@ type Breaker struct {
 	state               breakerState
 	consecutiveFailures int
 	// openUntil is meaningful only while open or half-open.
-	openUntil  time.Time
+	openUntil time.Time
+	// generation advances on every state transition (not closed-state failure
+	// counts). Leases stamp their issue generation and are ignored once it
+	// moves on, so pre-trip attempts cannot extend cooldown or close early.
 	generation uint64
 	// changed is closed and replaced on every state transition so waiters wake
 	// without polling.
