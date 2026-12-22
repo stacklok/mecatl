@@ -23,12 +23,10 @@ const (
 	RunEndedLimit RunEndedReason = sessionformat.RunEndedLimit
 	// RunEndedRefusal records termination because the model declined to answer.
 	RunEndedRefusal RunEndedReason = sessionformat.RunEndedRefusal
-	// RunEndedCancelled records explicit user-initiated run cancellation. It does
-	// not assert remote cancellation or absence of processing or spend.
+	// RunEndedCancelled records explicit user-initiated run cancellation.
 	RunEndedCancelled RunEndedReason = sessionformat.RunEndedCancelled
 	// RunEndedInterrupted records host or crash interruption, or provider-reported
-	// cancellation without a local user cancel. It does not assert remote
-	// cancellation or absence of processing or spend.
+	// cancellation without a local user cancel.
 	RunEndedInterrupted RunEndedReason = sessionformat.RunEndedInterrupted
 	// RunEndedCaptureFailed records inability to retain an admissible model response
 	// or tool outcome, including a single oversized result. Truncation or omission

@@ -12,16 +12,10 @@ import (
 // History may preserve such records as opaque payloads.
 var ErrUnsupportedRecord = errors.New("unsupported session record kind or version")
 
-// materializedRecord is the common immutable backing for proposals, admission,
-// and accepted views/indexes. value owns canonical encoded bytes; exactly the
-// complete DTO selected by value.Kind is valid, and all other variants are zero.
-// Field names match their kinds (input is UserInput, started/ended are run facts,
-// catalog is ToolCatalog, binding is ModelBinding, effective is EffectiveInput).
-// All nested storage is privately owned; consumers must not mutate or expose it.
-// Local decoding validates payloads, not scope membership, lifecycle or acceptance.
-// Public batch methods validate explicit destination scope before materialization;
-// admission and views supply enclosing Session scope, and verified replay
-// establishes ancestry.
+// materializedRecord is the shared immutable backing for proposals, admission, and
+// accepted views. value owns canonical encoded bytes; only the DTO variant selected
+// by value.Kind is valid and all others are zero. All nested storage is privately
+// owned and never mutated after construction.
 // Keep variants by value for now; evaluate alternative layouts with measurements
 // later, without changing public contracts or persistence.
 type materializedRecord struct {
@@ -47,13 +41,9 @@ type materializedRecord struct {
 	effective        sessionformat.EffectiveInput
 }
 
-// decodeMaterialized detaches encoded caller storage and decodes the selected
-// complete variant under explicit limits. Generated decoding owns nested content.
-// Envelope validation precedes kind/version dispatch: malformed envelopes return
-// codec.ErrInvalidData, unsupported kinds/versions return ErrUnsupportedRecord.
-// Payload and limit errors retain codec categories, without including payload bytes.
-// Keep borrowed storage stable during the call. Failure returns nil; success alone
-// establishes neither scope nor acceptance.
+// decodeMaterialized validates the envelope before kind/version dispatch, decodes
+// the selected variant under limits, and clones v's payload bytes. Returns nil on
+// error; establishes neither scope nor acceptance.
 func decodeMaterialized(v format.Record, limits codec.Limits) (*materializedRecord, error) {
 	if err := v.Validate(); err != nil {
 		return nil, codec.ErrInvalidData

@@ -96,16 +96,12 @@ func Load(ctx context.Context, h *history.History, id sessionid.SessionID, confi
 	return s, nil
 }
 
-// LoadSnapshot reconstructs an immutable Snapshot by pinning History's accepted
-// head and replaying verified pages from genesis through that endpoint, without
-// requiring a writer Config, InstanceID, clock, or mutable Session handle.
-// Later appends are not included. Active runs stay active; loading never writes,
-// interrupts, retries an old submission, or grants execution or write authority.
-// Policy applies to replay, enforcing hard bounds rather than soft write admission
-// or future closeout room, while preserving stored metadata. Invalid Policy returns
-// zero, ErrInvalidPolicy; nil History or invalid scope returns zero, ErrIdentity;
-// unknown histories return history.ErrNotFound. Any error returns the zero Snapshot,
-// never a partial or scoped view.
+// LoadSnapshot reconstructs an immutable [Snapshot] from History without writer
+// configuration, InstanceID, clock, or a mutable [Session] handle. It follows the
+// same head-pinning, replay, metadata-preservation, and hard-bound rules as [Load].
+// Invalid Policy returns zero, ErrInvalidPolicy; nil History or invalid scope
+// returns zero, ErrIdentity; unknown histories return history.ErrNotFound. Any
+// error returns the zero Snapshot, never a partial or scoped view.
 func LoadSnapshot(ctx context.Context, h *history.History, id sessionid.SessionID, policy Policy) (Snapshot, error) {
 	if err := policy.Validate(); err != nil {
 		return Snapshot{}, err

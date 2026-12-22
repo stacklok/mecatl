@@ -12,8 +12,8 @@ import (
 
 // RecordView is an immutable accepted or proposed fact, not acceptance proof.
 // Its backing remains readable for the view's lifetime regardless of batch closure.
-// Zero has no kind; all typed accesses
-// return false. Wrong-kind access is distinct from a valid zero-field Created DTO.
+// Zero has no kind; all typed accesses return false. Wrong-kind access is distinct
+// from a valid zero-field Created DTO.
 type RecordView struct {
 	scope  sessionid.SessionID
 	record *materializedRecord

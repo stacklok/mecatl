@@ -8,15 +8,11 @@ import (
 )
 
 // activeToolResponse tracks only the latest response's call membership and pairing,
-// not historical joins. It and its call entries are immutable: each successful
-// tool addition replaces the call slice, so shallow admission copies and pinned
-// snapshots never share mutable state. Replacement costs O(calls) scratch; call
-// count is bounded by the validated response's payload/collection limits. Edges
-// borrow the privately owned invocation DTO, bounded by its schema and codec
-// limits, without copying arguments or prerequisite storage on replacement.
-// A later outcome or successor run drops this active bookkeeping. Ordinary
-// endings require the scalar unsettled count to be zero; bulk endings retain the
-// immutable pairing state without manufacturing individual dispositions.
+// not historical joins. It and its call slice are immutable (copy-on-write on each
+// tool addition) so shallow admission copies and pinned snapshots never share
+// mutable state. Entries borrow privately owned invocation DTOs without copying
+// arguments or prerequisites. A later outcome or successor run drops this state;
+// bulk endings retain it without manufacturing individual dispositions.
 type activeToolResponse struct {
 	request ModelRequestID
 	calls   []activeToolCall
