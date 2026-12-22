@@ -89,22 +89,14 @@ func (p InvocationStatusPhase) String() string {
 //     failure's FailureClass, HTTPStatus, and TransportKind when known.
 //   - WaitingUpstream typically omits NextAttemptAt and failure fields.
 //
-// Retries are strictly pre-emission: provisional response items are
-// append-only with no attempt-reset primitive, so a resilience decorator
-// producing these statuses emits WaitingRetry, Retrying, and WaitingBreaker
-// only before the invocation's first ContentDelta or CallDelta, and may emit
-// WaitingUpstream (for a slow first byte or mid-stream stall) and Cleared at
-// any time. Interaction enforces this defensively: once it has accepted a
-// valid ContentDelta or CallDelta, it silently drops later WaitingRetry,
-// Retrying, and WaitingBreaker updates while still delivering WaitingUpstream
-// and Cleared. UsageSnapshot alone does not lock out retry statuses.
-// Consumers treat any ContentDelta, CallDelta, or explicit
-// InvocationStatusCleared as clearing active trouble status; UsageSnapshot does
-// not clear Status.
+// Retries are strictly pre-emission because provisional response items cannot
+// be rewound: WaitingRetry, Retrying, and WaitingBreaker are valid only before
+// the first accepted ContentDelta or CallDelta and are dropped by Interaction
+// afterwards. WaitingUpstream and Cleared remain valid at any time, and
+// UsageSnapshot alone does not lock out retry statuses or clear active status.
 //
-// Provisional: the phase vocabulary and metadata fields are shaped for #3289
-// and the #3386 resilience decorator; revisit once host retry UX (#2668)
-// projects them.
+// Provisional: revisit the phase vocabulary and metadata fields once host
+// retry UX (#2668) projects them.
 type InvocationStatus struct {
 	// Phase is required and must be a defined InvocationStatusPhase.
 	Phase InvocationStatusPhase
