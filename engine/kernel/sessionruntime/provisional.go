@@ -170,28 +170,23 @@ func compareItem(it *provisionalItem, index int) int { return cmp.Compare(it.ind
 
 func comparePart(p *provisionalPart, index int) int { return cmp.Compare(p.index, index) }
 
-// progressAction describes how SessionRuntime should publish a Progress update
-// after folding it into the provisional tip cache.
+// progressAction describes how SessionRuntime publishes a Progress update after
+// folding it into the provisional tip cache.
 type progressAction int
 
 const (
 	// progressForward publishes the update as EventModelProgress.
 	progressForward progressAction = iota
-	// progressTruncated reports the false->true truncation transition when no
-	// trouble status was active; the runtime publishes one
-	// EventProvisionalTruncated and drops the update.
+	// progressTruncated publishes EventProvisionalTruncated on the false->true
+	// truncation transition with no active trouble status.
 	progressTruncated
-	// progressClearAndTruncated reports a delta that both cleared an active
-	// trouble status and triggered the false->true truncation transition; the
-	// runtime publishes EventModelProgress(InvocationStatusCleared) followed by
+	// progressClearAndTruncated publishes InvocationStatusCleared followed by
 	// EventProvisionalTruncated.
 	progressClearAndTruncated
-	// progressClearStatus reports a suppressed post-truncation content/call
-	// delta that cleared an active trouble status; the runtime publishes one
-	// EventModelProgress(InvocationStatusCleared).
+	// progressClearStatus publishes InvocationStatusCleared for a suppressed
+	// post-truncation content/call delta that cleared active trouble status.
 	progressClearStatus
-	// progressDrop suppresses an update without publishing any event (redundant
-	// InvocationStatusCleared or post-truncation delta with no active status).
+	// progressDrop suppresses a redundant or post-truncation update.
 	progressDrop
 )
 

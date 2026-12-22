@@ -9,77 +9,46 @@ import (
 )
 
 // CloseInterruptedRunResult reports the target run, storage outcome, and
-// accepted closeout reason of one SessionRuntime.CloseInterruptedRun call.
+// accepted closeout reason of a CloseInterruptedRun call.
 type CloseInterruptedRunResult struct {
-	// RunID is the foreign active run targeted by recovery, or zero when
-	// recovery was refused before starting (including session.ErrTransition and
-	// session.ErrReloadRequired).
+	// RunID is the targeted foreign active run, or zero if recovery was refused
+	// before starting.
 	RunID session.RunID
-	// Commit is the storage commit result, or zero when recovery was refused
-	// before storage preparation or when waitCtx ended before settlement.
+	// Commit is the storage commit result, or zero if refused before storage
+	// preparation or if waitCtx ended before settlement.
 	Commit session.CommitResult
-	// EndReason is the accepted closeout's reason (session.RunEndedInterrupted
-	// or reserved-room session.RunEndedLimit), or empty when no closeout was
-	// accepted (including pre-start refusals, paused uncertain commits, and
-	// detached waitCtx expiration).
+	// EndReason is the accepted closeout reason (session.RunEndedInterrupted or
+	// reserved-room session.RunEndedLimit), or empty if no closeout was accepted.
 	EndReason session.RunEndedReason
 }
 
 // CloseInterruptedRun closes out a foreign active run already present in
 // accepted history (for example after Load or Reload following a prior owner's
-// crash or reload-required stop) without invoking Config.Invoker or
-// Config.ToolExecutor. It never resumes or continues the run; start any new
-// work separately with StartRun.
+// crash) without invoking Config.Invoker or Config.ToolExecutor. It never
+// resumes the run; start new work separately with StartRun.
 //
-// Preconditions are checked synchronously under the runtime control lock before
-// entering modeCommit or starting any storage I/O, in order:
-//  1. Nil or zero receiver or nil waitCtx returns resourcegroup.ErrInvalid.
-//  2. Shutdown returns resourcegroup.ErrGroupShuttingDown; ownership loss
-//     returns the ownership context's error.
-//  3. An earlier out-of-band Commit or CloseInterruptedRun paused on
-//     session.ErrAcceptanceUnknown returns sessiongate.ErrPendingCommit.
-//  4. An active or paused Run, another running Commit or CloseInterruptedRun,
-//     or an active Reload returns sessiongate.ErrBusy.
-//  5. An already-ended waitCtx returns waitCtx.Err().
-//  6. A gate requiring reload returns session.ErrReloadRequired (taking
-//     precedence over session.ErrTransition).
-//  7. An idle accepted snapshot with no active run returns
-//     session.ErrTransition (never a silent no-op).
+// For each unsettled tool call it records ToolIndeterminateExecutorLost if an
+// accepted ToolInvocation exists or ToolNotInvokedInterrupted otherwise, leaves
+// any pending ModelRequest unresolved, and ends the run with
+// session.RunEndedInterrupted. If limits reject the batch before append, it
+// falls back to a bulk session.RunEndedInterrupted closeout and finally to the
+// minimal reserved-room bulk session.RunEndedLimit closeout.
 //
-// Refusals before recovery starts return a zero CloseInterruptedRunResult
-// without entering modeCommit or leaving an unobserved outcome for WaitCommit.
+// Storage submission shares Commit's out-of-band slot (Config.CommitRetry,
+// pause on session.ErrAcceptanceUnknown for WaitCommit/RetryCommit, and
+// EventCommitted with CommitSourceRecovery). If waitCtx ends first, the caller
+// detaches without canceling the commit and receives
+// (CloseInterruptedRunResult{RunID: runID}, waitCtx.Err()).
 //
-// Once the foreign active run is identified, CloseInterruptedRun authors
-// honest, evidence-backed closeout records on a runtime-owned goroutine:
-//   - Every unsettled tool call in response order gets a ToolDisposition:
-//     ToolIndeterminateExecutorLost with ToolCaptureOmitted when an accepted
-//     ToolInvocation exists, or ToolNotInvokedInterrupted otherwise. Settled
-//     calls are skipped, and any pending ModelRequest is left unresolved.
-//   - The batch ends the run with session.RunEndedInterrupted.
-//   - If a batch is rejected for limits before any storage append (never on
-//     session.ErrAcceptanceUnknown), CloseInterruptedRun falls back from the
-//     ordinary batch to a bulk session.RunEndedInterrupted batch (when at least
-//     one unsettled tool call existed) and finally to the minimal bulk
-//     session.RunEndedLimit ending eligible for reserved closeout room.
+// Refusals before starting return a zero result with resourcegroup.ErrInvalid,
+// resourcegroup.ErrGroupShuttingDown (or the ownership context's error),
+// sessiongate.ErrPendingCommit, sessiongate.ErrBusy, waitCtx.Err(),
+// session.ErrReloadRequired, or session.ErrTransition (when no active run
+// exists).
 //
-// Storage submission uses the same modeCommit slot as Commit, WaitCommit, and
-// RetryCommit: when Config.CommitRetry is enabled, transient uncertain commits
-// retry automatically (publishing EventCommitStatus with CommitSourceRecovery
-// and RunID); an unresolved uncertain commit pauses in modeCommit for
-// WaitCommit or RetryCommit; and canceling waitCtx detaches the caller without
-// canceling the attempt, returning CloseInterruptedRunResult{RunID: runID},
-// waitCtx.Err(). Each accepted recovery commit (including via RetryCommit)
-// publishes EventCommitted with CommitSourceRecovery and Run == nil, sets
-// EndReason whenever res.Accepted is true, and returns
-// (CloseInterruptedRunResult{RunID: runID, Commit: res, EndReason: reason},
-// nil) whenever res.Accepted is true and err == nil (including when
-// res.ReloadRequired is true).
-//
-// Provisional: CloseInterruptedRun requires an idle runtime, shares
-// modeCommit's caller-observed pause through WaitCommit and RetryCommit rather
-// than a dedicated pause subscription event, and leaves any pending
-// ModelRequest unresolved without fabricating an InvocationFailure; revisit if
-// subscribers need a dedicated pause event.
+// Provisional: requires an idle runtime, shares Commit's caller-observed pause
+// rather than emitting a pause event, and leaves pending ModelRequests
+// unresolved; revisit if subscribers need a dedicated pause event.
 func (r *SessionRuntime) CloseInterruptedRun(waitCtx context.Context) (CloseInterruptedRunResult, error) {
 	if !r.valid() || waitCtx == nil {
 		return CloseInterruptedRunResult{}, resourcegroup.ErrInvalid
@@ -129,9 +98,8 @@ func (r *SessionRuntime) CloseInterruptedRun(waitCtx context.Context) (CloseInte
 
 // --- File-private recovery commit helpers ---
 
-// submitInterruptedRunCloseout runs the 3-tier recovery closeout sequence for
-// runID through commitOpGate(op) and records the attempted tier's RunEndedReason
-// in *endReason before returning.
+// submitInterruptedRunCloseout attempts the 3-tier recovery closeout for runID
+// and records the attempted tier's reason in *endReason.
 func (r *SessionRuntime) submitInterruptedRunCloseout(op *commitOp, runID session.RunID, endReason *session.RunEndedReason) (session.CommitResult, error) {
 	gate := r.commitOpGate(op)
 	unsettled := 0

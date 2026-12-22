@@ -37,12 +37,10 @@ const (
 	// where a run stops when its accepted outcome could not be closed out
 	// because group ownership ended.
 	RunStageOutcomeCommit
-	// RunStageTools covers the preparation, invocation, and disposition commits
-	// of the tool calls an accepted model response requested (scheduled in
-	// read-parallel / mutate-serial waves by toolexec.Batch). It is coarse:
-	// individual calls are observed through their committed ToolInvocation and
-	// ToolDisposition records. Stopping here means a tool commit paused, failed,
-	// or required reload, or ownership ended.
+	// RunStageTools covers tool call preparation, invocation, and disposition
+	// commits via toolexec.Batch; individual calls are observed through their
+	// committed records. Stopping here means a tool commit paused, failed, or
+	// required reload, or ownership ended.
 	RunStageTools
 	// RunStageCaptureFailed means the outcome was not capturable and the
 	// capture-failure closeout was not attempted because ownership ended.
@@ -307,9 +305,7 @@ type RunStatus struct {
 // accessors and resourcegroup.ErrInvalid from error-returning methods.
 //
 // The run's sticky operation context derives from group ownership, survives
-// RetryCommit, and ends on Cancel, Shutdown, or run exit. Fields marked as driver
-// state are touched only by the driver; successive driver goroutines are
-// ordered through SessionRuntime.mu, which guards the remaining fields.
+// RetryCommit, and ends on Cancel, Shutdown, or run exit.
 type Run struct {
 	rt  *SessionRuntime
 	ctx context.Context
@@ -332,8 +328,9 @@ type Run struct {
 	acceptedRunID     session.RunID
 	acceptedRequestID session.ModelRequestID
 
-	// Driver state. RetryCommit routes from closingOut, toolBatch, and it, in
-	// that order, never from res.Stage.
+	// Driver state (touched only by the active driver goroutine; successive
+	// driver goroutines are ordered through rt.mu). RetryCommit routes from
+	// closingOut, toolBatch, and it, in that order, never from res.Stage.
 	res          RunResult
 	pendingUsage *session.UsageReport
 	// it is the current model turn's interaction.
@@ -435,19 +432,17 @@ func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 }
 
 // RetryCommit resubmits this paused run's frozen batch strictly once (never
-// automatically retrying that paused proposal even when Config.CommitRetry is
-// enabled), at a turn's request or outcome commit, a tool call's invocation or
-// disposition commit, or the closeout commit, on a new driver goroutine under
-// the run's original operation context, and returns without waiting; once that
-// proposal resolves, the run continues where it paused and subsequent commits
-// resume Config.CommitRetry through any remaining tool calls, model turns, and
-// closeout. Observe it with Wait, Status, or a Subscription. It never
-// re-authors a batch, never re-prepares a tool call, and never re-invokes the
-// model or a tool once invoked. It returns, in order of precedence,
-// resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership context's
-// error after lease loss, ErrRunEnded once the run is done, and
-// sessiongate.ErrBusy while it is running. A nil or zero receiver returns
-// resourcegroup.ErrInvalid.
+// automatically retrying that proposal even when Config.CommitRetry is enabled)
+// under the run's original operation context and returns without waiting. Once
+// that proposal resolves, the run continues where it paused and subsequent
+// commits resume Config.CommitRetry. Observe progress with Wait, Status, or a
+// Subscription. It never re-authors a batch, re-prepares a tool call, or
+// re-invokes the model or an already-invoked tool.
+//
+// Returns resourcegroup.ErrInvalid (nil/zero receiver),
+// resourcegroup.ErrGroupShuttingDown (after Shutdown), the ownership context's
+// error (after lease loss), ErrRunEnded (when done), or sessiongate.ErrBusy
+// (while running).
 func (run *Run) RetryCommit() error {
 	if !run.valid() {
 		return resourcegroup.ErrInvalid
@@ -469,27 +464,24 @@ func (run *Run) RetryCommit() error {
 	return nil
 }
 
-// Cancel explicitly stops this run on the user's behalf, distinct from
-// canceling a Wait, Shutdown, or releasing group ownership: it cancels the
-// run's operation context without waiting on in-flight storage appends, which
-// refuses further execution admission, signals admitted invocation and
-// concurrent tool workers immediately (their context.Cause matches
+// Cancel stops this run on the user's behalf without blocking or releasing the
+// lease. It cancels the run's operation context (cause matching
 // context.Canceled and toolexec.ErrCancelled, never
-// resourcegroup.ErrGroupShuttingDown), and wakes any active automatic
-// commit-retry backoff early once while leaving any in-flight storage append
-// bounded by group ownership, CommitTimeout, and expired Shutdown drain. Once
-// a frozen non-closeout commit resolves, the driver records the run as
-// session.RunEndedCancelled where its stage allows (never re-authoring an
-// already-frozen closeout batch), and Wait returns context.Canceled; a paused
-// run does so on RetryCommit. The first of Cancel and Shutdown to signal the
-// run decides its ending, so a later Shutdown never turns a cancelled run
-// into an interrupted one. Cancel claims no rollback, rejected acceptance, or
-// cessation of external effects, never releases the lease, and never blocks.
-// It is idempotent while the run is running or paused. It returns, in order of
-// precedence, resourcegroup.ErrGroupShuttingDown after Shutdown, the ownership
-// context's error after lease loss, and ErrRunEnded once the run is done; it
-// never affects another run. A nil or zero receiver returns
-// resourcegroup.ErrInvalid.
+// resourcegroup.ErrGroupShuttingDown), refusing further admission, signaling
+// active invocation and tool workers immediately, and waking any active
+// commit-retry backoff early once while leaving in-flight storage appends
+// bounded by group ownership and CommitTimeout.
+//
+// Once any frozen non-closeout commit resolves, the run closes out with
+// session.RunEndedCancelled (never re-authoring an already-frozen closeout) and
+// Wait returns context.Canceled; a paused run does so on RetryCommit. Whichever
+// of Cancel and Shutdown signals first decides the ending. Cancel claims no
+// rollback or cessation of external effects and is idempotent while running or
+// paused.
+//
+// Returns resourcegroup.ErrInvalid (nil/zero receiver),
+// resourcegroup.ErrGroupShuttingDown (after Shutdown), the ownership context's
+// error (after lease loss), or ErrRunEnded (when done).
 func (run *Run) Cancel() error {
 	if !run.valid() {
 		return resourcegroup.ErrInvalid
@@ -568,88 +560,37 @@ func (run *Run) absorb(m modelexec.Result) {
 	res.CaptureFailure, run.pendingUsage = m.CaptureFailure, m.PendingUsage
 }
 
-// StartRun launches one run and returns its handle without waiting for
-// storage, the model, or tools. It validates and detaches in synchronously;
-// then a runtime-owned driver goroutine runs model turns in sequence. The
-// first turn commits StartRun, the inputs, and the ModelRequest atomically;
-// each turn wins final admission, invokes Config.Invoker at most once
-// (streaming its Progress to subscriptions), and commits its outcome with
-// best-effort usage. When an accepted response requests tool calls, the
-// driver enters RunStageTools and executes them through Config.ToolExecutor
-// via toolexec.Batch (overlapping adjacent ConcurrencyParallelRead calls and
-// committing ready dispositions independently while enforcing serial barriers
-// and durable immediate-barrier Prerequisites), then commits the next turn's
-// ModelRequest once every requested call has settled. The run
-// is closed out when a response requests no tools or the run stops. Observe it
-// with Run.Wait, Run.Status, or Subscribe; stop it with Run.Cancel.
+// StartRun launches one multi-turn run (model → tool → model) and returns its
+// handle without waiting for storage, model, or tool work. It validates and
+// detaches in synchronously, so the caller may reuse its backing afterward.
+// Observe the run with Run.Wait, Run.Status, or Subscribe; stop it with
+// Run.Cancel.
 //
-// Outcomes, as reported by Run.Wait:
-//   - A first request commit failing before append starts no run; a later
-//     turn's request commit failing before append ends the run with
-//     RunEndedError, or RunEndedLimit for a limit error, and that error. An
-//     uncertain commit (session.ErrAcceptanceUnknown) at any request,
-//     outcome, tool invocation, tool disposition, or closeout commit is
-//     automatically retried when Config.CommitRetry is enabled (without
-//     re-authoring or re-invoking), or pauses the run for Run.RetryCommit when
-//     automatic retry is disabled, exhausted, or stopped by a non-transient
-//     error, ownership loss, or expired Shutdown drain; a commit leaving the
-//     Session reload-required stops with ReloadRequired set (and returns
-//     session.ErrReloadRequired on a closeout).
-//   - A canceled operation before or during a model invocation, during an
-//     outcome commit, during tool execution, or before the next turn's
-//     request ends the run, settling unsettled calls as not invoked, or as
-//     indeterminate when already invoked. After Run.Cancel the ending is
-//     RunEndedCancelled with ToolNotInvokedCancelled and
-//     ToolIndeterminateCancelled, and the error is context.Canceled (never
-//     matching resourcegroup.ErrGroupShuttingDown). After Shutdown it is
-//     RunEndedInterrupted with ToolNotInvokedInterrupted and
-//     ToolIndeterminateExecutorLost, and the error matches both
-//     context.Canceled and resourcegroup.ErrGroupShuttingDown. Whichever of
-//     the two signals the run first decides. Such a Shutdown closeout has
-//     EndReason set and Stage RunStageCompleted, whereas a commit refused
-//     because the gate already shut down writes no closeout and leaves
-//     EndReason empty. An Invoker error ends the run with RunEndedError and
-//     that error; nothing is persisted for its Outcome or streamed Progress.
-//   - A response without tool calls and a normal terminal class ends with
-//     RunEndedCompleted and a nil error; a normalized InvocationFailure with
-//     RunEndedError and a nil error.
-//   - A response with any non-normal terminal class never executes its tool
-//     calls: limit ends with RunEndedLimit, refusal with RunEndedRefusal,
-//     provider-reported cancelled with RunEndedInterrupted, and error, other,
-//     or an unexpected class with RunEndedError, all with a nil error.
-//     Requested calls are settled by a bulk tool closeout. Local Run.Cancel or
-//     Shutdown takes precedence with its own ending as above.
-//     If an ordinary closeout is rejected for limits before append, it falls
-//     back to the minimal bulk RunEndedLimit ending (returning the limit error
-//     when no earlier run error applies).
-//   - Tool dispositions returned by the Executor and preparation-limit
-//     settlements (ToolNotInvokedPreparationFailed) continue the run. A tool
-//     call returning an error after its disposition was accepted (for example
-//     a Prepare or Execute error, or cancellation during admission), or a
-//     terminal tool commit error, ends the run with RunEndedError and that
-//     error, settling remaining calls as ToolNotInvokedOther and an invoked
-//     unsettled call as ToolIndeterminateOther; a canceled operation ends it
-//     as described above instead.
-//     A tool capture failure ends it with RunEndedCaptureFailed, a bulk tool
-//     closeout, and toolexec.ErrCaptureFailed.
-//   - When a normal response requesting tools is the run's MaxModelSteps-th
-//     accepted request, the run ends with RunEndedLimit, a bulk tool
-//     closeout, and a nil error, without preparing those tools.
-//   - An uncapturable outcome ends with RunEndedCaptureFailed and
-//     modelexec.ErrCaptureFailed, retaining bounded evidence and usage where
-//     limits allow and otherwise the minimal bulk closeout.
-//   - After group ownership is lost nothing more is written: the run stops
-//     with the error that observed the loss, leaving it active in history.
+// Each turn commits its ModelRequest, invokes Config.Invoker at most once
+// (streaming Progress to subscriptions), and commits the outcome with
+// best-effort usage. Normal responses requesting tools execute them with
+// Config.ToolExecutor via toolexec.Batch (or settle them unavailable when nil)
+// before the next turn. The run closes out on a normal response with no tools,
+// a non-normal terminal response, an InvocationFailure, hitting
+// in.MaxModelSteps, cancellation, Shutdown, or an unrecoverable error.
 //
-// Provisional: no steering is selected.
+// Uncertain commits (session.ErrAcceptanceUnknown) retry automatically when
+// Config.CommitRetry is enabled and otherwise pause for Run.RetryCommit; a
+// commit leaving the session reload-required stops with ReloadRequired set.
+// Run.Cancel ends the run with session.RunEndedCancelled (context.Canceled);
+// Shutdown ends it with session.RunEndedInterrupted (matching
+// resourcegroup.ErrGroupShuttingDown); whichever signals first decides. After
+// ownership loss no further writes occur and the run remains active in history.
+// Limit-rejected closeouts fall back to a minimal bulk session.RunEndedLimit
+// closeout; uncapturable outcomes end with session.RunEndedCaptureFailed.
 //
-// StartRun fails before any work on a nil or zero receiver
-// (resourcegroup.ErrInvalid), a nil Config.Invoker (ErrNoInvoker), invalid
-// input (codec errors, or resourcegroup.ErrInvalid for a negative
-// MaxModelSteps), Shutdown, ownership loss, or an active mode or Reload
-// (sessiongate.ErrBusy). An active run in accepted history that this runtime
-// does not drive makes the launched run's request commit fail with
-// session.ErrTransition.
+// Synchronous refusals return resourcegroup.ErrInvalid (nil/zero receiver or
+// negative MaxModelSteps), ErrNoInvoker (nil Config.Invoker), codec validation
+// errors, resourcegroup.ErrGroupShuttingDown (or the ownership error), or
+// sessiongate.ErrBusy. A foreign active run in accepted history fails the
+// launched run's first request commit with session.ErrTransition.
+//
+// Provisional: no steering or queuing is supported.
 func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 	if !r.valid() {
 		return nil, resourcegroup.ErrInvalid
@@ -769,12 +710,8 @@ func (r *SessionRuntime) enterRunStage(run *Run, stage RunStage) {
 	}}, pruneNone, session.ModelRequestID{})
 }
 
-// onRunProgress is the Interaction's OnProgress, called with a detached,
-// validated update while Invoke is active. It folds p into the provisional
-// cache and publishes EventModelProgress and/or EventProvisionalTruncated;
-// content/call deltas after truncation are suppressed (while still publishing
-// InvocationStatusCleared if an active trouble status was present), and
-// UsageSnapshot and Status updates continue. It never blocks on subscribers.
+// onRunProgress folds a validated streamed update into the provisional cache
+// and publishes the resulting subscriber events without blocking.
 func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -817,12 +754,9 @@ func (r *SessionRuntime) onRunProgress(run *Run, p modelexec.Progress) {
 }
 
 // discardIfUnpersisted clears the provisional cache and publishes
-// EventProvisionalDiscarded when m proves its outcome was not persisted: an
-// Invoke error or cancellation, an uncapturable outcome, or an outcome batch
-// rejected before any append. Uncertain or reload-required stops are left for
-// driveStep to clear silently. If the cache is already empty (for example after
-// a trouble status was explicitly cleared with no items or usage), the cache is
-// dropped without emitting a spurious EventProvisionalDiscarded.
+// EventProvisionalDiscarded when m proves its outcome was not persisted.
+// Uncertain/reload stops are cleared silently by driveStep; an empty cache
+// emits nothing.
 func (r *SessionRuntime) discardIfUnpersisted(run *Run, m modelexec.Result, err error) {
 	switch {
 	case m.Stage == modelexec.StageInvoke && err != nil:
@@ -853,11 +787,8 @@ func (r *SessionRuntime) startStepLocked(run *Run, retry bool) {
 	go r.driveStep(run, st, retry)
 }
 
-// driveStep runs one driver step and publishes its outcome: an uncertain
-// commit leaves the run paused in modeRun (EventRunPaused); anything else ends
-// the run, clears any unresolved provisional cache without claiming
-// non-persistence, releases driver-only payloads, returns to idle, and
-// publishes EventRunEnded.
+// driveStep executes one driver step and publishes EventRunPaused (on unknown
+// acceptance) or EventRunEnded (releasing driver state and returning to idle).
 func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	paused, err := r.drive(run, retry)
 	res := run.res.clone()
@@ -886,10 +817,8 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	r.broadcastLocked()
 }
 
-// drive runs one driver step on the driver goroutine: model turns alternating
-// with their responses' tool calls until the run stops or pauses. It reports
-// whether the run paused on an uncertain commit, and the run's error. A retry
-// resumes the paused commit named by driver state, never by res.Stage.
+// drive alternates model turns and tool batches until the run stops or pauses.
+// Retries route from driver state (closingOut, toolBatch, it), never res.Stage.
 func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 	if retry && run.closingOut {
 		r.enterRunStage(run, RunStageCloseout)
@@ -920,10 +849,8 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 // paused, err) results, never continuing.
 func halt(paused bool, err error) (bool, bool, error) { return false, paused, err }
 
-// driveModel executes the current model turn, or resumes its paused commit.
-// It continues (cont) only when the accepted response requests tool calls
-// the run may execute, leaving them in pendingCalls; otherwise the run
-// stopped or paused with the reported result.
+// driveModel runs or resumes the current model turn, returning cont=true only
+// when requested tool calls remain to execute in pendingCalls.
 func (r *SessionRuntime) driveModel(run *Run, retry bool) (cont, paused bool, err error) {
 	var m modelexec.Result
 	if retry {
@@ -1018,11 +945,8 @@ func nonNormalEndReason(t session.ResponseTerminalClass) session.RunEndedReason 
 	}
 }
 
-// driveTools executes the current response's requested tool calls through
-// toolexec.Batch, resuming a paused toolBatch first, and then prepares the
-// next model turn. It continues (cont) only once every call settled and the
-// next turn's Interaction is in run.it; otherwise the run stopped or paused
-// with the reported result.
+// driveTools executes or resumes the response's tool batch and prepares the
+// next model turn when all calls settle cleanly.
 func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
 	run.res.Stage = RunStageTools
 	r.enterRunStage(run, RunStageTools)
@@ -1197,18 +1121,10 @@ func runCancelOutcome(run *Run) (session.RunEndedReason, error) {
 	return session.RunEndedInterrupted, run.ctx.Err()
 }
 
-// closeRun commits the run's ordinary ending, first settling the unsettled
-// calls it is given in response order: each of invoked (invoked calls whose
-// disposition was not accepted) as indeterminate with omitted output, and each
-// of uninvoked as not invoked. RunEndedCancelled uses the cancelled reasons,
-// RunEndedInterrupted ToolIndeterminateExecutorLost and
-// ToolNotInvokedInterrupted, and any other reason the Other reasons. Both
-// slices must be disjoint and sorted in response order; callers never pass
-// settled calls. If the ordinary batch is rejected for limits before any
-// append, it falls back to the minimal bulk RunEndedLimit ending that may use
-// reserved closeout room and derives the same settlement. primary is the run's
-// error once the closeout is accepted (or the limit error when primary is nil
-// and the fallback runs).
+// closeRun commits the run's ending, settling disjoint response-ordered invoked
+// and uninvoked calls via unsettledToolDisposition. If rejected for limits
+// before append, it falls back to the minimal reserved-room bulk RunEndedLimit
+// closeout.
 func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
 	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
@@ -1238,13 +1154,9 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 	return r.afterCloseout(run, res, err)
 }
 
-// closeRunBulk commits a bulk ending, which derives indeterminate for invoked
-// unsettled calls and not invoked for the rest. reason may be any reason but
-// RunEndedCompleted; primary is the run's error once the closeout is accepted.
-// Only minimal RunEndedLimit and RunEndedCaptureFailed endings may use reserved
-// closeout room, so any other reason rejected for limits before append falls
-// back to the minimal bulk RunEndedLimit ending (returning the limit error when
-// primary is nil).
+// closeRunBulk commits a bulk ending (any reason except RunEndedCompleted).
+// Non-reserved reasons rejected for limits before append fall back to the
+// minimal bulk RunEndedLimit ending.
 func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
 	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
@@ -1260,10 +1172,8 @@ func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, p
 	return r.afterCloseout(run, res, err)
 }
 
-// closeCaptureFailed ends a run whose outcome was not capturable. It tries,
-// in order, the evidence with pending usage, the evidence alone, and the
-// minimal bulk ending that may use reserved closeout room, falling back only
-// when a batch was rejected for limits before any append.
+// closeCaptureFailed commits a RunEndedCaptureFailed ending, falling back on
+// pre-append limit rejection: evidence + usage -> evidence -> minimal bulk.
 func (r *SessionRuntime) closeCaptureFailed(run *Run, m modelexec.Result) (bool, error) {
 	runID := r.beginCloseout(run, session.RunEndedCaptureFailed, modelexec.ErrCaptureFailed)
 	request := run.res.RequestID
