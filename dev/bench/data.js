@@ -484734,6 +484734,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797892314820,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "peppescg@gmail.com",
+            "name": "Giuseppe Scuglia",
+            "username": "peppescg"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bfbe59523ff918d65914bbee6e69d54a1d421f4d",
+          "message": "Merge pull request #3417 from stacklok/module-publication/50921057409-1\n\nAdopt published Go module metadata",
+          "timestamp": "2026-12-22T10:31:29+01:00",
+          "tree_id": "a3fc5f436f8765de78519783bd4dbf13cbbe5048",
+          "url": "https://github.com/stacklok/mecatl/commit/bfbe59523ff918d65914bbee6e69d54a1d421f4d"
+        },
+        "date": 1797932718821,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -698131,6 +698165,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1797932712135,
+  "lastUpdate": 1797932720237,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
