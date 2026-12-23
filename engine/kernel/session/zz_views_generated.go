@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 0472a29d4c3a0bb0462d937a82c6caa881f1f5b8f03ad9204541e1d36d562af5.
+// Selected view layouts, source policy and documentation fingerprint: c866dd31ab8a41142ed403ad44994d033c687ecb67a9cb7ac26d792fd6b166b0.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -67,8 +67,7 @@ func (v AttributedInputView) Parts() ContentPartList {
 // and provenance. Actor is not a provider role, authentication or trust claim.
 // Assignment shares Parts and Source storage; Clone detaches them.
 //
-// Actor is a required nonempty exact UTF-8 logical-origin label. It is open,
-// not an enum, provider role, authenticated identity or trust claim.
+// Actor is a required nonempty exact UTF-8 logical-origin label.
 func (v AttributedInputView) Actor() dtogenType0.Actor {
 	if v.value == nil {
 		return *new(dtogenType0.Actor)
@@ -362,8 +361,7 @@ func (v ContentSourceView) MutableClone() dtogenType0.ContentSource {
 // pointer; Clone detaches it. Zero is invalid.
 //
 // Description is a required nonempty exact UTF-8 provenance explanation,
-// checked locally by Validate. It is not identity, a trust assertion, or an
-// exact-copy assertion.
+// checked locally by Validate.
 func (v ContentSourceView) Description() string {
 	if v.value == nil {
 		return *new(string)
@@ -515,15 +513,12 @@ func (v InstructionBlockView) MutableClone() dtogenType0.InstructionBlock {
 // Content meaning is not inferred from a file. Assignment shares nested storage;
 // Clone detaches it. Zero is invalid.
 //
-// Key is required even for empty contributions: 1..256 UTF-8 bytes, valid
-// UTF-8, with no unicode.IsSpace or unicode.IsControl rune. Exact bytes are
-// preserved without trimming, normalization, or case folding. The vocabulary
-// is open, with no reserved prefixes; examples include harness/core,
-// operator/persona, and workspace/root-guidance. Producers conventionally keep
-// keys stable across source or text changes. Keys are bookkeeping only: they
-// confer no trust, authority, precedence, or refresh behavior and are omitted
-// from logical request content and its CID. The enclosing whole replacement
-// checks uniqueness; there is no cross-collection, history, or lifetime registry.
+// Key is required even for empty contributions: 1..256 valid UTF-8 bytes with
+// no unicode.IsSpace or unicode.IsControl runes, preserved exact without
+// trimming, normalization, or case folding. The vocabulary is open with no
+// reserved prefixes. Keys are bookkeeping only (omitted from logical request
+// content and its CID); the enclosing whole replacement checks uniqueness,
+// with no cross-collection or lifetime registry.
 func (v InstructionBlockView) Key() string {
 	if v.value == nil {
 		return *new(string)
@@ -564,8 +559,8 @@ func (v InstructionBlockView) Parts() ContentPartList {
 // Content meaning is not inferred from a file. Assignment shares nested storage;
 // Clone detaches it. Zero is invalid.
 //
-// Source is required provenance even for an empty block; it does not confer
-// authority. Codec traversal validates the source and its children.
+// Source is required provenance even for an empty block. Codec traversal
+// validates the source and its children.
 func (v InstructionBlockView) Source() ContentSourceView {
 	if v.value == nil {
 		return ContentSourceView{}
@@ -1213,9 +1208,8 @@ func (v ModelResponseView) Private() (OpaqueProviderDataView, bool) {
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 // dtogenViewModelSettingsView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewModelSettingsView(value *dtogenType0.ModelSettings) ModelSettingsView {
 	return ModelSettingsView{value: value}
@@ -1247,9 +1241,8 @@ func (v ModelSettingsView) MutableClone() dtogenType0.ModelSettings {
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 //
 // ReasoningEffort is an optional nonempty exact UTF-8 target-native label,
 // not a universal closed vocabulary. Nil intentionally omits the control.
@@ -1271,9 +1264,8 @@ func (v ModelSettingsView) ReasoningEffort() (string, bool) {
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 //
 // MaxOutputTokens is an optional positive output-token limit. Nil intentionally
 // omits the control; zero and negative values are invalid when present.
@@ -1300,11 +1292,8 @@ func (v ModelSettingsView) MaxOutputTokens() (int64, bool) {
 // sanitization and proves neither safety to display nor remote processing, spend,
 // execution, or replay.
 //
-// Design status: the current retention, UTF-8 validation, encoding, and ownership
-// contract is normative. The usefulness and vocabulary of Detail and Correlation
-// are provisional pending adapter usage; future consumers must reassess them rather
-// than treating their semantics as settled precedent. This does not permit silently
-// reinterpreting persisted values or bypassing compatibility review.
+// Provisional: the usefulness and vocabulary of Detail and Correlation may be
+// revisited as additional adapters adopt this type.
 // dtogenViewObservedEvidenceView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewObservedEvidenceView(value *dtogenType0.ObservedEvidence) ObservedEvidenceView {
 	return ObservedEvidenceView{value: value}
@@ -1344,11 +1333,8 @@ func (v ObservedEvidenceView) MutableClone() dtogenType0.ObservedEvidence {
 // sanitization and proves neither safety to display nor remote processing, spend,
 // execution, or replay.
 //
-// Design status: the current retention, UTF-8 validation, encoding, and ownership
-// contract is normative. The usefulness and vocabulary of Detail and Correlation
-// are provisional pending adapter usage; future consumers must reassess them rather
-// than treating their semantics as settled precedent. This does not permit silently
-// reinterpreting persisted values or bypassing compatibility review.
+// Provisional: the usefulness and vocabulary of Detail and Correlation may be
+// revisited as additional adapters adopt this type.
 //
 // Detail is optional UTF-8 diagnostic context observed by the caller or adapter.
 // It is not the owner's Explanation or a provider stop/finish reason.
@@ -1378,11 +1364,8 @@ func (v ObservedEvidenceView) Detail() (string, bool) {
 // sanitization and proves neither safety to display nor remote processing, spend,
 // execution, or replay.
 //
-// Design status: the current retention, UTF-8 validation, encoding, and ownership
-// contract is normative. The usefulness and vocabulary of Detail and Correlation
-// are provisional pending adapter usage; future consumers must reassess them rather
-// than treating their semantics as settled precedent. This does not permit silently
-// reinterpreting persisted values or bypassing compatibility review.
+// Provisional: the usefulness and vocabulary of Detail and Correlation may be
+// revisited as additional adapters adopt this type.
 //
 // Correlation is an optional UTF-8 safe provider diagnostic identifier. It is
 // not a locally allocated identity and has no identity or ordering semantics.
@@ -1402,11 +1385,8 @@ func (v ObservedEvidenceView) Correlation() (string, bool) {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 // dtogenViewOpaqueProviderDataView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewOpaqueProviderDataView(value *dtogenType0.OpaqueProviderData) OpaqueProviderDataView {
 	return OpaqueProviderDataView{value: value}
@@ -1441,11 +1421,8 @@ func (v OpaqueProviderDataView) MutableClone() dtogenType0.OpaqueProviderData {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Producer is the required nonempty UTF-8 producer identifier selected by the
 // producer that owns Data. It is not a kernel identity or authority.
@@ -1468,11 +1445,8 @@ func (v OpaqueProviderDataView) Producer() string {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Format is the required nonempty UTF-8 name of the producer-owned Data schema.
 // The kernel does not validate or interpret that schema.
@@ -1495,11 +1469,8 @@ func (v OpaqueProviderDataView) Format() string {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Version is the required positive producer-defined revision of Format. It is
 // not the enclosing session payload schema version.
@@ -1522,11 +1493,8 @@ func (v OpaqueProviderDataView) Version() int64 {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Data is retained opaque producer-owned payload bytes. Nil and empty are
 // equivalent empty bytes; validation does not inspect their schema or content.
@@ -1543,10 +1511,8 @@ func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 // dtogenViewRequestedCallDataView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewRequestedCallDataView(value *dtogenType0.RequestedCall) RequestedCallDataView {
 	return RequestedCallDataView{value: value}
@@ -1577,10 +1543,8 @@ func (v RequestedCallDataView) MutableClone() dtogenType0.RequestedCall {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 // ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
 // providers without call IDs); duplicate nonempty IDs within one ModelResponse
@@ -1602,10 +1566,8 @@ func (v RequestedCallDataView) ProviderCallID() string {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 // Name is required nonempty UTF-8 adapter output. It may be unknown to the
 // session.
@@ -1625,10 +1587,8 @@ func (v RequestedCallDataView) Name() string {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 // Arguments are opaque adapter output and are not required to be JSON. Nil and
 // empty are equivalent empty bytes; validation does not interpret them.
@@ -1645,10 +1605,8 @@ func (v RequestedCallDataView) Arguments() dtogenViews.Bytes {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 var _ = (*struct {
 	ProviderCallID string "cbor:\"i\""
 	Name           string "cbor:\"n\""
@@ -1674,10 +1632,8 @@ func (v RequestedCallView) MutableClone() dtogenType0.RequestedCall {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 // ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
 // providers without call IDs); duplicate nonempty IDs within one ModelResponse
@@ -1699,10 +1655,8 @@ func (v RequestedCallView) ProviderCallID() string {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 // Name is required nonempty UTF-8 adapter output. It may be unknown to the
 // session.
@@ -1722,10 +1676,8 @@ func (v RequestedCallView) Name() string {
 // RequestedCall retains one complete requested-call occurrence in response order.
 // ProviderCallID, Name and Arguments are exact adapter output. Name must be
 // nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations, while duplicate nonempty ProviderCallIDs within one
-// ModelResponse are rejected as malformed provider output. Arguments may be nil
-// or empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
-// detaches them.
+// retained observations. Arguments may be nil or empty, which are equivalent
+// empty bytes. Assignment shares Arguments; Clone detaches them.
 //
 // Arguments are opaque adapter output and are not required to be JSON. Nil and
 // empty are equivalent empty bytes; validation does not interpret them.
@@ -1900,11 +1852,9 @@ func (v RootInstructionsView) MutableClone() dtogenType0.RootInstructions {
 // Clone detaches them. Session scope comes from the root history envelope.
 //
 // Blocks preserves instruction contribution order and boundaries, including
-// duplicate contents and empty blocks, but never duplicate keys within this
-// whole replacement. Slice order, not keys, determines order; this is not a
-// patch API. Nil and empty explicitly clear root instructions.
-// Codec traversal validates children; Session identity is omitted here and
-// restored from the root history envelope at the domain conversion boundary.
+// duplicate contents and empty blocks, with unique keys within this whole
+// replacement. Slice order, not keys, determines order; this is not a patch API.
+// Codec traversal validates children.
 func (v RootInstructionsView) Blocks() InstructionBlockList {
 	if v.value == nil {
 		return InstructionBlockList{}
@@ -1950,11 +1900,8 @@ func (v RunEndedView) MutableClone() dtogenType0.RunEnded {
 // Session authoring supplies destination scope separately and requires RunID zero;
 // Validate requires the fully populated persisted shape.
 //
-// Reason is required and uses the closed RunEnded vocabulary; empty and
-// unknown labels are rejected. Labels must be valid UTF-8, at most
-// MaxRunEndedReasonBytes bytes. Earlier experimental numeric codes reject.
-// RunEndedCancelled records explicit user cancellation; RunEndedInterrupted
-// records host, crash, or provider-initiated interruption.
+// Reason is required and must be a closed RunEndedReason value (valid UTF-8,
+// at most MaxRunEndedReasonBytes bytes).
 func (v RunEndedView) Reason() dtogenType0.RunEndedReason {
 	if v.value == nil {
 		return *new(dtogenType0.RunEndedReason)
@@ -2318,13 +2265,11 @@ func (v ToolDispositionView) Indeterminate() (ToolIndeterminateView, bool) {
 // no late facts after ending, must be enforced by the aggregate, not this validator.
 //
 // Diagnostic is optional human-readable context, at most 16384 UTF-8 bytes.
-// For example: "required argument 'path' is missing" or "executor disconnected
-// before a terminal result was observed; execution may have occurred".
 // Nil is absent; present-empty survives. It supplements the reason, not tool
 // output or lifecycle facts; returned tool errors belong in Output. Producers
-// must scrub and approve it for retention before capture. Retention grants no
-// model disclosure permission. Structured supporting observations remain deferred
-// to typed ancillary records rather than an extension bag.
+// must scrub and approve it for retention before capture; retention grants no
+// model disclosure permission. Structured observations remain deferred to typed
+// ancillary records rather than an extension bag.
 func (v ToolDispositionView) Diagnostic() (string, bool) {
 	if v.value == nil || v.value.Diagnostic == nil {
 		return *new(string), false
@@ -3441,11 +3386,8 @@ func (v UserInstructionsView) MutableClone() dtogenType0.UserInstructions {
 // comes from the root history envelope.
 //
 // Blocks preserves prepared contribution order and boundaries, including
-// duplicate contents and empty blocks, but never duplicate keys within this
-// whole replacement. Slice order, not keys, determines order; this is not a
-// patch API. Nil and empty explicitly clear the instructions.
-// Child keys and provenance are required even for empty blocks and grant no
-// authority.
+// duplicate contents and empty blocks, with unique keys within this whole
+// replacement. Slice order, not keys, determines order; this is not a patch API.
 func (v UserInstructionsView) Blocks() InstructionBlockList {
 	if v.value == nil {
 		return InstructionBlockList{}
@@ -3487,8 +3429,7 @@ func (v WorkspaceFileSourceView) MutableClone() dtogenType0.WorkspaceFileSource 
 // global locator or permission to read. Load never re-reads it.
 //
 // Path is a required slash-separated file label relative to the originating
-// workspace, with no empty or dot components. Validate checks path syntax only,
-// not existence, workspace identity or permission; no file is read on load.
+// workspace, with no empty or dot components. Validate checks path syntax only.
 func (v WorkspaceFileSourceView) Path() string {
 	if v.value == nil {
 		return *new(string)

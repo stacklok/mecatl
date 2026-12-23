@@ -8,7 +8,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 19ac9b2259232d0ca7016184bcbd63b8c85263459b14785c82f4edd1269f90e2.
+// Selected view layouts, source policy and documentation fingerprint: 2d6d657b3c74b0d65b31556d1af590ce83bd8dbc8145e2a7f8e0dca18cb4f2d8.
 // Backing contract for AssistantItemView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -573,9 +573,8 @@ func (v MediaView) Title() string {
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 // dtogenViewModelSettingsView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewModelSettingsView(value *dtogenType1.ModelSettings) ModelSettingsView {
 	return ModelSettingsView{value: value}
@@ -607,9 +606,8 @@ func (v ModelSettingsView) MutableClone() dtogenType1.ModelSettings {
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 //
 // ReasoningEffort is an optional nonempty exact UTF-8 target-native label,
 // not a universal closed vocabulary. Nil intentionally omits the control.
@@ -631,9 +629,8 @@ func (v ModelSettingsView) ReasoningEffort() (string, bool) {
 // Clone detaches them. Zero is valid and omits all controls. Preparation resolves
 // preferences; consumers must not normalize or clamp retained settings.
 //
-// Design status: these initial two controls are intentionally minimal. Revisit
-// additional controls and provider grouping at adapter integration; retained
-// omission and exact values remain guaranteed.
+// Provisional: revisit additional controls and provider grouping at adapter
+// integration; retained omission and exact values remain guaranteed.
 //
 // MaxOutputTokens is an optional positive output-token limit. Nil intentionally
 // omits the control; zero and negative values are invalid when present.
@@ -653,11 +650,8 @@ func (v ModelSettingsView) MaxOutputTokens() (int64, bool) {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 // dtogenViewOpaqueProviderDataView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewOpaqueProviderDataView(value *dtogenType1.OpaqueProviderData) OpaqueProviderDataView {
 	return OpaqueProviderDataView{value: value}
@@ -692,11 +686,8 @@ func (v OpaqueProviderDataView) MutableClone() dtogenType1.OpaqueProviderData {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Producer is the required nonempty UTF-8 producer identifier selected by the
 // producer that owns Data. It is not a kernel identity or authority.
@@ -719,11 +710,8 @@ func (v OpaqueProviderDataView) Producer() string {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Format is the required nonempty UTF-8 name of the producer-owned Data schema.
 // The kernel does not validate or interpret that schema.
@@ -746,11 +734,8 @@ func (v OpaqueProviderDataView) Format() string {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Version is the required positive producer-defined revision of Format. It is
 // not the enclosing session payload schema version.
@@ -773,11 +758,8 @@ func (v OpaqueProviderDataView) Version() int64 {
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Design status: retaining these metadata fields is normative, but their exact
-// cross-adapter naming and versioning semantics are provisional pending adapter
-// usage. Future consumers must reassess the metadata contract rather than treating
-// it as settled precedent. This does not permit reinterpretation of stored bytes or
-// bypass compatibility review.
+// Provisional: exact cross-adapter naming and versioning semantics for Producer,
+// Format, and Version may be revisited as additional adapters adopt this type.
 //
 // Data is retained opaque producer-owned payload bytes. Nil and empty are
 // equivalent empty bytes; validation does not inspect their schema or content.
