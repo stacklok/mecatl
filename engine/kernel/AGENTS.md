@@ -40,12 +40,16 @@ These conventions apply to `engine/kernel/` and kernel-specific changes in
 - Order each owning-type file from outside in: exported API first, then the
   package-internal caller surface (unexported declarations intended for sibling
   files), then file-private state and helpers. Mark those boundaries with
-  concise `// --- ... ---` section comments whenever a file has unexported
-  internals (as in `modelresilience/breaker.go`). Sibling files depend only on
-  a file's exported API and package-internal caller surface; if a sibling needs
-  a file-private helper, explicitly promote and document it into the
-  package-internal surface rather than calling into the file-private section
-  directly.
+  standardized `// --- Package-internal ... ---` and
+  `// --- File-private ... ---` section comments (separated from the following
+  declaration by a blank line) whenever a file has multiple tiers (as in
+  `modelresilience/breaker.go`). Sibling files depend only on a file's exported
+  API and package-internal caller surface; if a sibling needs a file-private
+  helper, explicitly promote and document it into the package-internal surface
+  rather than calling into the file-private section directly. Package-level
+  layout, banners, and file-private boundaries are enforced by
+  `internal/apicheck/kernel_layout_test.go` (method-level boundaries are
+  reviewed by hand).
 
 ## Documentation
 
