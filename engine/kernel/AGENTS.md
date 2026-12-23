@@ -22,8 +22,9 @@ production entry points unchanged unless Joe explicitly approves integration.
 
 ## Code organization
 
-These conventions apply to `engine/kernel/` and kernel-specific changes in its
-supporting adapters and tools (including `dtogen`).
+These conventions apply to `engine/kernel/` and kernel-specific changes in
+`internal/dtogen/`, `provider/openai/kernel/`, `adapters/history/`, and
+`engine/adapter/history/`.
 
 - Put persistence DTOs, versioned schemas, generated codecs, and payload-local
   validation in the owning layer's `format` subpackage (`history/format`,
@@ -74,12 +75,14 @@ supporting adapters and tools (including `dtogen`).
 - **Identities and enums:** Public occurrence IDs are scoped correlation values
   (reconstruction proves neither membership nor authority; keep numeric
   allocation and ordering internal). Persisted categorical labels use string
-  constants (validate closed vocabularies; keep provider-owned values open);
-  in-memory discriminators may use integer enums.
+  constants (validate closed vocabularies; keep provider-owned values open;
+  bound labels used in resource reservations and cover the largest supported
+  encoded shape); in-memory discriminators may use integer enums.
 - **Views and codegen:** Use concrete immutable DTO-backed views
-  (`views.Bytes`, `views.SliceView`, zero-safe, no sibling cloning; prefer
-  concrete methods over speculative marker/clone interfaces). Before changing
-  DTO codec/view tags or generated accessors, read the
+  (`views.Bytes`, `views.SliceView`, zero-safe, no sibling cloning,
+  `(View, bool)` / `(value, bool)` for optionals preserving present-empty
+  values; prefer concrete methods over speculative marker/clone interfaces).
+  Before changing DTO codec/view tags or generated accessors, read the
   [generator guide](../../internal/dtogen/README.md) and preserve canonical
   bytes and trust-boundary checks.
 - **Validation and bounds:** Keep data-contract validation distinct from
