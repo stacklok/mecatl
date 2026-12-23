@@ -983,46 +983,6 @@ func (m Model) saveSelectionCmd(sel client.ModelSelection) tea.Cmd {
 // selectionSavedMsg is the result of a SelectionStore.Save (nil err on success).
 type selectionSavedMsg struct{ err error }
 
-// switchLineageSavedMsg is the fail-soft result of a SwitchLineageStore.Record call.
-type switchLineageSavedMsg struct{ err error }
-
-func cloneValidSuperseded(in map[string]string) map[string]string {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(in))
-	for src, dst := range in {
-		if src == "" || dst == "" || src == dst {
-			continue
-		}
-		out[src] = dst
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// recordSwitchPredecessor records that a fork-based model or effort switch
-// replaced sourceID with targetID, updating in-memory state immediately and
-// persisting asynchronously via SwitchLineageStore when wired.
-func (m *Model) recordSwitchPredecessor(sourceID, targetID string) tea.Cmd {
-	if sourceID == "" || targetID == "" || sourceID == targetID {
-		return nil
-	}
-	if m.supersededSessions == nil {
-		m.supersededSessions = make(map[string]string)
-	}
-	m.supersededSessions[sourceID] = targetID
-	store := m.deps.SwitchLineageStore
-	if store == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		return switchLineageSavedMsg{err: store.Record(sourceID, targetID)}
-	}
-}
-
 // setGlobalDefault sets or clears the client global default: a non-zero sel
 // marks the ★ row and persists it; a zero sel clears the global default so new
 // workspaces use the server default. It does NOT change the active selection

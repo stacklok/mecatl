@@ -385,8 +385,6 @@ func runWithOptions(argv []string, options runOptions) error {
 	// before the create carries it (see ui.Init / updateModelsMsg).
 	store := newSelectionStore(xdgconfig.OSEnv)
 	initialSel, wsDefault, wsDefaultSet, globalDefault := launchSelections(store, uiWorkspace, cfg.debugTarget)
-	lineageStore := newSwitchLineageStore(xdgconfig.OSEnv)
-	initialSuperseded := lineageStore.Load()
 
 	connectionMode := resolveConnectionMode(cfg)
 	requestedMode, modeServerDefault := cfg.requestedSessionMode()
@@ -421,8 +419,6 @@ func runWithOptions(argv []string, options runOptions) error {
 		LiveStream:              cl,
 		PendingApprovals:        pendingApprovalClient{cl},
 		SelectionStore:          store,
-		SwitchLineageStore:      lineageStore,
-		InitialSuperseded:       initialSuperseded,
 		Learning:                learningSettingsForConfig(cfg),
 		Connect:                 savedConnectController{},
 		ConnectOpen:             options.connectOpen,

@@ -89,8 +89,6 @@ func (m Model) updateModelsMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 				"model set for this run, but could not persist: " + terminaltext.Sanitize(msg.err.Error()))
 		}
 		return m, nil, true
-	case switchLineageSavedMsg:
-		return m, nil, true
 	default:
 		return m, nil, false
 	}

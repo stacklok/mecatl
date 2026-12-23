@@ -319,7 +319,6 @@ type sessionsState struct {
 	activityInventory bool
 	filtered          []client.SessionListItem
 	handles           map[string]string
-	superseded        map[string]string
 	filter            textinput.Model
 	list              *bounded.List
 	rowBudget         int
@@ -496,10 +495,9 @@ func (s *sessionsState) syncListWidth(current string, rowWidth int) *bounded.Lis
 	list := s.listControl()
 	items := make([]bounded.ListItem, 0, len(s.filtered))
 	for _, row := range s.filtered {
-		badge := sessionSupersededBadgeFor(s.superseded[row.ID])
 		items = append(items, bounded.ListItem{
 			ID:          row.ID,
-			Text:        sessionRowText(row, s.handles[row.ID], row.ID == current, s.activityInventory, s.activeResolvedModel, rowWidth, badge),
+			Text:        sessionRowText(row, s.handles[row.ID], row.ID == current, s.activityInventory, s.activeResolvedModel, rowWidth),
 			StatusCells: [2]string{stateBadge(row.State)},
 		})
 	}
@@ -971,7 +969,7 @@ func (s *sessionsState) Close() {
 func (s *sessionsState) syncFilter() {
 	tabbed := filterSessionsByTabWithActivity(s.sessions, s.tab, s.activityInventory)
 	s.handles = sessionDisplayHandles(tabbed)
-	s.filtered = filterSessionsWithSuperseded(tabbed, s.handles, s.superseded, s.filter.Value(), s.activeSessionID, s.activeResolvedModel)
+	s.filtered = filterSessions(tabbed, s.handles, s.filter.Value(), s.activeSessionID, s.activeResolvedModel)
 	if s.list != nil {
 		s.syncList(s.activeSessionID)
 	}
@@ -1143,10 +1141,6 @@ func filterSessionsByTabWithActivity(sessions []client.SessionListItem, tab sess
 }
 
 func filterSessions(sessions []client.SessionListItem, handles map[string]string, q, activeID string, activeModel client.ResolvedModel) []client.SessionListItem {
-	return filterSessionsWithSuperseded(sessions, handles, nil, q, activeID, activeModel)
-}
-
-func filterSessionsWithSuperseded(sessions []client.SessionListItem, handles, superseded map[string]string, q, activeID string, activeModel client.ResolvedModel) []client.SessionListItem {
 	if q == "" {
 		return sessions
 	}
@@ -1162,9 +1156,6 @@ func filterSessionsWithSuperseded(sessions []client.SessionListItem, handles, su
 		if tuple := sessionRowModelTuple(s, activeID != "" && s.ID == activeID, activeModel, 0); tuple != "" {
 			fields = append(fields, tuple)
 		}
-		if succ := superseded[s.ID]; succ != "" {
-			fields = append(fields, succ, sessionSupersededBadgeFor(succ))
-		}
 		for _, field := range fields {
 			if strings.Contains(strings.ToLower(field), needle) {
 				out = append(out, s)
@@ -1173,84 +1164,6 @@ func filterSessionsWithSuperseded(sessions []client.SessionListItem, handles, su
 		}
 	}
 	return out
-}
-
-// sessionResolveSuperseded precomputes final successor IDs for all recorded
-// switch-predecessor links in linear time, flattening chains (A -> B -> C) to
-// their terminal successor and omitting cyclic or self-referential entries.
-func sessionResolveSuperseded(raw map[string]string) map[string]string {
-	if len(raw) == 0 {
-		return nil
-	}
-	validNext := func(id string) (string, bool) {
-		next, ok := raw[id]
-		if !ok || next == "" || next == id {
-			return "", false
-		}
-		return next, true
-	}
-	const (
-		unvisited = 0
-		visiting  = 1
-		done      = 2
-	)
-	state := make(map[string]uint8, len(raw))
-	memo := make(map[string]string, len(raw))
-	out := make(map[string]string, len(raw))
-	path := make([]string, 0, 8)
-	for id := range raw {
-		if state[id] == done {
-			continue
-		}
-		if _, ok := validNext(id); !ok {
-			state[id] = done
-			continue
-		}
-		path = path[:0]
-		cur := id
-		final := ""
-		for {
-			if state[cur] == done {
-				final = memo[cur]
-				break
-			}
-			if state[cur] == visiting {
-				final = ""
-				break
-			}
-			state[cur] = visiting
-			path = append(path, cur)
-			next, _ := validNext(cur)
-			if _, hasNext := validNext(next); !hasNext {
-				final = next
-				break
-			}
-			cur = next
-		}
-		for _, node := range path {
-			state[node] = done
-			memo[node] = final
-			if final != "" {
-				out[node] = final
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// sessionSupersededBadgeFor formats the inline /sessions badge for an already-
-// resolved successor session ID.
-func sessionSupersededBadgeFor(succ string) string {
-	if succ == "" {
-		return ""
-	}
-	if handle := client.SessionHandle(succ); handle != "" {
-		return "[superseded by " + handle + "]"
-	}
-	return "[superseded]"
 }
 
 // sessionDisplayHandles projects every row independently. Collisions deliberately
@@ -1686,7 +1599,7 @@ func sessionRowModelTuple(s client.SessionListItem, current bool, activeModel cl
 	return tuple
 }
 
-func sessionRowText(s client.SessionListItem, handle string, current, activityInventory bool, activeModel client.ResolvedModel, rowWidth int, supersededBadge string) string {
+func sessionRowText(s client.SessionListItem, handle string, current, activityInventory bool, activeModel client.ResolvedModel, rowWidth int) string {
 	label := s.Title
 	if activityInventory && s.UsageState == client.SessionActivityDraft {
 		label = "New — no messages"
@@ -1705,9 +1618,6 @@ func sessionRowText(s client.SessionListItem, handle string, current, activityIn
 	}
 	if current {
 		line += "  [current]"
-	}
-	if supersededBadge != "" {
-		line += "  " + supersededBadge
 	}
 	if s.Kind == client.SessionKindTeamMember && s.Relationship.MemberName != "" {
 		line += "  [member " + terminaltext.SanitizeSingleLine(s.Relationship.MemberName) + "]"
