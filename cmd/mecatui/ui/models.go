@@ -350,7 +350,6 @@ func (m Model) resetModelToDefault(effort string) (tea.Model, tea.Cmd, bool) {
 	}
 	if m.sessionID != "" {
 		if !m.sessionSelectionAdopted &&
-			(effort != "" || !m.hasResolvedEffort()) &&
 			m.sessionMatchesModelSelection(sel) && m.effectiveEffortMatches(effort) {
 			(&m).setActiveModelSelection(sel)
 			m.sessionSelectionAdopted = false
@@ -765,18 +764,12 @@ func (m Model) carryoverCmdWithOpts(oldID string, change client.ModelChange, tok
 	}
 }
 
-// switchEffort performs the /effort fork-resume handoff: like
-// restartOnModel it persists the pick, records provenance, ends any in-flight run,
-// and drives phaseConnecting — but it deliberately does NOT resetSession(): the
-// server forks the session's conversation onto the peer session, so the transcript
-// SURVIVES. The forked session's usage/contextTokens are zero (a fresh aggregate),
-// so the footer self-corrects from the new session's SessionReadyMsg + the next
-// turn-end ResultMsg/footer-heal refetch — clearing them here would be a needless
-// flicker on state that re-derives anyway. The fork carries provider/model (only
-// the effort delta rides the call), so capabilities are unchanged across the fork;
-// m.caps is left in place and the new session's SessionReadyMsg re-binds it.
+// canShortCircuitEffort reports whether picking sel's effort would change
+// nothing the bound session or workspace selection does not already hold. Only
+// an adopted session can hide an agent-bound session behind empty Override*
+// fields, so the resolved-effort guard for an inherited "" applies there alone.
 func (m Model) canShortCircuitEffort(sel client.ModelSelection) bool {
-	if m.sessionID == "" || (sel.ReasoningEffort == "" && m.hasResolvedEffort()) || !m.effectiveEffortMatches(sel.ReasoningEffort) {
+	if m.sessionID == "" || (m.sessionSelectionAdopted && sel.ReasoningEffort == "" && m.hasResolvedEffort()) || !m.effectiveEffortMatches(sel.ReasoningEffort) {
 		return false
 	}
 	overrides, ok := m.knownSessionOverrides()
@@ -791,6 +784,16 @@ func (m Model) canShortCircuitEffort(sel client.ModelSelection) bool {
 	return sel.ReasoningEffort != "" || overrides.ProviderID != "" || overrides.ModelID != ""
 }
 
+// switchEffort performs the /effort fork-resume handoff: like
+// restartOnModel it persists the pick, records provenance, ends any in-flight run,
+// and drives phaseConnecting — but it deliberately does NOT resetSession(): the
+// server forks the session's conversation onto the peer session, so the transcript
+// SURVIVES. The forked session's usage/contextTokens are zero (a fresh aggregate),
+// so the footer self-corrects from the new session's SessionReadyMsg + the next
+// turn-end ResultMsg/footer-heal refetch — clearing them here would be a needless
+// flicker on state that re-derives anyway. The fork carries provider/model (only
+// the effort delta rides the call), so capabilities are unchanged across the fork;
+// m.caps is left in place and the new session's SessionReadyMsg re-binds it.
 func (m Model) switchEffort(sel client.ModelSelection) (tea.Model, tea.Cmd, bool) {
 	if m.isKnownAgentBound() {
 		if m.exactResolvedEffortMatches(sel.ReasoningEffort) {
