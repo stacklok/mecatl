@@ -43,6 +43,8 @@ func (v InstructionBlock) Validate() error {
 	return v.validateLocal()
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks the immediate key without traversing child payloads.
 func (v InstructionBlock) validateLocal() error {
 	if len(v.Key) == 0 || len(v.Key) > 256 || !utf8.ValidString(v.Key) {

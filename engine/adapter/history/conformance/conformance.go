@@ -14,9 +14,6 @@ import (
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 )
 
-// defaultLeaseTTL is used when Harness.LeaseTTL is not positive.
-const defaultLeaseTTL = 10 * time.Second
-
 // Harness is one isolated store under test and its clock control.
 type Harness struct {
 	// Store is a fresh store sharing no state with other harnesses.
@@ -37,63 +34,6 @@ type Factory func(t *testing.T) Harness
 // BackendFactory creates a fresh standalone history.Backend for each child
 // test. Register cleanup with t.Cleanup.
 type BackendFactory func(t *testing.T) history.Backend
-
-// backendSpace is one isolated history-backend namespace for a test. For a
-// groupstorage.Store, bind delegates to a claimed group's Bind and
-// checkMembership verifies group indexing; for a standalone history.Backend,
-// bind returns that backend directly and checkMembership is a no-op.
-type backendSpace struct {
-	bind            func(id resourceid.ID) history.Backend
-	checkMembership func(t *testing.T, id resourceid.ID)
-}
-
-func (s backendSpace) history(t *testing.T, id resourceid.ID, p history.Policy) *history.History {
-	t.Helper()
-	h, err := history.New(s.bind(id), p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
-type spaceFactory func(t *testing.T) backendSpace
-
-func storeSpaces(factory Factory) spaceFactory {
-	return func(t *testing.T) backendSpace {
-		t.Helper()
-		h := newHarness(t, factory)
-		g, gen := claimed(t, h)
-		return backendSpace{
-			bind: func(id resourceid.ID) history.Backend { return g.Bind(gen, id) },
-			checkMembership: func(t *testing.T, id resourceid.ID) {
-				t.Helper()
-				wantLookup(t, h.Store, id, g.GroupID())
-				wantMembers(t, g, id.Kind(), id)
-			},
-		}
-	}
-}
-
-func backendSpaces(factory BackendFactory) spaceFactory {
-	return func(t *testing.T) backendSpace {
-		t.Helper()
-		b := factory(t)
-		return backendSpace{
-			bind:            func(resourceid.ID) history.Backend { return b },
-			checkMembership: func(*testing.T, resourceid.ID) {},
-		}
-	}
-}
-
-// newHarness calls factory and normalizes default LeaseTTL.
-func newHarness(t *testing.T, factory Factory) Harness {
-	t.Helper()
-	h := factory(t)
-	if h.LeaseTTL <= 0 {
-		h.LeaseTTL = defaultLeaseTTL
-	}
-	return h
-}
 
 // Run exercises the complete groupstorage.Store contract and the real
 // history.History protocol over bound backends.
@@ -139,47 +79,6 @@ func RunBackend(t *testing.T, factory BackendFactory) {
 	runHistoryTests(t, backendSpaces(factory))
 }
 
-func runHistoryTests(t *testing.T, spaces spaceFactory) {
-	t.Helper()
-	for _, test := range []struct {
-		name string
-		run  func(*testing.T, backendSpace)
-	}{
-		{"ResourceIdentityKinds", resourceIdentityKinds},
-		{"BackendContract", backendContract},
-		{"ReadBoundaries", readBoundaries},
-		{"LostAcknowledgement", lostAcknowledgement},
-		{"IndependentInstancePolicies", independentInstancePolicies},
-		{"IdentifyAndMutation", identifyAndMutation},
-		{"AppendResolveAndRetryWindow", appendResolveAndRetryWindow},
-		{"InvalidInputsAndMissingHistory", invalidInputsAndMissingHistory},
-		{"CanceledOperations", canceledOperations},
-		{"ConcurrentReadAndResolutionDuringAppend", concurrentReadAndResolutionDuringAppend},
-		{"ConcurrentRootAndDuplicateAppends", concurrentRootAndDuplicateAppends},
-		{"ConcurrentSuccessorAndDuplicateAppends", concurrentSuccessorAndDuplicateAppends},
-		{"ScopeIsolation", scopeIsolation},
-		{"StablePagination", stablePagination},
-		{"DelayedRequest", delayedRequest},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			test.run(t, spaces(t))
-		})
-	}
-	for _, test := range []struct {
-		name string
-		run  func(*testing.T, spaceFactory)
-	}{
-		{"BackendAppendSequences", backendAppendSequences},
-		{"MisalignedReadPolicy", misalignedReadPolicy},
-		{"ReadBoundsAndOwnership", readBoundsAndOwnership},
-		{"AppendLimits", appendLimits},
-		{"AdvancingRetryWindows", advancingRetryWindows},
-		{"PageHintDoesNotRaisePolicy", pageHintDoesNotRaisePolicy},
-	} {
-		t.Run(test.name, func(t *testing.T) { test.run(t, spaces) })
-	}
-}
-
 // RunAllocationChecks measures operation allocations in a quiescent process.
 // It supplements Run for in-process adapters; unrelated background allocations
 // would contaminate runtime.MemStats.TotalAlloc and must be excluded from this check.
@@ -195,12 +94,27 @@ func RunBackendAllocationChecks(t *testing.T, factory BackendFactory) {
 	runAllocationChecks(t, backendSpaces(factory))
 }
 
-func runAllocationChecks(t *testing.T, spaces spaceFactory) {
-	t.Helper()
-	t.Run("BoundedByteRead", func(t *testing.T) { boundedByteReadAllocation(t, spaces(t)) })
-	t.Run("RejectedCommits", func(t *testing.T) { appendLargeLimitRejections(t, spaces) })
-	t.Run("TinyRead", func(t *testing.T) { hugePolicyTinyResult(t, spaces(t)) })
+// --- Package-internal caller surface ---
+
+// backendSpace is one isolated history-backend namespace for a test. For a
+// groupstorage.Store, bind delegates to a claimed group's Bind and
+// checkMembership verifies group indexing; for a standalone history.Backend,
+// bind returns that backend directly and checkMembership is a no-op.
+type backendSpace struct {
+	bind            func(id resourceid.ID) history.Backend
+	checkMembership func(t *testing.T, id resourceid.ID)
 }
+
+func (s backendSpace) history(t *testing.T, id resourceid.ID, p history.Policy) *history.History {
+	t.Helper()
+	h, err := history.New(s.bind(id), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+type spaceFactory func(t *testing.T) backendSpace
 
 // canceledContext returns an already canceled context.
 func canceledContext() context.Context {
@@ -290,4 +204,94 @@ func wantMembers(t *testing.T, b groupstorage.Backend, kind resourceid.Kind, wan
 			t.Fatalf("Members(%s) = %v; missing %v", kind, page.Members, id)
 		}
 	}
+}
+
+// --- File-private state and helpers ---
+
+// defaultLeaseTTL is used when Harness.LeaseTTL is not positive.
+const defaultLeaseTTL = 10 * time.Second
+
+func storeSpaces(factory Factory) spaceFactory {
+	return func(t *testing.T) backendSpace {
+		t.Helper()
+		h := newHarness(t, factory)
+		g, gen := claimed(t, h)
+		return backendSpace{
+			bind: func(id resourceid.ID) history.Backend { return g.Bind(gen, id) },
+			checkMembership: func(t *testing.T, id resourceid.ID) {
+				t.Helper()
+				wantLookup(t, h.Store, id, g.GroupID())
+				wantMembers(t, g, id.Kind(), id)
+			},
+		}
+	}
+}
+
+func backendSpaces(factory BackendFactory) spaceFactory {
+	return func(t *testing.T) backendSpace {
+		t.Helper()
+		b := factory(t)
+		return backendSpace{
+			bind:            func(resourceid.ID) history.Backend { return b },
+			checkMembership: func(*testing.T, resourceid.ID) {},
+		}
+	}
+}
+
+// newHarness calls factory and normalizes default LeaseTTL.
+func newHarness(t *testing.T, factory Factory) Harness {
+	t.Helper()
+	h := factory(t)
+	if h.LeaseTTL <= 0 {
+		h.LeaseTTL = defaultLeaseTTL
+	}
+	return h
+}
+
+func runHistoryTests(t *testing.T, spaces spaceFactory) {
+	t.Helper()
+	for _, test := range []struct {
+		name string
+		run  func(*testing.T, backendSpace)
+	}{
+		{"ResourceIdentityKinds", resourceIdentityKinds},
+		{"BackendContract", backendContract},
+		{"ReadBoundaries", readBoundaries},
+		{"LostAcknowledgement", lostAcknowledgement},
+		{"IndependentInstancePolicies", independentInstancePolicies},
+		{"IdentifyAndMutation", identifyAndMutation},
+		{"AppendResolveAndRetryWindow", appendResolveAndRetryWindow},
+		{"InvalidInputsAndMissingHistory", invalidInputsAndMissingHistory},
+		{"CanceledOperations", canceledOperations},
+		{"ConcurrentReadAndResolutionDuringAppend", concurrentReadAndResolutionDuringAppend},
+		{"ConcurrentRootAndDuplicateAppends", concurrentRootAndDuplicateAppends},
+		{"ConcurrentSuccessorAndDuplicateAppends", concurrentSuccessorAndDuplicateAppends},
+		{"ScopeIsolation", scopeIsolation},
+		{"StablePagination", stablePagination},
+		{"DelayedRequest", delayedRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.run(t, spaces(t))
+		})
+	}
+	for _, test := range []struct {
+		name string
+		run  func(*testing.T, spaceFactory)
+	}{
+		{"BackendAppendSequences", backendAppendSequences},
+		{"MisalignedReadPolicy", misalignedReadPolicy},
+		{"ReadBoundsAndOwnership", readBoundsAndOwnership},
+		{"AppendLimits", appendLimits},
+		{"AdvancingRetryWindows", advancingRetryWindows},
+		{"PageHintDoesNotRaisePolicy", pageHintDoesNotRaisePolicy},
+	} {
+		t.Run(test.name, func(t *testing.T) { test.run(t, spaces) })
+	}
+}
+
+func runAllocationChecks(t *testing.T, spaces spaceFactory) {
+	t.Helper()
+	t.Run("BoundedByteRead", func(t *testing.T) { boundedByteReadAllocation(t, spaces(t)) })
+	t.Run("RejectedCommits", func(t *testing.T) { appendLargeLimitRejections(t, spaces) })
+	t.Run("TinyRead", func(t *testing.T) { hugePolicyTinyResult(t, spaces(t)) })
 }

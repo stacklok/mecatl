@@ -16,7 +16,7 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-const viewsImportPath = "github.com/stacklok/mecatl/engine/kernel/views"
+// --- Package-internal caller surface ---
 
 func validateViewConfig(emit capabilities) error {
 	if emit.view && (emit.cbor || emit.clone || emit.equal) {
@@ -24,18 +24,6 @@ func validateViewConfig(emit capabilities) error {
 	}
 	return nil
 }
-
-// typedView ties a selected local handle to its private value pointer. Extra
-// layout fields retain context and prohibit automatic child construction.
-type typedView struct {
-	name          string
-	named         *types.Named
-	dto           *types.Pointer
-	fields        *types.Struct
-	constructible bool
-}
-
-func (e *emitter) viewType(t types.Type) string { return e.typeName(&shape{typ: t}) }
 
 // emitViews infers source-declared field policy without executing owner code.
 func (e *emitter) emitViews(c LoadConfig) error {
@@ -53,6 +41,62 @@ func (e *emitter) emitViews(c LoadConfig) error {
 	e.emitSliceLists()
 	return nil
 }
+
+// sliceList is a generated named alias for one slice-of-views instantiation.
+type sliceList struct{ runtime, elem, child string }
+
+// mergeViewOverlay combines inferred view signatures with existing value
+// signatures. All function bodies become load-only stubs; the final strict pass
+// checks the actual rendered output.
+func mergeViewOverlay(value, view []byte) ([]byte, error) {
+	fs := token.NewFileSet()
+	a, err := parser.ParseFile(fs, "value.go", value, 0)
+	if err != nil {
+		return nil, err
+	}
+	b, err := parser.ParseFile(fs, "view.go", view, 0)
+	if err != nil {
+		return nil, err
+	}
+	var imports, decls []ast.Decl
+	for _, file := range []*ast.File{a, b} {
+		for _, d := range file.Decls {
+			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.IMPORT {
+				imports = append(imports, d)
+			} else {
+				if fn, ok := d.(*ast.FuncDecl); ok {
+					fn.Body = &ast.BlockStmt{List: []ast.Stmt{&ast.ExprStmt{X: &ast.CallExpr{
+						Fun: ast.NewIdent("panic"), Args: []ast.Expr{&ast.BasicLit{Kind: token.STRING, Value: `"load-only"`}},
+					}}}}
+				}
+				decls = append(decls, d)
+			}
+		}
+	}
+	a.Decls = append(imports, decls...)
+	a.Imports = nil
+	var out bytes.Buffer
+	if err := format.Node(&out, fs, a); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// --- File-private state and helpers ---
+
+const viewsImportPath = "github.com/stacklok/mecatl/engine/kernel/views"
+
+// typedView ties a selected local handle to its private value pointer. Extra
+// layout fields retain context and prohibit automatic child construction.
+type typedView struct {
+	name          string
+	named         *types.Named
+	dto           *types.Pointer
+	fields        *types.Struct
+	constructible bool
+}
+
+func (e *emitter) viewType(t types.Type) string { return e.typeName(&shape{typ: t}) }
 
 func typedViews(names []string, pkg *packages.Package) ([]typedView, error) {
 	names = slices.Clone(names)
@@ -275,9 +319,6 @@ func (e *emitter) reserveViewName(name string) error {
 	}
 	return nil
 }
-
-// sliceList is a generated named alias for one slice-of-views instantiation.
-type sliceList struct{ runtime, elem, child string }
 
 // reserveSliceList records the <Base>List alias for a slice-of-views accessor,
 // where Base is the child view name without its View suffix. Accessors that
@@ -559,41 +600,4 @@ func sourceDoc(root *packages.Package, t types.Type, field string) string {
 		}
 	})
 	return text
-}
-
-// mergeViewOverlay combines inferred view signatures with existing value
-// signatures. All function bodies become load-only stubs; the final strict pass
-// checks the actual rendered output.
-func mergeViewOverlay(value, view []byte) ([]byte, error) {
-	fs := token.NewFileSet()
-	a, err := parser.ParseFile(fs, "value.go", value, 0)
-	if err != nil {
-		return nil, err
-	}
-	b, err := parser.ParseFile(fs, "view.go", view, 0)
-	if err != nil {
-		return nil, err
-	}
-	var imports, decls []ast.Decl
-	for _, file := range []*ast.File{a, b} {
-		for _, d := range file.Decls {
-			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.IMPORT {
-				imports = append(imports, d)
-			} else {
-				if fn, ok := d.(*ast.FuncDecl); ok {
-					fn.Body = &ast.BlockStmt{List: []ast.Stmt{&ast.ExprStmt{X: &ast.CallExpr{
-						Fun: ast.NewIdent("panic"), Args: []ast.Expr{&ast.BasicLit{Kind: token.STRING, Value: `"load-only"`}},
-					}}}}
-				}
-				decls = append(decls, d)
-			}
-		}
-	}
-	a.Decls = append(imports, decls...)
-	a.Imports = nil
-	var out bytes.Buffer
-	if err := format.Node(&out, fs, a); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
 }

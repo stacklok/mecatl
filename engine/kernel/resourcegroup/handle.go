@@ -8,14 +8,6 @@ import (
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 )
 
-// canceledCtx is returned by zero Handles so callers never observe live
-// authority without a Group.
-var canceledCtx = func() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
-}()
-
 // Handle is a constructor's view of its owning Group. It is created by Load or
 // Create, is safe for concurrent use, and may be retained by the resource for
 // its lifetime. The zero Handle carries no authority.
@@ -62,3 +54,13 @@ func (h *Handle) Backend() history.Backend {
 	}
 	return h.backend
 }
+
+// --- Package-internal caller surface ---
+
+// canceledCtx is returned by zero Handles so callers never observe live
+// authority without a Group.
+var canceledCtx = func() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}()

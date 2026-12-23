@@ -65,14 +65,6 @@ func (v CaptureFailureEvidence) Validate() error {
 	return nil
 }
 
-// validateLocal checks identity after bounded codec traversal validates children.
-func (v CaptureFailureEvidence) validateLocal() error {
-	if v.RequestID == 0 {
-		return errors.New("capture failure evidence requires a positive request ordinal")
-	}
-	return nil
-}
-
 // RunEnded terminally records the owner's ending reason without fabricating any
 // response, cancellation, or external effect. Evidence is permitted only for a
 // capture-failed ending. Assignment shares nested storage; Clone detaches it.
@@ -110,6 +102,16 @@ func (v RunEnded) Validate() error {
 	}
 	if v.Capture != nil {
 		return v.Capture.Validate()
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks identity after bounded codec traversal validates children.
+func (v CaptureFailureEvidence) validateLocal() error {
+	if v.RequestID == 0 {
+		return errors.New("capture failure evidence requires a positive request ordinal")
 	}
 	return nil
 }

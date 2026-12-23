@@ -86,6 +86,8 @@ func (r Renderer) Event(ev sessionruntime.Event) string {
 	}
 }
 
+// --- File-private helpers ---
+
 // committed renders one EventCommitted: its summary plus every record of the
 // commit, or one error line if the range is unreadable.
 func (r Renderer) committed(ev sessionruntime.Event) string {

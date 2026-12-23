@@ -12,6 +12,21 @@ import (
 // Settings pointers; Clone detaches them. Zero is invalid.
 type ModelBinding = sessionformat.ModelBinding
 
+// ModelBindingView retains immutable accepted or proposed backing storage, including its
+// record. Capture and navigation cost O(1); zero has empty fields. Settings
+// borrows retained backing without cloning sibling payloads.
+//
+//dtogen:include
+type ModelBindingView struct {
+	scope sessionid.SessionID
+	value *sessionformat.ModelBinding
+}
+
+// SessionID returns retained scope, or zero for zero.
+func (v ModelBindingView) SessionID() sessionid.SessionID { return v.scope }
+
+// --- Package-internal caller surface ---
+
 // newModelBindingRecord encodes an owned replacement under explicit limits.
 // Failure returns nil. Construction proves no lifecycle admission.
 func newModelBindingRecord(v ModelBinding, limits codec.Limits) (*materializedRecord, error) {
@@ -35,16 +50,3 @@ func newModelBindingRecord(v ModelBinding, limits codec.Limits) (*materializedRe
 	}
 	return decodeMaterialized(format.Record{Kind: sessionformat.KindModelBinding, KindVersion: sessionformat.Version, Payload: payload}, limits)
 }
-
-// ModelBindingView retains immutable accepted or proposed backing storage, including its
-// record. Capture and navigation cost O(1); zero has empty fields. Settings
-// borrows retained backing without cloning sibling payloads.
-//
-//dtogen:include
-type ModelBindingView struct {
-	scope sessionid.SessionID
-	value *sessionformat.ModelBinding
-}
-
-// SessionID returns retained scope, or zero for zero.
-func (v ModelBindingView) SessionID() sessionid.SessionID { return v.scope }

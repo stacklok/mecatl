@@ -11,13 +11,6 @@ import (
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 )
 
-// closedCh is returned by Done on nil/zero Groups.
-var closedCh = func() chan struct{} {
-	ch := make(chan struct{})
-	close(ch)
-	return ch
-}()
-
 // Group is one resident group holding the lease generation gen. Obtain it from
 // Manager.Load; the zero Group is unusable and a Group must not be copied.
 // Methods are safe for concurrent use.
@@ -58,25 +51,6 @@ type Group struct {
 	leaseLost       bool
 	err             error
 	teardownErr     error
-}
-
-// newGroup builds an active Group for a fresh grant. Renewal starts separately.
-func newGroup(m *Manager, gid groupid.GroupID, backend groupstorage.Backend, gen groupstorage.Generation, sendTime time.Time) *Group {
-	g := &Group{
-		manager:        m,
-		gid:            gid,
-		backend:        backend,
-		gen:            gen,
-		sendTime:       sendTime,
-		renewDone:      make(chan struct{}),
-		leaseLostCh:    make(chan struct{}),
-		forceDrainStop: make(chan struct{}),
-		done:           make(chan struct{}),
-		resources:      make(map[engineid.ID]*resourceSlot),
-	}
-	g.liveCtx, g.liveCancel = context.WithCancel(context.Background())
-	g.renewCtx, g.renewCancel = context.WithCancel(context.Background())
-	return g
 }
 
 // GroupID returns the group identity, or zero on nil/zero receivers.
@@ -151,8 +125,49 @@ func (g *Group) Shutdown(ctx context.Context) error {
 	}
 }
 
+// --- Package-internal caller surface ---
+
+// newGroup builds an active Group for a fresh grant. Renewal starts separately.
+func newGroup(m *Manager, gid groupid.GroupID, backend groupstorage.Backend, gen groupstorage.Generation, sendTime time.Time) *Group {
+	g := &Group{
+		manager:        m,
+		gid:            gid,
+		backend:        backend,
+		gen:            gen,
+		sendTime:       sendTime,
+		renewDone:      make(chan struct{}),
+		leaseLostCh:    make(chan struct{}),
+		forceDrainStop: make(chan struct{}),
+		done:           make(chan struct{}),
+		resources:      make(map[engineid.ID]*resourceSlot),
+	}
+	g.liveCtx, g.liveCancel = context.WithCancel(context.Background())
+	g.renewCtx, g.renewCancel = context.WithCancel(context.Background())
+	return g
+}
+
 // startRenew starts the renewal loop. It does not take g.mu.
 func (g *Group) startRenew() { go g.renew() }
+
+// abortDrain cuts short a stuck graceful drain when Manager.Shutdown times out
+// waiting on this Group, preventing indefinite lease renewal.
+func (g *Group) abortDrain() {
+	g.mu.Lock()
+	if !g.drainAborted {
+		g.drainAborted = true
+		close(g.forceDrainStop)
+	}
+	g.mu.Unlock()
+}
+
+// --- File-private state and helpers ---
+
+// closedCh is returned by Done on nil/zero Groups.
+var closedCh = func() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}()
 
 // renew keeps the lease alive until renewCtx is canceled or the lease is lost.
 // Local validity is sendTime+LeaseDuration of the last successful Claim or
@@ -229,17 +244,6 @@ func (g *Group) onLeaseLost() {
 		g.manager.markClosing(g.gid, g)
 		go g.runTeardown(context.Background(), false)
 	}
-}
-
-// abortDrain cuts short a stuck graceful drain when Manager.Shutdown times out
-// waiting on this Group, preventing indefinite lease renewal.
-func (g *Group) abortDrain() {
-	g.mu.Lock()
-	if !g.drainAborted {
-		g.drainAborted = true
-		close(g.forceDrainStop)
-	}
-	g.mu.Unlock()
 }
 
 // runTeardown is the single teardown coordinator. Callers mark the Manager

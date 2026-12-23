@@ -94,56 +94,6 @@ func (s *Session) BeginCommit() (*SessionCommit, error) {
 	return b, nil
 }
 
-// writeBarrier prevents new proposals while a batch owns the slot or a fresh
-// load is required. Internal reserve candidates need no bound History or slot.
-func (s *Session) writeBarrier() error {
-	if s.reload {
-		return ErrReloadRequired
-	}
-	if s.batch != nil {
-		return ErrBatch
-	}
-	return nil
-}
-
-// check requires the original live handle; frozen handles are only resubmittable.
-func (b *SessionCommit) check(add bool) error {
-	if b == nil || b.owner == nil || b.owner.batch != b || b.completed || (add && b.frozen) {
-		return ErrBatch
-	}
-	if b.owner.reload {
-		return ErrReloadRequired
-	}
-	return nil
-}
-
-// add validates r's local transition, then samples/stamps its timestamp and
-// appends it. Aggregate policy is deferred to submission (this in-process builder
-// is not a sandbox); clock failure publishes neither the record nor candidate state.
-func (b *SessionCommit) add(r *materializedRecord, err error) error {
-	if err != nil {
-		return err
-	}
-	if r == nil {
-		return codec.ErrInvalidData
-	}
-	if len(b.records) == math.MaxInt {
-		return codec.ErrLimitExceeded
-	}
-	candidate := b.admission
-	if err := candidate.admit(b.owner.state.view.sessionID, r); err != nil {
-		return err
-	}
-	timestamp, err := b.owner.config.timestamp()
-	if err != nil {
-		return err
-	}
-	r.value.Timestamp = timestamp
-	b.records = append(b.records, r)
-	b.admission = candidate
-	return nil
-}
-
 // Create adds the first and unique creation fact. Construction and BeginCommit
 // never create it implicitly. Failed additions leave earlier facts unchanged.
 func (b *SessionCommit) Create() error {
@@ -438,22 +388,6 @@ func (b *SessionCommit) Discard() error {
 	return nil
 }
 
-// close releases only the verified original slot and drops no accepted state.
-func (b *SessionCommit) close(completed bool) {
-	b.owner.batch = nil
-	b.completed = completed
-	b.records = nil
-	b.proposal = prepared{}
-}
-
-// appendError preserves errors.Is/As causes without rendering untrusted backend
-// payloads. Acceptance is unknown, including for cancellation and timeout.
-type appendError struct{ cause error }
-
-func (appendError) Error() string        { return "session append failed; acceptance unknown" }
-func (e appendError) Unwrap() error      { return e.cause }
-func (appendError) Is(target error) bool { return target == ErrAcceptanceUnknown }
-
 // SubmitCommit freezes and preflights a batch, then makes at most one
 // History.Append attempt (none for invalid handles or preflight failures).
 // Rejection before Append returns a zero CommitResult and releases the slot
@@ -523,3 +457,73 @@ func (s *Session) SubmitCommit(ctx context.Context, b *SessionCommit) (CommitRes
 		return CommitResult{Proposal: p.ref}, appendError{cause: history.ErrCorrupt}
 	}
 }
+
+// --- Package-internal caller surface ---
+
+// writeBarrier prevents new proposals while a batch owns the slot or a fresh
+// load is required. Internal reserve candidates need no bound History or slot.
+func (s *Session) writeBarrier() error {
+	if s.reload {
+		return ErrReloadRequired
+	}
+	if s.batch != nil {
+		return ErrBatch
+	}
+	return nil
+}
+
+// check requires the original live handle; frozen handles are only resubmittable.
+func (b *SessionCommit) check(add bool) error {
+	if b == nil || b.owner == nil || b.owner.batch != b || b.completed || (add && b.frozen) {
+		return ErrBatch
+	}
+	if b.owner.reload {
+		return ErrReloadRequired
+	}
+	return nil
+}
+
+// add validates r's local transition, then samples/stamps its timestamp and
+// appends it. Aggregate policy is deferred to submission (this in-process builder
+// is not a sandbox); clock failure publishes neither the record nor candidate state.
+func (b *SessionCommit) add(r *materializedRecord, err error) error {
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return codec.ErrInvalidData
+	}
+	if len(b.records) == math.MaxInt {
+		return codec.ErrLimitExceeded
+	}
+	candidate := b.admission
+	if err := candidate.admit(b.owner.state.view.sessionID, r); err != nil {
+		return err
+	}
+	timestamp, err := b.owner.config.timestamp()
+	if err != nil {
+		return err
+	}
+	r.value.Timestamp = timestamp
+	b.records = append(b.records, r)
+	b.admission = candidate
+	return nil
+}
+
+// --- File-private state and helpers ---
+
+// close releases only the verified original slot and drops no accepted state.
+func (b *SessionCommit) close(completed bool) {
+	b.owner.batch = nil
+	b.completed = completed
+	b.records = nil
+	b.proposal = prepared{}
+}
+
+// appendError preserves errors.Is/As causes without rendering untrusted backend
+// payloads. Acceptance is unknown, including for cancellation and timeout.
+type appendError struct{ cause error }
+
+func (appendError) Error() string        { return "session append failed; acceptance unknown" }
+func (e appendError) Unwrap() error      { return e.cause }
+func (appendError) Is(target error) bool { return target == ErrAcceptanceUnknown }

@@ -273,6 +273,8 @@ func (v Snapshot) ModelBinding() (ModelBindingView, bool) {
 	return ModelBindingView{scope: v.sessionID, value: &v.binding.binding}, true
 }
 
+// --- Package-internal caller surface ---
+
 // runEntry is immutable. Endpoints derive from the next entry or captured lengths,
 // never a retroactive update when an active run receives another fact.
 type runEntry struct {

@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const implementationType = "dtogen"
+// --- Package-internal caller surface ---
 
 // emitter writes typed, finite helpers. It never imports or executes owner code.
 // Helpers deliberately operate on concrete Go values, not an intermediate tree.
@@ -102,33 +102,6 @@ func (e *emitter) source() ([]byte, error) {
 	return data, nil
 }
 
-// collectImports preserves type-alias assignment order before deciding which
-// wire helpers need optional imports.
-func (e *emitter) collectImports() {
-	for _, n := range e.nodes {
-		e.typeName(n)
-	}
-	hasMap, hasFields := false, false
-	for _, n := range e.nodes {
-		hasMap = hasMap || (n.wire && n.kind == shapeMap)
-		hasFields = hasFields || (n.wire && (n.kind == shapeSlice || (n.kind == shapeStruct && n.representation == "" && len(wireFields(n)) > 0)))
-	}
-	if !slices.ContainsFunc(e.nodes, func(n *shape) bool {
-		return n.wire && n.kind != shapeOwner && n.kind != shapePointer && n.kind != shapeString && (n.kind != shapeStruct || n.representation == "")
-	}) {
-		delete(e.imports, "github.com/jcalabro/atmos/cbor")
-	}
-	if !e.s.loaded.Emit.cbor {
-		delete(e.imports, codecImportPath)
-	}
-	if hasMap {
-		e.imports["slices"] = "dtogenSlices"
-	}
-	if hasFields {
-		e.imports["fmt"] = "dtogenFmt"
-	}
-}
-
 // checkReserved includes package-level declarations and file-local import aliases.
 func (e *emitter) checkReserved() error {
 	var reserved []string
@@ -165,6 +138,37 @@ func (e *emitter) typeName(n *shape) string {
 		e.imports[p.Path()] = alias
 		return alias
 	})
+}
+
+// --- File-private state and helpers ---
+
+const implementationType = "dtogen"
+
+// collectImports preserves type-alias assignment order before deciding which
+// wire helpers need optional imports.
+func (e *emitter) collectImports() {
+	for _, n := range e.nodes {
+		e.typeName(n)
+	}
+	hasMap, hasFields := false, false
+	for _, n := range e.nodes {
+		hasMap = hasMap || (n.wire && n.kind == shapeMap)
+		hasFields = hasFields || (n.wire && (n.kind == shapeSlice || (n.kind == shapeStruct && n.representation == "" && len(wireFields(n)) > 0)))
+	}
+	if !slices.ContainsFunc(e.nodes, func(n *shape) bool {
+		return n.wire && n.kind != shapeOwner && n.kind != shapePointer && n.kind != shapeString && (n.kind != shapeStruct || n.representation == "")
+	}) {
+		delete(e.imports, "github.com/jcalabro/atmos/cbor")
+	}
+	if !e.s.loaded.Emit.cbor {
+		delete(e.imports, codecImportPath)
+	}
+	if hasMap {
+		e.imports["slices"] = "dtogenSlices"
+	}
+	if hasFields {
+		e.imports["fmt"] = "dtogenFmt"
+	}
 }
 
 // valueType normally uses the actual Go type. Only shapes mentioning helper-local

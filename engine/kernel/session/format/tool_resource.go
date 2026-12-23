@@ -26,6 +26,8 @@ type ToolResource struct {
 // Validate checks bounded UTF-8 metadata and absolute URI syntax, without I/O.
 func (v ToolResource) Validate() error { return v.validateLocal() }
 
+// --- Package-internal caller surface ---
+
 // validateLocal bounds labels before scans and URI parsing.
 func (v ToolResource) validateLocal() error {
 	if len(v.URI) == 0 || len(v.URI) > 16384 || !utf8.ValidString(v.URI) {

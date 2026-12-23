@@ -10,9 +10,6 @@ func (v RootInstructions) Validate() error {
 	return v.validateLocal()
 }
 
-// validateLocal checks key uniqueness after bounded child traversal.
-func (v RootInstructions) validateLocal() error { return validateInstructionKeys(v.Blocks) }
-
 // RootInstructions is the complete session-scoped replacement for the harness
 // root operating contract. It is selected by intended placement and authority,
 // not a producer, file, or provider message role. Nil and empty Blocks are
@@ -29,3 +26,8 @@ type RootInstructions struct {
 	// Codec traversal validates children.
 	Blocks []InstructionBlock `cbor:"b"`
 }
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks key uniqueness after bounded child traversal.
+func (v RootInstructions) validateLocal() error { return validateInstructionKeys(v.Blocks) }

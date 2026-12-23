@@ -35,6 +35,8 @@ func (v UserInput) Validate() error {
 	return nil
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks ordinals after bounded codec traversal validates children.
 func (v UserInput) validateLocal() error {
 	if v.RunID == 0 || v.ID == 0 {

@@ -40,15 +40,6 @@ var (
 	ErrCancelled = errors.New("tool execution cancelled")
 )
 
-// cancelDispositionReasons maps an operation-context cancellation cause to
-// the Indeterminate and NotInvoked reasons recorded for calls it stopped.
-func cancelDispositionReasons(cause error) (session.ToolIndeterminateReason, session.ToolNotInvokedReason) {
-	if errors.Is(cause, ErrCancelled) {
-		return session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
-	}
-	return session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted
-}
-
 // Stage is the closed in-memory vocabulary of Call progress. A Result's Stage
 // names the last phase reached; with a non-nil error it is where the Call
 // stopped or paused.
@@ -134,6 +125,66 @@ func (k DispositionKind) String() string {
 	return "DispositionKind(" + strconv.Itoa(int(k)) + ")"
 }
 
+// Observer receives a Call's synchronous notifications. The zero Observer
+// observes nothing. Callbacks must not call back into the same Call.
+type Observer struct {
+	// OnStage is optional. It is called on the Execute or RetryCommit
+	// goroutine whenever the Call enters a Stage other than StageInitial,
+	// including when RetryCommit re-enters a commit stage before resubmitting.
+	OnStage func(Stage)
+}
+
+// StepInput configures one Call. New copies it, including Prerequisites.
+type StepInput struct {
+	// CallID is the requested call to execute. Required and structurally
+	// valid; membership is checked against accepted state by Execute.
+	CallID session.RequestedCallID
+	// Prerequisites optionally names distinct calls of the same response with
+	// a smaller request-relative component, recorded in order on the
+	// ToolInvocation. ToolInvocation admission requires every prerequisite to be
+	// settled in an earlier accepted commit; the caller must schedule accordingly.
+	Prerequisites []session.RequestedCallID
+	// Limits bounds payloads handed to and returned by the Executor. Required;
+	// New rejects invalid limits.
+	Limits codec.Limits
+	// Observer optionally receives stage transitions.
+	Observer Observer
+}
+
+// Result reports a Call's progress. It holds no mutable backing, so every
+// returned copy is detached from the Call. Commit results are factual storage
+// evidence as defined by session.CommitResult, never acceptance by
+// themselves.
+type Result struct {
+	// Stage is where the Call stopped, paused, or completed.
+	Stage Stage
+	// CallID is the requested call.
+	CallID session.RequestedCallID
+	// InvocationCommit is the latest ToolInvocation commit attempt's result;
+	// zero when no invocation commit was attempted.
+	InvocationCommit session.CommitResult
+	// Invoked reports that Executor.Execute was entered. Once true it never
+	// resets, and the Call never calls Execute again. A caller closing out an
+	// unsettled invoked call must record Indeterminate, never NotInvoked.
+	Invoked bool
+	// DispositionKind is the branch of the disposition the Call authored, or
+	// DispositionNone when none was authored.
+	DispositionKind DispositionKind
+	// DispositionCommit is the latest ToolDisposition commit attempt's result.
+	DispositionCommit session.CommitResult
+}
+
+// --- Package-internal caller surface ---
+
+// cancelDispositionReasons maps an operation-context cancellation cause to
+// the Indeterminate and NotInvoked reasons recorded for calls it stopped.
+func cancelDispositionReasons(cause error) (session.ToolIndeterminateReason, session.ToolNotInvokedReason) {
+	if errors.Is(cause, ErrCancelled) {
+		return session.ToolIndeterminateCancelled, session.ToolNotInvokedCancelled
+	}
+	return session.ToolIndeterminateExecutorLost, session.ToolNotInvokedInterrupted
+}
+
 // dispositionKind returns d's single branch, or DispositionNone unless
 // exactly one branch is set.
 func dispositionKind(d session.ToolDisposition) DispositionKind {
@@ -153,34 +204,8 @@ func dispositionKind(d session.ToolDisposition) DispositionKind {
 	return kind
 }
 
-// Observer receives a Call's synchronous notifications. The zero Observer
-// observes nothing. Callbacks must not call back into the same Call.
-type Observer struct {
-	// OnStage is optional. It is called on the Execute or RetryCommit
-	// goroutine whenever the Call enters a Stage other than StageInitial,
-	// including when RetryCommit re-enters a commit stage before resubmitting.
-	OnStage func(Stage)
-}
-
 // maxPrerequisites mirrors ToolInvocation's persisted prerequisite bound.
 const maxPrerequisites = 4096
-
-// StepInput configures one Call. New copies it, including Prerequisites.
-type StepInput struct {
-	// CallID is the requested call to execute. Required and structurally
-	// valid; membership is checked against accepted state by Execute.
-	CallID session.RequestedCallID
-	// Prerequisites optionally names distinct calls of the same response with
-	// a smaller request-relative component, recorded in order on the
-	// ToolInvocation. ToolInvocation admission requires every prerequisite to be
-	// settled in an earlier accepted commit; the caller must schedule accordingly.
-	Prerequisites []session.RequestedCallID
-	// Limits bounds payloads handed to and returned by the Executor. Required;
-	// New rejects invalid limits.
-	Limits codec.Limits
-	// Observer optionally receives stage transitions.
-	Observer Observer
-}
 
 // prerequisiteComponents validates Prerequisites against CallID, bounding
 // their count before allocating, and returns fresh request-relative
@@ -207,27 +232,4 @@ func (in StepInput) prerequisiteComponents() ([]uint64, error) {
 		out = append(out, c)
 	}
 	return out, nil
-}
-
-// Result reports a Call's progress. It holds no mutable backing, so every
-// returned copy is detached from the Call. Commit results are factual storage
-// evidence as defined by session.CommitResult, never acceptance by
-// themselves.
-type Result struct {
-	// Stage is where the Call stopped, paused, or completed.
-	Stage Stage
-	// CallID is the requested call.
-	CallID session.RequestedCallID
-	// InvocationCommit is the latest ToolInvocation commit attempt's result;
-	// zero when no invocation commit was attempted.
-	InvocationCommit session.CommitResult
-	// Invoked reports that Executor.Execute was entered. Once true it never
-	// resets, and the Call never calls Execute again. A caller closing out an
-	// unsettled invoked call must record Indeterminate, never NotInvoked.
-	Invoked bool
-	// DispositionKind is the branch of the disposition the Call authored, or
-	// DispositionNone when none was authored.
-	DispositionKind DispositionKind
-	// DispositionCommit is the latest ToolDisposition commit attempt's result.
-	DispositionCommit session.CommitResult
 }

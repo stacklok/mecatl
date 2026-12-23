@@ -8,9 +8,6 @@ import (
 	resourceid "github.com/stacklok/mecatl/engine/id"
 )
 
-// sessionKind belongs to Session, not the generic resource identity utility.
-const sessionKind resourceid.Kind = "SES"
-
 // SessionID identifies a Session and its canonical history under the same key.
 // Its zero value is unset and invalid. SessionIDs are comparable map keys and
 // contain no mutable storage. CBOR is the resource ID text without wrapping.
@@ -20,14 +17,6 @@ const sessionKind resourceid.Kind = "SES"
 //dtogen:include
 type SessionID struct {
 	value resourceid.ID `cbor:",value"` //nolint:revive // dtogen's explicit transparent representation, not a standard CBOR tag option.
-}
-
-// validateCBOR checks the domain kind after the child validates resource syntax.
-func (v SessionID) validateCBOR() error {
-	if v.value.Kind() != sessionKind {
-		return errors.New("expected session ID")
-	}
-	return nil
 }
 
 // NewSessionID generates a Session identity, panicking if secure randomness is
@@ -57,3 +46,18 @@ func (v SessionID) ResourceID() resourceid.ID { return v.value }
 
 // String returns the full identity, or an empty string for zero.
 func (v SessionID) String() string { return v.value.String() }
+
+// --- Package-internal caller surface ---
+
+// validateCBOR checks the domain kind after the child validates resource syntax.
+func (v SessionID) validateCBOR() error {
+	if v.value.Kind() != sessionKind {
+		return errors.New("expected session ID")
+	}
+	return nil
+}
+
+// --- File-private state and helpers ---
+
+// sessionKind belongs to Session, not the generic resource identity utility.
+const sessionKind resourceid.Kind = "SES"

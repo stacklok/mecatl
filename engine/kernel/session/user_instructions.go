@@ -17,6 +17,21 @@ import (
 // Clone detaches it.
 type UserInstructions = sessionformat.UserInstructions
 
+// UserInstructionsView retains immutable accepted or proposed backing,
+// including its record. Capture and navigation cost O(1); zero has no Session scope or
+// blocks.
+//
+//dtogen:include
+type UserInstructionsView struct {
+	scope sessionid.SessionID
+	value *sessionformat.UserInstructions
+}
+
+// SessionID returns the retained scope, or zero for zero.
+func (v UserInstructionsView) SessionID() sessionid.SessionID { return v.scope }
+
+// --- Package-internal caller surface ---
+
 // newUserInstructionsRecord owns a replacement under explicit limits.
 // Failure returns nil and admits nothing.
 func newUserInstructionsRecord(v UserInstructions, limits codec.Limits) (*materializedRecord, error) {
@@ -38,16 +53,3 @@ func newUserInstructionsRecord(v UserInstructions, limits codec.Limits) (*materi
 	}
 	return decodeMaterialized(format.Record{Kind: sessionformat.KindUserInstructions, KindVersion: sessionformat.Version, Payload: payload}, limits)
 }
-
-// UserInstructionsView retains immutable accepted or proposed backing,
-// including its record. Capture and navigation cost O(1); zero has no Session scope or
-// blocks.
-//
-//dtogen:include
-type UserInstructionsView struct {
-	scope sessionid.SessionID
-	value *sessionformat.UserInstructions
-}
-
-// SessionID returns the retained scope, or zero for zero.
-func (v UserInstructionsView) SessionID() sessionid.SessionID { return v.scope }

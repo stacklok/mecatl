@@ -22,6 +22,8 @@ func (v Request) IsZero() bool { return v.value == nil }
 // CID returns canonical request-byte identity, or unset for a zero Request.
 func (v Request) CID() contentid.CID { return v.cid }
 
+// --- Package-internal caller surface ---
+
 // finalizeRequest validates and encodes an exclusively owned DTO, then takes
 // ownership of its mutable backing on success. Callers must keep input stable
 // during the call and must not mutate retained aliases after success.

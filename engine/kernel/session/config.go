@@ -32,6 +32,8 @@ type Config struct {
 	Now func() time.Time
 }
 
+// --- Package-internal caller surface ---
+
 // normalized copies construction configuration without sampling the clock.
 // New validates Policy before calling it.
 func (c Config) normalized() (Config, error) {

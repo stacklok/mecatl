@@ -6,10 +6,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// requestIDKey is the unexported context key for the invocation's
-// ModelRequestID; only this package can set or shadow it.
-type requestIDKey struct{}
-
 // WithRequestID returns a child of ctx carrying id as the invocation's
 // correlation identity. An invalid (including zero) id shadows any inherited
 // value, so RequestIDFromContext on the child reports absence. Like
@@ -42,3 +38,9 @@ func RequestIDFromContext(ctx context.Context) (session.ModelRequestID, bool) {
 	}
 	return id, true
 }
+
+// --- File-private state and helpers ---
+
+// requestIDKey is the unexported context key for the invocation's
+// ModelRequestID; only this package can set or shadow it.
+type requestIDKey struct{}

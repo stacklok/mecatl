@@ -39,31 +39,6 @@ type Commit struct {
 	Records []Record `cbor:"r"`
 }
 
-// validateCBOR checks only local envelope invariants; generated traversal owns
-// child validation and resource accounting.
-func (c Commit) validateCBOR() error {
-	if c.FormatVersion != 1 {
-		return errors.New("unsupported commit format version")
-	}
-	if c.InstanceID == 0 {
-		return errors.New("commit instance ID must be nonzero")
-	}
-	if (c.Parent == nil) == (c.HistoryID == nil) {
-		return errors.New("commit requires exactly one of history ID or parent")
-	}
-	if c.Parent == nil {
-		if c.Sequence != 1 {
-			return errors.New("root commit sequence must be 1")
-		}
-	} else if c.Sequence <= 1 {
-		return errors.New("successor commit sequence must be greater than 1")
-	}
-	if len(c.Records) == 0 {
-		return errors.New("commit requires records")
-	}
-	return nil
-}
-
 // Validate checks the v1 envelope, present identities and every record without
 // mutation or resource budgets. Keep the input stable during the call. It proves
 // neither ancestry, membership, acceptance, authorization nor payload validity.
@@ -86,6 +61,33 @@ func (c Commit) Validate() error {
 		if err := r.Validate(); err != nil {
 			return fmt.Errorf("record %d: %w", i, err)
 		}
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateCBOR checks only local envelope invariants; generated traversal owns
+// child validation and resource accounting.
+func (c Commit) validateCBOR() error {
+	if c.FormatVersion != 1 {
+		return errors.New("unsupported commit format version")
+	}
+	if c.InstanceID == 0 {
+		return errors.New("commit instance ID must be nonzero")
+	}
+	if (c.Parent == nil) == (c.HistoryID == nil) {
+		return errors.New("commit requires exactly one of history ID or parent")
+	}
+	if c.Parent == nil {
+		if c.Sequence != 1 {
+			return errors.New("root commit sequence must be 1")
+		}
+	} else if c.Sequence <= 1 {
+		return errors.New("successor commit sequence must be greater than 1")
+	}
+	if len(c.Records) == 0 {
+		return errors.New("commit requires records")
 	}
 	return nil
 }

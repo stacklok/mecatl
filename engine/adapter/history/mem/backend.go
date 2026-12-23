@@ -78,6 +78,8 @@ func (s *Backend) Read(ctx context.Context, id resourceid.ID, request history.By
 	return materializeRead(ctx, entries, request)
 }
 
+// --- File-private helpers ---
+
 func (s *Backend) readEntries(ctx context.Context, id resourceid.ID, request history.ByteReadRequest) ([]history.ByteCommit, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

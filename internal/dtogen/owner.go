@@ -16,6 +16,8 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
+// --- Package-internal caller surface ---
+
 // ownerDeclaration records source provenance, never inferred interface compatibility.
 // Names includes the selected local named closure, including excluded value state.
 type ownerDeclaration struct {
@@ -24,10 +26,6 @@ type ownerDeclaration struct {
 	Names      []string
 	Validators map[string]string
 	Overrides  map[string]capabilities // explicitly handwritten whole-type operations
-}
-
-func generatedMethod(name string) bool {
-	return slices.Contains([]string{"CheckCBOR", "AppendCBOR", "ReadCBOR", methodClone, methodEqual}, name)
 }
 
 // ownerTargets discovers source-local registries within the containing source tree.
@@ -90,11 +88,6 @@ func visitDependencies(root *packages.Package, visit func(*packages.Package)) {
 // ownerCache shares owner overlays between loads of one render with equal targets.
 type ownerCache map[string]cachedOwners
 
-type cachedOwners struct {
-	owners  map[string]*ownerDeclaration
-	overlay map[string][]byte
-}
-
 func (c ownerCache) overlays(
 	ctx context.Context,
 	targets []LoadConfig,
@@ -117,6 +110,17 @@ func (c ownerCache) overlays(
 		owners[pkgPath] = &declaration
 	}
 	return owners, maps.Clone(cached.overlay), nil
+}
+
+// --- File-private state and helpers ---
+
+func generatedMethod(name string) bool {
+	return slices.Contains([]string{"CheckCBOR", "AppendCBOR", "ReadCBOR", methodClone, methodEqual}, name)
+}
+
+type cachedOwners struct {
+	owners  map[string]*ownerDeclaration
+	overlay map[string][]byte
 }
 
 // ownerOverlays replaces every declared artifact with load-only signatures before

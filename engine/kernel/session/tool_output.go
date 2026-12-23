@@ -25,6 +25,30 @@ type ToolOutputPart = sessionformat.ToolOutputPart
 // Assignment shares body storage; Clone detaches it.
 type ToolEmbeddedResource = sessionformat.ToolEmbeddedResource
 
+// ToolOutputView borrows immutable capture and ordered parts for its lifetime.
+// Zero has empty capture and parts. Construction and navigation take O(1);
+// iteration adapts children lazily without copying siblings.
+//
+//dtogen:include
+type ToolOutputView struct{ value *sessionformat.ToolOutput }
+
+// ToolOutputPartView borrows an immutable output union for its lifetime. Zero
+// has no branch. Navigation is O(1); byte Copy detaches only the selected leaf.
+//
+//dtogen:include
+type ToolOutputPartView struct{ value *sessionformat.ToolOutputPart }
+
+// ToolEmbeddedResourceView borrows immutable metadata and inline body backing
+// for its lifetime. Zero has neither body; present-empty bodies remain present.
+// Navigation is O(1); Blob borrows bytes and Copy detaches only that leaf.
+//
+//dtogen:include
+type ToolEmbeddedResourceView struct {
+	value *sessionformat.ToolEmbeddedResource
+}
+
+// --- Package-internal caller surface ---
+
 // checkToolOutputSize bounds output count before traversal and body sizes before
 // validation or materialization. The full codec subsequently checks shared work.
 func checkToolOutputSize(v ToolOutput, b *valueBudget) {
@@ -59,26 +83,4 @@ func checkToolOutputSize(v ToolOutput, b *valueBudget) {
 			}
 		}
 	}
-}
-
-// ToolOutputView borrows immutable capture and ordered parts for its lifetime.
-// Zero has empty capture and parts. Construction and navigation take O(1);
-// iteration adapts children lazily without copying siblings.
-//
-//dtogen:include
-type ToolOutputView struct{ value *sessionformat.ToolOutput }
-
-// ToolOutputPartView borrows an immutable output union for its lifetime. Zero
-// has no branch. Navigation is O(1); byte Copy detaches only the selected leaf.
-//
-//dtogen:include
-type ToolOutputPartView struct{ value *sessionformat.ToolOutputPart }
-
-// ToolEmbeddedResourceView borrows immutable metadata and inline body backing
-// for its lifetime. Zero has neither body; present-empty bodies remain present.
-// Navigation is O(1); Blob borrows bytes and Copy detaches only that leaf.
-//
-//dtogen:include
-type ToolEmbeddedResourceView struct {
-	value *sessionformat.ToolEmbeddedResource
 }

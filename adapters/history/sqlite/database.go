@@ -14,11 +14,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 )
 
-const databaseName = "history.sqlite"
-const applicationID = 0x4d484953 // "MHIS" (Mecatl history), the database format marker.
-const schemaVersion = 1
-const identitySchema = `CREATE TABLE identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), history TEXT NOT NULL CHECK(length(history)>0)) STRICT`
-const commitsSchema = `CREATE TABLE commits (seq INTEGER PRIMARY KEY CHECK(seq>0), cid BLOB NOT NULL CHECK(length(cid)=36), payload BLOB NOT NULL CHECK(length(payload)>0)) STRICT`
+// --- Package-internal caller surface ---
 
 // attach gates every first attachment, including existing-path reads, on a stable
 // lock outside the published directory. Final-name existence is not readiness.
@@ -74,6 +70,14 @@ func (b *Backend) attach(ctx context.Context, id resourceid.ID, create bool) (db
 	}
 	return db, nil
 }
+
+// --- File-private state and helpers ---
+
+const databaseName = "history.sqlite"
+const applicationID = 0x4d484953 // "MHIS" (Mecatl history), the database format marker.
+const schemaVersion = 1
+const identitySchema = `CREATE TABLE identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), history TEXT NOT NULL CHECK(length(history)>0)) STRICT`
+const commitsSchema = `CREATE TABLE commits (seq INTEGER PRIMARY KEY CHECK(seq>0), cid BLOB NOT NULL CHECK(length(cid)=36), payload BLOB NOT NULL CHECK(length(payload)>0)) STRICT`
 
 // publish prepares an owned temporary sibling, closes SQLite before synchronizing
 // its files, then publishes once. An existing final namespace is never replaced.

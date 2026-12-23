@@ -16,6 +16,8 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history/format"
 )
 
+// --- Package-internal caller surface ---
+
 const opaqueKind = "opaque"
 
 func policy() history.Policy {
@@ -195,15 +197,6 @@ func advancingRetryWindows(t *testing.T, spaces spaceFactory) {
 			}
 		})
 	}
-}
-
-func conflictingCommit(t *testing.T, id resourceid.ID, refs []history.CommitRef, sequence int64) (format.Commit, history.CommitRef) {
-	t.Helper()
-	parent := history.CommitRef{}
-	if sequence > 1 {
-		parent = refs[sequence-2]
-	}
-	return encoded(t, id, parent, "conflicting")
 }
 
 func readBoundsAndOwnership(t *testing.T, spaces spaceFactory) {
@@ -481,4 +474,15 @@ func concurrentRootAndDuplicateAppends(t *testing.T, space backendSpace) {
 			t.Errorf("multiple root winners: %+v and %+v", observed, head)
 		}
 	}
+}
+
+// --- File-private helpers ---
+
+func conflictingCommit(t *testing.T, id resourceid.ID, refs []history.CommitRef, sequence int64) (format.Commit, history.CommitRef) {
+	t.Helper()
+	parent := history.CommitRef{}
+	if sequence > 1 {
+		parent = refs[sequence-2]
+	}
+	return encoded(t, id, parent, "conflicting")
 }

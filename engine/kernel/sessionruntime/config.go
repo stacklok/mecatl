@@ -67,6 +67,8 @@ func (c Config) Validate() error {
 	return c.gateConfig(nil, nil).Validate()
 }
 
+// --- Package-internal caller surface ---
+
 // gateConfig derives the Session gate's configuration.
 func (c Config) gateConfig(reload func(context.Context) (*session.Session, error), onCommit func(prev, next session.Snapshot, res session.CommitResult)) sessiongate.Config {
 	return sessiongate.Config{Clock: c.Clock, CommitTimeout: c.CommitTimeout, Reload: reload, OnCommit: onCommit}

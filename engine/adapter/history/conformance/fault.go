@@ -12,22 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history/format"
 )
 
-// lostAckBackend drops one successful backend receipt after real persistence.
-// History must preserve this uncertainty; the wrapper never retries the write.
-type lostAckBackend struct {
-	history.Backend
-	calls int
-	lost  error
-}
-
-func (s *lostAckBackend) Append(ctx context.Context, id resourceid.ID, expected history.CommitRef, b history.ByteCommit) (history.Observation, error) {
-	s.calls++
-	got, err := s.Backend.Append(ctx, id, expected, b)
-	if err == nil && got.Head == b.Ref && got.Commit == b.Ref && s.calls == 1 {
-		return history.Observation{}, s.lost
-	}
-	return got, err
-}
+// --- Package-internal caller surface ---
 
 func lostAcknowledgement(t *testing.T, space backendSpace) {
 	transportErr := errors.New("transport lost acknowledgement")
@@ -63,50 +48,6 @@ func lostAcknowledgement(t *testing.T, space backendSpace) {
 	page, err := client.Read(context.Background(), id, history.ReadRequest{Through: r2, MaxCommits: 2})
 	if err != nil || page.Next != r2 || len(page.Commits) != 2 || !page.Commits[0].Commit.Equal(root) || !page.Commits[1].Commit.Equal(second) {
 		t.Fatalf("recovery changed accepted bytes = %+v, %v", page, err)
-	}
-}
-
-// appendResult carries one worker's receipt without blocking its completion if
-// a test fails before collecting it.
-type appendResult struct {
-	resolution history.Resolution
-	err        error
-}
-
-// delayedStore models one serialized request already owned by a transport when
-// the caller abandons it. Forwarding is detached from caller cancellation, but
-// controlled by release. The backend itself never reports an accepted write as
-// canceled. Use only once; no request registry or retry machinery is involved.
-type delayedStore struct {
-	*history.History
-	started        chan struct{}
-	release        chan struct{}
-	done           chan struct{}
-	result         chan appendResult
-	forwardContext context.Context
-}
-
-func (s *delayedStore) Append(ctx context.Context, id resourceid.ID, b format.Commit) (history.Resolution, error) {
-	serialized := b.Clone()
-	go func() {
-		defer close(s.done)
-		<-s.release
-		got, err := s.History.Append(s.forwardContext, id, serialized)
-		s.result <- appendResult{got, err}
-	}()
-	close(s.started)
-	<-ctx.Done()
-	return history.Resolution{}, ctx.Err()
-}
-
-// waitSignal bounds test failures, never operation ordering; channels provide
-// every synchronization edge in the fault scenario.
-func waitSignal(t *testing.T, done <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for test worker")
 	}
 }
 
@@ -173,5 +114,68 @@ func delayedRequest(t *testing.T, space backendSpace) {
 	page, err := backend.Read(context.Background(), id, history.ReadRequest{Through: r2, MaxCommits: 2})
 	if err != nil || page.Next != r2 || len(page.Commits) != 2 || !page.Commits[0].Commit.Equal(original) || !page.Commits[1].Commit.Equal(child) {
 		t.Fatalf("delayed acceptance bytes = %+v, %v", page, err)
+	}
+}
+
+// --- File-private state and helpers ---
+
+// lostAckBackend drops one successful backend receipt after real persistence.
+// History must preserve this uncertainty; the wrapper never retries the write.
+type lostAckBackend struct {
+	history.Backend
+	calls int
+	lost  error
+}
+
+func (s *lostAckBackend) Append(ctx context.Context, id resourceid.ID, expected history.CommitRef, b history.ByteCommit) (history.Observation, error) {
+	s.calls++
+	got, err := s.Backend.Append(ctx, id, expected, b)
+	if err == nil && got.Head == b.Ref && got.Commit == b.Ref && s.calls == 1 {
+		return history.Observation{}, s.lost
+	}
+	return got, err
+}
+
+// appendResult carries one worker's receipt without blocking its completion if
+// a test fails before collecting it.
+type appendResult struct {
+	resolution history.Resolution
+	err        error
+}
+
+// delayedStore models one serialized request already owned by a transport when
+// the caller abandons it. Forwarding is detached from caller cancellation, but
+// controlled by release. The backend itself never reports an accepted write as
+// canceled. Use only once; no request registry or retry machinery is involved.
+type delayedStore struct {
+	*history.History
+	started        chan struct{}
+	release        chan struct{}
+	done           chan struct{}
+	result         chan appendResult
+	forwardContext context.Context
+}
+
+func (s *delayedStore) Append(ctx context.Context, id resourceid.ID, b format.Commit) (history.Resolution, error) {
+	serialized := b.Clone()
+	go func() {
+		defer close(s.done)
+		<-s.release
+		got, err := s.History.Append(s.forwardContext, id, serialized)
+		s.result <- appendResult{got, err}
+	}()
+	close(s.started)
+	<-ctx.Done()
+	return history.Resolution{}, ctx.Err()
+}
+
+// waitSignal bounds test failures, never operation ordering; channels provide
+// every synchronization edge in the fault scenario.
+func waitSignal(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for test worker")
 	}
 }

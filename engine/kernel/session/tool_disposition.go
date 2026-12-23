@@ -77,46 +77,6 @@ type ToolIndeterminate = sessionformat.ToolIndeterminate
 // RequestID and CallID zero. Assignment shares storage; Clone detaches it.
 type ToolDisposition = sessionformat.ToolDisposition
 
-// checkToolDispositionSize bounds all retained branches before encoding, including
-// malformed unions; no output is cloned or JSON parsed by this sizing pass.
-func checkToolDispositionSize(v ToolDisposition, b *valueBudget) {
-	if v.Diagnostic != nil {
-		b.pointer()
-		b.text(*v.Diagnostic)
-	}
-	if v.Returned != nil {
-		b.pointer()
-		b.text(string(v.Returned.Status))
-		checkToolOutputSize(v.Returned.Output, b)
-	}
-	if v.NotInvoked != nil {
-		b.pointer()
-		b.text(string(v.NotInvoked.Reason))
-	}
-	if v.Indeterminate != nil {
-		b.pointer()
-		b.text(string(v.Indeterminate.Reason))
-		checkToolOutputSize(v.Indeterminate.Output, b)
-	}
-}
-
-// newToolDispositionRecord owns a complete outcome, never a truncated substitute.
-// Destination and zero DTO identities were checked by the caller. Bounded sizing
-// and codec validation precede materialization; failure returns nil.
-func newToolDispositionRecord(v ToolDisposition, call RequestedCallID, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	checkToolDispositionSize(v, &b)
-	if b.err != nil {
-		return nil, b.err
-	}
-	v.RunID, v.RequestID, v.CallID = call.requestID.runID.ordinal, call.requestID.requestOrdinal, call.ordinal
-	payload, err := codec.Encode(v, limits)
-	if err != nil {
-		return nil, err
-	}
-	return decodeMaterialized(format.Record{Kind: sessionformat.KindToolDisposition, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
 // ToolDispositionView retains immutable complete outcome backing for its lifetime.
 // Zero has no identity or branches. Navigation is O(1), borrowing descendants;
 // byte Copy detaches only the selected leaf, never sibling output.
@@ -153,4 +113,48 @@ type ToolNotInvokedView struct{ value *sessionformat.ToolNotInvoked }
 //dtogen:include
 type ToolIndeterminateView struct {
 	value *sessionformat.ToolIndeterminate
+}
+
+// --- Package-internal caller surface ---
+
+// newToolDispositionRecord owns a complete outcome, never a truncated substitute.
+// Destination and zero DTO identities were checked by the caller. Bounded sizing
+// and codec validation precede materialization; failure returns nil.
+func newToolDispositionRecord(v ToolDisposition, call RequestedCallID, limits codec.Limits) (*materializedRecord, error) {
+	b := newValueBudget(limits)
+	checkToolDispositionSize(v, &b)
+	if b.err != nil {
+		return nil, b.err
+	}
+	v.RunID, v.RequestID, v.CallID = call.requestID.runID.ordinal, call.requestID.requestOrdinal, call.ordinal
+	payload, err := codec.Encode(v, limits)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMaterialized(format.Record{Kind: sessionformat.KindToolDisposition, KindVersion: sessionformat.Version, Payload: payload}, limits)
+}
+
+// --- File-private helpers ---
+
+// checkToolDispositionSize bounds all retained branches before encoding, including
+// malformed unions; no output is cloned or JSON parsed by this sizing pass.
+func checkToolDispositionSize(v ToolDisposition, b *valueBudget) {
+	if v.Diagnostic != nil {
+		b.pointer()
+		b.text(*v.Diagnostic)
+	}
+	if v.Returned != nil {
+		b.pointer()
+		b.text(string(v.Returned.Status))
+		checkToolOutputSize(v.Returned.Output, b)
+	}
+	if v.NotInvoked != nil {
+		b.pointer()
+		b.text(string(v.NotInvoked.Reason))
+	}
+	if v.Indeterminate != nil {
+		b.pointer()
+		b.text(string(v.Indeterminate.Reason))
+		checkToolOutputSize(v.Indeterminate.Output, b)
+	}
 }

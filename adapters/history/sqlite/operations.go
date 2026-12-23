@@ -84,6 +84,57 @@ func (b *Backend) Append(ctx context.Context, id resourceid.ID, expected history
 	return history.Observation{Head: commit.Ref, Commit: commit.Ref}, nil
 }
 
+// Read checks both indexed boundaries even at EOF or a prefix. Candidate types,
+// lengths and caps are checked before fetching any governed payload; a later
+// failure discards the entire attempted page. Output owns its exact byte storage.
+func (b *Backend) Read(ctx context.Context, id resourceid.ID, r history.ByteReadRequest) ([]history.ByteCommit, error) {
+	ctx, done, err := b.admit(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if !validByteReadRequest(r) {
+		return nil, history.ErrInvalid
+	}
+	db, err := b.database(ctx, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if db == nil {
+		return nil, history.ErrNotFound
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fault(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	o, err := observe(ctx, tx, 0)
+	if err != nil {
+		return nil, fault(err)
+	}
+	if o.Head == (history.CommitRef{}) {
+		return nil, history.ErrNotFound
+	}
+	if err = validateReadBoundaries(ctx, tx, r); err != nil {
+		return nil, err
+	}
+	page, err := readPageRefs(ctx, tx, r)
+	if err != nil {
+		return nil, err
+	}
+	for i := range page {
+		if err = tx.QueryRowContext(ctx, `SELECT payload FROM commits WHERE seq=?`, page[i].Ref.Sequence).Scan(&page[i].Bytes); err != nil {
+			return nil, fault(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, fault(err)
+	}
+	return page, nil
+}
+
+// --- File-private helpers ---
+
 // observe checks head and requested evidence in the same transaction. An absent
 // ordinal at or below head is corrupt, not a fabricated zero observation.
 func observe(ctx context.Context, tx *sql.Tx, sequence int64) (history.Observation, error) {
@@ -195,55 +246,6 @@ func readPageRefs(ctx context.Context, tx *sql.Tx, r history.ByteReadRequest) ([
 		}
 		remaining -= size
 		page = append(page, history.ByteCommit{Ref: ref})
-	}
-	return page, nil
-}
-
-// Read checks both indexed boundaries even at EOF or a prefix. Candidate types,
-// lengths and caps are checked before fetching any governed payload; a later
-// failure discards the entire attempted page. Output owns its exact byte storage.
-func (b *Backend) Read(ctx context.Context, id resourceid.ID, r history.ByteReadRequest) ([]history.ByteCommit, error) {
-	ctx, done, err := b.admit(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	if !validByteReadRequest(r) {
-		return nil, history.ErrInvalid
-	}
-	db, err := b.database(ctx, id, false)
-	if err != nil {
-		return nil, err
-	}
-	if db == nil {
-		return nil, history.ErrNotFound
-	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, fault(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	o, err := observe(ctx, tx, 0)
-	if err != nil {
-		return nil, fault(err)
-	}
-	if o.Head == (history.CommitRef{}) {
-		return nil, history.ErrNotFound
-	}
-	if err = validateReadBoundaries(ctx, tx, r); err != nil {
-		return nil, err
-	}
-	page, err := readPageRefs(ctx, tx, r)
-	if err != nil {
-		return nil, err
-	}
-	for i := range page {
-		if err = tx.QueryRowContext(ctx, `SELECT payload FROM commits WHERE seq=?`, page[i].Ref.Sequence).Scan(&page[i].Bytes); err != nil {
-			return nil, fault(err)
-		}
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, fault(err)
 	}
 	return page, nil
 }

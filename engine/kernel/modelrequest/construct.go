@@ -61,6 +61,8 @@ func Construct(source Source, parameters format.ParametersV1, limits codec.Limit
 	return finalizeConstruction(request, parameters, limits)
 }
 
+// --- Package-internal caller surface ---
+
 // chronologicalSelection indexes associations only, retaining immutable views,
 // not payload copies or a second lifecycle aggregate. Its space is source-bounded.
 type chronologicalSelection struct {
@@ -76,6 +78,48 @@ type chronologicalSelection struct {
 	invoked      map[session.RequestedCallID]bool
 	bulk         map[session.RunID]bool
 }
+
+// inputParts resolves a selected whole submission without copying siblings.
+// Mid-conversation PromptInstructions contributions project chronologically into
+// Conversation inside <supplemental-instructions> rather than mutating the top
+// RootInstructions/UserInstructions fields, preserving prompt-cache prefix
+// stability across turns.
+func (s *chronologicalSelection) inputParts(v session.InputItemView) (session.ContentPartList, string, error) {
+	if id, ok := v.UserInputID(); ok {
+		input, found := s.inputs[id]
+		if !found {
+			return session.ContentPartList{}, "", errors.New("selected input is missing")
+		}
+		return input.Parts(), "", nil
+	}
+	inline, ok := v.Inline()
+	if !ok {
+		return session.ContentPartList{}, "", errors.New("selected input has no content branch")
+	}
+	if inline.Purpose() == sessionformat.PromptInstructions {
+		return inline.Parts(), "supplemental-instructions", nil
+	}
+	return inline.Parts(), "supplemental-context", nil
+}
+
+func (s *chronologicalSelection) private(v session.ModelResponseView) (session.OpaqueProviderDataView, bool, error) {
+	p, ok := v.Private()
+	if !ok {
+		return session.OpaqueProviderDataView{}, false, nil
+	}
+	origin := s.origins[v.RequestID()]
+	for _, selector := range s.parameters.PrivateReplay {
+		if selector.SourceAPI == origin.API() && selector.SourceModel == origin.Model() && selector.Producer == p.Producer() && selector.Format == p.Format() && selector.Version == p.Version() {
+			return p, true, nil
+		}
+	}
+	if s.parameters.OmitUnmatchedPrivate {
+		return session.OpaqueProviderDataView{}, false, nil
+	}
+	return session.OpaqueProviderDataView{}, false, ErrIncompatiblePrivateReplay
+}
+
+// --- File-private helpers ---
 
 func selectChronological(source Source, parameters format.ParametersV1) (chronologicalSelection, error) {
 	s := chronologicalSelection{source: source, parameters: parameters,
@@ -127,44 +171,4 @@ func selectChronological(source Source, parameters format.ParametersV1) (chronol
 		return chronologicalSelection{}, errors.New("model request source is pending or has no binding")
 	}
 	return s, nil
-}
-
-// inputParts resolves a selected whole submission without copying siblings.
-// Mid-conversation PromptInstructions contributions project chronologically into
-// Conversation inside <supplemental-instructions> rather than mutating the top
-// RootInstructions/UserInstructions fields, preserving prompt-cache prefix
-// stability across turns.
-func (s *chronologicalSelection) inputParts(v session.InputItemView) (session.ContentPartList, string, error) {
-	if id, ok := v.UserInputID(); ok {
-		input, found := s.inputs[id]
-		if !found {
-			return session.ContentPartList{}, "", errors.New("selected input is missing")
-		}
-		return input.Parts(), "", nil
-	}
-	inline, ok := v.Inline()
-	if !ok {
-		return session.ContentPartList{}, "", errors.New("selected input has no content branch")
-	}
-	if inline.Purpose() == sessionformat.PromptInstructions {
-		return inline.Parts(), "supplemental-instructions", nil
-	}
-	return inline.Parts(), "supplemental-context", nil
-}
-
-func (s *chronologicalSelection) private(v session.ModelResponseView) (session.OpaqueProviderDataView, bool, error) {
-	p, ok := v.Private()
-	if !ok {
-		return session.OpaqueProviderDataView{}, false, nil
-	}
-	origin := s.origins[v.RequestID()]
-	for _, selector := range s.parameters.PrivateReplay {
-		if selector.SourceAPI == origin.API() && selector.SourceModel == origin.Model() && selector.Producer == p.Producer() && selector.Format == p.Format() && selector.Version == p.Version() {
-			return p, true, nil
-		}
-	}
-	if s.parameters.OmitUnmatchedPrivate {
-		return session.OpaqueProviderDataView{}, false, nil
-	}
-	return session.OpaqueProviderDataView{}, false, ErrIncompatiblePrivateReplay
 }

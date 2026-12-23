@@ -61,49 +61,6 @@ type ResponseItem = sessionformat.ResponseItem
 // Assignment shares nested storage; Clone detaches it. Optional presence is retained.
 type ModelResponse = sessionformat.ModelResponse
 
-func checkModelResponseSize(v ModelResponse, b *valueBudget) {
-	b.text(string(v.Terminal))
-	checkEvidenceSize(v.Evidence, b)
-	checkOpaqueSize(v.Private, b)
-	if v.ProviderStopReason != nil {
-		b.pointer()
-		b.text(*v.ProviderStopReason)
-	}
-	b.collection(len(v.Items))
-	if b.err != nil {
-		return
-	}
-	for _, item := range v.Items {
-		if item.Content != nil {
-			b.pointer()
-			b.text(string(item.Content.Kind))
-			checkPartsSize(item.Content.Parts, b)
-		}
-		if item.Call != nil {
-			b.pointer()
-			b.text(item.Call.ProviderCallID)
-			b.text(item.Call.Name)
-			b.bytes(len(item.Call.Arguments))
-		}
-	}
-}
-
-// newModelResponseRecord owns a complete response, never a truncated subset.
-// Sizing precedes bounded encoding and materialization. Failure returns nil.
-func newModelResponseRecord(v ModelResponse, request ModelRequestID, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	checkModelResponseSize(v, &b)
-	if b.err != nil {
-		return nil, b.err
-	}
-	v.RunID, v.RequestID = request.runID.ordinal, request.requestOrdinal
-	payload, err := codec.Encode(v, limits)
-	if err != nil {
-		return nil, err
-	}
-	return decodeMaterialized(format.Record{Kind: sessionformat.KindModelResponse, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
 // ModelResponseView retains immutable complete-response backing for its lifetime.
 // Zero has no identity or items. Item navigation and structured-child access are
 // O(1); call lookup scans response order. Byte leaves borrow backing; Copy
@@ -203,3 +160,50 @@ type RequestedCallView struct {
 
 // ID returns the scoped call identity, derived from accepted call order.
 func (v RequestedCallView) ID() RequestedCallID { return v.id }
+
+// --- Package-internal caller surface ---
+
+// newModelResponseRecord owns a complete response, never a truncated subset.
+// Sizing precedes bounded encoding and materialization. Failure returns nil.
+func newModelResponseRecord(v ModelResponse, request ModelRequestID, limits codec.Limits) (*materializedRecord, error) {
+	b := newValueBudget(limits)
+	checkModelResponseSize(v, &b)
+	if b.err != nil {
+		return nil, b.err
+	}
+	v.RunID, v.RequestID = request.runID.ordinal, request.requestOrdinal
+	payload, err := codec.Encode(v, limits)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMaterialized(format.Record{Kind: sessionformat.KindModelResponse, KindVersion: sessionformat.Version, Payload: payload}, limits)
+}
+
+// --- File-private helpers ---
+
+func checkModelResponseSize(v ModelResponse, b *valueBudget) {
+	b.text(string(v.Terminal))
+	checkEvidenceSize(v.Evidence, b)
+	checkOpaqueSize(v.Private, b)
+	if v.ProviderStopReason != nil {
+		b.pointer()
+		b.text(*v.ProviderStopReason)
+	}
+	b.collection(len(v.Items))
+	if b.err != nil {
+		return
+	}
+	for _, item := range v.Items {
+		if item.Content != nil {
+			b.pointer()
+			b.text(string(item.Content.Kind))
+			checkPartsSize(item.Content.Parts, b)
+		}
+		if item.Call != nil {
+			b.pointer()
+			b.text(item.Call.ProviderCallID)
+			b.text(item.Call.Name)
+			b.bytes(len(item.Call.Arguments))
+		}
+	}
+}

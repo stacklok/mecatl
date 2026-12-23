@@ -8,7 +8,7 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-const valueImportPath = "github.com/stacklok/mecatl/engine/kernel/value"
+// --- Package-internal caller surface ---
 
 // primitiveName is an exact owner allowlist, not a serialization interface opt-in.
 func primitiveName(t types.Type) string {
@@ -134,3 +134,7 @@ func containsPrimitive(t types.Type, seen map[types.Type]bool) bool {
 	}
 	return false
 }
+
+// --- File-private state and helpers ---
+
+const valueImportPath = "github.com/stacklok/mecatl/engine/kernel/value"

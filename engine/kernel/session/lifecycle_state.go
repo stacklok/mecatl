@@ -9,6 +9,8 @@ import (
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 )
 
+// --- Package-internal caller surface ---
+
 // lifecycleState is the compact reconstructed lifecycle state, not history: immutable
 // records remain the source for historical facts. Its zero value is an uncreated,
 // idle session with no retained counts. Ending a run preserves every field except
@@ -158,6 +160,31 @@ func (a *admissionContext) admit(scope sessionid.SessionID, r *materializedRecor
 	return nil
 }
 
+// preflight revalidates owner-validated backing under current limits and supplies
+// enclosing scope to the same pinned-source admission used by additions and replay.
+func (s *Session) preflight(records []*materializedRecord, ref history.CommitRef, payloadBytes uint64) error {
+	a := newAdmission(s.state.view)
+	for _, r := range records {
+		if err := r.checkPayload(s.policy.PayloadLimits); err != nil {
+			return err
+		}
+		if err := a.admit(s.state.view.sessionID, r); err != nil {
+			return err
+		}
+	}
+	return s.reserveEnding(ref, a.candidate, s.state.records+len(records), s.state.payloadBytes+payloadBytes)
+}
+
+// nextOrdinal rejects overflow before consuming a provisional identifier.
+func nextOrdinal(n uint64) (uint64, error) {
+	if n == math.MaxUint64 {
+		return 0, codec.ErrLimitExceeded
+	}
+	return n + 1, nil
+}
+
+// --- File-private helpers ---
+
 // startRun proves the next run identity, retains the preceding run's final request
 // count if any, and resets only run-local state. Failure changes neither state nor counts.
 func (a *admissionContext) startRun(scope sessionid.SessionID, v sessionformat.RunStarted) error {
@@ -281,21 +308,6 @@ func (s lifecycleState) inputEligible() bool {
 	return s.created && s.activeRun != (RunID{}) && s.pending == (ModelRequestID{}) && s.calls == 0
 }
 
-// preflight revalidates owner-validated backing under current limits and supplies
-// enclosing scope to the same pinned-source admission used by additions and replay.
-func (s *Session) preflight(records []*materializedRecord, ref history.CommitRef, payloadBytes uint64) error {
-	a := newAdmission(s.state.view)
-	for _, r := range records {
-		if err := r.checkPayload(s.policy.PayloadLimits); err != nil {
-			return err
-		}
-		if err := a.admit(s.state.view.sessionID, r); err != nil {
-			return err
-		}
-	}
-	return s.reserveEnding(ref, a.candidate, s.state.records+len(records), s.state.payloadBytes+payloadBytes)
-}
-
 // reserveEnding prepares every actual minimal emergency ending after the ordinary
 // candidate has passed soft limits. Each ending must fit the resulting state under
 // the hard Session capacity policy and the History encoding policy, covering the
@@ -314,12 +326,4 @@ func (s *Session) reserveEnding(ref history.CommitRef, state lifecycleState, rec
 		}
 	}
 	return nil
-}
-
-// nextOrdinal rejects overflow before consuming a provisional identifier.
-func nextOrdinal(n uint64) (uint64, error) {
-	if n == math.MaxUint64 {
-		return 0, codec.ErrLimitExceeded
-	}
-	return n + 1, nil
 }

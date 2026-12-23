@@ -12,6 +12,8 @@ import (
 // History may preserve such records as opaque payloads.
 var ErrUnsupportedRecord = errors.New("unsupported session record kind or version")
 
+// --- Package-internal caller surface ---
+
 // materializedRecord is the shared immutable backing for proposals, admission, and
 // accepted views. value owns canonical encoded bytes; only the DTO variant selected
 // by value.Kind is valid and all others are zero. All nested storage is privately
@@ -104,6 +106,8 @@ func (r *materializedRecord) checkPayload(limits codec.Limits) error {
 	_, err := decodeMaterialized(r.value, limits)
 	return err
 }
+
+// --- File-private helpers ---
 
 // supportedRecord dispatches the closed kind set at the single supported version.
 func supportedRecord(kind string, version int64) bool {

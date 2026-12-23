@@ -31,6 +31,8 @@ type ObservedEvidenceView struct {
 	value *sessionformat.ObservedEvidence
 }
 
+// --- Package-internal caller surface ---
+
 func checkOpaqueSize(v *OpaqueProviderData, b *valueBudget) {
 	if v == nil {
 		return

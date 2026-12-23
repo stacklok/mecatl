@@ -66,6 +66,52 @@ func ParseJSON(data []byte, limits codec.Limits) (Value, error) {
 	return v, nil
 }
 
+// --- Package-internal caller surface ---
+
+// marshalJSON traverses views so authoring and admitted values share encoding
+// without coupling the encoder to mutable storage. It publishes output only after
+// success. One local depth counter bounds all descendants (including cycles),
+// without operational budgets, subtree validation passes or intermediate JSON.
+func marshalJSON(v View) ([]byte, error) {
+	out, err := appendJSON(nil, v, 0)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// appendJSONObject shares its caller's local depth; the map adds no wrapper node.
+func appendJSONObject(dst []byte, m MapView, depth int) ([]byte, error) {
+	if depth == maxLocalDepth && m.Len() != 0 {
+		return nil, ErrDepthExceeded
+	}
+	keys := make([]string, 0, m.Len())
+	for key := range m.All() {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	dst = append(dst, '{')
+	for i, key := range keys {
+		if i != 0 {
+			dst = append(dst, ',')
+		}
+		var err error
+		dst, err = appendJSONString(dst, key)
+		if err != nil {
+			return nil, err
+		}
+		dst = append(dst, ':')
+		child, _ := m.Get(key)
+		dst, err = appendJSON(dst, child, depth+1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return append(dst, '}'), nil
+}
+
+// --- File-private state and helpers ---
+
 // jsonParser reserves children incrementally because JSON has no declared counts.
 // Each node/header is reserved before reading it; each collection item before
 // retaining it. Keys count as nodes, pairs as one collection element, as in Budget.
@@ -215,18 +261,6 @@ func (p *jsonParser) close(want json.Delim) error {
 	return nil
 }
 
-// marshalJSON traverses views so authoring and admitted values share encoding
-// without coupling the encoder to mutable storage. It publishes output only after
-// success. One local depth counter bounds all descendants (including cycles),
-// without operational budgets, subtree validation passes or intermediate JSON.
-func marshalJSON(v View) ([]byte, error) {
-	out, err := appendJSON(nil, v, 0)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func appendJSON(dst []byte, v View, depth int) ([]byte, error) {
 	if depth > maxLocalDepth {
 		return nil, ErrDepthExceeded
@@ -271,36 +305,6 @@ func appendJSON(dst []byte, v View, depth int) ([]byte, error) {
 	default:
 		return nil, codec.ErrInvalidData
 	}
-}
-
-// appendJSONObject shares its caller's local depth; the map adds no wrapper node.
-func appendJSONObject(dst []byte, m MapView, depth int) ([]byte, error) {
-	if depth == maxLocalDepth && m.Len() != 0 {
-		return nil, ErrDepthExceeded
-	}
-	keys := make([]string, 0, m.Len())
-	for key := range m.All() {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	dst = append(dst, '{')
-	for i, key := range keys {
-		if i != 0 {
-			dst = append(dst, ',')
-		}
-		var err error
-		dst, err = appendJSONString(dst, key)
-		if err != nil {
-			return nil, err
-		}
-		dst = append(dst, ':')
-		child, _ := m.Get(key)
-		dst, err = appendJSON(dst, child, depth+1)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return append(dst, '}'), nil
 }
 
 // appendJSONString uses the standard library's escaping, but rejects invalid

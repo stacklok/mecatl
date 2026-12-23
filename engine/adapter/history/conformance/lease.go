@@ -13,27 +13,7 @@ import (
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 )
 
-// most is 60% of ttl: two steps pass one expiry but not a refreshed one.
-func most(ttl time.Duration) time.Duration { return ttl * 6 / 10 }
-
-// wantClaim requires Claim to return want, or a strictly higher generation than
-// above when want is zero.
-func wantClaim(t *testing.T, h Harness, b groupstorage.Backend, acq groupstorage.AcquisitionID, above, want groupstorage.Generation) groupstorage.Generation {
-	t.Helper()
-	got, err := b.Claim(context.Background(), acq, h.LeaseTTL)
-	if err != nil || got == 0 || (want != 0 && got != want) || (want == 0 && got <= above) {
-		t.Fatalf("Claim = %d, %v; want %d or above %d", got, err, want, above)
-	}
-	return got
-}
-
-// wantHeld requires a competing Claim to fail with ErrHeld.
-func wantHeld(t *testing.T, h Harness, b groupstorage.Backend, acq groupstorage.AcquisitionID) {
-	t.Helper()
-	if got, err := b.Claim(context.Background(), acq, h.LeaseTTL); !errors.Is(err, groupstorage.ErrHeld) || got != 0 {
-		t.Fatalf("competing Claim = %d, %v; want ErrHeld", got, err)
-	}
-}
+// --- Package-internal caller surface ---
 
 func openGroup(t *testing.T, h Harness) {
 	if b, err := h.Store.OpenGroup(context.Background(), groupid.GroupID{}); !errors.Is(err, groupstorage.ErrInvalid) || b != nil {
@@ -259,5 +239,29 @@ func concurrentClaim(t *testing.T, h Harness) {
 	}
 	if granted != 1 {
 		t.Fatalf("%d concurrent claims granted; want exactly 1", granted)
+	}
+}
+
+// --- File-private helpers ---
+
+// most is 60% of ttl: two steps pass one expiry but not a refreshed one.
+func most(ttl time.Duration) time.Duration { return ttl * 6 / 10 }
+
+// wantClaim requires Claim to return want, or a strictly higher generation than
+// above when want is zero.
+func wantClaim(t *testing.T, h Harness, b groupstorage.Backend, acq groupstorage.AcquisitionID, above, want groupstorage.Generation) groupstorage.Generation {
+	t.Helper()
+	got, err := b.Claim(context.Background(), acq, h.LeaseTTL)
+	if err != nil || got == 0 || (want != 0 && got != want) || (want == 0 && got <= above) {
+		t.Fatalf("Claim = %d, %v; want %d or above %d", got, err, want, above)
+	}
+	return got
+}
+
+// wantHeld requires a competing Claim to fail with ErrHeld.
+func wantHeld(t *testing.T, h Harness, b groupstorage.Backend, acq groupstorage.AcquisitionID) {
+	t.Helper()
+	if got, err := b.Claim(context.Background(), acq, h.LeaseTTL); !errors.Is(err, groupstorage.ErrHeld) || got != 0 {
+		t.Fatalf("competing Claim = %d, %v; want ErrHeld", got, err)
 	}
 }

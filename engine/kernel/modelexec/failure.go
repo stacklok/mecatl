@@ -169,6 +169,8 @@ func (m FailureMetadata) Validate() error {
 	return nil
 }
 
+// --- Package-internal caller surface ---
+
 // validHTTPStatus reports whether code is absent (0) or in the HTTP status
 // range 100..599. FailureMetadata and InvocationStatus share this field rule.
 func validHTTPStatus(code int) bool {

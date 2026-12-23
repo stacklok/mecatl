@@ -20,17 +20,6 @@ import (
 // Provisional: revisit naming and multi-provider registration during #2667.
 const API = "openai-responses"
 
-const (
-	defaultBaseURL = "https://api.openai.com/v1"
-	// defaultMaxResponseBytes bounds cumulative raw SSE wire bytes per invocation
-	// (64 MiB). Per-token Responses SSE delta frames carry ~200-300 bytes of JSON
-	// envelope each and terminal done/completed events repeat the full output, so
-	// 64 MiB comfortably covers max-length (128k+ output token) turns while still
-	// bounding untrusted upstream traffic before commit-time payload limits run.
-	defaultMaxResponseBytes      = int64(64 << 20)
-	defaultResponseHeaderTimeout = 60 * time.Second
-)
-
 // Invoker implements modelexec.Invoker over the OpenAI Responses streaming SSE
 // wire protocol. Construct it with New; a zero Invoker is not usable. Invoker
 // is safe for concurrent Invoke calls across sessions because all per-invocation
@@ -49,16 +38,6 @@ var _ modelexec.Invoker = (*Invoker)(nil)
 
 // Option configures an Invoker constructed by New.
 type Option func(*config)
-
-type config struct {
-	apiKey           string
-	baseURL          string
-	httpClient       *http.Client
-	selectedRoute    string
-	maxResponseBytes int64
-	clock            func() time.Time
-	extra            []option.RequestOption
-}
 
 // WithAPIKey sets the API key sent in HTTP Authorization headers. Credentials
 // are never read from the process environment and never copied into Outcome,
@@ -233,6 +212,29 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		}, nil
 	}
 	return tr.finish(), nil
+}
+
+// --- File-private state and helpers ---
+
+const (
+	defaultBaseURL = "https://api.openai.com/v1"
+	// defaultMaxResponseBytes bounds cumulative raw SSE wire bytes per invocation
+	// (64 MiB). Per-token Responses SSE delta frames carry ~200-300 bytes of JSON
+	// envelope each and terminal done/completed events repeat the full output, so
+	// 64 MiB comfortably covers max-length (128k+ output token) turns while still
+	// bounding untrusted upstream traffic before commit-time payload limits run.
+	defaultMaxResponseBytes      = int64(64 << 20)
+	defaultResponseHeaderTimeout = 60 * time.Second
+)
+
+type config struct {
+	apiKey           string
+	baseURL          string
+	httpClient       *http.Client
+	selectedRoute    string
+	maxResponseBytes int64
+	clock            func() time.Time
+	extra            []option.RequestOption
 }
 
 // sessionIDHeaderName carries the Session identity as a non-authoritative

@@ -36,14 +36,6 @@ func NewRunID(sessionID sessionid.SessionID, component uint64) (RunID, error) {
 	return id, nil
 }
 
-// validateOrdinal checks the local occurrence ordinal.
-func (v RunID) validateOrdinal() error {
-	if v.ordinal == 0 {
-		return errors.New("run ordinal must be positive")
-	}
-	return nil
-}
-
 // Validate checks local identity validity without mutation or Session lookup.
 // It does not establish acceptance or monotonic allocation.
 func (v RunID) Validate() error {
@@ -65,4 +57,14 @@ func (v RunID) String() string {
 		return ""
 	}
 	return v.sessionID.String() + ":run:" + strconv.FormatUint(v.ordinal, 10)
+}
+
+// --- File-private helpers ---
+
+// validateOrdinal checks the local occurrence ordinal.
+func (v RunID) validateOrdinal() error {
+	if v.ordinal == 0 {
+		return errors.New("run ordinal must be positive")
+	}
+	return nil
 }

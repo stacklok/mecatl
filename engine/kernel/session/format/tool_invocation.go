@@ -67,6 +67,8 @@ func (v ToolInvocation) Validate() error {
 	})
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal bounds immediate values before scanning or allocating the set.
 func (v ToolInvocation) validateLocal() error {
 	if v.RunID == 0 || v.RequestID == 0 || v.CallID == 0 {

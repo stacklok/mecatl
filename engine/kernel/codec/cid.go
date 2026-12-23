@@ -1,10 +1,5 @@
 package codec
 
-const (
-	cidTag        = 42
-	cidLinkLength = 37
-)
-
 // CheckCIDLink accounts the fixed DAG-CBOR link framing at depth: tag 42 and
 // its 37-byte byte-string child consume two nodes, 55 estimated bytes, and no
 // collection declaration. It does not inspect identity bytes or validate a CID
@@ -60,3 +55,10 @@ func AppendCIDLink(dst []byte, value [36]byte) []byte {
 	dst = append(dst, 0xd8, cidTag, 0x58, cidLinkLength, 0)
 	return append(dst, value[:]...)
 }
+
+// --- File-private state and helpers ---
+
+const (
+	cidTag        = 42
+	cidLinkLength = 37
+)

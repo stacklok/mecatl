@@ -7,6 +7,8 @@ import (
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 )
 
+// --- Package-internal caller surface ---
+
 // activeToolResponse tracks only the latest response's call membership and pairing,
 // not historical joins. It and its call slice are immutable (copy-on-write on each
 // tool addition) so shallow admission copies and pinned snapshots never share
@@ -23,25 +25,6 @@ type activeToolResponse struct {
 type activeToolCall struct {
 	invocation *sessionformat.ToolInvocation
 	settled    bool
-}
-
-// toolCall returns only a member of the matching response in the active run.
-// Reconstructing a scoped identity is not sufficient evidence of membership.
-func (s lifecycleState) toolCall(id RequestedCallID) (activeToolCall, bool) {
-	if s.activeRun == (RunID{}) || id.requestID.runID != s.activeRun || s.tools == nil || id.requestID != s.tools.request || id.ordinal == 0 || id.ordinal > uint64(len(s.tools.calls)) {
-		return activeToolCall{}, false
-	}
-	return s.tools.calls[id.ordinal-1], true
-}
-
-// replaceToolCall publishes fresh candidate-owned storage after all checks pass.
-func (s *lifecycleState) replaceToolCall(id RequestedCallID, call activeToolCall) {
-	// Cloning preserves source/candidate isolation, but updating n calls in a
-	// response copies O(n²) entries overall. Revisit if large tool batches make
-	// this copying a performance problem.
-	calls := slices.Clone(s.tools.calls)
-	calls[id.ordinal-1] = call
-	s.tools = &activeToolResponse{request: s.tools.request, calls: calls}
 }
 
 // admitToolInvocation requires accepted response membership and settled
@@ -81,4 +64,25 @@ func (a *admissionContext) admitToolDisposition(scope sessionid.SessionID, v ses
 	a.candidate.replaceToolCall(id, call)
 	a.candidate.calls--
 	return nil
+}
+
+// --- File-private helpers ---
+
+// toolCall returns only a member of the matching response in the active run.
+// Reconstructing a scoped identity is not sufficient evidence of membership.
+func (s lifecycleState) toolCall(id RequestedCallID) (activeToolCall, bool) {
+	if s.activeRun == (RunID{}) || id.requestID.runID != s.activeRun || s.tools == nil || id.requestID != s.tools.request || id.ordinal == 0 || id.ordinal > uint64(len(s.tools.calls)) {
+		return activeToolCall{}, false
+	}
+	return s.tools.calls[id.ordinal-1], true
+}
+
+// replaceToolCall publishes fresh candidate-owned storage after all checks pass.
+func (s *lifecycleState) replaceToolCall(id RequestedCallID, call activeToolCall) {
+	// Cloning preserves source/candidate isolation, but updating n calls in a
+	// response copies O(n²) entries overall. Revisit if large tool batches make
+	// this copying a performance problem.
+	calls := slices.Clone(s.tools.calls)
+	calls[id.ordinal-1] = call
+	s.tools = &activeToolResponse{request: s.tools.request, calls: calls}
 }

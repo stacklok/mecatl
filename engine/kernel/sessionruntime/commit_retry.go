@@ -199,9 +199,6 @@ type CommitStatusEvent struct {
 
 // --- Package-internal caller surface ---
 
-// enabled reports whether p activates automatic commit retries.
-func (p CommitRetryPolicy) enabled() bool { return p.BaseBackoff > 0 }
-
 // clone detaches e for independent subscriber or snapshot ownership.
 func (e CommitStatusEvent) clone() CommitStatusEvent {
 	e.Status = e.Status.Clone()
@@ -253,6 +250,9 @@ func (r *SessionRuntime) runGate(run *Run) sessiongate.Access {
 }
 
 // --- File-private retryingGate decorator and helpers ---
+
+// enabled reports whether p activates automatic commit retries.
+func (p CommitRetryPolicy) enabled() bool { return p.BaseBackoff > 0 }
 
 // retryingGate wraps base so Commit automatically retries transient
 // session.ErrAcceptanceUnknown outcomes via base.Retry under policy and clock,

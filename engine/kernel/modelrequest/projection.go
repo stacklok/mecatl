@@ -8,6 +8,8 @@ import (
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
 
+// --- Package-internal caller surface ---
+
 // project materializes owned request content from the selected immutable views.
 // Final encoding validates the complete request and enforces codec limits.
 func (s *chronologicalSelection) project() (format.RequestV1, error) {
@@ -27,25 +29,6 @@ func (s *chronologicalSelection) project() (format.RequestV1, error) {
 	}
 	out.Conversation = conversation
 	return out, nil
-}
-
-// projectParts copies nonempty content and optionally frames an inline contribution.
-func projectParts(v session.ContentPartList, frame string) []sessionformat.ContentPart {
-	var out []sessionformat.ContentPart
-	for i := 0; i < v.Len(); i++ {
-		part := v.At(i)
-		if text, ok := part.Text(); ok && text == "" {
-			continue
-		}
-		if len(out) == 0 && frame != "" {
-			out = append(out, textPart("<"+frame+">\n"))
-		}
-		out = append(out, part.MutableClone())
-	}
-	if len(out) != 0 && frame != "" {
-		out = append(out, textPart("\n</"+frame+">"))
-	}
-	return coalesceTextParts(out)
 }
 
 // coalesceTextParts joins adjacent text without inserting separators. Media parts
@@ -73,6 +56,27 @@ func coalesceTextParts(parts []sessionformat.ContentPart) []sessionformat.Conten
 
 func textPart(text string) sessionformat.ContentPart {
 	return sessionformat.ContentPart{Text: &text}
+}
+
+// --- File-private helpers ---
+
+// projectParts copies nonempty content and optionally frames an inline contribution.
+func projectParts(v session.ContentPartList, frame string) []sessionformat.ContentPart {
+	var out []sessionformat.ContentPart
+	for i := 0; i < v.Len(); i++ {
+		part := v.At(i)
+		if text, ok := part.Text(); ok && text == "" {
+			continue
+		}
+		if len(out) == 0 && frame != "" {
+			out = append(out, textPart("<"+frame+">\n"))
+		}
+		out = append(out, part.MutableClone())
+	}
+	if len(out) != 0 && frame != "" {
+		out = append(out, textPart("\n</"+frame+">"))
+	}
+	return coalesceTextParts(out)
 }
 
 func projectBlocks(v session.InstructionBlockList) []format.ContentBlock {

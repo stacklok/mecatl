@@ -50,19 +50,6 @@ func (v UsageReport) Validate() error {
 	return nil
 }
 
-// validateLocal checks state after bounded codec traversal checks child payloads.
-func (v UsageReport) validateLocal() error {
-	switch v.State {
-	case UsageReportActive:
-		return nil
-	case UsageReportWithdrawn:
-		if len(v.Buckets) == 0 {
-			return nil
-		}
-	}
-	return errors.New("invalid usage report state or withdrawal payload")
-}
-
 // UsageBucket is one producer-asserted disjoint measurement. Identical selected
 // labels may occur in multiple buckets; labels do not prove overlap or uniqueness.
 // Its zero Go value is valid unknown consumption, not numerical zero; counter-only
@@ -97,16 +84,6 @@ func (v UsageBucket) Validate() error {
 	return v.Counters.Validate()
 }
 
-// validateLocal checks labels after bounded codec traversal validates Counters.
-func (v UsageBucket) validateLocal() error {
-	for _, label := range []*string{v.SelectedRoute, v.SelectedModel} {
-		if label != nil && (*label == "" || !utf8.ValidString(*label)) {
-			return errors.New("selected usage label requires nonempty UTF-8")
-		}
-	}
-	return nil
-}
-
 // UsageCounters contains exactly five optional nonnegative token counts. Input
 // and Output are inclusive; cache and reasoning breakdowns are not added again.
 // No accounting equations, estimates, totals, prices or spend are inferred.
@@ -132,6 +109,31 @@ func (v UsageCounters) Validate() error {
 	for _, n := range []*int64{v.Input, v.Output, v.CacheRead, v.CacheWrite, v.Reasoning} {
 		if n != nil && *n < 0 {
 			return errors.New("usage count must be nonnegative")
+		}
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks state after bounded codec traversal checks child payloads.
+func (v UsageReport) validateLocal() error {
+	switch v.State {
+	case UsageReportActive:
+		return nil
+	case UsageReportWithdrawn:
+		if len(v.Buckets) == 0 {
+			return nil
+		}
+	}
+	return errors.New("invalid usage report state or withdrawal payload")
+}
+
+// validateLocal checks labels after bounded codec traversal validates Counters.
+func (v UsageBucket) validateLocal() error {
+	for _, label := range []*string{v.SelectedRoute, v.SelectedModel} {
+		if label != nil && (*label == "" || !utf8.ValidString(*label)) {
+			return errors.New("selected usage label requires nonempty UTF-8")
 		}
 	}
 	return nil

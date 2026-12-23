@@ -33,14 +33,6 @@ func (v ContentSource) Validate() error {
 	return nil
 }
 
-// validateLocal checks the explanation after bounded traversal validates children.
-func (v ContentSource) validateLocal() error {
-	if v.Description == "" || !utf8.ValidString(v.Description) {
-		return errors.New("content source requires a nonempty UTF-8 description")
-	}
-	return nil
-}
-
 // WorkspaceFileSource is a slash-separated workspace-relative file label, not a
 // global locator or permission to read. Load never re-reads it.
 //
@@ -55,6 +47,16 @@ type WorkspaceFileSource struct {
 func (v WorkspaceFileSource) Validate() error {
 	if v.Path == "." || !fs.ValidPath(v.Path) {
 		return errors.New("workspace file requires a relative file path")
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks the explanation after bounded traversal validates children.
+func (v ContentSource) validateLocal() error {
+	if v.Description == "" || !utf8.ValidString(v.Description) {
+		return errors.New("content source requires a nonempty UTF-8 description")
 	}
 	return nil
 }

@@ -189,16 +189,7 @@ type Observer struct {
 	OnProgress func(Progress)
 }
 
-// branchCount returns how many union branches of p are set.
-func (p Progress) branchCount() int {
-	n := 0
-	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
-		if set {
-			n++
-		}
-	}
-	return n
-}
+// --- Package-internal caller surface ---
 
 // validateAndDetachProgress checks one Progress update against limits and
 // returns a detached copy, or false if the update must be dropped. Bounds
@@ -228,6 +219,19 @@ func validateAndDetachProgress(p Progress, limits codec.Limits) (Progress, bool)
 		out.Status.NextAttemptAt = out.Status.NextAttemptAt.UTC().Round(0)
 	}
 	return out, true
+}
+
+// --- File-private helpers ---
+
+// branchCount returns how many union branches of p are set.
+func (p Progress) branchCount() int {
+	n := 0
+	for _, set := range []bool{p.ContentDelta != nil, p.CallDelta != nil, p.UsageSnapshot != nil, p.Status != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
 }
 
 // validContentDelta validates one ContentDelta against per-update bounds.

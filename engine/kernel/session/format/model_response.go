@@ -99,16 +99,6 @@ func (v ResponseContent) Validate() error {
 	return nil
 }
 
-// validateLocal checks kind after bounded codec traversal validates Parts.
-func (v ResponseContent) validateLocal() error {
-	switch v.Kind {
-	case ResponseContentOutput, ResponseContentReasoning, ResponseContentRefusal:
-		return nil
-	default:
-		return errors.New("unknown response content kind")
-	}
-}
-
 // ResponseItem preserves one ordered response occurrence. Exactly one branch is
 // required; assignment shares its selected child and Clone detaches it.
 //
@@ -132,14 +122,6 @@ func (v ResponseItem) Validate() error {
 		return v.Content.Validate()
 	}
 	return v.Call.Validate()
-}
-
-// validateLocal checks the union after bounded codec traversal validates children.
-func (v ResponseItem) validateLocal() error {
-	if (v.Content == nil) == (v.Call == nil) {
-		return errors.New("response item requires exactly one branch")
-	}
-	return nil
 }
 
 // ModelResponse is an atomic terminal provider response. Private is one
@@ -195,6 +177,26 @@ func (v ModelResponse) Validate() error {
 		}
 	}
 	return v.validateLocal()
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks kind after bounded codec traversal validates Parts.
+func (v ResponseContent) validateLocal() error {
+	switch v.Kind {
+	case ResponseContentOutput, ResponseContentReasoning, ResponseContentRefusal:
+		return nil
+	default:
+		return errors.New("unknown response content kind")
+	}
+}
+
+// validateLocal checks the union after bounded codec traversal validates children.
+func (v ResponseItem) validateLocal() error {
+	if (v.Content == nil) == (v.Call == nil) {
+		return errors.New("response item requires exactly one branch")
+	}
+	return nil
 }
 
 // validateLocal checks immediate fields and response-local nonempty provider

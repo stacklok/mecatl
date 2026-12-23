@@ -11,6 +11,27 @@ import (
 	driverSQLite "modernc.org/sqlite"
 )
 
+// --- Package-internal caller surface ---
+
+func openDatabase(path string, create bool) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: path}
+	q := url.Values{"_txlock": {"immediate"}, "mode": {"rw"}}
+	if create {
+		q.Set("mode", "rwc")
+	}
+	u.RawQuery = q.Encode()
+	c, err := driverSQLite.NewConnector(u.String())
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(connector{Connector: c, create: create})
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	return db, nil
+}
+
+// --- File-private state and helpers ---
+
 // connector establishes and verifies policy on every physical connection using
 // the caller context. DSN _pragma uses Background in this driver and is avoided.
 // Returning the original connection preserves all driver optional interfaces.
@@ -62,21 +83,4 @@ func configure(ctx context.Context, c driver.Conn, create bool) error {
 		}
 	}
 	return nil
-}
-
-func openDatabase(path string, create bool) (*sql.DB, error) {
-	u := url.URL{Scheme: "file", Path: path}
-	q := url.Values{"_txlock": {"immediate"}, "mode": {"rw"}}
-	if create {
-		q.Set("mode", "rwc")
-	}
-	u.RawQuery = q.Encode()
-	c, err := driverSQLite.NewConnector(u.String())
-	if err != nil {
-		return nil, err
-	}
-	db := sql.OpenDB(connector{Connector: c, create: create})
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	return db, nil
 }

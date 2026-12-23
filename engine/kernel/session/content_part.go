@@ -6,6 +6,14 @@ import sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 // Assignment borrows pointers and bytes; Clone detaches them.
 type ContentPart = sessionformat.ContentPart
 
+// ContentPartView retains immutable backing storage. Capture and navigation cost
+// O(1); zero has neither union branch present.
+//
+//dtogen:include
+type ContentPartView struct{ value *sessionformat.ContentPart }
+
+// --- Package-internal caller surface ---
+
 func checkContentPartSize(v ContentPart, b *valueBudget) {
 	if v.Text != nil {
 		b.pointer()
@@ -16,12 +24,6 @@ func checkContentPartSize(v ContentPart, b *valueBudget) {
 		checkMediaSize(*v.Media, b)
 	}
 }
-
-// ContentPartView retains immutable backing storage. Capture and navigation cost
-// O(1); zero has neither union branch present.
-//
-//dtogen:include
-type ContentPartView struct{ value *sessionformat.ContentPart }
 
 // checkPartsSize bounds collections and nested data before validation or encoding.
 func checkPartsSize(v []ContentPart, b *valueBudget) {

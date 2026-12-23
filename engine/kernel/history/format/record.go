@@ -26,6 +26,14 @@ type Record struct {
 	Payload []byte `cbor:"p"`
 }
 
+// Validate checks the record envelope without interpreting its opaque payload or
+// restricting kind namespaces or positive versions. It neither mutates nor
+// freezes storage and applies no resource budget. Keep the input stable during
+// the call. Validation establishes no acceptance or authorization.
+func (r Record) Validate() error { return r.validateCBOR() }
+
+// --- Package-internal caller surface ---
+
 // validateCBOR checks the local record envelope without interpreting payloads.
 func (r Record) validateCBOR() error {
 	if r.Kind == "" || !utf8.ValidString(r.Kind) {
@@ -36,9 +44,3 @@ func (r Record) validateCBOR() error {
 	}
 	return nil
 }
-
-// Validate checks the record envelope without interpreting its opaque payload or
-// restricting kind namespaces or positive versions. It neither mutates nor
-// freezes storage and applies no resource budget. Keep the input stable during
-// the call. Validation establishes no acceptance or authorization.
-func (r Record) Validate() error { return r.validateCBOR() }

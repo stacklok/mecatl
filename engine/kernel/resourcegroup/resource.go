@@ -15,6 +15,8 @@ type Resource interface {
 	Shutdown(ctx context.Context) error
 }
 
+// --- Package-internal caller surface ---
+
 // safeShutdown calls r.Shutdown, converting a panic into an error so one
 // misbehaving resource cannot block or crash sibling teardown.
 func safeShutdown(ctx context.Context, r Resource) (err error) {

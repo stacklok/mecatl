@@ -15,19 +15,6 @@ import (
 
 var _ resourcegroup.Resource = (*SessionRuntime)(nil)
 
-// runtimeMode is the runtime's exclusive active mode.
-type runtimeMode int
-
-const (
-	// modeIdle admits Commit, CloseInterruptedRun, StartRun, and Reload.
-	modeIdle runtimeMode = iota
-	// modeCommit owns an out-of-band Commit or CloseInterruptedRun, running or
-	// paused on unknown acceptance, and its WaitCommit/RetryCommit.
-	modeCommit
-	// modeRun owns one Run, driven or paused, until it is done.
-	modeRun
-)
-
 // SessionRuntime is the live execution owner of one Session under a hosting
 // group. Obtain it from Create or Load; zero is unusable and it must not be
 // copied after use. It is safe for concurrent use.
@@ -83,69 +70,6 @@ type SessionRuntime struct {
 	stateChanged chan struct{}
 }
 
-// newRuntime wraps sess in a gate whose Reload replays hist. r exists before
-// the gate so the gate's OnCommit can publish every commit, including
-// Create's root commit.
-func newRuntime(h *resourcegroup.Handle, id sessionid.SessionID, cfg Config, hist *history.History, sess *session.Session) (*SessionRuntime, error) {
-	r := &SessionRuntime{
-		handle: h, sessionID: id, cfg: cfg,
-		published:    sess.Snapshot(),
-		subs:         map[*Subscription]struct{}{},
-		stateChanged: make(chan struct{}),
-		shutdownWake: make(chan struct{}),
-		drainStop:    make(chan struct{}),
-	}
-	gate, err := sessiongate.New(h, sess, cfg.gateConfig(func(ctx context.Context) (*session.Session, error) {
-		return session.Load(ctx, hist, id, cfg.Session)
-	}, r.onCommit))
-	if err != nil {
-		return nil, err
-	}
-	r.gate = gate
-	return r, nil
-}
-
-// onCommit runs once per locally applied accepted commit in acceptance order,
-// advancing published, updating run identities/provisional state, and
-// publishing EventCommitted. O(records in the commit).
-func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.CommitResult) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.published = next
-	r.commitStatus = nil
-	ev := &CommittedEvent{PrevHead: prev.Head(), Snapshot: next, ReloadRequired: res.ReloadRequired}
-	scope, cleared := pruneCommitStatus, session.ModelRequestID{}
-	if r.mode == modeCommit && r.commit != nil {
-		ev.Source = r.commit.source
-	} else if run := r.run; r.mode == modeRun && run != nil {
-		ev.Source, ev.Run = CommitSourceRun, run
-		if recs, err := next.RecordsBetween(prev.Head(), next.Head()); err == nil {
-			for rec := range recs {
-				if mr, ok := rec.ModelRequest(); ok {
-					run.acceptedRunID, run.acceptedRequestID = mr.ID().RunID(), mr.ID()
-				}
-				if r.provisional != nil && resolvesRequest(rec, r.provisional.requestID) {
-					scope |= pruneRequest
-					cleared = r.provisional.requestID
-					r.provisional = nil
-				}
-			}
-		}
-	}
-	r.publishLocked(Event{Kind: EventCommitted, Committed: ev}, scope, cleared)
-}
-
-// resolvesRequest reports whether rec is request's accepted outcome.
-func resolvesRequest(rec session.RecordView, request session.ModelRequestID) bool {
-	if v, ok := rec.ModelResponse(); ok {
-		return v.RequestID() == request
-	}
-	if v, ok := rec.InvocationFailure(); ok {
-		return v.RequestID() == request
-	}
-	return false
-}
-
 // GroupID returns the hosting group's stable identity, or zero for a zero/nil
 // runtime. It does not assert that the runtime is still resident or authorized.
 func (r *SessionRuntime) GroupID() groupid.GroupID {
@@ -167,14 +91,6 @@ func (r *SessionRuntime) SessionID() sessionid.SessionID {
 // ID returns the same stable identity as SessionID, including zero on nil/zero
 // runtimes.
 func (r *SessionRuntime) ID() sessionid.SessionID { return r.SessionID() }
-
-// valid reports whether r was built by Create or Load.
-func (r *SessionRuntime) valid() bool { return r != nil && r.handle != nil && r.gate != nil }
-
-// validGroup reports whether g can host a resource.
-func validGroup(g *resourcegroup.Group) bool {
-	return g != nil && g.GroupID() != (groupid.GroupID{})
-}
 
 // Create allocates a new Session in g, commits its creation record, and returns
 // the live runtime with its SessionID. Group, config, and ctx are validated
@@ -255,37 +171,6 @@ func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, c
 		}
 		return newRuntime(h, id, cfg, hist, sess)
 	})
-}
-
-// broadcastLocked wakes every goroutine waiting for active work to finish.
-func (r *SessionRuntime) broadcastLocked() {
-	close(r.stateChanged)
-	r.stateChanged = make(chan struct{})
-}
-
-// ownedLocked reports Shutdown, then loss of group ownership.
-func (r *SessionRuntime) ownedLocked() error {
-	if r.closing {
-		return resourcegroup.ErrGroupShuttingDown
-	}
-	return r.handle.Context().Err()
-}
-
-// claimLocked checks that r can start new mode-owning work; any active mode or
-// Reload returns sessiongate.ErrBusy.
-func (r *SessionRuntime) claimLocked() error {
-	if err := r.ownedLocked(); err != nil {
-		return err
-	}
-	if r.mode != modeIdle || r.reloading {
-		return sessiongate.ErrBusy
-	}
-	return nil
-}
-
-// activeLocked reports whether a runtime goroutine or Reload is still working.
-func (r *SessionRuntime) activeLocked() bool {
-	return r.reloading || (r.run != nil && r.run.state == RunStateRunning) || (r.commit != nil && r.commit.running)
 }
 
 // Snapshot returns the latest locally applied accepted state without waiting
@@ -428,4 +313,123 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 		return errors.Join(sessiongate.ErrUnresolvedWork, drainCtx.Err())
 	}
 	return gateErr
+}
+
+// --- Package-internal caller surface ---
+
+// runtimeMode is the runtime's exclusive active mode.
+type runtimeMode int
+
+const (
+	// modeIdle admits Commit, CloseInterruptedRun, StartRun, and Reload.
+	modeIdle runtimeMode = iota
+	// modeCommit owns an out-of-band Commit or CloseInterruptedRun, running or
+	// paused on unknown acceptance, and its WaitCommit/RetryCommit.
+	modeCommit
+	// modeRun owns one Run, driven or paused, until it is done.
+	modeRun
+)
+
+// valid reports whether r was built by Create or Load.
+func (r *SessionRuntime) valid() bool { return r != nil && r.handle != nil && r.gate != nil }
+
+// broadcastLocked wakes every goroutine waiting for active work to finish.
+func (r *SessionRuntime) broadcastLocked() {
+	close(r.stateChanged)
+	r.stateChanged = make(chan struct{})
+}
+
+// ownedLocked reports Shutdown, then loss of group ownership.
+func (r *SessionRuntime) ownedLocked() error {
+	if r.closing {
+		return resourcegroup.ErrGroupShuttingDown
+	}
+	return r.handle.Context().Err()
+}
+
+// claimLocked checks that r can start new mode-owning work; any active mode or
+// Reload returns sessiongate.ErrBusy.
+func (r *SessionRuntime) claimLocked() error {
+	if err := r.ownedLocked(); err != nil {
+		return err
+	}
+	if r.mode != modeIdle || r.reloading {
+		return sessiongate.ErrBusy
+	}
+	return nil
+}
+
+// --- File-private helpers ---
+
+// newRuntime wraps sess in a gate whose Reload replays hist. r exists before
+// the gate so the gate's OnCommit can publish every commit, including
+// Create's root commit.
+func newRuntime(h *resourcegroup.Handle, id sessionid.SessionID, cfg Config, hist *history.History, sess *session.Session) (*SessionRuntime, error) {
+	r := &SessionRuntime{
+		handle: h, sessionID: id, cfg: cfg,
+		published:    sess.Snapshot(),
+		subs:         map[*Subscription]struct{}{},
+		stateChanged: make(chan struct{}),
+		shutdownWake: make(chan struct{}),
+		drainStop:    make(chan struct{}),
+	}
+	gate, err := sessiongate.New(h, sess, cfg.gateConfig(func(ctx context.Context) (*session.Session, error) {
+		return session.Load(ctx, hist, id, cfg.Session)
+	}, r.onCommit))
+	if err != nil {
+		return nil, err
+	}
+	r.gate = gate
+	return r, nil
+}
+
+// onCommit runs once per locally applied accepted commit in acceptance order,
+// advancing published, updating run identities/provisional state, and
+// publishing EventCommitted. O(records in the commit).
+func (r *SessionRuntime) onCommit(prev, next session.Snapshot, res session.CommitResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.published = next
+	r.commitStatus = nil
+	ev := &CommittedEvent{PrevHead: prev.Head(), Snapshot: next, ReloadRequired: res.ReloadRequired}
+	scope, cleared := pruneCommitStatus, session.ModelRequestID{}
+	if r.mode == modeCommit && r.commit != nil {
+		ev.Source = r.commit.source
+	} else if run := r.run; r.mode == modeRun && run != nil {
+		ev.Source, ev.Run = CommitSourceRun, run
+		if recs, err := next.RecordsBetween(prev.Head(), next.Head()); err == nil {
+			for rec := range recs {
+				if mr, ok := rec.ModelRequest(); ok {
+					run.acceptedRunID, run.acceptedRequestID = mr.ID().RunID(), mr.ID()
+				}
+				if r.provisional != nil && resolvesRequest(rec, r.provisional.requestID) {
+					scope |= pruneRequest
+					cleared = r.provisional.requestID
+					r.provisional = nil
+				}
+			}
+		}
+	}
+	r.publishLocked(Event{Kind: EventCommitted, Committed: ev}, scope, cleared)
+}
+
+// resolvesRequest reports whether rec is request's accepted outcome.
+func resolvesRequest(rec session.RecordView, request session.ModelRequestID) bool {
+	if v, ok := rec.ModelResponse(); ok {
+		return v.RequestID() == request
+	}
+	if v, ok := rec.InvocationFailure(); ok {
+		return v.RequestID() == request
+	}
+	return false
+}
+
+// validGroup reports whether g can host a resource.
+func validGroup(g *resourcegroup.Group) bool {
+	return g != nil && g.GroupID() != (groupid.GroupID{})
+}
+
+// activeLocked reports whether a runtime goroutine or Reload is still working.
+func (r *SessionRuntime) activeLocked() bool {
+	return r.reloading || (r.run != nil && r.run.state == RunStateRunning) || (r.commit != nil && r.commit.running)
 }

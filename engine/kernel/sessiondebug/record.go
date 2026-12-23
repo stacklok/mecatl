@@ -82,6 +82,8 @@ func (r Renderer) Snapshot(snap session.Snapshot) string {
 	return l.String()
 }
 
+// --- File-private helpers ---
+
 // recordHeader renders rv's top line for transcripts: session-relative scoped
 // IDs (omitting the repeating "<session>:" prefix) and without redundant name
 // lists that are immediately expanded below.

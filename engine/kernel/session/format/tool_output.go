@@ -29,20 +29,6 @@ func (v ToolEmbeddedResource) Validate() error {
 	return v.Resource.Validate()
 }
 
-// validateLocal checks immediate body bounds before scanning text.
-func (v ToolEmbeddedResource) validateLocal() error {
-	if (v.Text == nil) == (v.Blob == nil) {
-		return errors.New("embedded resource requires exactly one body")
-	}
-	if v.Text != nil && (len(*v.Text) > 4194304 || !utf8.ValidString(*v.Text)) {
-		return errors.New("embedded text requires bounded UTF-8")
-	}
-	if v.Blob != nil && len(*v.Blob) > 4194304 {
-		return errors.New("embedded blob exceeds schema bound")
-	}
-	return nil
-}
-
 // ToolOutputPart is one canonical ordered output occurrence with exactly one
 // branch. JSON may coexist with ordinary content as distinct parts, not duplicate
 // structured-result/text fallbacks. Assignment shares storage; Clone detaches it.
@@ -80,35 +66,6 @@ func (v ToolOutputPart) Validate() error {
 	if v.Resource != nil {
 		if err := v.Resource.Validate(); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// validateLocal bounds JSON before UTF-8 and syntax scans; it never validates children.
-func (v ToolOutputPart) validateLocal() error {
-	n := 0
-	if v.Content != nil {
-		n++
-	}
-	if v.JSON != nil {
-		n++
-	}
-	if v.ResourceLink != nil {
-		n++
-	}
-	if v.Resource != nil {
-		n++
-	}
-	if n != 1 {
-		return errors.New("tool output part requires exactly one branch")
-	}
-	if v.JSON != nil {
-		if len(*v.JSON) > 4194304 {
-			return errors.New("tool JSON exceeds schema bound")
-		}
-		if !utf8.Valid(*v.JSON) || !json.Valid(*v.JSON) {
-			return errors.New("tool JSON requires valid UTF-8 JSON syntax")
 		}
 	}
 	return nil
@@ -153,6 +110,51 @@ func (v ToolOutput) Validate() error {
 	for _, part := range v.Parts {
 		if err := part.Validate(); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks immediate body bounds before scanning text.
+func (v ToolEmbeddedResource) validateLocal() error {
+	if (v.Text == nil) == (v.Blob == nil) {
+		return errors.New("embedded resource requires exactly one body")
+	}
+	if v.Text != nil && (len(*v.Text) > 4194304 || !utf8.ValidString(*v.Text)) {
+		return errors.New("embedded text requires bounded UTF-8")
+	}
+	if v.Blob != nil && len(*v.Blob) > 4194304 {
+		return errors.New("embedded blob exceeds schema bound")
+	}
+	return nil
+}
+
+// validateLocal bounds JSON before UTF-8 and syntax scans; it never validates children.
+func (v ToolOutputPart) validateLocal() error {
+	n := 0
+	if v.Content != nil {
+		n++
+	}
+	if v.JSON != nil {
+		n++
+	}
+	if v.ResourceLink != nil {
+		n++
+	}
+	if v.Resource != nil {
+		n++
+	}
+	if n != 1 {
+		return errors.New("tool output part requires exactly one branch")
+	}
+	if v.JSON != nil {
+		if len(*v.JSON) > 4194304 {
+			return errors.New("tool JSON exceeds schema bound")
+		}
+		if !utf8.Valid(*v.JSON) || !json.Valid(*v.JSON) {
+			return errors.New("tool JSON requires valid UTF-8 JSON syntax")
 		}
 	}
 	return nil

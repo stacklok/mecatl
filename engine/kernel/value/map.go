@@ -40,32 +40,6 @@ func (m Map) CheckCBOR(b *codec.Budget, depth, fieldMax int) error {
 	return m.check(b, depth, fieldMax, 0)
 }
 
-func (m Map) check(b *codec.Budget, depth, fieldMax, local int) error {
-	if local > maxLocalDepth || (local == maxLocalDepth && len(m) != 0) {
-		return ErrDepthExceeded
-	}
-	if err := b.CheckMap(len(m), depth, fieldMax); err != nil {
-		return err
-	}
-	for key, child := range m {
-		if err := b.CheckString(key, depth+1, math.MaxInt); err != nil {
-			return err
-		}
-		if err := child.check(b, depth+1, math.MaxInt, local+1); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// compareKeys implements canonical CBOR text-key order: byte length, then bytes.
-func compareKeys(a, b string) int {
-	if n := cmp.Compare(len(a), len(b)); n != 0 {
-		return n
-	}
-	return cmp.Compare(a, b)
-}
-
 // AppendCBOR appends a map already admitted by CheckCBOR. Inputs must stay stable
 // across both calls. It sorts a temporary key slice, but performs no validation or
 // accounting. Use codec.Encode for untrusted inputs.
@@ -103,6 +77,37 @@ func (m *Map) ReadCBOR(r *codec.Reader, depth, fieldMax int) error {
 	return nil
 }
 
+// Clone detaches mutable descendants without validating; nil remains nil. It
+// panics with ErrDepthExceeded if traversal exceeds local depth 128, including
+// cycles. Inputs must remain stable; validate untrusted breadth before cloning.
+func (m Map) Clone() Map { return m.clone(0) }
+
+// Equal compares membership and semantic values; nil and empty maps compare
+// equally. It does not validate. Inputs must remain stable. It panics with
+// ErrDepthExceeded if visited branches exceed local depth 128 (including cycles);
+// shallow mismatches can return false without visiting deeper invalid branches.
+func (m Map) Equal(other Map) bool { return m.equal(other, 0) }
+
+// --- Package-internal caller surface ---
+
+func (m Map) check(b *codec.Budget, depth, fieldMax, local int) error {
+	if local > maxLocalDepth || (local == maxLocalDepth && len(m) != 0) {
+		return ErrDepthExceeded
+	}
+	if err := b.CheckMap(len(m), depth, fieldMax); err != nil {
+		return err
+	}
+	for key, child := range m {
+		if err := b.CheckString(key, depth+1, math.MaxInt); err != nil {
+			return err
+		}
+		if err := child.check(b, depth+1, math.MaxInt, local+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func readMap(r *codec.Reader, depth, fieldMax, local int) (Map, error) {
 	if local > maxLocalDepth {
 		return nil, ErrDepthExceeded
@@ -134,11 +139,6 @@ func readMap(r *codec.Reader, depth, fieldMax, local int) (Map, error) {
 	return out, nil
 }
 
-// Clone detaches mutable descendants without validating; nil remains nil. It
-// panics with ErrDepthExceeded if traversal exceeds local depth 128, including
-// cycles. Inputs must remain stable; validate untrusted breadth before cloning.
-func (m Map) Clone() Map { return m.clone(0) }
-
 func (m Map) clone(local int) Map {
 	if local > maxLocalDepth || (local == maxLocalDepth && len(m) != 0) {
 		panic(ErrDepthExceeded)
@@ -152,12 +152,6 @@ func (m Map) clone(local int) Map {
 	}
 	return out
 }
-
-// Equal compares membership and semantic values; nil and empty maps compare
-// equally. It does not validate. Inputs must remain stable. It panics with
-// ErrDepthExceeded if visited branches exceed local depth 128 (including cycles);
-// shallow mismatches can return false without visiting deeper invalid branches.
-func (m Map) Equal(other Map) bool { return m.equal(other, 0) }
 
 func (m Map) equal(other Map, local int) bool {
 	if local > maxLocalDepth {
@@ -173,4 +167,14 @@ func (m Map) equal(other Map, local int) bool {
 		}
 	}
 	return true
+}
+
+// --- File-private helpers ---
+
+// compareKeys implements canonical CBOR text-key order: byte length, then bytes.
+func compareKeys(a, b string) int {
+	if n := cmp.Compare(len(a), len(b)); n != 0 {
+		return n
+	}
+	return cmp.Compare(a, b)
 }

@@ -36,6 +36,8 @@ func (PageTooSmallError) Error() string { return ErrPageTooSmall.Error() }
 // Unwrap marks PageTooSmallError as ErrPageTooSmall.
 func (PageTooSmallError) Unwrap() error { return ErrPageTooSmall }
 
+// --- Package-internal caller surface ---
+
 // invalid wraps a contract-validation reason without incorporating untrusted
 // values into errors.
 func invalid(reason string) error { return fmt.Errorf("%w: %s", ErrInvalid, reason) }

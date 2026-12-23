@@ -8,9 +8,6 @@ import (
 	resourceid "github.com/stacklok/mecatl/engine/id"
 )
 
-// groupKind belongs to resource group, not the generic resource identity utility.
-const groupKind resourceid.Kind = "GRP"
-
 // GroupID identifies a resource group independently of its members and hosts.
 // Its zero value is unset and invalid. GroupIDs are comparable map keys with no
 // mutable storage. CBOR is the resource ID text without wrapping.
@@ -21,14 +18,6 @@ const groupKind resourceid.Kind = "GRP"
 //dtogen:include
 type GroupID struct {
 	value resourceid.ID `cbor:",value"` //nolint:revive // dtogen's explicit transparent representation, not a standard CBOR tag option.
-}
-
-// validateCBOR checks the domain kind after the child validates resource syntax.
-func (v GroupID) validateCBOR() error {
-	if v.value.Kind() != groupKind {
-		return errors.New("expected resource group ID")
-	}
-	return nil
 }
 
 // NewGroupID generates a group identity, panicking if secure randomness is
@@ -59,3 +48,18 @@ func (v GroupID) ResourceID() resourceid.ID { return v.value }
 
 // String returns the full identity, or an empty string for zero.
 func (v GroupID) String() string { return v.value.String() }
+
+// --- Package-internal caller surface ---
+
+// validateCBOR checks the domain kind after the child validates resource syntax.
+func (v GroupID) validateCBOR() error {
+	if v.value.Kind() != groupKind {
+		return errors.New("expected resource group ID")
+	}
+	return nil
+}
+
+// --- File-private state and helpers ---
+
+// groupKind belongs to resource group, not the generic resource identity utility.
+const groupKind resourceid.Kind = "GRP"

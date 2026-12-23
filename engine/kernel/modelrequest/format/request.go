@@ -64,6 +64,8 @@ func (v RequestV1) Validate() error {
 	return v.validateLocal()
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks cross-child invariants only after bounded codec traversal.
 func (v RequestV1) validateLocal() error {
 	if v.API == "" || v.Model == "" || !utf8.ValidString(v.API) || !utf8.ValidString(v.Model) {

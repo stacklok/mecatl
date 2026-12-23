@@ -86,6 +86,8 @@ func (w *Writer) Token(key, value string) {
 	w.Label(key, value)
 }
 
+// --- File-private helpers ---
+
 func isSimpleToken(s string) bool {
 	if len(s) == 0 || len(s) > MaxLabelBytes {
 		return false

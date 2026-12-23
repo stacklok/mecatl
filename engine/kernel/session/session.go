@@ -32,22 +32,6 @@ type Session struct {
 	reload  bool
 }
 
-// sessionState owns append-only accepted backing storage and admission counters.
-// Published prefixes and their DTOs are immutable; candidates stage only new facts.
-type sessionState struct {
-	view         Snapshot
-	records      int
-	payloadBytes uint64
-}
-
-// validateSessionID checks the Session-owned identity grammar, including its kind.
-func validateSessionID(id sessionid.SessionID) error {
-	if _, err := sessionid.ParseSessionID(id.String()); err != nil {
-		return errors.New("invalid session history ID")
-	}
-	return nil
-}
-
 // New binds a History and scope with copied explicit construction config, without
 // I/O or clock sampling. Invalid Config.Policy returns nil, ErrInvalidPolicy; zero
 // config InstanceID returns nil, ErrInvalidConfig; nil History or invalid scope
@@ -68,13 +52,6 @@ func New(h *history.History, id sessionid.SessionID, config Config) (*Session, e
 	}
 	return &Session{history: h, policy: config.Policy, config: config, state: sessionState{view: Snapshot{sessionID: id}}}, nil
 }
-
-// loadError preserves the storage cause without projecting backend-controlled
-// text into a session error. Loading makes no writes or acceptance claims.
-type loadError struct{ cause error }
-
-func (loadError) Error() string   { return "session load failed" }
-func (e loadError) Unwrap() error { return e.cause }
 
 // Load constructs a new bound Session by pinning History's accepted head and
 // replaying verified pages from genesis through that endpoint. Later appends are
@@ -119,40 +96,29 @@ func LoadSnapshot(ctx context.Context, h *history.History, id sessionid.SessionI
 	return s.state.view, nil
 }
 
-// replay pins History's accepted head once and applies verified pages from genesis
-// through that endpoint into s. It never writes or relaxes hard policy bounds.
-func (s *Session) replay(ctx context.Context) error {
-	id := s.state.view.sessionID.ResourceID()
-	endpoint, err := s.history.Head(ctx, id)
-	if err != nil {
-		return loadError{cause: err}
-	}
-	// History requires an explicit positive page count, with no default. One
-	// commit respects every valid History policy; its byte bounds still apply.
-	request := history.ReadRequest{Through: endpoint, MaxCommits: 1}
-	for request.After != endpoint {
-		page, err := s.history.Read(ctx, id, request)
-		if err != nil {
-			return loadError{cause: err}
-		}
-		for _, c := range page.Commits {
-			if err := s.apply(c); err != nil {
-				return err
-			}
-		}
-		request.After = page.Next
-	}
-	if s.state.view.head != endpoint {
-		return ErrIdentity
-	}
-	return nil
-}
-
 // Snapshot captures accepted slice bounds and scalars in O(1), without copying
 // records or payloads. Capture must be serialized with all other Session calls;
 // subsequent reads of the returned handle may run concurrently with appends.
 // A zero Session returns the zero handle.
 func (s *Session) Snapshot() Snapshot { return s.state.view }
+
+// --- Package-internal caller surface ---
+
+// sessionState owns append-only accepted backing storage and admission counters.
+// Published prefixes and their DTOs are immutable; candidates stage only new facts.
+type sessionState struct {
+	view         Snapshot
+	records      int
+	payloadBytes uint64
+}
+
+// validateSessionID checks the Session-owned identity grammar, including its kind.
+func validateSessionID(id sessionid.SessionID) error {
+	if _, err := sessionid.ParseSessionID(id.String()); err != nil {
+		return errors.New("invalid session history ID")
+	}
+	return nil
+}
 
 // prepareEnding deterministically sizes a minimal exceptional terminal envelope
 // with maximum-width diagnostic metadata, without I/O or clock sampling. Idle
@@ -245,6 +211,44 @@ func (s *Session) apply(accepted history.Commit) error {
 		return err
 	}
 	s.state = candidate
+	return nil
+}
+
+// --- File-private state and helpers ---
+
+// loadError preserves the storage cause without projecting backend-controlled
+// text into a session error. Loading makes no writes or acceptance claims.
+type loadError struct{ cause error }
+
+func (loadError) Error() string   { return "session load failed" }
+func (e loadError) Unwrap() error { return e.cause }
+
+// replay pins History's accepted head once and applies verified pages from genesis
+// through that endpoint into s. It never writes or relaxes hard policy bounds.
+func (s *Session) replay(ctx context.Context) error {
+	id := s.state.view.sessionID.ResourceID()
+	endpoint, err := s.history.Head(ctx, id)
+	if err != nil {
+		return loadError{cause: err}
+	}
+	// History requires an explicit positive page count, with no default. One
+	// commit respects every valid History policy; its byte bounds still apply.
+	request := history.ReadRequest{Through: endpoint, MaxCommits: 1}
+	for request.After != endpoint {
+		page, err := s.history.Read(ctx, id, request)
+		if err != nil {
+			return loadError{cause: err}
+		}
+		for _, c := range page.Commits {
+			if err := s.apply(c); err != nil {
+				return err
+			}
+		}
+		request.After = page.Next
+	}
+	if s.state.view.head != endpoint {
+		return ErrIdentity
+	}
 	return nil
 }
 

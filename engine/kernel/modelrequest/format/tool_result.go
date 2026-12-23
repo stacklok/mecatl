@@ -60,6 +60,8 @@ func (v ToolResult) Validate() error {
 	return (ContentBlock{Parts: v.Parts}).Validate()
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks ID syntax and non-empty Parts after bounded child traversal.
 func (v ToolResult) validateLocal() error {
 	if !utf8.ValidString(v.ProviderCallID) {

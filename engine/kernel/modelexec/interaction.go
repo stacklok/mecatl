@@ -12,30 +12,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 )
 
-// Fixed capture-failure details. Evidence never carries error text, provider
-// text, or payload bytes.
-const (
-	detailInvalidOutcome = "invalid model outcome"
-	detailOutcomeLimits  = "model outcome exceeded limits"
-	detailOutcomeInvalid = "model outcome invalid"
-)
-
-// state is the Interaction's call-sequencing state.
-type state int
-
-const (
-	// stateIdle accepts Execute.
-	stateIdle state = iota
-	// stateRunning marks an in-progress call; a panic leaves it, so the
-	// Interaction can never re-enter invocation.
-	stateRunning
-	// statePaused retains an uncertain frozen batch in the gate and accepts
-	// only RetryCommit.
-	statePaused
-	// stateDone is terminal.
-	stateDone
-)
-
 // Interaction drives one model interaction through a Gate. Obtain it from New;
 // the zero Interaction is unusable. It is not safe for concurrent use: calls
 // must be serialized by the caller, and it starts no goroutines.
@@ -65,15 +41,6 @@ type Interaction struct {
 	includedUsage    bool
 }
 
-// isNilGate reports whether gate is a nil interface or a typed nil *Gate.
-func isNilGate(gate sessiongate.Access) bool {
-	if gate == nil {
-		return true
-	}
-	g, ok := gate.(*sessiongate.Gate)
-	return ok && g == nil
-}
-
 // New validates its arguments without I/O. It returns ErrInvalid for a nil
 // gate or invoker or invalid input.Limits.
 func New(gate sessiongate.Access, invoker Invoker, input StepInput) (*Interaction, error) {
@@ -87,24 +54,6 @@ func New(gate sessiongate.Access, invoker Invoker, input StepInput) (*Interactio
 		input.UsagePurpose = session.UsagePurposeMain
 	}
 	return &Interaction{gate: gate, invoker: invoker, input: input}, nil
-}
-
-// valid reports whether it was built by New.
-func (it *Interaction) valid() bool { return it != nil && it.gate != nil }
-
-// result returns a detached copy of the current Result.
-func (it *Interaction) result() Result { return it.res.clone() }
-
-// finish marks the Interaction terminal and reports its Result with err.
-func (it *Interaction) finish(err error) (Result, error) {
-	it.state = stateDone
-	return it.result(), err
-}
-
-// pause retains the gate's uncertain frozen batch for an explicit RetryCommit.
-func (it *Interaction) pause(err error) (Result, error) {
-	it.state = statePaused
-	return it.result(), err
 }
 
 // Execute runs the request commit, admission, invocation, and outcome
@@ -173,6 +122,59 @@ func (it *Interaction) RetryCommit(opCtx context.Context) (Result, error) {
 		res = it.res.OutcomeCommit
 	}
 	return it.afterOutcomeCommit(res, err, nil)
+}
+
+// --- File-private state and helpers ---
+
+// Fixed capture-failure details. Evidence never carries error text, provider
+// text, or payload bytes.
+const (
+	detailInvalidOutcome = "invalid model outcome"
+	detailOutcomeLimits  = "model outcome exceeded limits"
+	detailOutcomeInvalid = "model outcome invalid"
+)
+
+// state is the Interaction's call-sequencing state.
+type state int
+
+const (
+	// stateIdle accepts Execute.
+	stateIdle state = iota
+	// stateRunning marks an in-progress call; a panic leaves it, so the
+	// Interaction can never re-enter invocation.
+	stateRunning
+	// statePaused retains an uncertain frozen batch in the gate and accepts
+	// only RetryCommit.
+	statePaused
+	// stateDone is terminal.
+	stateDone
+)
+
+// isNilGate reports whether gate is a nil interface or a typed nil *Gate.
+func isNilGate(gate sessiongate.Access) bool {
+	if gate == nil {
+		return true
+	}
+	g, ok := gate.(*sessiongate.Gate)
+	return ok && g == nil
+}
+
+// valid reports whether it was built by New.
+func (it *Interaction) valid() bool { return it != nil && it.gate != nil }
+
+// result returns a detached copy of the current Result.
+func (it *Interaction) result() Result { return it.res.clone() }
+
+// finish marks the Interaction terminal and reports its Result with err.
+func (it *Interaction) finish(err error) (Result, error) {
+	it.state = stateDone
+	return it.result(), err
+}
+
+// pause retains the gate's uncertain frozen batch for an explicit RetryCommit.
+func (it *Interaction) pause(err error) (Result, error) {
+	it.state = statePaused
+	return it.result(), err
 }
 
 // authorRequest authors the request commit: preparation, construction from
