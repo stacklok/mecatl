@@ -63,6 +63,7 @@ func cloneCompactionMessages(messages []session.Message) []session.Message {
 			out[i].ToolCalls[j].Args = append([]byte(nil), message.ToolCalls[j].Args...)
 		}
 		out[i].Parts = cloneCompactionParts(message.Parts)
+		out[i].Instruction = message.Instruction.Clone()
 		if message.ToolResult != nil {
 			result := *message.ToolResult
 			result.Parts = cloneCompactionParts(message.ToolResult.Parts)

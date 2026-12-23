@@ -13,10 +13,8 @@ import (
 
 type fixedInstructions struct{}
 
-func (fixedInstructions) TargetScoped() bool { return false }
-
-func (fixedInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return []session.Message{session.NewUserMessage("global guidance")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceCustom}}, nil
+func (fixedInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+	return []session.Message{session.NewUserMessage("global guidance")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom}}, nil
 }
 
 func TestInertRootAssemblerDoesNotTrackScopesOrAddProtocol(t *testing.T) {
@@ -39,7 +37,7 @@ func TestInertRootAssemblerDoesNotTrackScopesOrAddProtocol(t *testing.T) {
 			if e.deps.Instructions != nil || r.instructionScopes != nil || len(r.fragments) != 0 || strings.Contains(request.System.VolatileSuffix, "nested scopes discovered") {
 				t.Fatalf("inert instructions enabled hierarchy: instructions=%v scopes=%v fragments=%v suffix=%q", e.deps.Instructions, r.instructionScopes, r.fragments, request.System.VolatileSuffix)
 			}
-			if e.deps.Instructions != nil && e.deps.Instructions.TargetScoped() {
+			if prompt.HasScopedDiscovery(e.deps.Instructions) {
 				t.Fatal("inert source marked target-aware")
 			}
 		})
@@ -71,15 +69,17 @@ func TestHierarchyGlobalContributorRunsOnceWhenScopesExpand(t *testing.T) {
 	var calls int
 	instructions := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}, countingGlobalInstructions{calls: &calls})
 	e := NewEngine(Deps{Catalog: benchInternalCatalog(), Instructions: instructions})
-	r := &Run{diag: e.deps.Diagnostics}
+	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16)}
 	sess := session.New("global", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	_ = e.buildRequest(t.Context(), r, sess, testEnvironment(ws, nil))
 	r.instructionScopes.mu.Lock()
 	r.instructionScopes.dirs = append(r.instructionScopes.dirs, "nested")
 	r.instructionScopes.dirty = true
 	r.instructionScopes.mu.Unlock()
+	e.flushPendingInstructions(t.Context(), r, sess)
 	request := e.buildRequest(t.Context(), r, sess, testEnvironment(ws, nil))
-	if calls != 1 || len(request.Messages) != 2 || !strings.Contains(request.Messages[0].Text, "local") || request.Messages[1].Text != "global guidance" {
+	// The turn-0 prefix is untouched; nested guidance is appended after it.
+	if calls != 1 || len(request.Messages) != 2 || request.Messages[0].Text != "global guidance" || !strings.Contains(request.Messages[1].Text, "local") {
 		t.Fatalf("global calls=%d messages=%v", calls, request.Messages)
 	}
 }
@@ -92,7 +92,7 @@ func TestHierarchyEmptyGlobalContributorRunsOnceAcrossScopes(t *testing.T) {
 	var calls int
 	instructions := prompt.NewMultiAssembler(prompt.NewMultiAssembler(countingEmptyInstructions{calls: &calls}), prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."})
 	e := NewEngine(Deps{Catalog: benchInternalCatalog(), Instructions: instructions})
-	r := &Run{diag: e.deps.Diagnostics}
+	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16)}
 	sess := session.New("empty-global", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	_ = e.buildRequest(t.Context(), r, sess, testEnvironment(ws, nil))
 	if r.instructionScopes == nil {
@@ -102,6 +102,7 @@ func TestHierarchyEmptyGlobalContributorRunsOnceAcrossScopes(t *testing.T) {
 	r.instructionScopes.dirs = append(r.instructionScopes.dirs, "nested")
 	r.instructionScopes.dirty = true
 	r.instructionScopes.mu.Unlock()
+	e.flushPendingInstructions(t.Context(), r, sess)
 	request := e.buildRequest(t.Context(), r, sess, testEnvironment(ws, nil))
 	if calls != 1 || len(request.Messages) != 1 || !strings.Contains(request.Messages[0].Text, "local") {
 		t.Fatalf("empty global calls=%d messages=%v", calls, request.Messages)
@@ -110,20 +111,16 @@ func TestHierarchyEmptyGlobalContributorRunsOnceAcrossScopes(t *testing.T) {
 
 type countingEmptyInstructions struct{ calls *int }
 
-func (countingEmptyInstructions) TargetScoped() bool { return false }
-
-func (c countingEmptyInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (c countingEmptyInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	*c.calls++
 	return nil, nil, nil
 }
 
 type countingGlobalInstructions struct{ calls *int }
 
-func (countingGlobalInstructions) TargetScoped() bool { return false }
-
-func (c countingGlobalInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (c countingGlobalInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	*c.calls++
-	return []session.Message{session.NewUserMessage("global guidance")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true}}, nil
+	return []session.Message{session.NewUserMessage("global guidance")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true}}, nil
 }
 
 func TestInertRootInMultiKeepsGlobalContributor(t *testing.T) {

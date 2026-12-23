@@ -219,9 +219,7 @@ func TestHierarchyFactoryAbsentRootLoadsNestedThroughHostWrapper(t *testing.T) {
 
 type emptyHostInstructions struct{ calls *int }
 
-func (emptyHostInstructions) TargetScoped() bool { return false }
-
-func (a emptyHostInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a emptyHostInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	*a.calls++
 	return nil, nil, nil
 }
@@ -513,7 +511,7 @@ func TestHierarchyUnmappedPartialRoot(t *testing.T) {
 		inner:      prompt.RootAssembler{Source: ws, SourceID: "source", SourcePrefix: "bad"},
 		provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true,
 	}}
-	messages, rows, err := a.Assemble(t.Context(), []string{"nested"}, &state, 65536)
+	messages, rows, err := a.Assemble(t.Context(), &state, 65536)
 	text := fmt.Sprint(messages)
 	if !errors.Is(err, os.ErrPermission) || len(messages) != len(rows) || !strings.Contains(text, "ADMITTED-ROOT") || !strings.Contains(text, "scope mapping unavailable") || strings.Contains(text, "NESTED-POISON") || strings.Contains(text, "permission denied") {
 		t.Fatalf("partial unmapped result: %v rows=%v err=%v", messages, rows, err)
@@ -538,12 +536,17 @@ type failingRefreshInstructions struct{ calls int }
 
 func (*failingRefreshInstructions) TargetScoped() bool { return true }
 
-func (a *failingRefreshInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a *failingRefreshInstructions) DiscoverScopes(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+	a.calls++
+	return nil, nil, errors.New("PRIVATE-SOURCE-FAILURE")
+}
+
+func (a *failingRefreshInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	a.calls++
 	if a.calls > 1 {
 		return nil, nil, errors.New("PRIVATE-SOURCE-FAILURE")
 	}
-	return []session.Message{session.NewUserMessage("ADMITTED-CUSTOM-GUIDANCE")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceProject, HasGuidance: true}}, nil
+	return []session.Message{session.NewUserMessage("ADMITTED-CUSTOM-GUIDANCE")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, HasGuidance: true}}, nil
 }
 
 func TestHierarchyConfiguredNilRefreshRetainsGuidance(t *testing.T) {
@@ -770,11 +773,17 @@ func TestHierarchyReplacementFaultKeepsPartialSourceWithoutLowerFallback(t *test
 		prompt.RootAssembler{Source: low, SourceID: "low", SourcePrefix: "."},
 	}}
 	state := &session.InstructionSnapshot{}
-	messages, rows, err := policy.Assemble(t.Context(), []string{"good", "bad"}, state, 65536)
+	run := prompt.BindRun(policy)
+	messages, rows, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested, nestedRows, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"good", "bad"}, state, 65536)
+	messages, rows = append(messages, nested...), append(rows, nestedRows...)
 	if !errors.Is(err, os.ErrPermission) || len(messages) != len(rows) || len(rows) != 3 || !rows[0].HasGuidance || !rows[1].HasGuidance || rows[2].HasGuidance || !strings.Contains(fmt.Sprint(messages), "GOOD-HIGH") || strings.Contains(fmt.Sprint(messages), "LOW-POISON") || low.reads != 0 || high.fallbackReads != 0 {
 		t.Fatalf("replacement fault: messages=%v rows=%v low reads=%d fallback reads=%d err=%v", messages, rows, low.reads, high.fallbackReads, err)
 	}
-	_, _, err = policy.Assemble(t.Context(), []string{"good", "bad"}, state, 65536)
+	_, _, err = prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"good", "bad"}, state, 65536)
 	if err != nil || high.faultReads != 1 || low.reads != 0 {
 		t.Fatalf("cached fault caused retry or lower fallback: faults=%d lower=%d err=%v", high.faultReads, low.reads, err)
 	}
@@ -818,7 +827,7 @@ func TestHierarchyIncompleteReplacementDisclosesSuppressedSource(t *testing.T) {
 		prompt.RootAssembler{Source: high, SourceID: "high", SourcePrefix: "."},
 		prompt.RootAssembler{Source: low, SourceID: "low", SourcePrefix: "."},
 	}}
-	messages, rows, err := policy.Assemble(t.Context(), []string{"."}, &session.InstructionSnapshot{}, 32)
+	messages, rows, err := policy.Assemble(t.Context(), &session.InstructionSnapshot{}, 32)
 	if err != nil || len(messages) != 2 || len(rows) != 2 || !rows[0].Partial || rows[1].HasGuidance || !strings.Contains(messages[1].Text, "lower-priority sources were not loaded") || strings.Contains(fmt.Sprint(messages), "LOWER-CONTRIBUTION") {
 		t.Fatalf("incomplete replacement: messages=%v rows=%v err=%v", messages, rows, err)
 	}
@@ -838,36 +847,50 @@ func TestHierarchyIncompleteReplacementDisclosesSuppressedSource(t *testing.T) {
 	}
 	missing := memfs.NewWorkspace("/ws")
 	policy.sources[0] = prompt.RootAssembler{Source: missing, SourceID: "missing", SourcePrefix: "."}
-	messages, _, err = policy.Assemble(t.Context(), []string{"."}, &session.InstructionSnapshot{}, 128)
+	messages, _, err = policy.Assemble(t.Context(), &session.InstructionSnapshot{}, 128)
 	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, "LOWER-CONTRIBUTION") {
 		t.Fatalf("empty higher source wrongly won replace: %v %v", messages, err)
 	}
 }
 
 func TestHierarchyWholeSourceReplacement(t *testing.T) {
-	a, b := memfs.NewWorkspace("/ws"), memfs.NewWorkspace("/ws")
-	if err := a.Write(t.Context(), "website/AGENTS.md", []byte("WEBSITE-ONLY")); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.Write(t.Context(), "AGENTS.md", []byte("ROOT-LOWER")); err != nil {
-		t.Fatal(err)
-	}
-	policy := policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{
-		fixedInstructionAssembler{inner: prompt.RootAssembler{Source: a, SourceID: "a", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
-		fixedInstructionAssembler{inner: prompt.RootAssembler{Source: b, SourceID: "b", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
-	}}
-	mixed, rows, err := prompt.AssembleWithManifest(context.Background(), policy, []string{"website", "services"}, &session.InstructionSnapshot{}, 65536)
-	if err != nil || len(rows) != 1 || len(mixed) != 1 || rows[0].Provenance != prompt.InstructionProvenanceProject || !strings.Contains(mixed[0].Text, `scope: "website"`) || !strings.Contains(mixed[0].Text, "WEBSITE-ONLY") {
-		t.Fatalf("mixed: %v %v %v", mixed, rows, err)
-	}
-	for _, m := range mixed {
-		if strings.Contains(m.Text, "ROOT-LOWER") {
-			t.Fatal("replace selected lower source for sibling")
+	a, b, c := memfs.NewWorkspace("/ws"), memfs.NewWorkspace("/ws"), memfs.NewWorkspace("/ws")
+	for _, item := range []struct {
+		ws         *memfs.Workspace
+		path, text string
+	}{
+		{a, "website/AGENTS.md", "WEBSITE-ONLY"},
+		{b, "AGENTS.md", "ROOT-LOWER"}, {b, "services/AGENTS.md", "SERVICES-LOWER"},
+		{c, "services/AGENTS.md", "SERVICES-ONLY"},
+	} {
+		if err := item.ws.Write(t.Context(), item.path, []byte(item.text)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	services, _, err := prompt.AssembleWithManifest(t.Context(), policy, []string{"services"}, &session.InstructionSnapshot{}, 65536)
-	if err != nil || len(services) != 1 || !strings.Contains(services[0].Text, "ROOT-LOWER") {
-		t.Fatalf("services-only: %v %v", services, err)
+	source := func(ws *memfs.Workspace, id string) prompt.InstructionAssembler {
+		return fixedInstructionAssembler{inner: prompt.RootAssembler{Source: ws, SourceID: id, SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}
+	}
+
+	// Turn-0 guidance pins the lower source for the whole run.
+	pinned, rows, err := assembleAndDiscover(t.Context(), policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{source(a, "a"), source(b, "b")}}, []string{"website", "services"}, &session.InstructionSnapshot{})
+	text := fmt.Sprint(pinned)
+	if err != nil || len(rows) != 2 || !strings.Contains(text, "ROOT-LOWER") || !strings.Contains(text, "SERVICES-LOWER") || strings.Contains(text, "WEBSITE-ONLY") {
+		t.Fatalf("turn-0 winner: %v %v %v", pinned, rows, err)
+	}
+
+	// Without turn-0 guidance, the first source with nested guidance wins every sibling.
+	run := prompt.BindRun(policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{source(a, "a"), source(c, "c")}})
+	state := &session.InstructionSnapshot{}
+	if first, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil || len(first) != 0 {
+		t.Fatalf("turn 0: %v %v", first, err)
+	}
+	mixed, rows, err := prompt.DiscoverScopesWithManifest(context.Background(), run, []string{"website", "services"}, state, 65536)
+	if err != nil || len(rows) != 1 || len(mixed) != 1 || rows[0].Provenance != prompt.InstructionProvenanceProject || !strings.Contains(mixed[0].Text, `scope="website"`) || !strings.Contains(mixed[0].Text, "WEBSITE-ONLY") {
+		t.Fatalf("mixed: %v %v %v", mixed, rows, err)
+	}
+	later, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"services"}, state, 65536)
+	if err != nil || strings.Contains(fmt.Sprint(later), "SERVICES-ONLY") {
+		t.Fatalf("replace selected lower source for sibling: %v %v", later, err)
 	}
 }
 
@@ -890,7 +913,7 @@ func TestHierarchyPointerCompositionKeepsLeaves(t *testing.T) {
 		&prompt.RootAssembler{Source: oldRoot, SourceID: "old", SourcePrefix: "."}, hcAssembler("unrelated"), &prompt.RulesAssembler{Src: oldRules},
 	}}
 	replaced := replaceHarnessInstructions(base, Config{harnessInstructions: &prompt.RootAssembler{Source: selectedRoot, SourceID: "selected", SourcePrefix: "."}, harnessRules: newRules})
-	messages, rows, err := prompt.AssembleWithManifest(t.Context(), replaced, []string{"nested"}, &session.InstructionSnapshot{}, 65536)
+	messages, rows, err := assembleAndDiscover(t.Context(), replaced, []string{"nested"}, &session.InstructionSnapshot{})
 	if err != nil || len(messages) != 4 || len(messages) != len(rows) {
 		t.Fatalf("pointer composition: %v %v %v", messages, rows, err)
 	}
@@ -898,7 +921,7 @@ func TestHierarchyPointerCompositionKeepsLeaves(t *testing.T) {
 	if !strings.Contains(text, "NEW-ROOT") || !strings.Contains(text, "NEW-NESTED") || !strings.Contains(text, "NEW-RULE") || !strings.Contains(text, "unrelated") || strings.Contains(text, "OLD-ROOT") || strings.Contains(text, "OLD-RULE") {
 		t.Fatalf("replaced pointer leaves incorrectly: %s", text)
 	}
-	for i, want := range []string{prompt.InstructionProvenanceProject, prompt.InstructionProvenanceProject, prompt.InstructionProvenanceCustom, prompt.InstructionProvenanceRules} {
+	for i, want := range []string{prompt.InstructionProvenanceProject, prompt.InstructionProvenanceCustom, prompt.InstructionProvenanceRules, prompt.InstructionProvenanceProject} {
 		if rows[i].Provenance != want {
 			t.Fatalf("row %d provenance=%q want=%q", i, rows[i].Provenance, want)
 		}

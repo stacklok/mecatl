@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/port"
+	engineprompt "github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 )
@@ -2486,18 +2488,6 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	if !ok {
 		return errResult, nil
 	}
-	var forkInstructions session.InstructionSnapshot
-	if args.Fork && caps.forkSession != nil {
-		forkInstructions = caps.forkSession.InstructionSnapshot()
-		if t.childEngine.deps.Instructions == nil {
-			forkInstructions = session.InstructionSnapshot{}
-		} else if !t.childEngine.deps.Instructions.TargetScoped() {
-			// Only the source assembler knows which source-relative ancestors
-			// correspond to starting guidance in an unmapped child.
-			forkInstructions.Directories = []string{"."}
-		}
-	}
-
 	selector, errResult, ok := t.resolveExplicitSelector(call.ID, &args)
 	if !ok {
 		return errResult, nil
@@ -2554,6 +2544,10 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	engine, limits, errResult, routedAccepted, ok := t.resolveEngineAndLimitsTarget(call.ID, args, resuming, writable, routedModel, routedTarget, factorySelector)
 	if !ok {
 		return errResult, nil
+	}
+	var forkInstructions session.InstructionSnapshot
+	if args.Fork {
+		forkHistory, forkInstructions = forkChildInstructions(engine, env, caps, forkHistory)
 	}
 	if errResult, ok := t.authorizeResumeLookup(ctx, call.ID, session.SessionID(args.Resume), resuming); !ok {
 		return errResult, nil
@@ -4506,6 +4500,59 @@ func drainChildObserved(run *Run, emit func(session.Event), parentCallID, childI
 	}
 	posture.emitChildApprovals(run)
 	return finalText, stop, cause, usage, toolCount
+}
+
+// forkChildInstructions filters a fork's inherited conversation and discovery
+// snapshot through the CHILD engine's instruction admission: persisted nested
+// instructions survive only into a file-backed child whose scoped discovery
+// admits their source (mapped children inherit them unchanged); a NoFS,
+// unmapped, instruction-less, or revoked child gets them stripped along with
+// provider replay state.
+func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps, history []session.Message) ([]session.Message, session.InstructionSnapshot) {
+	instructions := child.deps.Instructions
+	noFS := env.Ref().Kind == session.EnvKindNoFS
+	scoped := !noFS && engineprompt.HasScopedDiscovery(instructions)
+	type scopeKey struct{ sourceID, directory string }
+	var dropped map[scopeKey]bool
+	history, droppedAny := session.StripProjectInstructions(history, func(meta session.InstructionMeta) bool {
+		ok := false
+		if scoped {
+			_, ok = engineprompt.AdmitPersistedInstruction(instructions, meta)
+		}
+		if !ok && !meta.IsNotice() {
+			if dropped == nil {
+				dropped = map[scopeKey]bool{}
+			}
+			dropped[scopeKey{meta.SourceID, meta.Directory}] = true
+		}
+		return ok
+	})
+	var snapshot session.InstructionSnapshot
+	if caps.forkSession == nil || instructions == nil {
+		return history, snapshot
+	}
+	snapshot = caps.forkSession.InstructionSnapshot()
+	if !scoped {
+		// Only the source assembler knows which source-relative ancestors
+		// correspond to starting guidance in an unmapped child.
+		snapshot.Directories = []string{"."}
+	} else if droppedAny {
+		// Allow a scoped child with a different source to rediscover guidance
+		// stripped from the parent source. A visited directory may sit below the
+		// stripped scope's directory, so keep only the root.
+		if slices.Contains(snapshot.Directories, ".") {
+			snapshot.Directories = []string{"."}
+		} else {
+			snapshot.Directories = nil
+		}
+	}
+	if dropped != nil {
+		// A stripped nested scope must not consume the child's content budget.
+		snapshot.Scopes = slices.DeleteFunc(snapshot.Scopes, func(scope session.InstructionScope) bool {
+			return dropped[scopeKey{scope.SourceID, scope.Directory}]
+		})
+	}
+	return history, snapshot
 }
 
 func isInstructionWarning(text string) bool {

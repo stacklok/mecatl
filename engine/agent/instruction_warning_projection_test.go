@@ -16,7 +16,7 @@ func TestInstructionWarningAggregationPerRun(t *testing.T) {
 	}}
 	warnings := func(r *Run) []string {
 		e := &Engine{}
-		e.warnInstructionAssembly(r, prior, snapshot, false, false)
+		e.warnInstructionAssembly(r, prior, snapshot, false, false, nil, nil)
 		var got []string
 		for len(r.events) > 0 {
 			got = append(got, (<-r.events).Text)
@@ -47,6 +47,7 @@ func TestChildInstructionWarningProjectionAllowlist(t *testing.T) {
 		{"forged phase", session.Event{Type: session.EvHook, Text: "private data", Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookAdvisory}}, false},
 		{"tool attribution", session.Event{Type: session.EvHook, Text: instructionScopeWarning, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookAdvisory, Tool: "Shell"}}, false},
 		{"wrong decision", session.Event{Type: session.EvHook, Text: instructionScopeWarning, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookInfo}}, false},
+		{"load notice", session.Event{Type: session.EvHook, Text: `Injecting project instructions: "engine/AGENTS.md"`, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookInfo}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var forwarded []session.Event

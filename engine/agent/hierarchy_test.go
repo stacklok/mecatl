@@ -37,6 +37,8 @@ func TestHierarchyErrorRetainsEarlierContributor(t *testing.T) {
 	if lastResult(t, events).Stop != session.StopEndTurn || len(requests) != 2 || !requestHasHierarchyText(requests[1], "first contributor") || !requestHasHierarchyText(requests[1], "additional guidance unavailable") {
 		t.Fatalf("events=%v requests=%v", typesOf(events), requests)
 	}
+	assertAppendOnlyRequests(t, requests)
+	assertAfterLastToolResult(t, requests[1], "additional guidance unavailable")
 	if data, err := good.Read(t.Context(), "nested/done.txt"); err != nil || string(data) != "ok" {
 		t.Fatalf("tool write lost on guidance error: %q %v", data, err)
 	}
@@ -61,11 +63,11 @@ func TestHierarchyConfiguredInstructionLimits(t *testing.T) {
 			llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) { request = req })}, mockllm.TextTurn("done"))
 			engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, ProjectInstructionMaxBytes: tc.limit})
 			events := drain(engine.Run(t.Context(), newSession(t, session.Limits{}), agent.EnvForWS(ws, nil), agent.RunRequest{Text: "test"}))
-			if lastResult(t, events).Stop != session.StopEndTurn || len(request.Messages) == 0 || requestHasHierarchyText(request, "[TRUNCATED:") != tc.truncated {
+			if lastResult(t, events).Stop != session.StopEndTurn || len(request.Messages) == 0 || requestHasHierarchyText(request, `truncated="true"`) != tc.truncated {
 				t.Fatalf("instruction limit %d: events=%v", tc.limit, typesOf(events))
 			}
 			if !tc.truncated {
-				_, actual, ok := strings.Cut(request.Messages[0].Text, "\n\n")
+				_, actual, ok := strings.Cut(strings.TrimSuffix(request.Messages[0].Text, "\n</project-instructions>"), "\n")
 				if !ok || len(actual) != len(body) {
 					t.Fatalf("higher limit lost guidance: bytes=%d", len(actual))
 				}
@@ -100,19 +102,27 @@ func TestHierarchySameDiscoveryKeepsGoodScopesOnLaterFault(t *testing.T) {
 			t.Fatalf("lost %q on next request", text)
 		}
 	}
+	assertAppendOnlyRequests(t, requests)
+	for _, text := range []string{"GOOD-GUIDANCE", "selected guidance unavailable", "additional guidance unavailable"} {
+		assertAfterLastToolResult(t, requests[1], text)
+	}
 	if requestHasHierarchyText(requests[0], "GOOD-GUIDANCE") || requestHasHierarchyText(requests[1], "POISON-FALLBACK") || ws.badReads != 1 || ws.fallbackReads != 0 {
 		t.Fatalf("premature/lower source guidance or retry: fault reads=%d fallback=%d", ws.badReads, ws.fallbackReads)
 	}
-	warnings := 0
+	warnings, loads := 0, 0
 	for _, ev := range events {
 		if ev.Type == session.EvHook && ev.Hook != nil && ev.Hook.Phase == "ProjectInstructions" {
+			if ev.Hook.Decision == session.HookInfo && ev.Text == `Injecting project instructions: "good/AGENTS.md"` {
+				loads++
+				continue
+			}
 			if ev.Text != "Project instructions: selected guidance unavailable; ordinary tools remain available." || ev.Hook.Decision != session.HookAdvisory {
 				t.Fatalf("unsafe warning: %+v", ev)
 			}
 			warnings++
 		}
 	}
-	if warnings != 1 || toolResultError(events, "g") || toolResultError(events, "b") || toolResultError(events, "b2") {
+	if warnings != 1 || loads != 1 || toolResultError(events, "g") || toolResultError(events, "b") || toolResultError(events, "b2") {
 		t.Fatalf("warnings=%d tool result lost", warnings)
 	}
 	assertNoOrphanedToolCalls(t, sess.Conversation.Messages)
@@ -193,11 +203,11 @@ func TestHierarchyFreshChildDiscoveryAndBudgetAreIndependent(t *testing.T) {
 	if lastResult(t, events).Stop != session.StopEndTurn || len(childRequests) != 4 || len(parentRequests) != 4 {
 		t.Fatalf("child requests=%d parent requests=%d events=%v", len(childRequests), len(parentRequests), typesOf(events))
 	}
-	if !requestHasHierarchyText(childRequests[1], "CHILD-LARGE-") || !requestHasHierarchyText(childRequests[1], "TRUNCATED") || !requestHasHierarchyText(childRequests[3], "SIBLING-NEW") || !requestHasHierarchyText(parentRequests[3], "PARENT-NEW") {
+	if !requestHasHierarchyText(childRequests[1], "CHILD-LARGE-") || !requestHasHierarchyText(childRequests[1], `truncated="true"`) || !requestHasHierarchyText(childRequests[3], "SIBLING-NEW") || !requestHasHierarchyText(parentRequests[3], "PARENT-NEW") {
 		t.Fatalf("independent budget controls: child=%v parent=%v", childRequests, parentRequests)
 	}
 	for _, r := range append(parentRequests, childRequests[2:]...) {
-		if requestHasHierarchyText(r, "CHILD-LARGE-") || requestHasHierarchyText(r, "TRUNCATED") || requestHasHierarchyText(r, "budget exhausted") {
+		if requestHasHierarchyText(r, "CHILD-LARGE-") || requestHasHierarchyText(r, `truncated="true"`) || requestHasHierarchyText(r, "budget exhausted") {
 			t.Fatalf("child discovery or budget leaked: %v", r.Messages)
 		}
 	}
@@ -247,7 +257,7 @@ func TestHierarchyWarningOnRealWriteOnlyWhenGuidanceIsIncomplete(t *testing.T) {
 					warnings++
 				}
 			}
-			if (warnings > 0) != tc.wantWarning || requestHasHierarchyText(requests[1], "[TRUNCATED:") != tc.wantWarning || requestHasHierarchyText(requests[1], "scope guidance truncated") {
+			if (warnings > 0) != tc.wantWarning || requestHasHierarchyText(requests[1], `truncated="true"`) != tc.wantWarning || requestHasHierarchyText(requests[1], "scope guidance truncated") {
 				t.Fatalf("warnings=%d request=%v", warnings, requests[1].Messages)
 			}
 		})
@@ -271,8 +281,8 @@ func TestHierarchyQuotedScopeReachesProviderWithoutHeaderBreak(t *testing.T) {
 		if !strings.Contains(m.Text, "scope-data") {
 			continue
 		}
-		header, _, _ := strings.Cut(m.Text, "\n\n")
-		if strings.Contains(header, "\n") || !strings.Contains(header, `\nProject instructions`) {
+		header, body, _ := strings.Cut(m.Text, "\n")
+		if !strings.HasPrefix(header, prompt.ProjectInstructionTagPrefix) || !strings.HasSuffix(header, ">") || !strings.Contains(header, `\nProject instructions`) || !strings.HasPrefix(body, "scope-data") {
 			t.Fatalf("provider received forged scope header: %q", m.Text)
 		}
 		return
@@ -355,7 +365,7 @@ func TestHierarchyRetentionOverflowDoesNotBlockWrites(t *testing.T) {
 	}
 	metadataWarnings := 0
 	for _, ev := range events {
-		if ev.Type == session.EvHook && ev.Hook != nil && ev.Hook.Phase == "ProjectInstructions" {
+		if ev.Type == session.EvHook && ev.Hook != nil && ev.Hook.Phase == "ProjectInstructions" && ev.Hook.Decision != session.HookInfo {
 			if ev.Text != "Project instructions: further scopes omitted (metadata budget exhausted)." || ev.Hook.Decision != session.HookAdvisory {
 				t.Fatalf("unexpected metadata warning: %+v", ev)
 			}
@@ -408,6 +418,31 @@ func requestHasHierarchyText(req port.LLMRequest, text string) bool {
 	return false
 }
 
+// assertAfterLastToolResult asserts every message carrying text follows the
+// request's last tool result, i.e. it was appended mid-run rather than inserted
+// into the turn-0 fragments ahead of history.
+func assertAfterLastToolResult(t *testing.T, req port.LLMRequest, text string) {
+	t.Helper()
+	lastTool, found := -1, false
+	for i, m := range req.Messages {
+		if m.Role == session.RoleTool {
+			lastTool = i
+		}
+	}
+	for i, m := range req.Messages {
+		if !strings.Contains(m.Text, text) {
+			continue
+		}
+		found = true
+		if i <= lastTool {
+			t.Fatalf("%q at message %d precedes last tool result %d: %v", text, i, lastTool, req.Messages)
+		}
+	}
+	if !found || lastTool < 0 {
+		t.Fatalf("%q or a tool result missing: %v", text, req.Messages)
+	}
+}
+
 func TestHierarchyUnframedProjectBoundPreservesOtherContext(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	project := strings.Repeat("p", 40000) + "\n\n" + strings.Repeat("q", 40000)
@@ -428,14 +463,12 @@ type projectInstructionFixture struct {
 	text, provenance string
 }
 
-func (projectInstructionFixture) TargetScoped() bool { return false }
-
-func (p projectInstructionFixture) Assemble(_ context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (p projectInstructionFixture) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
 	provenance := p.provenance
 	if provenance == "" {
 		provenance = prompt.InstructionProvenanceProject
 	}
-	return []session.Message{session.NewUserMessage(p.text)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: provenance, HasGuidance: true}}, nil
+	return []session.Message{session.NewUserMessage(p.text)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: provenance, HasGuidance: true}}, nil
 }
 
 func TestHierarchyOddRemainingBudgetAndMalformedUTF8(t *testing.T) {
@@ -491,15 +524,15 @@ func TestHierarchyCombinedSourcesRemainWithinContentLimit(t *testing.T) {
 		if !utf8.ValidString(m.Text) {
 			t.Fatal("invalid UTF-8 reached provider")
 		}
-		if !strings.HasPrefix(m.Text, "Project instructions (") {
+		if !strings.HasPrefix(m.Text, prompt.ProjectInstructionTagPrefix) {
 			continue
 		}
-		_, body, ok := strings.Cut(m.Text, "\n\n")
+		header, body, ok := strings.Cut(strings.TrimSuffix(m.Text, "</project-instructions>"), "\n")
 		if !ok {
-			t.Fatal("unframed project fragment")
+			continue // an omitted block carries no body
 		}
-		used += len(body)
-		partial = partial || strings.Contains(m.Text, "[TRUNCATED:")
+		used += len(strings.TrimSuffix(body, "\n"))
+		partial = partial || strings.Contains(header, `truncated="true"`)
 	}
 	if used > 32<<10 || !partial || requestHasHierarchyText(request, "directory retention limit") {
 		t.Fatalf("content bytes=%d partial=%v messages=%v", used, partial, request.Messages)
@@ -634,9 +667,27 @@ func TestHierarchyFirstTouchWriteNextRequest(t *testing.T) {
 	if !strings.Contains(text(requests[2]), "a-guidance") || !strings.Contains(text(requests[2]), "b-guidance") {
 		t.Fatalf("third request: %s", text(requests[2]))
 	}
+	// Root guidance stays an ephemeral turn-0 fragment; nested guidance is
+	// appended to the conversation (append-only prefix) with harness provenance.
+	persisted := 0
 	for _, m := range sess.Conversation.Messages {
-		if strings.Contains(m.Text, "guidance") {
-			t.Fatalf("automatic guidance persisted: %+v", m)
+		if strings.Contains(m.Text, "root-guidance") {
+			t.Fatalf("root guidance persisted: %+v", m)
+		}
+		if strings.Contains(m.Text, "-guidance") {
+			if m.Role != session.RoleUser || m.UserPromptProvenance != session.UserPromptProvenanceHarness || m.Instruction == nil || m.Instruction.IsNotice() || m.Instruction.SourceID != "ws" {
+				t.Fatalf("nested guidance persisted without metadata: %+v", m)
+			}
+			persisted++
+		}
+	}
+	if persisted != 2 {
+		t.Fatalf("persisted nested guidance = %d, want 2", persisted)
+	}
+	for i := 1; i < len(requests); i++ {
+		prev, next := requests[i-1].Messages, requests[i].Messages
+		if len(next) < len(prev) || fmt.Sprint(next[:len(prev)]) != fmt.Sprint(prev) || requests[i].System != requests[i-1].System {
+			t.Fatalf("request %d prefix rewritten:\nprev=%v\nnext=%v", i, prev, next)
 		}
 	}
 	if _, err := ws.Read(context.Background(), "a/new.txt"); err != nil {

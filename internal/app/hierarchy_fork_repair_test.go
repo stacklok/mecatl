@@ -114,7 +114,7 @@ func TestForkCorrespondenceDoesNotReuseRetiredIncarnation(t *testing.T) {
 	}
 	state := &session.InstructionSnapshot{Directories: []string{"."}, Scopes: []session.InstructionScope{{SourceID: oldID, Directory: ".", File: "AGENTS.md", Text: "retired", Examined: true}}}
 	g := generationInstructions{harnessGeneration: child.generation, source: root, inherited: mapping}
-	messages, _, err := g.Assemble(t.Context(), []string{"."}, state, 65536)
+	messages, _, err := g.Assemble(t.Context(), state, 65536)
 	if err != nil || strings.Contains(fmt.Sprint(messages), "retired") || !strings.Contains(fmt.Sprint(messages), "current") {
 		t.Fatalf("retired snapshot reused: messages=%v err=%v", messages, err)
 	}

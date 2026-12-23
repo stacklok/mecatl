@@ -387,11 +387,9 @@ type fakeAssembler struct {
 	msg    string
 }
 
-func (*fakeAssembler) TargetScoped() bool { return false }
-
-func (a *fakeAssembler) Assemble(_ context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a *fakeAssembler) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
 	a.called++
-	return []session.Message{session.NewUserMessage(a.msg)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceCustom}}, nil
+	return []session.Message{session.NewUserMessage(a.msg)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom}}, nil
 }
 
 // TestLoopUsesInjectedAssembler asserts the loop calls the injected

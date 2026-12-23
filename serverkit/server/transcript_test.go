@@ -319,6 +319,68 @@ func TestTranscriptAllHarnessControlContinuationsIsCompleteAndEmpty(t *testing.T
 	}
 }
 
+func TestTranscriptHidesHarnessProjectInstructions(t *testing.T) {
+	ctx := context.Background()
+	base := memstore.New()
+	sess := session.New("project-instructions", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/workspace", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1, 0))
+	const (
+		nested          = "<project-instructions path=\"engine/AGENTS.md\" scope=\"engine\">\nENGINE-RULES\n</project-instructions>"
+		notice          = "Project instructions: further scopes omitted (content budget exhausted)."
+		principalTagged = "<project-instructions path=\"x\" scope=\"x\">typed by the operator</project-instructions>"
+		summary         = session.CompactionSummaryMarker + " earlier work"
+	)
+	harness := session.UserPromptProvenanceHarness
+	messages := []session.Message{
+		{Role: session.RoleUser, Text: "operator prompt", UserPromptProvenance: session.UserPromptProvenancePrincipal},
+		{Role: session.RoleUser, Text: summary, UserPromptProvenance: harness},
+		{Role: session.RoleUser, Text: nested, UserPromptProvenance: harness, Instruction: &session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: len("ENGINE-RULES")}},
+		{Role: session.RoleUser, Text: notice, UserPromptProvenance: harness, Instruction: &session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}},
+		{Role: session.RoleUser, Text: principalTagged, UserPromptProvenance: session.UserPromptProvenancePrincipal},
+		{Role: session.RoleUser, Text: "scheduled delivery result", UserPromptProvenance: harness},
+		{Role: session.RoleAssistant, Text: "final answer"},
+	}
+	if err := sess.SeedHistory(messages); err != nil {
+		t.Fatalf("SeedHistory: %v", err)
+	}
+	if err := base.Save(ctx, sess); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	svc := newTranscriptService(t, base, nil, false, &atomic.Int32{}, nil)
+	want := []string{"operator prompt", summary, principalTagged, "scheduled delivery result", "final answer"}
+
+	got, err := svc.GetTranscript(ctx, sess.ID, server.TranscriptReference{})
+	if err != nil {
+		t.Fatalf("GetTranscript: %v", err)
+	}
+	var texts []string
+	for _, m := range got.Messages {
+		texts = append(texts, m.Text)
+	}
+	if !got.Complete || !reflect.DeepEqual(texts, want) {
+		t.Fatalf("transcript = %q (complete %v), want %q", texts, got.Complete, want)
+	}
+
+	resp, err := server.NewHarnessServer(svc).GetSessionTranscript(ctx, &mecatlv1.GetSessionTranscriptRequest{SessionId: string(sess.ID)})
+	if err != nil {
+		t.Fatalf("GetSessionTranscript: %v", err)
+	}
+	texts = texts[:0]
+	for _, m := range resp.GetMessages() {
+		texts = append(texts, m.GetText())
+	}
+	if !reflect.DeepEqual(texts, want) {
+		t.Fatalf("wire transcript = %q, want %q", texts, want)
+	}
+
+	stored, err := base.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load after transcript: %v", err)
+	}
+	if !reflect.DeepEqual(stored.Conversation.Messages, messages) {
+		t.Fatalf("transcript projection changed model history:\n got: %+v\nwant: %+v", stored.Conversation.Messages, messages)
+	}
+}
+
 func TestTranscriptBackendErrorsAreRedacted(t *testing.T) {
 	const raw = "snapshot decode failed at /secret/backend/session.jsonl"
 	diag := &recordingDiagnostics{}

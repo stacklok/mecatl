@@ -52,8 +52,7 @@ type partialHarnessInstructions struct {
 	rows     []prompt.InstructionManifest
 }
 
-func (partialHarnessInstructions) TargetScoped() bool { return true }
-func (p partialHarnessInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (p partialHarnessInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return p.messages, p.rows, fs.ErrPermission
 }
 
@@ -75,13 +74,13 @@ func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			inner := partialHarnessInstructions{
 				messages: []session.Message{session.NewUserMessage("PARTIAL-GUIDANCE")},
-				rows:     []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: tc.tier, HasGuidance: true}},
+				rows:     []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: tc.tier, HasGuidance: true}},
 			}
 			if tc.mismatch {
 				inner.rows = nil
 			}
 			a := fixedInstructionAssembler{inner: inner, provenance: tc.policy, projectAdmitted: tc.admitted}
-			messages, rows, err := a.Assemble(t.Context(), []string{"."}, &session.InstructionSnapshot{}, 65536)
+			messages, rows, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || len(messages) != len(rows) || (len(messages) == 1) != tc.wantMessage {
 				t.Fatalf("partial admission: messages=%v rows=%v err=%v", messages, rows, err)
 			}
