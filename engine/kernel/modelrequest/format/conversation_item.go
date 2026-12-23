@@ -33,6 +33,18 @@ func (v ConversationItem) Validate() error {
 	return v.ToolResult.Validate()
 }
 
+// UserMessage contains prepared user content, without actor or history identity.
+// Zero is valid empty content; assignment shares parts and Clone detaches them.
+type UserMessage struct {
+	// Parts preserves content order and duplicates. Nil and empty are equivalent.
+	Parts []sessionformat.ContentPart `cbor:"p"`
+}
+
+// Validate checks every typed part.
+func (v UserMessage) Validate() error { return ContentBlock(v).Validate() }
+
+// --- Package-internal caller surface ---
+
 // validateLocal checks only the union after bounded child traversal.
 func (v ConversationItem) validateLocal() error {
 	n := 0
@@ -50,13 +62,3 @@ func (v ConversationItem) validateLocal() error {
 	}
 	return nil
 }
-
-// UserMessage contains prepared user content, without actor or history identity.
-// Zero is valid empty content; assignment shares parts and Clone detaches them.
-type UserMessage struct {
-	// Parts preserves content order and duplicates. Nil and empty are equivalent.
-	Parts []sessionformat.ContentPart `cbor:"p"`
-}
-
-// Validate checks every typed part.
-func (v UserMessage) Validate() error { return ContentBlock(v).Validate() }

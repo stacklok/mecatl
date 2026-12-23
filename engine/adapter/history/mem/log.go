@@ -10,6 +10,8 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 )
 
+// --- Package-internal caller surface ---
+
 // logStore holds append-only opaque commit logs keyed by resource ID. Callers
 // own synchronization and must hold a read lock for observe/readEntries and a
 // write lock for append. Accepted entries are immutable after acceptance, so
@@ -26,19 +28,6 @@ func newLogStore() logStore {
 // least a read lock and has verified sequence >= 0.
 func (l *logStore) observe(id resourceid.ID, sequence int64) history.Observation {
 	return observeEntries(l.histories[id], sequence)
-}
-
-// observeEntries reads head and requested ordinal from an immutable entry slice
-// whose one-based positions are its sequences.
-func observeEntries(entries []history.ByteCommit, sequence int64) history.Observation {
-	var o history.Observation
-	if len(entries) > 0 {
-		o.Head = entries[len(entries)-1].Ref
-		if sequence > 0 && sequence <= int64(len(entries)) {
-			o.Commit = entries[sequence-1].Ref
-		}
-	}
-	return o
 }
 
 // append performs expected-head CAS and clones commit bytes only on acceptance.
@@ -146,3 +135,18 @@ func checkScope(ctx context.Context, id resourceid.ID) error {
 // invalid adds constant context without exposing caller-provided values.
 // history.ErrInvalid and groupstorage.ErrInvalid are the same sentinel.
 func invalid(reason string) error { return fmt.Errorf("%w: %s", history.ErrInvalid, reason) }
+
+// --- File-private helpers ---
+
+// observeEntries reads head and requested ordinal from an immutable entry slice
+// whose one-based positions are its sequences.
+func observeEntries(entries []history.ByteCommit, sequence int64) history.Observation {
+	var o history.Observation
+	if len(entries) > 0 {
+		o.Head = entries[len(entries)-1].Ref
+		if sequence > 0 && sequence <= int64(len(entries)) {
+			o.Commit = entries[sequence-1].Ref
+		}
+	}
+	return o
+}

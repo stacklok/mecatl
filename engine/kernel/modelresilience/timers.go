@@ -8,6 +8,8 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 )
 
+// --- Package-internal caller surface ---
+
 // attemptRun fences one provider attempt's progress and owns its timers.
 //
 // Every forwarded Progress and every timer decision serializes on mu, so a
@@ -86,14 +88,6 @@ func startAttempt(parent context.Context, cfg *Config, emit func(modelexec.Progr
 	return a
 }
 
-func (a *attemptRun) spawn(f func()) {
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
-		f()
-	}()
-}
-
 // forward is the emit callback passed to the inner Invoker. It drops updates
 // after close; ContentDelta, CallDelta, and UsageSnapshot count as upstream
 // activity, while only ContentDelta and CallDelta set emittedSemantic.
@@ -118,6 +112,33 @@ func (a *attemptRun) forward(p modelexec.Progress) {
 	a.emit(p)
 }
 
+// close fences the attempt and joins its timers. Afterward forward drops every
+// update and estTimedOut and idleTimedOut are final.
+func (a *attemptRun) close() {
+	a.mu.Lock()
+	a.open = false
+	a.wakeLocked()
+	a.mu.Unlock()
+	a.cancel()
+	a.wg.Wait()
+}
+
+// timedOut reports whether a decorator timeout canceled the attempt. Call
+// only after close.
+func (a *attemptRun) timedOut() bool {
+	return a.estTimedOut || a.idleTimedOut
+}
+
+// --- File-private helpers ---
+
+func (a *attemptRun) spawn(f func()) {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		f()
+	}()
+}
+
 // activityLocked records upstream activity. a.mu must be held.
 func (a *attemptRun) activityLocked() {
 	a.activitySeq++
@@ -135,23 +156,6 @@ func (a *attemptRun) wakeLocked() {
 		close(a.wake)
 		a.wake = nil
 	}
-}
-
-// close fences the attempt and joins its timers. Afterward forward drops every
-// update and estTimedOut and idleTimedOut are final.
-func (a *attemptRun) close() {
-	a.mu.Lock()
-	a.open = false
-	a.wakeLocked()
-	a.mu.Unlock()
-	a.cancel()
-	a.wg.Wait()
-}
-
-// timedOut reports whether a decorator timeout canceled the attempt. Call
-// only after close.
-func (a *attemptRun) timedOut() bool {
-	return a.estTimedOut || a.idleTimedOut
 }
 
 // establishTimer calls fire under mu if until is reached while the attempt is

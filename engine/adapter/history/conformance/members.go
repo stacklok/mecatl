@@ -11,32 +11,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
 )
 
-// sortedMembers commits n roots of kind in b and returns them in text order.
-func sortedMembers(t *testing.T, b groupstorage.Backend, gen groupstorage.Generation, kind resourceid.Kind, n int) []resourceid.ID {
-	t.Helper()
-	ids := make([]resourceid.ID, n)
-	for i := range ids {
-		ids[i] = resourceid.New(kind)
-		appendRoot(t, b, gen, ids[i])
-	}
-	slices.SortFunc(ids, func(a, b resourceid.ID) int { return cmp.Compare(a.String(), b.String()) })
-	return ids
-}
-
-// wantMemberPage requires one exact member page and returns it.
-func wantMemberPage(t *testing.T, b groupstorage.Backend, kind resourceid.Kind, req groupstorage.MemberPageRequest, next resourceid.ID, want ...resourceid.ID) groupstorage.MemberPage {
-	t.Helper()
-	page, err := b.Members(context.Background(), kind, req)
-	if err != nil || !slices.Equal(page.Members, want) || page.Next != next {
-		t.Fatalf("Members(%s, %+v) = %+v, %v; want %v next %v", kind, req, page, err, want, next)
-	}
-	for i := 1; i < len(page.Members); i++ {
-		if page.Members[i-1].String() >= page.Members[i].String() {
-			t.Fatalf("Members not in full ID text order: %v", page.Members)
-		}
-	}
-	return page
-}
+// --- Package-internal caller surface ---
 
 func membersEmpty(t *testing.T, h Harness) {
 	// Members needs no lease and works before the first Claim.
@@ -125,4 +100,33 @@ func membersValidation(t *testing.T, h Harness) {
 	if page, err := b.Members(canceledContext(), "SES", groupstorage.MemberPageRequest{Limit: 1}); !errors.Is(err, context.Canceled) || page.Members != nil || page.Next != (resourceid.ID{}) {
 		t.Fatalf("canceled Members = %+v, %v", page, err)
 	}
+}
+
+// --- File-private helpers ---
+
+// sortedMembers commits n roots of kind in b and returns them in text order.
+func sortedMembers(t *testing.T, b groupstorage.Backend, gen groupstorage.Generation, kind resourceid.Kind, n int) []resourceid.ID {
+	t.Helper()
+	ids := make([]resourceid.ID, n)
+	for i := range ids {
+		ids[i] = resourceid.New(kind)
+		appendRoot(t, b, gen, ids[i])
+	}
+	slices.SortFunc(ids, func(a, b resourceid.ID) int { return cmp.Compare(a.String(), b.String()) })
+	return ids
+}
+
+// wantMemberPage requires one exact member page and returns it.
+func wantMemberPage(t *testing.T, b groupstorage.Backend, kind resourceid.Kind, req groupstorage.MemberPageRequest, next resourceid.ID, want ...resourceid.ID) groupstorage.MemberPage {
+	t.Helper()
+	page, err := b.Members(context.Background(), kind, req)
+	if err != nil || !slices.Equal(page.Members, want) || page.Next != next {
+		t.Fatalf("Members(%s, %+v) = %+v, %v; want %v next %v", kind, req, page, err, want, next)
+	}
+	for i := 1; i < len(page.Members); i++ {
+		if page.Members[i-1].String() >= page.Members[i].String() {
+			t.Fatalf("Members not in full ID text order: %v", page.Members)
+		}
+	}
+	return page
 }

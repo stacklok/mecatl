@@ -37,32 +37,6 @@ func NewReader(data []byte, limits Limits) (Reader, error) {
 	return Reader{data: data, budget: budget}, nil
 }
 
-// header uses only Atmos's qualified raw header primitive: minimal, definite
-// headers without mutable dependency-global policies or typed integer narrowing.
-func (r *Reader) header() (byte, uint64, error) {
-	if r == nil || r.budget.limits.MaxBytes == 0 {
-		return 0, 0, ErrInvalidLimits
-	}
-	major, n, next, err := cbor.ReadHeader(r.data, r.pos)
-	if err != nil {
-		return 0, 0, ErrInvalidData
-	}
-	r.pos = next
-	return major, n, nil
-}
-
-// typedHeader rejects wrong major types, including null and unsupported values.
-func (r *Reader) typedHeader(want byte) (uint64, error) {
-	major, n, err := r.header()
-	if err != nil {
-		return 0, err
-	}
-	if major != want {
-		return 0, ErrInvalidData
-	}
-	return n, nil
-}
-
 // Kind identifies a native value supported by Reader.PeekKind. It is a closed
 // in-memory dispatch vocabulary, not a schema, persistence contract, or an
 // interpretation of DTO pointer absence.
@@ -211,6 +185,103 @@ func (r *Reader) Uint(depth int) (uint64, error) {
 	return n, nil
 }
 
+// String bounds length and accounting before UTF-8 validation and an owning
+// copy. Tiny results do not retain the whole input. fieldMax is positive; pass
+// MaxStringBytes when untagged. This also reads and accounts map/schema keys.
+func (r *Reader) String(depth, fieldMax int) (string, error) {
+	if r == nil {
+		return "", ErrInvalidLimits
+	}
+	v, err := r.scalar(3, depth, fieldMax, r.budget.limits.MaxStringBytes, -1)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.Valid(v) {
+		return "", ErrInvalidData
+	}
+	return string(v), nil
+}
+
+// Bytes bounds length and accounting before copying opaque contents into owned,
+// nonnil storage (including empty). fieldMax is positive; pass MaxByteStringBytes
+// when untagged. Use FixedBytes for fixed-array destinations.
+func (r *Reader) Bytes(depth, fieldMax int) ([]byte, error) {
+	return r.bytes(depth, fieldMax, -1)
+}
+
+// FixedBytes reads an owning byte string of exactly length bytes. A mismatched
+// declaration fails before any content copy or allocation. length must be
+// nonnegative; field/global caps still apply, including for zero-length arrays.
+func (r *Reader) FixedBytes(depth, fieldMax, length int) ([]byte, error) {
+	if length < 0 {
+		return nil, ErrInvalidLimits
+	}
+	return r.bytes(depth, fieldMax, length)
+}
+
+// Array reads a definite minimal array header, reserving all declared children
+// before typed allocation. fieldMax is positive; pass MaxArrayElements when
+// untagged. Read exactly the returned count of elements at depth+1.
+func (r *Reader) Array(depth, fieldMax int) (int, error) {
+	if r == nil {
+		return 0, ErrInvalidLimits
+	}
+	return r.collection(4, depth, fieldMax, r.budget.limits.MaxArrayElements, 1)
+}
+
+// Map reads a definite minimal map header, reserving pairs, key/value nodes, and
+// their header estimates before typed allocation. fieldMax is positive; pass
+// MaxMapPairs when untagged. Read exactly count keys and values at depth+1;
+// generated code rejects unknown/missing/duplicate/unordered keys itself.
+func (r *Reader) Map(depth, fieldMax int) (int, error) {
+	if r == nil {
+		return 0, ErrInvalidLimits
+	}
+	return r.collection(5, depth, fieldMax, r.budget.limits.MaxMapPairs, 2)
+}
+
+// Done requires exactly one fully traversed value and no trailing input. It does
+// not prove schema validity or replace generated presence/order/range checks.
+func (r *Reader) Done() error {
+	if r == nil || r.budget.limits.MaxBytes == 0 {
+		return ErrInvalidLimits
+	}
+	if r.pos != len(r.data) || r.budget.visited == 0 || r.budget.visited != r.budget.nodes {
+		return ErrInvalidData
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// typedHeader rejects wrong major types, including null and unsupported values.
+func (r *Reader) typedHeader(want byte) (uint64, error) {
+	major, n, err := r.header()
+	if err != nil {
+		return 0, err
+	}
+	if major != want {
+		return 0, ErrInvalidData
+	}
+	return n, nil
+}
+
+// --- File-private helpers ---
+
+// header uses only Atmos's qualified raw header primitive: minimal, definite
+// headers without mutable dependency-global policies or typed integer narrowing.
+func (r *Reader) header() (byte, uint64, error) {
+	if r == nil || r.budget.limits.MaxBytes == 0 {
+		return 0, 0, ErrInvalidLimits
+	}
+	major, n, next, err := cbor.ReadHeader(r.data, r.pos)
+	if err != nil {
+		return 0, 0, ErrInvalidData
+	}
+	r.pos = next
+	return major, n, nil
+}
+
 // length bounds an untrusted declaration before converting it to machine int.
 // Field and global caps are positive. It does not inspect scalar contents.
 func (r *Reader) length(major byte, fieldMax, globalMax int) (int, error) {
@@ -249,40 +320,6 @@ func (r *Reader) scalar(major byte, depth, fieldMax, globalMax, exactLength int)
 	return v, nil
 }
 
-// String bounds length and accounting before UTF-8 validation and an owning
-// copy. Tiny results do not retain the whole input. fieldMax is positive; pass
-// MaxStringBytes when untagged. This also reads and accounts map/schema keys.
-func (r *Reader) String(depth, fieldMax int) (string, error) {
-	if r == nil {
-		return "", ErrInvalidLimits
-	}
-	v, err := r.scalar(3, depth, fieldMax, r.budget.limits.MaxStringBytes, -1)
-	if err != nil {
-		return "", err
-	}
-	if !utf8.Valid(v) {
-		return "", ErrInvalidData
-	}
-	return string(v), nil
-}
-
-// Bytes bounds length and accounting before copying opaque contents into owned,
-// nonnil storage (including empty). fieldMax is positive; pass MaxByteStringBytes
-// when untagged. Use FixedBytes for fixed-array destinations.
-func (r *Reader) Bytes(depth, fieldMax int) ([]byte, error) {
-	return r.bytes(depth, fieldMax, -1)
-}
-
-// FixedBytes reads an owning byte string of exactly length bytes. A mismatched
-// declaration fails before any content copy or allocation. length must be
-// nonnegative; field/global caps still apply, including for zero-length arrays.
-func (r *Reader) FixedBytes(depth, fieldMax, length int) ([]byte, error) {
-	if length < 0 {
-		return nil, ErrInvalidLimits
-	}
-	return r.bytes(depth, fieldMax, length)
-}
-
 func (r *Reader) bytes(depth, fieldMax, exactLength int) ([]byte, error) {
 	if r == nil {
 		return nil, ErrInvalidLimits
@@ -310,37 +347,4 @@ func (r *Reader) collection(major byte, depth, fieldMax, globalMax, nodesPerItem
 		return 0, err
 	}
 	return n, nil
-}
-
-// Array reads a definite minimal array header, reserving all declared children
-// before typed allocation. fieldMax is positive; pass MaxArrayElements when
-// untagged. Read exactly the returned count of elements at depth+1.
-func (r *Reader) Array(depth, fieldMax int) (int, error) {
-	if r == nil {
-		return 0, ErrInvalidLimits
-	}
-	return r.collection(4, depth, fieldMax, r.budget.limits.MaxArrayElements, 1)
-}
-
-// Map reads a definite minimal map header, reserving pairs, key/value nodes, and
-// their header estimates before typed allocation. fieldMax is positive; pass
-// MaxMapPairs when untagged. Read exactly count keys and values at depth+1;
-// generated code rejects unknown/missing/duplicate/unordered keys itself.
-func (r *Reader) Map(depth, fieldMax int) (int, error) {
-	if r == nil {
-		return 0, ErrInvalidLimits
-	}
-	return r.collection(5, depth, fieldMax, r.budget.limits.MaxMapPairs, 2)
-}
-
-// Done requires exactly one fully traversed value and no trailing input. It does
-// not prove schema validity or replace generated presence/order/range checks.
-func (r *Reader) Done() error {
-	if r == nil || r.budget.limits.MaxBytes == 0 {
-		return ErrInvalidLimits
-	}
-	if r.pos != len(r.data) || r.budget.visited == 0 || r.budget.visited != r.budget.nodes {
-		return ErrInvalidData
-	}
-	return nil
 }

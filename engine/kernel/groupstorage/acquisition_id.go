@@ -6,8 +6,6 @@ import (
 	resourceid "github.com/stacklok/mecatl/engine/id"
 )
 
-const acquisitionKind resourceid.Kind = "ACQ"
-
 // AcquisitionID is an opaque, comparable identity for one logical claim request.
 // Its zero value is unset and invalid. Repeating Claim with the current
 // AcquisitionID reconciles a lost response; it never creates a new generation.
@@ -40,3 +38,7 @@ func (v AcquisitionID) ResourceID() resourceid.ID { return v.value }
 
 // String returns the full identity, or an empty string when unset.
 func (v AcquisitionID) String() string { return v.value.String() }
+
+// --- File-private state and helpers ---
+
+const acquisitionKind resourceid.Kind = "ACQ"

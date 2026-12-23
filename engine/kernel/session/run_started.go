@@ -11,16 +11,6 @@ import (
 // the enclosing Session; RunStartedView reconstructs full identity on inspection.
 type RunStarted = sessionformat.RunStarted
 
-// newRunStartedRecord encodes an owned run-start record under explicit limits.
-// Failure returns nil; construction neither accepts nor allocates a run.
-func newRunStartedRecord(v RunStarted, limits codec.Limits) (*materializedRecord, error) {
-	payload, err := codec.Encode(v, limits)
-	if err != nil {
-		return nil, err
-	}
-	return decodeMaterialized(format.Record{Kind: sessionformat.KindRunStarted, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
 // RunStartedView retains immutable run-start backing and its enclosing Session scope.
 // Zero has zero identity; capture and inspection cost O(1).
 //
@@ -36,4 +26,16 @@ func (v RunStartedView) ID() RunID {
 		return RunID{}
 	}
 	return RunID{sessionID: v.scope, ordinal: v.value.ID}
+}
+
+// --- Package-internal caller surface ---
+
+// newRunStartedRecord encodes an owned run-start record under explicit limits.
+// Failure returns nil; construction neither accepts nor allocates a run.
+func newRunStartedRecord(v RunStarted, limits codec.Limits) (*materializedRecord, error) {
+	payload, err := codec.Encode(v, limits)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMaterialized(format.Record{Kind: sessionformat.KindRunStarted, KindVersion: sessionformat.Version, Payload: payload}, limits)
 }

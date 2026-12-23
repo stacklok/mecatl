@@ -12,15 +12,6 @@ type ToolCallsView struct {
 	bulk  RunEndedView
 }
 
-// toolCallLocator retains public views of the requested call and its optional
-// facts, borrowing pinned payloads. Construction associates accepted facts in
-// chronological order before publishing any handle; locators never change after.
-type toolCallLocator struct {
-	requested   RequestedCallView
-	invocation  ToolInvocationView
-	disposition ToolDispositionView
-}
-
 // Len returns the number of requested calls across all responses in the run.
 func (v ToolCallsView) Len() int { return len(v.calls) }
 
@@ -50,4 +41,15 @@ func (v ToolCallsView) ByID(id RequestedCallID) (ToolCallView, bool) {
 		return ToolCallView{}, false
 	}
 	return v.At(i), true
+}
+
+// --- Package-internal caller surface ---
+
+// toolCallLocator retains public views of the requested call and its optional
+// facts, borrowing pinned payloads. Construction associates accepted facts in
+// chronological order before publishing any handle; locators never change after.
+type toolCallLocator struct {
+	requested   RequestedCallView
+	invocation  ToolInvocationView
+	disposition ToolDispositionView
 }

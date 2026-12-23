@@ -13,6 +13,8 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
+// --- Package-internal caller surface ---
+
 // buildParams validates req against this adapter's supported contract and
 // translates it into stateless OpenAI Responses request parameters. Any
 // validation rejection returns a sanitized InvocationFailureLocal so Invoke can
@@ -70,6 +72,14 @@ func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *sessio
 
 	return params, nil
 }
+
+func localFailureMetadata() *modelexec.FailureMetadata {
+	return &modelexec.FailureMetadata{
+		RetryDisposition: modelexec.RetryDispositionPermanent,
+	}
+}
+
+// --- File-private helpers ---
 
 // mapReasoningEffort maps an explicit target-native OpenAI Responses reasoning
 // effort token verbatim without normalization or clamping. Unknown values
@@ -256,11 +266,5 @@ func localFailure(explanation string) *session.InvocationFailure {
 	return &session.InvocationFailure{
 		Class:       session.InvocationFailureLocal,
 		Explanation: &explanation,
-	}
-}
-
-func localFailureMetadata() *modelexec.FailureMetadata {
-	return &modelexec.FailureMetadata{
-		RetryDisposition: modelexec.RetryDispositionPermanent,
 	}
 }

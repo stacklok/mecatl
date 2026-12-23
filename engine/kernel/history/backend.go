@@ -57,22 +57,6 @@ type Observation struct {
 	Commit CommitRef
 }
 
-// validate rejects contradictory or missing indexed evidence. It cannot prove
-// storage atomicity/durability or discover a backend that invents a whole chain.
-func (o Observation) validate(sequence int64) error {
-	if o.Head != (CommitRef{}) && o.Head.Validate() != nil {
-		return ErrCorrupt
-	}
-	if sequence == 0 || sequence > o.Head.Sequence {
-		if o.Commit != (CommitRef{}) {
-			return ErrCorrupt
-		}
-	} else if o.Commit.Validate() != nil || o.Commit.Sequence != sequence || (sequence == o.Head.Sequence && o.Commit != o.Head) {
-		return ErrCorrupt
-	}
-	return nil
-}
-
 // ByteCommit associates an indexed identity with canonical bytes. Bytes contains
 // one complete DRISL-CBOR item; arbitrary byte-string contents within that item are
 // legal. The caller keeps input bytes stable until the call returns. On acceptance,
@@ -95,6 +79,24 @@ type ByteReadRequest struct {
 	MaxBytes int
 	// MaxCommitBytes caps each commit before byte materialization.
 	MaxCommitBytes int
+}
+
+// --- Package-internal caller surface ---
+
+// validate rejects contradictory or missing indexed evidence. It cannot prove
+// storage atomicity/durability or discover a backend that invents a whole chain.
+func (o Observation) validate(sequence int64) error {
+	if o.Head != (CommitRef{}) && o.Head.Validate() != nil {
+		return ErrCorrupt
+	}
+	if sequence == 0 || sequence > o.Head.Sequence {
+		if o.Commit != (CommitRef{}) {
+			return ErrCorrupt
+		}
+	} else if o.Commit.Validate() != nil || o.Commit.Sequence != sequence || (sequence == o.Head.Sequence && o.Commit != o.Head) {
+		return ErrCorrupt
+	}
+	return nil
 }
 
 // validateResult checks byte/count bounds before DTO allocation. The request

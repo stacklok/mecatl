@@ -186,6 +186,8 @@ type Result struct {
 	PendingUsage *session.UsageReport
 }
 
+// --- Package-internal caller surface ---
+
 // clone detaches Result's mutable fields.
 func (r Result) clone() Result {
 	r.RequestedCalls = append([]session.RequestedCallID(nil), r.RequestedCalls...)

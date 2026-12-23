@@ -10,6 +10,8 @@ import (
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
 
+// --- Package-internal caller surface ---
+
 // toolResult correlates through kernel occurrence identity, never through the
 // provider's reusable ID. Explicit facts take priority over bulk closeout.
 func (s *chronologicalSelection) toolResult(call session.RequestedCallView) (*format.ToolResult, error) {
@@ -66,6 +68,8 @@ func (s *chronologicalSelection) toolResult(call session.RequestedCallView) (*fo
 	out.Parts = coalesceTextParts(append(out.Parts, parts...))
 	return out, nil
 }
+
+// --- File-private helpers ---
 
 func notInvokedNotice(reason sessionformat.ToolNotInvokedReason) string {
 	switch reason {

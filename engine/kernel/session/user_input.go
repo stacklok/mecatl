@@ -12,6 +12,25 @@ import (
 // Assignment shares Parts; Clone detaches them.
 type UserInput = sessionformat.UserInput
 
+// UserInputView retains immutable accepted or proposed backing storage, including its record.
+// Copying or navigating a handle costs O(1). Zero has zero ID and no parts.
+//
+//dtogen:include
+type UserInputView struct {
+	scope sessionid.SessionID
+	value *sessionformat.UserInput
+}
+
+// ID returns the scoped occurrence, or zero for zero.
+func (v UserInputView) ID() UserInputID {
+	if v.value == nil {
+		return UserInputID{}
+	}
+	return UserInputID{runID: RunID{sessionID: v.scope, ordinal: v.value.RunID}, ordinal: v.value.ID}
+}
+
+// --- Package-internal caller surface ---
+
 // newUserInputRecord sizes before populating the local copy and bounded encoding.
 // The caller has validated destination and zero authoring fields; failure returns nil.
 func newUserInputRecord(v UserInput, id UserInputID, limits codec.Limits) (*materializedRecord, error) {
@@ -29,21 +48,4 @@ func newUserInputRecord(v UserInput, id UserInputID, limits codec.Limits) (*mate
 		return nil, err
 	}
 	return decodeMaterialized(format.Record{Kind: sessionformat.KindUserInput, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
-// UserInputView retains immutable accepted or proposed backing storage, including its record.
-// Copying or navigating a handle costs O(1). Zero has zero ID and no parts.
-//
-//dtogen:include
-type UserInputView struct {
-	scope sessionid.SessionID
-	value *sessionformat.UserInput
-}
-
-// ID returns the scoped occurrence, or zero for zero.
-func (v UserInputView) ID() UserInputID {
-	if v.value == nil {
-		return UserInputID{}
-	}
-	return UserInputID{runID: RunID{sessionID: v.scope, ordinal: v.value.RunID}, ordinal: v.value.ID}
 }

@@ -49,23 +49,7 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// timeoutCtx reports context.DeadlineExceeded when the clock fired before any
-// other cancellation. It deliberately does not override Deadline() with the
-// injected Clock's time domain, because callers and storage clients interpret
-// context.Deadline() as wall-clock time.
-type timeoutCtx struct {
-	context.Context
-	expired *atomic.Bool
-}
-
-// Err reports DeadlineExceeded after clock expiry, otherwise the parent's error.
-func (c *timeoutCtx) Err() error {
-	err := c.Context.Err()
-	if err != nil && c.expired.Load() {
-		return context.DeadlineExceeded
-	}
-	return err
-}
+// --- Package-internal caller surface ---
 
 // withClockTimeout derives a context from parent canceled once clock reaches
 // clock.Now()+d. One helper goroutine waits on the clock; stop cancels the
@@ -90,4 +74,24 @@ func withClockTimeout(parent context.Context, clock resourcegroup.Clock, d time.
 		cancel(context.Canceled)
 		<-done
 	}
+}
+
+// --- File-private state and helpers ---
+
+// timeoutCtx reports context.DeadlineExceeded when the clock fired before any
+// other cancellation. It deliberately does not override Deadline() with the
+// injected Clock's time domain, because callers and storage clients interpret
+// context.Deadline() as wall-clock time.
+type timeoutCtx struct {
+	context.Context
+	expired *atomic.Bool
+}
+
+// Err reports DeadlineExceeded after clock expiry, otherwise the parent's error.
+func (c *timeoutCtx) Err() error {
+	err := c.Context.Err()
+	if err != nil && c.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return err
 }

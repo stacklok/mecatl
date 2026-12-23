@@ -35,14 +35,6 @@ func NewUserInputID(runID RunID, component uint64) (UserInputID, error) {
 	return id, nil
 }
 
-// validateOrdinal checks the local occurrence ordinal.
-func (v UserInputID) validateOrdinal() error {
-	if v.ordinal == 0 {
-		return errors.New("input ordinal must be positive")
-	}
-	return nil
-}
-
 // Validate checks local identity validity without mutation or Session lookup.
 // It does not establish acceptance or monotonic allocation.
 func (v UserInputID) Validate() error {
@@ -64,4 +56,14 @@ func (v UserInputID) String() string {
 		return ""
 	}
 	return v.runID.String() + ":input:" + strconv.FormatUint(v.ordinal, 10)
+}
+
+// --- File-private helpers ---
+
+// validateOrdinal checks the local occurrence ordinal.
+func (v UserInputID) validateOrdinal() error {
+	if v.ordinal == 0 {
+		return errors.New("input ordinal must be positive")
+	}
+	return nil
 }

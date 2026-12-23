@@ -46,14 +46,25 @@ const (
 // incoming RunID and RequestID must be zero. Clone detaches mutable storage.
 type InvocationFailure = sessionformat.InvocationFailure
 
-func checkInvocationFailureSize(v InvocationFailure, b *valueBudget) {
-	b.text(string(v.Class))
-	checkEvidenceSize(v.Evidence, b)
-	if v.Explanation != nil {
-		b.pointer()
-		b.text(*v.Explanation)
-	}
+// InvocationFailureView is an immutable observed outcome. Zero has zero request
+// and empty class. Structured-child access is O(1); nested byte views borrow
+// retained backing, and Copy detaches only their selected leaf.
+//
+//dtogen:include
+type InvocationFailureView struct {
+	scope sessionid.SessionID
+	value *sessionformat.InvocationFailure
 }
+
+// RequestID returns the full accepted request reference, or zero for zero.
+func (v InvocationFailureView) RequestID() ModelRequestID {
+	if v.value == nil {
+		return ModelRequestID{}
+	}
+	return requestID(v.scope, v.value.RunID, v.value.RequestID)
+}
+
+// --- Package-internal caller surface ---
 
 // newInvocationFailureRecord owns one observed terminal invocation failure.
 // Sizing precedes bounded encoding. Failure returns nil; admission resolves membership.
@@ -71,20 +82,13 @@ func newInvocationFailureRecord(v InvocationFailure, request ModelRequestID, lim
 	return decodeMaterialized(format.Record{Kind: sessionformat.KindInvocationFailure, KindVersion: sessionformat.Version, Payload: payload}, limits)
 }
 
-// InvocationFailureView is an immutable observed outcome. Zero has zero request
-// and empty class. Structured-child access is O(1); nested byte views borrow
-// retained backing, and Copy detaches only their selected leaf.
-//
-//dtogen:include
-type InvocationFailureView struct {
-	scope sessionid.SessionID
-	value *sessionformat.InvocationFailure
-}
+// --- File-private helpers ---
 
-// RequestID returns the full accepted request reference, or zero for zero.
-func (v InvocationFailureView) RequestID() ModelRequestID {
-	if v.value == nil {
-		return ModelRequestID{}
+func checkInvocationFailureSize(v InvocationFailure, b *valueBudget) {
+	b.text(string(v.Class))
+	checkEvidenceSize(v.Evidence, b)
+	if v.Explanation != nil {
+		b.pointer()
+		b.text(*v.Explanation)
 	}
-	return requestID(v.scope, v.value.RunID, v.value.RequestID)
 }

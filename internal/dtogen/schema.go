@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 )
 
+// --- Package-internal caller surface ---
+
 // schema is a finite, acyclic static type graph. Whole-value edges include excluded
 // fields; wire edges are validated separately so excluded subtrees need no tags.
 type schema struct {
@@ -79,6 +81,8 @@ func buildSchema(loaded *Loaded) (*schema, error) {
 	}
 	return s, nil
 }
+
+// --- File-private helpers ---
 
 // visit validates whole-value accessibility and supported shapes, even when no
 // wire traversal reaches a field. Active edges reject cycles before memoization.

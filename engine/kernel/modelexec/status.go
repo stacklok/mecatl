@@ -188,28 +188,7 @@ func (s InvocationStatus) DefaultSummary() string {
 	return b.String()
 }
 
-// writeStatusCause describes the preceding failure from its classified fields
-// only, omitting any that are absent or outside their closed vocabularies.
-func writeStatusCause(b *strings.Builder, s InvocationStatus) {
-	if s.FailureClass.Valid() {
-		b.WriteString(string(s.FailureClass))
-		b.WriteString(" failure")
-	} else {
-		b.WriteString("a transient failure")
-	}
-	var details []string
-	if s.HTTPStatus != 0 && validHTTPStatus(s.HTTPStatus) {
-		details = append(details, "HTTP "+strconv.Itoa(s.HTTPStatus))
-	}
-	if s.TransportKind != TransportFailureNone && s.TransportKind.Valid() {
-		details = append(details, s.TransportKind.String())
-	}
-	if len(details) > 0 {
-		b.WriteString(" (")
-		b.WriteString(strings.Join(details, ", "))
-		b.WriteString(")")
-	}
-}
+// --- Package-internal caller surface ---
 
 // validInvocationStatus validates one InvocationStatus against per-field rules
 // and per-update limits.
@@ -236,6 +215,31 @@ func validInvocationStatus(s InvocationStatus, limits codec.Limits) bool {
 		return false
 	}
 	return utf8.ValidString(s.Summary)
+}
+
+// --- File-private helpers ---
+
+// writeStatusCause describes the preceding failure from its classified fields
+// only, omitting any that are absent or outside their closed vocabularies.
+func writeStatusCause(b *strings.Builder, s InvocationStatus) {
+	if s.FailureClass.Valid() {
+		b.WriteString(string(s.FailureClass))
+		b.WriteString(" failure")
+	} else {
+		b.WriteString("a transient failure")
+	}
+	var details []string
+	if s.HTTPStatus != 0 && validHTTPStatus(s.HTTPStatus) {
+		details = append(details, "HTTP "+strconv.Itoa(s.HTTPStatus))
+	}
+	if s.TransportKind != TransportFailureNone && s.TransportKind.Valid() {
+		details = append(details, s.TransportKind.String())
+	}
+	if len(details) > 0 {
+		b.WriteString(" (")
+		b.WriteString(strings.Join(details, ", "))
+		b.WriteString(")")
+	}
 }
 
 // metadataZero reports whether all trouble-metadata fields on s are zero/empty.

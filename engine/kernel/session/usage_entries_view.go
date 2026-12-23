@@ -16,14 +16,6 @@ type UsageEntriesView struct {
 	entries []usageEntryLocator
 }
 
-// usageEntryLocator joins accepted first metadata with the last complete report.
-// Contiguous Session-wide allocation makes its index the private ordinal minus
-// one, also the first-definition occurrence order. It is frozen before exposure.
-type usageEntryLocator struct {
-	first  *sessionformat.Usage
-	latest *sessionformat.Usage
-}
-
 // Len returns the number of defined identities, including withdrawn ones.
 func (v UsageEntriesView) Len() int { return len(v.entries) }
 
@@ -87,4 +79,14 @@ func (v UsageEntryView) Report() UsageReportView {
 		return UsageReportView{}
 	}
 	return UsageReportView{value: &v.location.latest.Report}
+}
+
+// --- Package-internal caller surface ---
+
+// usageEntryLocator joins accepted first metadata with the last complete report.
+// Contiguous Session-wide allocation makes its index the private ordinal minus
+// one, also the first-definition occurrence order. It is frozen before exposure.
+type usageEntryLocator struct {
+	first  *sessionformat.Usage
+	latest *sessionformat.Usage
 }

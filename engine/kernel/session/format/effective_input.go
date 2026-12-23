@@ -48,17 +48,6 @@ func (v InputItem) Validate() error {
 	return nil
 }
 
-// validateLocal checks the union after bounded codec traversal validates children.
-func (v InputItem) validateLocal() error {
-	if (v.UserInputID == nil) == (v.Inline == nil) {
-		return errors.New("input item requires exactly one origin")
-	}
-	if v.UserInputID != nil && *v.UserInputID == 0 {
-		return errors.New("input reference must be positive")
-	}
-	return nil
-}
-
 // AttributedInput retains content, a nonempty UTF-8 logical-origin label, purpose
 // and provenance. Actor is not a provider role, authentication or trust claim.
 // Assignment shares Parts and Source storage; Clone detaches them.
@@ -90,17 +79,6 @@ func (v AttributedInput) Validate() error {
 	return v.Source.Validate()
 }
 
-// validateLocal checks labels after bounded codec traversal validates children.
-func (v AttributedInput) validateLocal() error {
-	if v.Actor == "" || !utf8.ValidString(string(v.Actor)) {
-		return errors.New("actor must be nonempty UTF-8")
-	}
-	if v.Purpose != PromptInstructions && v.Purpose != PromptContext {
-		return errors.New("unknown input purpose")
-	}
-	return nil
-}
-
 // EffectiveInput is one ordered incremental contribution owned by a run, not a
 // request or replacement. Nil and empty Inputs are equal; duplicates are retained.
 // Assignment shares nested storage; Clone detaches it. Session authoring supplies
@@ -129,6 +107,30 @@ func (v EffectiveInput) Validate() error {
 		if err := input.Validate(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks the union after bounded codec traversal validates children.
+func (v InputItem) validateLocal() error {
+	if (v.UserInputID == nil) == (v.Inline == nil) {
+		return errors.New("input item requires exactly one origin")
+	}
+	if v.UserInputID != nil && *v.UserInputID == 0 {
+		return errors.New("input reference must be positive")
+	}
+	return nil
+}
+
+// validateLocal checks labels after bounded codec traversal validates children.
+func (v AttributedInput) validateLocal() error {
+	if v.Actor == "" || !utf8.ValidString(string(v.Actor)) {
+		return errors.New("actor must be nonempty UTF-8")
+	}
+	if v.Purpose != PromptInstructions && v.Purpose != PromptContext {
+		return errors.New("unknown input purpose")
 	}
 	return nil
 }

@@ -27,6 +27,8 @@ func (v ContentPart) Validate() error {
 	return nil
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks the union after bounded codec traversal validates Media.
 func (v ContentPart) validateLocal() error {
 	if (v.Text == nil) == (v.Media == nil) {

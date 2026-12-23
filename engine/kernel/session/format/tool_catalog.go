@@ -58,6 +58,8 @@ func (v ToolCatalog) Validate() error {
 	return v.validateLocal()
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks name uniqueness after bounded child traversal, before
 // allocating the duplicate-name set.
 func (v ToolCatalog) validateLocal() error {

@@ -37,6 +37,60 @@ func (b *Budget) EstimatedBytes() int {
 	return b.size
 }
 
+// CheckScalar accounts one bool or fixed-width integer node, independent of its
+// value. All int64/uint64 values are supported; generated code owns narrower
+// destination ranges. Root depth is zero. No output is allocated.
+func (b *Budget) CheckScalar(depth int) error { return b.visit(depth) }
+
+// CheckString bounds a text value or map key before scanning for valid UTF-8.
+// fieldMax is positive; pass MaxStringBytes when no field cap applies. It does
+// not retain or mutate value. Depth counts wire containers, not pointers.
+func (b *Budget) CheckString(value string, depth, fieldMax int) error {
+	if b == nil {
+		return ErrInvalidLimits
+	}
+	if err := b.scalar(len(value), depth, fieldMax, b.limits.MaxStringBytes); err != nil {
+		return err
+	}
+	if !utf8.ValidString(value) {
+		return ErrInvalidData
+	}
+	return nil
+}
+
+// CheckBytes accounts an opaque byte-string length without inspecting contents.
+// fieldMax is positive; pass MaxByteStringBytes when no field cap applies.
+// Call before copying or allocating output, including for fixed byte arrays.
+func (b *Budget) CheckBytes(length, depth, fieldMax int) error {
+	if b == nil {
+		return ErrInvalidLimits
+	}
+	return b.scalar(length, depth, fieldMax, b.limits.MaxByteStringBytes)
+}
+
+// CheckArray accounts an array node and reserves length child nodes and aggregate
+// declarations BEFORE element allocation/traversal. fieldMax is positive; pass
+// MaxArrayElements when untagged. Visit each element once at depth+1.
+func (b *Budget) CheckArray(length, depth, fieldMax int) error {
+	if b == nil {
+		return ErrInvalidLimits
+	}
+	return b.collection(length, depth, fieldMax, b.limits.MaxArrayElements, 1)
+}
+
+// CheckMap accounts a struct/data map and reserves length pairs, twice as many
+// child nodes (keys and values), and their headers BEFORE allocation or sorting.
+// fieldMax is positive; pass MaxMapPairs when untagged. Visit each key and value
+// once at depth+1; generated code owns key uniqueness and canonical ordering.
+func (b *Budget) CheckMap(length, depth, fieldMax int) error {
+	if b == nil {
+		return ErrInvalidLimits
+	}
+	return b.collection(length, depth, fieldMax, b.limits.MaxMapPairs, 2)
+}
+
+// --- Package-internal caller surface ---
+
 // reserveNodes reserves headers as well as nodes before collection allocation.
 // Division/subtraction avoid overflow even for machine-sized policy maxima.
 func (b *Budget) reserveNodes(n int) error {
@@ -72,11 +126,6 @@ func (b *Budget) visit(depth int) error {
 	return nil
 }
 
-// CheckScalar accounts one bool or fixed-width integer node, independent of its
-// value. All int64/uint64 values are supported; generated code owns narrower
-// destination ranges. Root depth is zero. No output is allocated.
-func (b *Budget) CheckScalar(depth int) error { return b.visit(depth) }
-
 // scalar checks byte caps and accounting before UTF-8 scans or owning copies.
 func (b *Budget) scalar(length, depth, fieldMax, globalMax int) error {
 	if b == nil || fieldMax <= 0 || b.limits.MaxBytes == 0 {
@@ -96,32 +145,6 @@ func (b *Budget) scalar(length, depth, fieldMax, globalMax int) error {
 	}
 	b.size += length
 	return nil
-}
-
-// CheckString bounds a text value or map key before scanning for valid UTF-8.
-// fieldMax is positive; pass MaxStringBytes when no field cap applies. It does
-// not retain or mutate value. Depth counts wire containers, not pointers.
-func (b *Budget) CheckString(value string, depth, fieldMax int) error {
-	if b == nil {
-		return ErrInvalidLimits
-	}
-	if err := b.scalar(len(value), depth, fieldMax, b.limits.MaxStringBytes); err != nil {
-		return err
-	}
-	if !utf8.ValidString(value) {
-		return ErrInvalidData
-	}
-	return nil
-}
-
-// CheckBytes accounts an opaque byte-string length without inspecting contents.
-// fieldMax is positive; pass MaxByteStringBytes when no field cap applies.
-// Call before copying or allocating output, including for fixed byte arrays.
-func (b *Budget) CheckBytes(length, depth, fieldMax int) error {
-	if b == nil {
-		return ErrInvalidLimits
-	}
-	return b.scalar(length, depth, fieldMax, b.limits.MaxByteStringBytes)
 }
 
 // collection reserves immediate declarations and child nodes/headers. A nonempty
@@ -151,25 +174,4 @@ func (b *Budget) collection(length, depth, fieldMax, globalMax, nodesPerItem int
 	}
 	b.elements += length
 	return nil
-}
-
-// CheckArray accounts an array node and reserves length child nodes and aggregate
-// declarations BEFORE element allocation/traversal. fieldMax is positive; pass
-// MaxArrayElements when untagged. Visit each element once at depth+1.
-func (b *Budget) CheckArray(length, depth, fieldMax int) error {
-	if b == nil {
-		return ErrInvalidLimits
-	}
-	return b.collection(length, depth, fieldMax, b.limits.MaxArrayElements, 1)
-}
-
-// CheckMap accounts a struct/data map and reserves length pairs, twice as many
-// child nodes (keys and values), and their headers BEFORE allocation or sorting.
-// fieldMax is positive; pass MaxMapPairs when untagged. Visit each key and value
-// once at depth+1; generated code owns key uniqueness and canonical ordering.
-func (b *Budget) CheckMap(length, depth, fieldMax int) error {
-	if b == nil {
-		return ErrInvalidLimits
-	}
-	return b.collection(length, depth, fieldMax, b.limits.MaxMapPairs, 2)
 }

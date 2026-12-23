@@ -8,14 +8,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// canceledCtx is returned by zero Admissions so callers never observe live
-// execution authority without a Gate.
-var canceledCtx = func() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
-}()
-
 // Admission is one granted execution-authority handle held for the duration of
 // a single bounded external call (such as a model invocation or tool call).
 // Acquire it immediately before launching the call, run the call under
@@ -102,6 +94,8 @@ func (a *Admission) Release() {
 	})
 }
 
+// --- Package-internal caller surface ---
+
 // cancelAdmissionsLocked signals every active admission that the gate is
 // shutting down. Admissions stay registered until released.
 func (g *Gate) cancelAdmissionsLocked() {
@@ -109,3 +103,13 @@ func (g *Gate) cancelAdmissionsLocked() {
 		a.cancel(resourcegroup.ErrGroupShuttingDown)
 	}
 }
+
+// --- File-private state and helpers ---
+
+// canceledCtx is returned by zero Admissions so callers never observe live
+// execution authority without a Gate.
+var canceledCtx = func() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}()

@@ -38,6 +38,8 @@ type Media = sessionformat.Media
 //dtogen:include
 type MediaView struct{ value *sessionformat.Media }
 
+// --- Package-internal caller surface ---
+
 func checkMediaSize(v Media, b *valueBudget) {
 	b.text(string(v.Kind))
 	b.text(string(v.Source))

@@ -41,17 +41,6 @@ func (v Usage) Validate() error {
 	return v.Report.Validate()
 }
 
-// validateLocal checks identity and the first-record rule after bounded children.
-func (v Usage) validateLocal() error {
-	if v.ID == 0 {
-		return errors.New("usage ID must be positive")
-	}
-	if v.Definition != nil && v.Report.State != UsageReportActive {
-		return errors.New("first usage report must be active")
-	}
-	return nil
-}
-
 const (
 	// UsagePurposeMain labels conversational model work, without reserved authority.
 	UsagePurposeMain = "main"
@@ -86,6 +75,19 @@ func (v UsageDefinition) Validate() error {
 	}
 	if v.RequestID != nil && (v.RunID == nil || *v.RequestID == 0) {
 		return errors.New("usage request requires positive run and request IDs")
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks identity and the first-record rule after bounded children.
+func (v Usage) validateLocal() error {
+	if v.ID == 0 {
+		return errors.New("usage ID must be positive")
+	}
+	if v.Definition != nil && v.Report.State != UsageReportActive {
+		return errors.New("first usage report must be active")
 	}
 	return nil
 }

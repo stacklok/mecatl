@@ -12,10 +12,7 @@ import (
 	groupid "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id"
 )
 
-// readAll is a generous byte read request through endpoint.
-func readAll(through history.CommitRef) history.ByteReadRequest {
-	return history.ByteReadRequest{ReadRequest: history.ReadRequest{Through: through, MaxCommits: 16}, MaxBytes: 1 << 16, MaxCommitBytes: 1 << 16}
-}
+// --- Package-internal caller surface ---
 
 // wantHead requires b to observe id at head.
 func wantHead(t *testing.T, b history.Backend, id resourceid.ID, head history.CommitRef) {
@@ -159,19 +156,6 @@ func failedRootCreatesNoMembership(t *testing.T, h Harness) {
 	wantLookup(t, h.Store, id, b.GroupID())
 }
 
-// claimAfterRelease releases gen and claims a successor generation.
-func claimAfterRelease(t *testing.T, h Harness, b groupstorage.Backend, gen groupstorage.Generation) groupstorage.Generation {
-	t.Helper()
-	if err := b.Release(context.Background(), gen); err != nil {
-		t.Fatal(err)
-	}
-	next := claim(t, h, b)
-	if next <= gen {
-		t.Fatalf("successor generation %d not above %d", next, gen)
-	}
-	return next
-}
-
 func crossGroupIsolation(t *testing.T, h Harness) {
 	ctx := context.Background()
 	a, genA := claimed(t, h)
@@ -312,4 +296,24 @@ func passiveReadsSurviveRetirement(t *testing.T, h Harness) {
 	}
 	check("released", b.Bind(next, id))
 	check("zero generation", b.Bind(0, id))
+}
+
+// --- File-private helpers ---
+
+// readAll is a generous byte read request through endpoint.
+func readAll(through history.CommitRef) history.ByteReadRequest {
+	return history.ByteReadRequest{ReadRequest: history.ReadRequest{Through: through, MaxCommits: 16}, MaxBytes: 1 << 16, MaxCommitBytes: 1 << 16}
+}
+
+// claimAfterRelease releases gen and claims a successor generation.
+func claimAfterRelease(t *testing.T, h Harness, b groupstorage.Backend, gen groupstorage.Generation) groupstorage.Generation {
+	t.Helper()
+	if err := b.Release(context.Background(), gen); err != nil {
+		t.Fatal(err)
+	}
+	next := claim(t, h, b)
+	if next <= gen {
+		t.Fatalf("successor generation %d not above %d", next, gen)
+	}
+	return next
 }

@@ -12,14 +12,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// Fixed explanations for failures the decorator synthesizes. They are
-// constants so no provider detail, error text, or credential can reach them.
-const (
-	breakerOpenExplanation      = "local circuit breaker is open for this provider route"
-	establishTimeoutExplanation = "provider did not start responding before the attempt timeout"
-	idleTimeoutExplanation      = "provider stream was idle longer than the stream idle timeout"
-)
-
 // Invoker is a modelexec.Invoker decorator applying one Config's resilience
 // policy to an inner Invoker. It is safe for concurrent Invoke calls, across
 // sessions, and holds no per-invocation state between calls. The zero value is
@@ -94,6 +86,26 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 	r := &invocation{inv: inv, emit: emit}
 	return r.run(ctx, req)
 }
+
+// --- Package-internal caller surface ---
+
+// newStatus wraps s as an emittable Progress populated with its disclosure-safe
+// DefaultSummary. Cleared statuses carry no metadata, so callers pass only the
+// Phase and DefaultSummary yields "".
+func newStatus(s modelexec.InvocationStatus) modelexec.Progress {
+	s.Summary = s.DefaultSummary()
+	return modelexec.Progress{Status: &s}
+}
+
+// --- File-private state and helpers ---
+
+// Fixed explanations for failures the decorator synthesizes. They are
+// constants so no provider detail, error text, or credential can reach them.
+const (
+	breakerOpenExplanation      = "local circuit breaker is open for this provider route"
+	establishTimeoutExplanation = "provider did not start responding before the attempt timeout"
+	idleTimeoutExplanation      = "provider stream was idle longer than the stream idle timeout"
+)
 
 // invocation is the state of one Invoke call, owned by its goroutine except
 // for emittedSemantic, which open attempts write under their fence.
@@ -319,14 +331,6 @@ func (r *invocation) failureStatus(phase modelexec.InvocationStatusPhase, attemp
 		s.FailureClass = failure.Failure.Class
 	}
 	return s
-}
-
-// newStatus wraps s as an emittable Progress populated with its disclosure-safe
-// DefaultSummary. Cleared statuses carry no metadata, so callers pass only the
-// Phase and DefaultSummary yields "".
-func newStatus(s modelexec.InvocationStatus) modelexec.Progress {
-	s.Summary = s.DefaultSummary()
-	return modelexec.Progress{Status: &s}
 }
 
 // backoffCeiling returns base doubled for each attempt after the first,

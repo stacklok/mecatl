@@ -30,13 +30,6 @@ type Backend struct {
 	afterPublish func() error
 }
 
-// attachment serializes only first opens of one history. Failure removes the
-// slot so a subsequent caller can retry with its own context.
-type attachment struct {
-	ready chan struct{}
-	db    *sql.DB
-}
-
 var _ history.Backend = (*Backend)(nil)
 
 // New prepares and stabilizes a dedicated private storage root and its ancestor
@@ -85,6 +78,8 @@ func (b *Backend) Close() error {
 	close(b.closed)
 	return b.closeErr
 }
+
+// --- Package-internal caller surface ---
 
 // admit counts operations before Close can start waiting. The same five-second
 // budget covers per-history opening, flock, pool and SQLite contention, not an
@@ -145,12 +140,6 @@ func (b *Backend) database(ctx context.Context, id resourceid.ID, create bool) (
 	}
 }
 
-// storageError retains causes for errors.Is/As without rendering driver errors
-// that could contain stored schema or payload text.
-type storageError struct{ cause error }
-
-func (storageError) Error() string   { return "sqlite history storage failure" }
-func (e storageError) Unwrap() error { return e.cause }
 func fault(err error) error {
 	if err == nil {
 		return nil
@@ -165,3 +154,19 @@ func syncDir(path string) error {
 	}
 	return errors.Join(f.Sync(), f.Close())
 }
+
+// --- File-private state and helpers ---
+
+// attachment serializes only first opens of one history. Failure removes the
+// slot so a subsequent caller can retry with its own context.
+type attachment struct {
+	ready chan struct{}
+	db    *sql.DB
+}
+
+// storageError retains causes for errors.Is/As without rendering driver errors
+// that could contain stored schema or payload text.
+type storageError struct{ cause error }
+
+func (storageError) Error() string   { return "sqlite history storage failure" }
+func (e storageError) Unwrap() error { return e.cause }

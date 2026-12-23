@@ -6,23 +6,6 @@ import (
 	engineid "github.com/stacklok/mecatl/engine/id"
 )
 
-// resourceSlot is one resource ID's entry in Group.resources: exactly one of
-// resident and loading is set. Guarded by Group.mu.
-type resourceSlot struct {
-	resident Resource
-	loading  *resourceFlight
-}
-
-// resourceFlight is one shared constructor run. Fields other than done are
-// written once before done closes and read-only afterwards.
-type resourceFlight struct {
-	res      Resource
-	err      error
-	panicked bool
-	panicVal any
-	done     chan struct{}
-}
-
 // Load returns the resident resource id in g, constructing it with fn if it is
 // neither resident nor constructing. Concurrent Loads, and Loads joining an
 // in-flight Create, share one constructor; the first constructor's fn wins.
@@ -50,6 +33,42 @@ func Load[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(h *
 	return awaitResource[T](ctx, f)
 }
 
+// Create constructs resource id in g with fn, failing with ErrResourceExists
+// if id is already resident or constructing. Waiting, panic, failure, and
+// result semantics match Load, and later Loads may join this construction.
+func Create[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(h *Handle) (T, error)) (T, error) {
+	var zero T
+	if g == nil || g.manager == nil || id == (engineid.ID{}) || fn == nil {
+		return zero, ErrInvalid
+	}
+	f, err := g.startCreateResource(ctx, id, adapt(fn))
+	if err != nil {
+		return zero, err
+	}
+	return awaitResource[T](ctx, f)
+}
+
+// --- Package-internal caller surface ---
+
+// resourceSlot is one resource ID's entry in Group.resources: exactly one of
+// resident and loading is set. Guarded by Group.mu.
+type resourceSlot struct {
+	resident Resource
+	loading  *resourceFlight
+}
+
+// --- File-private state and helpers ---
+
+// resourceFlight is one shared constructor run. Fields other than done are
+// written once before done closes and read-only afterwards.
+type resourceFlight struct {
+	res      Resource
+	err      error
+	panicked bool
+	panicVal any
+	done     chan struct{}
+}
+
 // lookupOrStartResource returns id's resident resource, joins an in-flight
 // construction, or starts a new resourceFlight under g.mu.
 func (g *Group) lookupOrStartResource(ctx context.Context, id engineid.ID, ctor func(*Handle) (Resource, error)) (Resource, *resourceFlight, error) {
@@ -69,21 +88,6 @@ func (g *Group) lookupOrStartResource(ctx context.Context, id engineid.ID, ctor 
 		return nil, slot.loading, nil
 	}
 	return nil, g.startFlight(id, ctor), nil
-}
-
-// Create constructs resource id in g with fn, failing with ErrResourceExists
-// if id is already resident or constructing. Waiting, panic, failure, and
-// result semantics match Load, and later Loads may join this construction.
-func Create[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(h *Handle) (T, error)) (T, error) {
-	var zero T
-	if g == nil || g.manager == nil || id == (engineid.ID{}) || fn == nil {
-		return zero, ErrInvalid
-	}
-	f, err := g.startCreateResource(ctx, id, adapt(fn))
-	if err != nil {
-		return zero, err
-	}
-	return awaitResource[T](ctx, f)
 }
 
 // startCreateResource starts a new resourceFlight for id under g.mu, failing

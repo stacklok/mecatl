@@ -24,39 +24,6 @@ type Manager struct {
 	slots map[groupid.GroupID]managerSlot
 }
 
-// slotState is the residency phase of one group in a Manager.
-type slotState int
-
-const (
-	// slotOpening has a shared openFlight resolving and claiming the group.
-	slotOpening slotState = iota + 1
-	// slotOpen has a resident Group returned to loaders.
-	slotOpen
-	// slotClosing has a Group tearing down; loaders fail fast until removal.
-	slotClosing
-)
-
-// managerSlot is one group's entry: flight is set while opening, group after.
-type managerSlot struct {
-	state  slotState
-	flight *openFlight
-	group  *Group
-}
-
-// openFlight is one shared group open. Fields other than cancel, done, and
-// settled are guarded by Manager.mu. done closes when the outcome (group or err)
-// is final; settled closes after any cleanup of a lease that will not become
-// resident, so Shutdown can wait for late grants to be released.
-type openFlight struct {
-	cancel   context.CancelFunc
-	waiters  int
-	finished bool
-	group    *Group
-	err      error
-	done     chan struct{}
-	settled  chan struct{}
-}
-
 // NewManager validates and copies cfg. Invalid configuration returns
 // ErrInvalidConfig.
 func NewManager(cfg ManagerConfig) (*Manager, error) {
@@ -89,6 +56,114 @@ func (m *Manager) Load(ctx context.Context, gid groupid.GroupID) (*Group, error)
 		return g, err
 	}
 	return m.await(ctx, f)
+}
+
+// Shutdown closes the Manager to new loads, cancels in-flight opens and waits
+// for them to settle (releasing late grants), then shuts down every resident
+// or closing Group concurrently with ctx. If ctx expires while a Group is still
+// draining, Manager aborts that Group's graceful drain so lease renewal stops.
+// It joins all errors, including ctx.Err() if ctx ends before opens settle. It
+// is idempotent; nil/zero receivers return nil.
+func (m *Manager) Shutdown(ctx context.Context) error {
+	if m == nil || m.slots == nil {
+		return nil
+	}
+	m.mu.Lock()
+	m.closed = true
+	var flights []*openFlight
+	var groups []*Group
+	for _, slot := range m.slots {
+		if slot.state == slotOpening {
+			slot.flight.cancel()
+			flights = append(flights, slot.flight)
+		} else {
+			groups = append(groups, slot.group)
+		}
+	}
+	m.mu.Unlock()
+
+	errs := make([]error, len(groups)+1)
+	for _, f := range flights {
+		select {
+		case <-f.settled:
+		case <-ctx.Done():
+			errs[len(groups)] = ctx.Err()
+		}
+		if errs[len(groups)] != nil {
+			break
+		}
+	}
+	var wg sync.WaitGroup
+	for i, g := range groups {
+		wg.Go(func() {
+			err := g.Shutdown(ctx)
+			if err != nil && ctx.Err() != nil {
+				// Do not leave a prior Group.Shutdown(context.Background())
+				// renewing its lease indefinitely after Manager.Shutdown ends.
+				g.abortDrain()
+			}
+			errs[i] = err
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// --- Package-internal caller surface ---
+
+// markClosing moves g's open slot to closing so loaders fail fast while it
+// tears down. It is called without g.mu held.
+func (m *Manager) markClosing(gid groupid.GroupID, g *Group) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if slot, ok := m.slots[gid]; ok && slot.group == g {
+		m.slots[gid] = managerSlot{state: slotClosing, group: g}
+	}
+}
+
+// removeGroup drops g's slot after teardown so gid can be opened again. It is
+// called without g.mu held.
+func (m *Manager) removeGroup(gid groupid.GroupID, g *Group) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if slot, ok := m.slots[gid]; ok && slot.group == g {
+		delete(m.slots, gid)
+	}
+}
+
+// --- File-private state and helpers ---
+
+// slotState is the residency phase of one group in a Manager.
+type slotState int
+
+const (
+	// slotOpening has a shared openFlight resolving and claiming the group.
+	slotOpening slotState = iota + 1
+	// slotOpen has a resident Group returned to loaders.
+	slotOpen
+	// slotClosing has a Group tearing down; loaders fail fast until removal.
+	slotClosing
+)
+
+// managerSlot is one group's entry: flight is set while opening, group after.
+type managerSlot struct {
+	state  slotState
+	flight *openFlight
+	group  *Group
+}
+
+// openFlight is one shared group open. Fields other than cancel, done, and
+// settled are guarded by Manager.mu. done closes when the outcome (group or err)
+// is final; settled closes after any cleanup of a lease that will not become
+// resident, so Shutdown can wait for late grants to be released.
+type openFlight struct {
+	cancel   context.CancelFunc
+	waiters  int
+	finished bool
+	group    *Group
+	err      error
+	done     chan struct{}
+	settled  chan struct{}
 }
 
 // lookupOrStartOpen returns gid's resident Group, joins an in-flight open, or
@@ -314,75 +389,4 @@ func (m *Manager) releaseUnused(backend groupstorage.Backend, gen groupstorage.G
 	ctx, stop := withClockTimeout(context.Background(), m.cfg.Clock, m.cfg.AttemptTimeout)
 	defer stop()
 	_ = backend.Release(ctx, gen)
-}
-
-// markClosing moves g's open slot to closing so loaders fail fast while it
-// tears down. It is called without g.mu held.
-func (m *Manager) markClosing(gid groupid.GroupID, g *Group) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if slot, ok := m.slots[gid]; ok && slot.group == g {
-		m.slots[gid] = managerSlot{state: slotClosing, group: g}
-	}
-}
-
-// removeGroup drops g's slot after teardown so gid can be opened again. It is
-// called without g.mu held.
-func (m *Manager) removeGroup(gid groupid.GroupID, g *Group) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if slot, ok := m.slots[gid]; ok && slot.group == g {
-		delete(m.slots, gid)
-	}
-}
-
-// Shutdown closes the Manager to new loads, cancels in-flight opens and waits
-// for them to settle (releasing late grants), then shuts down every resident
-// or closing Group concurrently with ctx. If ctx expires while a Group is still
-// draining, Manager aborts that Group's graceful drain so lease renewal stops.
-// It joins all errors, including ctx.Err() if ctx ends before opens settle. It
-// is idempotent; nil/zero receivers return nil.
-func (m *Manager) Shutdown(ctx context.Context) error {
-	if m == nil || m.slots == nil {
-		return nil
-	}
-	m.mu.Lock()
-	m.closed = true
-	var flights []*openFlight
-	var groups []*Group
-	for _, slot := range m.slots {
-		if slot.state == slotOpening {
-			slot.flight.cancel()
-			flights = append(flights, slot.flight)
-		} else {
-			groups = append(groups, slot.group)
-		}
-	}
-	m.mu.Unlock()
-
-	errs := make([]error, len(groups)+1)
-	for _, f := range flights {
-		select {
-		case <-f.settled:
-		case <-ctx.Done():
-			errs[len(groups)] = ctx.Err()
-		}
-		if errs[len(groups)] != nil {
-			break
-		}
-	}
-	var wg sync.WaitGroup
-	for i, g := range groups {
-		wg.Go(func() {
-			err := g.Shutdown(ctx)
-			if err != nil && ctx.Err() != nil {
-				// Do not leave a prior Group.Shutdown(context.Background())
-				// renewing its lease indefinitely after Manager.Shutdown ends.
-				g.abortDrain()
-			}
-			errs[i] = err
-		})
-	}
-	wg.Wait()
-	return errors.Join(errs...)
 }

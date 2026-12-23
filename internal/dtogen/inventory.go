@@ -12,8 +12,6 @@ import (
 	"strings"
 )
 
-const generatorCommand = "./internal/dtogen/cmd/dtogen"
-
 // GenerateRepository derives targets solely from source-local go:generate lines.
 // Check compares both inventory and bytes without writing. Generation does not
 // scan for orphan artifacts; removing obsolete outputs is an explicit action.
@@ -60,6 +58,8 @@ func GenerateRepository(ctx context.Context, root string, check bool) error {
 	return nil
 }
 
+// --- Package-internal caller surface ---
+
 // discoverTargets is the shared source registry for repository inventory and
 // single-owner bootstrap. Traversal order is stable; dependencies precede owners
 // when Generate installs each selected package's closure.
@@ -92,6 +92,10 @@ func discoverTargets(root string) ([]LoadConfig, error) {
 	})
 	return targets, err
 }
+
+// --- File-private state and helpers ---
+
+const generatorCommand = "./internal/dtogen/cmd/dtogen"
 
 // directiveTarget accepts the literal dtogen invocation used across modules:
 // go -C <repository-relative-to-source> run ./internal/dtogen/cmd/dtogen

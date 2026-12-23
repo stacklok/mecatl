@@ -12,9 +12,6 @@ var ErrInvalidExpected = errors.New("invalid expected content CID")
 // ErrMismatch means the exact supplied bytes do not match the expected CID.
 var ErrMismatch = errors.New("content CID mismatch")
 
-// cidEncoding is lowercase, unpadded base32; the multibase prefix is separate.
-var cidEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
-
 // CID is an opaque, comparable CIDv1/DAG-CBOR/SHA-256 identifier, usable as a
 // map key. Its zero value is unset, not valid. It owns its fixed-size storage.
 // A valid CID establishes identity only, not validity or authority of content.
@@ -25,12 +22,6 @@ var cidEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPad
 //dtogen:include
 type CID struct {
 	binary [36]byte `cbor:",cid"` //nolint:revive // dtogen's fixed CID-link representation, not a standard CBOR tag option.
-}
-
-// validateCBOR reuses the binary parser's fixed-profile authority.
-func (v CID) validateCBOR() error {
-	_, err := ParseBinary(v.binary[:])
-	return err
 }
 
 // Sum identifies the exact supplied bytes, without interpreting or normalizing
@@ -117,6 +108,19 @@ func ParseBinary(data []byte) (CID, error) {
 	}
 	return v, nil
 }
+
+// --- Package-internal caller surface ---
+
+// validateCBOR reuses the binary parser's fixed-profile authority.
+func (v CID) validateCBOR() error {
+	_, err := ParseBinary(v.binary[:])
+	return err
+}
+
+// --- File-private state and helpers ---
+
+// cidEncoding is lowercase, unpadded base32; the multibase prefix is separate.
+var cidEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // validProfile checks the four fixed minimal varints, not the opaque digest.
 func validProfile(binary [36]byte) bool {

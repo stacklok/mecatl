@@ -67,6 +67,8 @@ func Reconstruct(snapshot session.Snapshot, requestID session.ModelRequestID, li
 	return Request{}, session.ErrIdentity
 }
 
+// --- File-private state and helpers ---
+
 // requestPrefix borrows accepted backing strictly before the target. Admission
 // already proved its anchor and original active run, including a nil genesis
 // anchor. No historical lifecycle Snapshot or permanent record index is rebuilt.

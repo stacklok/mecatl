@@ -44,74 +44,6 @@ type BatchResult struct {
 	UnsettledUninvoked []session.RequestedCallID
 }
 
-// callState tracks one call's explicit lifecycle state independently of active
-// worker counts and gate Admissions.
-type callState int
-
-const (
-	// callPending precedes an accepted ToolInvocation.
-	callPending callState = iota
-	// callInvocationCommitted marks an accepted ToolInvocation not yet admitted
-	// for Executor.Execute.
-	callInvocationCommitted
-	// callInvoked marks a call whose final Admission was granted and whose
-	// Executor.Execute is in flight.
-	callInvoked
-	// callOutcomeReady marks a call whose Executor.Execute returned (and
-	// released its Admission) but whose ToolDisposition is not yet accepted.
-	callOutcomeReady
-	// callSettled marks a call whose ToolDisposition commit was accepted.
-	callSettled
-)
-
-// pauseKind identifies which commit phase a paused Batch will resume on
-// RetryCommit.
-type pauseKind int
-
-const (
-	pauseNone pauseKind = iota
-	pauseInvocationCommit
-	pauseDispositionCommit
-)
-
-// batchCall holds per-call execution state owned exclusively by the Batch's
-// coordinator goroutine.
-type batchCall struct {
-	id          session.RequestedCallID
-	view        session.RequestedCallView
-	state       callState
-	invPrevHead history.CommitRef
-	invHead     history.CommitRef
-}
-
-// waveSpec describes one contiguous slice [start, end) of calls executed
-// together under the same immediate-barrier Prerequisites.
-type waveSpec struct {
-	start         int
-	end           int
-	prerequisites []uint64
-}
-
-// workerResult carries one worker goroutine's Executor.Execute return back to
-// the coordinator goroutine after the worker releases its Admission.
-type workerResult struct {
-	idx         int
-	out         Outcome
-	err         error
-	ctxCanceled bool // sampled from adm.Context().Err() != nil before Admission.Release and worker waveCancel
-}
-
-// siblingExecuteError wraps a parallel worker's Executor.Execute error when
-// passed to waveCancel so running siblings observe cancellation immediately
-// during blocked storage appends and the coordinator preserves the failing
-// worker's error even if a canceled sibling reaches doneCh first.
-type siblingExecuteError struct {
-	err error
-}
-
-func (e siblingExecuteError) Error() string { return e.err.Error() }
-func (e siblingExecuteError) Unwrap() error { return e.err }
-
 // Batch drives a response's requested tool calls through a Gate using
 // read-parallel / mutate-serial wave scheduling. Obtain it from NewBatch; the
 // zero Batch is unusable. It is not safe for concurrent use: Execute and
@@ -212,43 +144,6 @@ func NewBatch(gate sessiongate.Access, exec Executor, in BatchInput) (*Batch, er
 		calls:  calls,
 		limits: in.Limits,
 	}, nil
-}
-
-// valid reports whether b was built by NewBatch.
-func (b *Batch) valid() bool { return b != nil && b.gate != nil }
-
-// result constructs a detached BatchResult snapshot of b's current progress.
-func (b *Batch) result() BatchResult {
-	res := BatchResult{
-		Settled:        b.settled,
-		LastCommit:     b.lastCommit,
-		ReloadRequired: b.reloadRequired,
-	}
-	for i := range b.calls {
-		switch b.calls[i].state {
-		case callSettled:
-		case callInvoked, callOutcomeReady:
-			res.UnsettledInvoked = append(res.UnsettledInvoked, b.calls[i].id)
-		default:
-			res.UnsettledUninvoked = append(res.UnsettledUninvoked, b.calls[i].id)
-		}
-	}
-	return res
-}
-
-// finish marks the Batch terminal, cancels any active wave context, and returns
-// the final BatchResult with err. Callers must ensure inFlight == 0 first.
-func (b *Batch) finish(err error) (BatchResult, error) {
-	b.closeWave()
-	b.state = stateDone
-	return b.result(), err
-}
-
-// pause retains the gate's uncertain frozen batch for an explicit RetryCommit
-// without canceling already-admitted sibling workers.
-func (b *Batch) pause(err error) (BatchResult, error) {
-	b.state = statePaused
-	return b.result(), err
 }
 
 // Execute validates response membership, classifies all calls in one pure pass,
@@ -370,6 +265,114 @@ func (b *Batch) RetryCommit(opCtx context.Context) (BatchResult, error) {
 		return b.pause(pauseErr)
 	}
 	return b.driveWaves(opCtx)
+}
+
+// --- File-private state and helpers ---
+
+// callState tracks one call's explicit lifecycle state independently of active
+// worker counts and gate Admissions.
+type callState int
+
+const (
+	// callPending precedes an accepted ToolInvocation.
+	callPending callState = iota
+	// callInvocationCommitted marks an accepted ToolInvocation not yet admitted
+	// for Executor.Execute.
+	callInvocationCommitted
+	// callInvoked marks a call whose final Admission was granted and whose
+	// Executor.Execute is in flight.
+	callInvoked
+	// callOutcomeReady marks a call whose Executor.Execute returned (and
+	// released its Admission) but whose ToolDisposition is not yet accepted.
+	callOutcomeReady
+	// callSettled marks a call whose ToolDisposition commit was accepted.
+	callSettled
+)
+
+// pauseKind identifies which commit phase a paused Batch will resume on
+// RetryCommit.
+type pauseKind int
+
+const (
+	pauseNone pauseKind = iota
+	pauseInvocationCommit
+	pauseDispositionCommit
+)
+
+// batchCall holds per-call execution state owned exclusively by the Batch's
+// coordinator goroutine.
+type batchCall struct {
+	id          session.RequestedCallID
+	view        session.RequestedCallView
+	state       callState
+	invPrevHead history.CommitRef
+	invHead     history.CommitRef
+}
+
+// waveSpec describes one contiguous slice [start, end) of calls executed
+// together under the same immediate-barrier Prerequisites.
+type waveSpec struct {
+	start         int
+	end           int
+	prerequisites []uint64
+}
+
+// workerResult carries one worker goroutine's Executor.Execute return back to
+// the coordinator goroutine after the worker releases its Admission.
+type workerResult struct {
+	idx         int
+	out         Outcome
+	err         error
+	ctxCanceled bool // sampled from adm.Context().Err() != nil before Admission.Release and worker waveCancel
+}
+
+// siblingExecuteError wraps a parallel worker's Executor.Execute error when
+// passed to waveCancel so running siblings observe cancellation immediately
+// during blocked storage appends and the coordinator preserves the failing
+// worker's error even if a canceled sibling reaches doneCh first.
+type siblingExecuteError struct {
+	err error
+}
+
+func (e siblingExecuteError) Error() string { return e.err.Error() }
+
+func (e siblingExecuteError) Unwrap() error { return e.err }
+
+// valid reports whether b was built by NewBatch.
+func (b *Batch) valid() bool { return b != nil && b.gate != nil }
+
+// result constructs a detached BatchResult snapshot of b's current progress.
+func (b *Batch) result() BatchResult {
+	res := BatchResult{
+		Settled:        b.settled,
+		LastCommit:     b.lastCommit,
+		ReloadRequired: b.reloadRequired,
+	}
+	for i := range b.calls {
+		switch b.calls[i].state {
+		case callSettled:
+		case callInvoked, callOutcomeReady:
+			res.UnsettledInvoked = append(res.UnsettledInvoked, b.calls[i].id)
+		default:
+			res.UnsettledUninvoked = append(res.UnsettledUninvoked, b.calls[i].id)
+		}
+	}
+	return res
+}
+
+// finish marks the Batch terminal, cancels any active wave context, and returns
+// the final BatchResult with err. Callers must ensure inFlight == 0 first.
+func (b *Batch) finish(err error) (BatchResult, error) {
+	b.closeWave()
+	b.state = stateDone
+	return b.result(), err
+}
+
+// pause retains the gate's uncertain frozen batch for an explicit RetryCommit
+// without canceling already-admitted sibling workers.
+func (b *Batch) pause(err error) (BatchResult, error) {
+	b.state = statePaused
+	return b.result(), err
 }
 
 // lookupRequestedCalls performs one O(records since response + len(calls))

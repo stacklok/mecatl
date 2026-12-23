@@ -51,6 +51,8 @@ func (p Policy) Validate() error {
 	return nil
 }
 
+// --- File-private helpers ---
+
 // positiveLimits delegates allocation-free policy validation to the codec owner.
 func positiveLimits(l codec.Limits) bool {
 	_, err := codec.NewBudget(l)

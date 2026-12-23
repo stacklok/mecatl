@@ -35,24 +35,6 @@ func (v AssistantMessage) Validate() error {
 	return v.validateLocal()
 }
 
-// validateLocal allocates the response-local set only after bounded child checks.
-func (v AssistantMessage) validateLocal() error {
-	var seen map[string]struct{}
-	for _, item := range v.Items {
-		if item.Call == nil || item.Call.ProviderCallID == "" {
-			continue
-		}
-		if seen == nil {
-			seen = make(map[string]struct{})
-		}
-		if _, ok := seen[item.Call.ProviderCallID]; ok {
-			return errors.New("duplicate response provider call ID")
-		}
-		seen[item.Call.ProviderCallID] = struct{}{}
-	}
-	return nil
-}
-
 // AssistantItem requires exactly one typed output, refusal, or requested call.
 // Assignment shares the child; Clone detaches it. Refusal is explicit, not inferred.
 //
@@ -78,6 +60,26 @@ func (v AssistantItem) Validate() error {
 		return v.Refusal.Validate()
 	}
 	return v.Call.Validate()
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal allocates the response-local set only after bounded child checks.
+func (v AssistantMessage) validateLocal() error {
+	var seen map[string]struct{}
+	for _, item := range v.Items {
+		if item.Call == nil || item.Call.ProviderCallID == "" {
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{})
+		}
+		if _, ok := seen[item.Call.ProviderCallID]; ok {
+			return errors.New("duplicate response provider call ID")
+		}
+		seen[item.Call.ProviderCallID] = struct{}{}
+	}
+	return nil
 }
 
 // validateLocal checks the union after bounded child traversal.

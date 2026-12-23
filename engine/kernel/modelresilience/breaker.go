@@ -173,7 +173,7 @@ func (l *breakerLease) finish(outcome breakerOutcome) {
 	l.complete(outcome)
 }
 
-// --- Breaker state-machine internals (private to breaker.go) ---
+// --- File-private Breaker state-machine internals ---
 
 // breakerState is the Breaker's closed, open, or half-open state.
 type breakerState uint8

@@ -14,8 +14,6 @@ import (
 // 128. Fallible operations return it; Clone and Equal panic with it.
 var ErrDepthExceeded = errors.New("structured value depth exceeds 128")
 
-const maxLocalDepth = 128
-
 // Kind is the closed in-memory vocabulary of structured values. Its numeric values
 // are not a persistence or wire contract; CBOR encoding is selected by each case.
 // InvalidKind is not null.
@@ -132,37 +130,6 @@ func (v Value) CheckCBOR(b *codec.Budget, depth, fieldMax int) error {
 	return v.check(b, depth, fieldMax, 0)
 }
 
-// check tracks local value depth separately from the shared wire depth. Container
-// declarations and local child depth are checked before any child traversal.
-func (v Value) check(b *codec.Budget, depth, fieldMax, local int) error {
-	if local > maxLocalDepth {
-		return ErrDepthExceeded
-	}
-	switch v.kind {
-	case NullKind, BoolKind, IntegerKind:
-		return b.CheckScalar(depth)
-	case StringKind:
-		return b.CheckString(v.text, depth, fieldMax)
-	case ArrayKind:
-		if local == maxLocalDepth && len(v.array) != 0 {
-			return ErrDepthExceeded
-		}
-		if err := b.CheckArray(len(v.array), depth, fieldMax); err != nil {
-			return err
-		}
-		for _, child := range v.array {
-			if err := child.check(b, depth+1, math.MaxInt, local+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	case MapKind:
-		return v.object.check(b, depth, fieldMax, local)
-	default:
-		return codec.ErrInvalidData
-	}
-}
-
 // AppendCBOR appends a value already admitted by CheckCBOR, without repeating
 // validation/accounting. The same input must remain stable between both calls.
 // Use codec.Encode at trust boundaries; unchecked cyclic/invalid inputs violate
@@ -210,6 +177,54 @@ func (v *Value) ReadCBOR(r *codec.Reader, depth, fieldMax int) error {
 	}
 	*v = out
 	return nil
+}
+
+// Clone detaches all mutable descendants without validating. Zero stays zero;
+// nil collections stay nil. Inputs must remain stable. It panics with
+// ErrDepthExceeded when traversing beyond local depth 128 (including cycles).
+// Breadth is not resource-limited; validate untrusted inputs before cloning.
+func (v Value) Clone() Value { return v.clone(0) }
+
+// Equal compares semantic values without validation; zero equals zero, nil and
+// empty collections compare equally, and array order matters. Inputs must remain
+// stable. It panics with ErrDepthExceeded if visited branches cross local depth
+// 128, including cycles. Shallow mismatches may short-circuit without inspecting
+// invalid/deeper branches. It does not validate unvisited branches or limit breadth.
+func (v Value) Equal(other Value) bool { return v.equal(other, 0) }
+
+// --- Package-internal caller surface ---
+
+const maxLocalDepth = 128
+
+// check tracks local value depth separately from the shared wire depth. Container
+// declarations and local child depth are checked before any child traversal.
+func (v Value) check(b *codec.Budget, depth, fieldMax, local int) error {
+	if local > maxLocalDepth {
+		return ErrDepthExceeded
+	}
+	switch v.kind {
+	case NullKind, BoolKind, IntegerKind:
+		return b.CheckScalar(depth)
+	case StringKind:
+		return b.CheckString(v.text, depth, fieldMax)
+	case ArrayKind:
+		if local == maxLocalDepth && len(v.array) != 0 {
+			return ErrDepthExceeded
+		}
+		if err := b.CheckArray(len(v.array), depth, fieldMax); err != nil {
+			return err
+		}
+		for _, child := range v.array {
+			if err := child.check(b, depth+1, math.MaxInt, local+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	case MapKind:
+		return v.object.check(b, depth, fieldMax, local)
+	default:
+		return codec.ErrInvalidData
+	}
 }
 
 // read composes only checked Reader primitives; declared counts and local depth
@@ -273,12 +288,6 @@ func read(r *codec.Reader, depth, fieldMax, local int) (Value, error) {
 	return out, nil
 }
 
-// Clone detaches all mutable descendants without validating. Zero stays zero;
-// nil collections stay nil. Inputs must remain stable. It panics with
-// ErrDepthExceeded when traversing beyond local depth 128 (including cycles).
-// Breadth is not resource-limited; validate untrusted inputs before cloning.
-func (v Value) Clone() Value { return v.clone(0) }
-
 func (v Value) clone(local int) Value {
 	if local > maxLocalDepth {
 		panic(ErrDepthExceeded)
@@ -300,13 +309,6 @@ func (v Value) clone(local int) Value {
 	}
 	return v
 }
-
-// Equal compares semantic values without validation; zero equals zero, nil and
-// empty collections compare equally, and array order matters. Inputs must remain
-// stable. It panics with ErrDepthExceeded if visited branches cross local depth
-// 128, including cycles. Shallow mismatches may short-circuit without inspecting
-// invalid/deeper branches. It does not validate unvisited branches or limit breadth.
-func (v Value) Equal(other Value) bool { return v.equal(other, 0) }
 
 func (v Value) equal(other Value, local int) bool {
 	if local > maxLocalDepth {

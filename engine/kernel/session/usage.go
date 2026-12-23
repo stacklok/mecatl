@@ -80,85 +80,6 @@ func (b *SessionCommit) ReplaceUsage(id UsageID, report UsageReport) error {
 	return b.add(newUsageRecord(sessionformat.Usage{ID: id.usageOrdinal, Report: report}, b.owner.policy.PayloadLimits))
 }
 
-// newUsageRecord bounds caller storage before encoding and detaches all leaves.
-func newUsageRecord(v sessionformat.Usage, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	if v.Definition != nil {
-		b.pointer()
-		b.text(v.Definition.Purpose)
-	}
-	b.text(string(v.Report.State))
-	b.collection(len(v.Report.Buckets))
-	if b.err != nil {
-		return nil, b.err
-	}
-	for _, bucket := range v.Report.Buckets {
-		for _, label := range [...]*string{bucket.SelectedRoute, bucket.SelectedModel} {
-			if label != nil {
-				b.pointer()
-				b.text(*label)
-			}
-		}
-		c := bucket.Counters
-		for _, count := range [...]*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Reasoning} {
-			if count != nil {
-				b.pointer()
-			}
-		}
-	}
-	if b.err != nil {
-		return nil, b.err
-	}
-	payload, err := codec.Encode(v, limits)
-	if err != nil {
-		return nil, err
-	}
-	return decodeMaterialized(format.Record{Kind: sessionformat.KindUsage, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
-// admitUsage checks contiguous first definitions and preceding correlation in O(1).
-// Request ordinals are contiguous per run: superseded runs have final counts,
-// and the latest run retains its candidate count even after ending.
-func (a *admissionContext) admitUsage(v sessionformat.Usage) error {
-	s := &a.candidate
-	if !s.created {
-		return ErrTransition
-	}
-	if v.Definition == nil {
-		if v.ID == 0 || v.ID > s.usages {
-			return ErrTransition
-		}
-		return nil
-	}
-	next, err := nextOrdinal(s.usages)
-	if err != nil {
-		return err
-	}
-	if v.ID != next {
-		return ErrTransition
-	}
-	d := v.Definition
-	if d.RunID != nil && (*d.RunID == 0 || *d.RunID > s.runs) {
-		return ErrTransition
-	}
-	if d.RequestID != nil {
-		requests := s.requests
-		if *d.RunID < s.runs {
-			index := *d.RunID - 1
-			if index < uint64(len(a.acceptedRequests)) {
-				requests = a.acceptedRequests[index]
-			} else {
-				requests = a.stagedRequests[index-uint64(len(a.acceptedRequests))]
-			}
-		}
-		if *d.RequestID == 0 || *d.RequestID > requests {
-			return ErrTransition
-		}
-	}
-	s.usages = next
-	return nil
-}
-
 // UsageView retains immutable record backing and enclosing Session scope for its
 // lifetime. Zero has zero ID, no definition and an invalid zero report. Navigation
 // is O(1) without sibling clones; MutableClone detaches the payload, not enclosing
@@ -214,4 +135,87 @@ func (v UsageDefinitionView) RequestID() (ModelRequestID, bool) {
 		return ModelRequestID{}, false
 	}
 	return requestID(v.scope, *v.value.RunID, *v.value.RequestID), true
+}
+
+// --- Package-internal caller surface ---
+
+// admitUsage checks contiguous first definitions and preceding correlation in O(1).
+// Request ordinals are contiguous per run: superseded runs have final counts,
+// and the latest run retains its candidate count even after ending.
+func (a *admissionContext) admitUsage(v sessionformat.Usage) error {
+	s := &a.candidate
+	if !s.created {
+		return ErrTransition
+	}
+	if v.Definition == nil {
+		if v.ID == 0 || v.ID > s.usages {
+			return ErrTransition
+		}
+		return nil
+	}
+	next, err := nextOrdinal(s.usages)
+	if err != nil {
+		return err
+	}
+	if v.ID != next {
+		return ErrTransition
+	}
+	d := v.Definition
+	if d.RunID != nil && (*d.RunID == 0 || *d.RunID > s.runs) {
+		return ErrTransition
+	}
+	if d.RequestID != nil {
+		requests := s.requests
+		if *d.RunID < s.runs {
+			index := *d.RunID - 1
+			if index < uint64(len(a.acceptedRequests)) {
+				requests = a.acceptedRequests[index]
+			} else {
+				requests = a.stagedRequests[index-uint64(len(a.acceptedRequests))]
+			}
+		}
+		if *d.RequestID == 0 || *d.RequestID > requests {
+			return ErrTransition
+		}
+	}
+	s.usages = next
+	return nil
+}
+
+// --- File-private helpers ---
+
+// newUsageRecord bounds caller storage before encoding and detaches all leaves.
+func newUsageRecord(v sessionformat.Usage, limits codec.Limits) (*materializedRecord, error) {
+	b := newValueBudget(limits)
+	if v.Definition != nil {
+		b.pointer()
+		b.text(v.Definition.Purpose)
+	}
+	b.text(string(v.Report.State))
+	b.collection(len(v.Report.Buckets))
+	if b.err != nil {
+		return nil, b.err
+	}
+	for _, bucket := range v.Report.Buckets {
+		for _, label := range [...]*string{bucket.SelectedRoute, bucket.SelectedModel} {
+			if label != nil {
+				b.pointer()
+				b.text(*label)
+			}
+		}
+		c := bucket.Counters
+		for _, count := range [...]*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Reasoning} {
+			if count != nil {
+				b.pointer()
+			}
+		}
+	}
+	if b.err != nil {
+		return nil, b.err
+	}
+	payload, err := codec.Encode(v, limits)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMaterialized(format.Record{Kind: sessionformat.KindUsage, KindVersion: sessionformat.Version, Payload: payload}, limits)
 }

@@ -37,6 +37,8 @@ func (v ModelBinding) Validate() error {
 	return v.Settings.Validate()
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks identifiers after codec traversal validates Settings.
 func (v ModelBinding) validateLocal() error {
 	if v.Route == "" || v.API == "" || v.Model == "" ||

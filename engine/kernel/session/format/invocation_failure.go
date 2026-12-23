@@ -121,6 +121,8 @@ func (v InvocationFailure) Validate() error {
 	return nil
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks immediate fields after bounded traversal validates children.
 func (v InvocationFailure) validateLocal() error {
 	if v.RunID == 0 || v.RequestID == 0 {

@@ -83,6 +83,8 @@ func (v Media) Validate() error {
 	return v.validateSource()
 }
 
+// --- File-private helpers ---
+
 // validateSource enforces the selected source's fields without resolving it.
 func (v Media) validateSource() error {
 	switch v.Source {

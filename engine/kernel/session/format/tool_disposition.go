@@ -35,15 +35,6 @@ func (v ToolReturned) Validate() error {
 	return v.Output.Validate()
 }
 
-// validateLocal checks the immediate closed status.
-func (v ToolReturned) validateLocal() error {
-	switch v.Status {
-	case ToolReturnSuccess, ToolReturnError:
-		return nil
-	}
-	return errors.New("unknown tool return status")
-}
-
 // ToolNotInvokedReason is the closed known non-invocation vocabulary. Explicit
 // user cancellation (ToolNotInvokedCancelled) and host or executor interruption
 // (ToolNotInvokedInterrupted) are distinct. Empty and unknown values are invalid.
@@ -80,16 +71,6 @@ type ToolNotInvoked struct {
 
 // Validate checks the closed non-invocation reason only.
 func (v ToolNotInvoked) Validate() error { return v.validateLocal() }
-
-// validateLocal checks the immediate reason.
-func (v ToolNotInvoked) validateLocal() error {
-	switch v.Reason {
-	case ToolNotInvokedUserDenied, ToolNotInvokedUnavailable, ToolNotInvokedInfrastructureFailed,
-		ToolNotInvokedPolicyRejected, ToolNotInvokedPreparationFailed, ToolNotInvokedCancelled, ToolNotInvokedInterrupted, ToolNotInvokedOther:
-		return nil
-	}
-	return errors.New("unknown tool non-invocation reason")
-}
 
 // ToolIndeterminateReason is the closed unobserved-terminal-outcome vocabulary.
 // Empty and unknown values are invalid.
@@ -130,19 +111,6 @@ func (v ToolIndeterminate) Validate() error {
 		return err
 	}
 	return v.Output.Validate()
-}
-
-// validateLocal checks reason and capture applicability, not child validity.
-func (v ToolIndeterminate) validateLocal() error {
-	switch v.Reason {
-	case ToolIndeterminateTransport, ToolIndeterminateTimeout, ToolIndeterminateExecutorLost, ToolIndeterminateCancelled, ToolIndeterminateOther:
-	default:
-		return errors.New("unknown tool indeterminate reason")
-	}
-	if v.Output.Capture != ToolCaptureTruncated && v.Output.Capture != ToolCaptureOmitted {
-		return errors.New("indeterminate tool output must be truncated or omitted")
-	}
-	return nil
 }
 
 // ToolDisposition retains exactly one outcome fact for a requested call, not an
@@ -200,6 +168,40 @@ func (v ToolDisposition) Validate() error {
 		if err := v.Indeterminate.Validate(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// validateLocal checks the immediate closed status.
+func (v ToolReturned) validateLocal() error {
+	switch v.Status {
+	case ToolReturnSuccess, ToolReturnError:
+		return nil
+	}
+	return errors.New("unknown tool return status")
+}
+
+// validateLocal checks the immediate reason.
+func (v ToolNotInvoked) validateLocal() error {
+	switch v.Reason {
+	case ToolNotInvokedUserDenied, ToolNotInvokedUnavailable, ToolNotInvokedInfrastructureFailed,
+		ToolNotInvokedPolicyRejected, ToolNotInvokedPreparationFailed, ToolNotInvokedCancelled, ToolNotInvokedInterrupted, ToolNotInvokedOther:
+		return nil
+	}
+	return errors.New("unknown tool non-invocation reason")
+}
+
+// validateLocal checks reason and capture applicability, not child validity.
+func (v ToolIndeterminate) validateLocal() error {
+	switch v.Reason {
+	case ToolIndeterminateTransport, ToolIndeterminateTimeout, ToolIndeterminateExecutorLost, ToolIndeterminateCancelled, ToolIndeterminateOther:
+	default:
+		return errors.New("unknown tool indeterminate reason")
+	}
+	if v.Output.Capture != ToolCaptureTruncated && v.Output.Capture != ToolCaptureOmitted {
+		return errors.New("indeterminate tool output must be truncated or omitted")
 	}
 	return nil
 }

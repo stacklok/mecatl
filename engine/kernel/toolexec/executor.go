@@ -38,11 +38,6 @@ func (c Concurrency) String() string {
 	return "Concurrency(" + strconv.Itoa(int(c)) + ")"
 }
 
-// valid reports whether c is a defined Concurrency value.
-func (c Concurrency) valid() bool {
-	return c == ConcurrencySerial || c == ConcurrencyParallelRead
-}
-
 // Outcome is a terminal tool disposition returned by Executor.Execute. It must
 // carry exactly one of Returned, NotInvoked, or Indeterminate, and its
 // authoring RunID, RequestID, and CallID must be zero; the driver (Call or
@@ -162,6 +157,13 @@ type Preparation struct {
 	NotInvoked *session.ToolDisposition
 }
 
+// --- Package-internal caller surface ---
+
+// valid reports whether c is a defined Concurrency value.
+func (c Concurrency) valid() bool {
+	return c == ConcurrencySerial || c == ConcurrencyParallelRead
+}
+
 // valid reports whether p has exactly one branch obeying its authoring
 // contract. Payload validity is left to Session authoring.
 func (p Preparation) valid() bool {
@@ -181,6 +183,8 @@ func (p Preparation) valid() bool {
 func validOutcome(out Outcome) bool {
 	return zeroAuthoringIDs(out) && dispositionKind(out) != DispositionNone
 }
+
+// --- File-private helpers ---
 
 // zeroAuthoringIDs reports whether d leaves its destination for the driver.
 func zeroAuthoringIDs(d session.ToolDisposition) bool {

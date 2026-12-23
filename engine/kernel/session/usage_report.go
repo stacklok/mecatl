@@ -94,6 +94,26 @@ func SummarizeUsageReport(r UsageReport) string {
 	return w.String()
 }
 
+// UsageBucketView retains immutable context-free bucket backing for its lifetime.
+// Zero has absent selected labels and unknown counters. Navigation is O(1) without
+// sibling clones; MutableClone detaches only this bucket's subtree.
+//
+//dtogen:include
+type UsageBucketView struct {
+	value *sessionformat.UsageBucket
+}
+
+// UsageCountersView retains immutable counter backing for its lifetime. Zero and
+// absent counters return zero, false, distinct from reported zero, true. Reads are
+// O(1); MutableClone detaches all present counter pointers.
+//
+//dtogen:include
+type UsageCountersView struct {
+	value *sessionformat.UsageCounters
+}
+
+// --- File-private helpers ---
+
 // summarizeUsageBucket lists a bucket's present fields separated by single spaces.
 func summarizeUsageBucket(b *UsageBucket) string {
 	var w summaryfmt.Writer
@@ -122,22 +142,4 @@ func summarizeUsageBucket(b *UsageBucket) string {
 		}
 	}
 	return strings.TrimPrefix(w.String(), " ")
-}
-
-// UsageBucketView retains immutable context-free bucket backing for its lifetime.
-// Zero has absent selected labels and unknown counters. Navigation is O(1) without
-// sibling clones; MutableClone detaches only this bucket's subtree.
-//
-//dtogen:include
-type UsageBucketView struct {
-	value *sessionformat.UsageBucket
-}
-
-// UsageCountersView retains immutable counter backing for its lifetime. Zero and
-// absent counters return zero, false, distinct from reported zero, true. Reads are
-// O(1); MutableClone detaches all present counter pointers.
-//
-//dtogen:include
-type UsageCountersView struct {
-	value *sessionformat.UsageCounters
 }

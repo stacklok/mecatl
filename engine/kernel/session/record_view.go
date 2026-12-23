@@ -285,7 +285,11 @@ func (v RecordView) EffectiveInput() (EffectiveInputView, bool) {
 	return EffectiveInputView{scope: v.scope, value: &v.record.effective}, true
 }
 
+// --- Package-internal caller surface ---
+
 const maxSummaryListed = 8
+
+// --- File-private helpers ---
 
 // writeSummaryNames appends " key=[\"a\" \"b\" +N]" for n names produced by at,
 // listing at most maxSummaryListed entries.

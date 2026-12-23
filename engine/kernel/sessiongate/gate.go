@@ -55,15 +55,6 @@ type Gate struct {
 	stateChanged chan struct{}
 }
 
-// submitAttempt carries the prepared batch and bounded attempt context handed
-// from Commit or Retry to submit on the caller's goroutine.
-type submitAttempt struct {
-	batch  *session.SessionCommit
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	stop   func()
-}
-
 // New wraps sess, taking exclusive ownership of it: the caller must not use
 // sess afterward. It requires a handle with a backend, a valid cfg, and a
 // Session whose identity is the handle's resource. It returns ErrInvalid
@@ -86,29 +77,6 @@ func New(handle *resourcegroup.Handle, sess *session.Session, cfg Config) (*Gate
 		admissions:   map[*Admission]struct{}{},
 		stateChanged: make(chan struct{}),
 	}, nil
-}
-
-// valid reports whether g was built by New.
-func (g *Gate) valid() bool { return g != nil && g.handle != nil }
-
-// broadcastLocked wakes every goroutine waiting for a slot state change.
-func (g *Gate) broadcastLocked() {
-	close(g.stateChanged)
-	g.stateChanged = make(chan struct{})
-}
-
-// ownedLocked reports Shutdown, then loss of group ownership.
-func (g *Gate) ownedLocked() error {
-	if g.closed {
-		return resourcegroup.ErrGroupShuttingDown
-	}
-	return g.handle.Context().Err()
-}
-
-// busyLocked reports whether a goroutine holds the authoring, storage, or
-// reload slot.
-func (g *Gate) busyLocked() bool {
-	return g.authoring || g.submitting || g.reloading
 }
 
 // Snapshot returns the cached accepted state without waiting for authoring,
@@ -189,121 +157,6 @@ func (g *Gate) Commit(author func(*session.SessionCommit) error) (session.Commit
 		return res, err
 	}
 	return g.submit(sess, sa)
-}
-
-// writableLocked reports conditions that refuse starting a new commit attempt.
-func (g *Gate) writableLocked() error {
-	if err := g.ownedLocked(); err != nil {
-		return err
-	}
-	if g.reloadRequired {
-		return session.ErrReloadRequired
-	}
-	if g.busyLocked() {
-		return ErrBusy
-	}
-	return nil
-}
-
-// authorBatch runs author under the held authoring slot and either transitions
-// directly into the storage slot or releases the slot and discards the batch.
-func (g *Gate) authorBatch(sess *session.Session, author func(*session.SessionCommit) error) (sa *submitAttempt, res session.CommitResult, err error) {
-	var b *session.SessionCommit
-	defer func() {
-		if sa != nil {
-			return
-		}
-		if b != nil {
-			_ = b.Discard() // ErrBatch if author already discarded it
-		}
-		g.mu.Lock()
-		g.authoring = false
-		res = session.CommitResult{ReloadRequired: g.reloadRequired}
-		g.broadcastLocked()
-		g.mu.Unlock()
-	}()
-	b, err = sess.BeginCommit()
-	if err != nil {
-		b = nil
-		return nil, res, err
-	}
-	if err = author(b); err != nil {
-		return nil, res, err
-	}
-	// The batch is unsubmitted, so View fails only if author discarded it.
-	if _, err = b.View(); err != nil {
-		return nil, res, err
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if err = g.ownedLocked(); err != nil {
-		return nil, res, err
-	}
-	g.authoring = false
-	return g.beginSubmitLocked(b), res, nil
-}
-
-// beginSubmitLocked marks the storage slot active and derives the attempt
-// context bounded by group ownership, Config.CommitTimeout, and Shutdown drain.
-func (g *Gate) beginSubmitLocked(b *session.SessionCommit) *submitAttempt {
-	parent, cancel := context.WithCancelCause(g.handle.Context())
-	ctx, stop := withClockTimeout(parent, g.cfg.Clock, g.cfg.CommitTimeout)
-	g.submitting = true
-	g.submitCancel = cancel
-	return &submitAttempt{batch: b, ctx: ctx, cancel: cancel, stop: stop}
-}
-
-// submit runs one storage attempt under the held storage slot, updates gate
-// state, notifies OnCommit on clean acceptance, and releases the slot.
-func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (session.CommitResult, error) {
-	completed := false
-	defer func() {
-		if !completed {
-			sa.stop()
-			sa.cancel(context.Canceled)
-		}
-		g.mu.Lock()
-		if !completed {
-			// Fail closed on a SubmitCommit panic (Session state may be torn),
-			// but not an OnCommit panic, which runs after completed is set and
-			// leaves Session state intact.
-			g.reloadRequired = true
-			g.pending = nil
-		}
-		g.submitting = false
-		g.submitCancel = nil
-		g.broadcastLocked()
-		g.mu.Unlock()
-	}()
-	res, err := g.submitCommit(sess, sa.ctx, sa.batch)
-	completed = true
-	sa.stop()
-	sa.cancel(context.Canceled)
-
-	var prev, next session.Snapshot
-	g.mu.Lock()
-	g.reloadRequired = g.reloadRequired || res.ReloadRequired
-	notify := false
-	if res.Accepted && err == nil {
-		prev, next = g.snapshot, sess.Snapshot()
-		g.snapshot = next
-		notify = g.cfg.OnCommit != nil
-	}
-	if errors.Is(err, session.ErrAcceptanceUnknown) {
-		g.pending = sa.batch
-	} else {
-		g.pending = nil
-	}
-	// The attempt is over, so an expired Shutdown drain has nothing to cancel.
-	g.submitCancel = nil
-	g.mu.Unlock()
-	if notify {
-		// Run OnCommit with mu released while g.submitting is still true so
-		// Snapshot reads proceed and notifications stay strictly ordered with
-		// acceptance.
-		g.cfg.OnCommit(prev, next, res)
-	}
-	return res, err
 }
 
 // Retry synchronously runs one new storage attempt for the retained frozen
@@ -451,4 +304,155 @@ func (g *Gate) Shutdown(drainCtx context.Context) error {
 		g.mu.Lock()
 	}
 	return nil
+}
+
+// --- Package-internal caller surface ---
+
+// valid reports whether g was built by New.
+func (g *Gate) valid() bool { return g != nil && g.handle != nil }
+
+// broadcastLocked wakes every goroutine waiting for a slot state change.
+func (g *Gate) broadcastLocked() {
+	close(g.stateChanged)
+	g.stateChanged = make(chan struct{})
+}
+
+// ownedLocked reports Shutdown, then loss of group ownership.
+func (g *Gate) ownedLocked() error {
+	if g.closed {
+		return resourcegroup.ErrGroupShuttingDown
+	}
+	return g.handle.Context().Err()
+}
+
+// busyLocked reports whether a goroutine holds the authoring, storage, or
+// reload slot.
+func (g *Gate) busyLocked() bool {
+	return g.authoring || g.submitting || g.reloading
+}
+
+// --- File-private state and helpers ---
+
+// submitAttempt carries the prepared batch and bounded attempt context handed
+// from Commit or Retry to submit on the caller's goroutine.
+type submitAttempt struct {
+	batch  *session.SessionCommit
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	stop   func()
+}
+
+// writableLocked reports conditions that refuse starting a new commit attempt.
+func (g *Gate) writableLocked() error {
+	if err := g.ownedLocked(); err != nil {
+		return err
+	}
+	if g.reloadRequired {
+		return session.ErrReloadRequired
+	}
+	if g.busyLocked() {
+		return ErrBusy
+	}
+	return nil
+}
+
+// authorBatch runs author under the held authoring slot and either transitions
+// directly into the storage slot or releases the slot and discards the batch.
+func (g *Gate) authorBatch(sess *session.Session, author func(*session.SessionCommit) error) (sa *submitAttempt, res session.CommitResult, err error) {
+	var b *session.SessionCommit
+	defer func() {
+		if sa != nil {
+			return
+		}
+		if b != nil {
+			_ = b.Discard() // ErrBatch if author already discarded it
+		}
+		g.mu.Lock()
+		g.authoring = false
+		res = session.CommitResult{ReloadRequired: g.reloadRequired}
+		g.broadcastLocked()
+		g.mu.Unlock()
+	}()
+	b, err = sess.BeginCommit()
+	if err != nil {
+		b = nil
+		return nil, res, err
+	}
+	if err = author(b); err != nil {
+		return nil, res, err
+	}
+	// The batch is unsubmitted, so View fails only if author discarded it.
+	if _, err = b.View(); err != nil {
+		return nil, res, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err = g.ownedLocked(); err != nil {
+		return nil, res, err
+	}
+	g.authoring = false
+	return g.beginSubmitLocked(b), res, nil
+}
+
+// beginSubmitLocked marks the storage slot active and derives the attempt
+// context bounded by group ownership, Config.CommitTimeout, and Shutdown drain.
+func (g *Gate) beginSubmitLocked(b *session.SessionCommit) *submitAttempt {
+	parent, cancel := context.WithCancelCause(g.handle.Context())
+	ctx, stop := withClockTimeout(parent, g.cfg.Clock, g.cfg.CommitTimeout)
+	g.submitting = true
+	g.submitCancel = cancel
+	return &submitAttempt{batch: b, ctx: ctx, cancel: cancel, stop: stop}
+}
+
+// submit runs one storage attempt under the held storage slot, updates gate
+// state, notifies OnCommit on clean acceptance, and releases the slot.
+func (g *Gate) submit(sess *session.Session, sa *submitAttempt) (session.CommitResult, error) {
+	completed := false
+	defer func() {
+		if !completed {
+			sa.stop()
+			sa.cancel(context.Canceled)
+		}
+		g.mu.Lock()
+		if !completed {
+			// Fail closed on a SubmitCommit panic (Session state may be torn),
+			// but not an OnCommit panic, which runs after completed is set and
+			// leaves Session state intact.
+			g.reloadRequired = true
+			g.pending = nil
+		}
+		g.submitting = false
+		g.submitCancel = nil
+		g.broadcastLocked()
+		g.mu.Unlock()
+	}()
+	res, err := g.submitCommit(sess, sa.ctx, sa.batch)
+	completed = true
+	sa.stop()
+	sa.cancel(context.Canceled)
+
+	var prev, next session.Snapshot
+	g.mu.Lock()
+	g.reloadRequired = g.reloadRequired || res.ReloadRequired
+	notify := false
+	if res.Accepted && err == nil {
+		prev, next = g.snapshot, sess.Snapshot()
+		g.snapshot = next
+		notify = g.cfg.OnCommit != nil
+	}
+	if errors.Is(err, session.ErrAcceptanceUnknown) {
+		g.pending = sa.batch
+	} else {
+		g.pending = nil
+	}
+	// The attempt is over, so an expired Shutdown drain has nothing to cancel.
+	g.submitCancel = nil
+	g.mu.Unlock()
+	if notify {
+		// Run OnCommit with mu released while g.submitting is still true so
+		// Snapshot reads proceed and notifications stay strictly ordered with
+		// acceptance.
+		g.cfg.OnCommit(prev, next, res)
+	}
+	return res, err
 }

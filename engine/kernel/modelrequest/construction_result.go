@@ -21,6 +21,8 @@ func (v ConstructionResult) Request() Request { return v.request }
 // The caller supplies it to session authoring; this method chooses no RetryOf.
 func (v ConstructionResult) Recipe() session.ConstructionRecipe { return v.recipe.Clone() }
 
+// --- Package-internal caller surface ---
+
 // finalizeConstruction fixes the built-in chronological-v1 recipe around an
 // exclusively owned logical request. Both inputs must stay stable during the call.
 // Success transfers v's mutable backing; callers must not mutate retained aliases.

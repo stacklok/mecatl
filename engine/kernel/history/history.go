@@ -71,22 +71,6 @@ func (h *History) Identify(id resourceid.ID, commit format.Commit) (CommitRef, e
 	return ref, err
 }
 
-// encode shares bounded canonical encoding and scope validation for local
-// identification and submission. Failures return no bytes or reference.
-func (h *History) encode(id resourceid.ID, commit format.Commit) ([]byte, CommitRef, error) {
-	if id == (resourceid.ID{}) {
-		return nil, CommitRef{}, invalid("history ID must be set")
-	}
-	canonical, err := codec.Encode(commit, h.policy.CommitLimits)
-	if err != nil {
-		return nil, CommitRef{}, invalid("commit is invalid or exceeds policy")
-	}
-	if commit.HistoryID != nil && *commit.HistoryID != id {
-		return nil, CommitRef{}, invalid("root history ID does not match scope")
-	}
-	return canonical, CommitRef{Sequence: commit.Sequence, CID: contentid.Sum(canonical)}, nil
-}
-
 // Append validates and canonically encodes a DTO, derives its identity and
 // expected parent, and makes one atomic expected-head append with no prior
 // observation unless canceled before submission. A failed CAS is adjudicated
@@ -143,26 +127,6 @@ func (h *History) Resolve(ctx context.Context, id resourceid.ID, proposal Commit
 		return Resolution{}, err
 	}
 	return h.resolve(o, proposal)
-}
-
-// resolve interprets coherent indexed evidence, without historical adjudication
-// outside the instance's retry window. It performs no I/O or write retry.
-func (h *History) resolve(o Observation, proposal CommitRef) (Resolution, error) {
-	if err := o.validate(proposal.Sequence); err != nil {
-		return Resolution{}, err
-	}
-	r := Resolution{Proposal: proposal, Head: o.Head, Status: StatusNotObserved}
-	if proposal.Sequence > o.Head.Sequence {
-		return r, nil
-	}
-	if proposal.Sequence < max(int64(1), o.Head.Sequence-h.policy.RetryWindow+1) {
-		r.Status = StatusRetryExpired
-	} else if o.Commit == proposal {
-		r.Status = StatusAccepted
-	} else {
-		r.Status = StatusConflict
-	}
-	return r, nil
 }
 
 // Read returns decoded, owned whole commits through a fixed accepted endpoint.
@@ -223,6 +187,44 @@ func (h *History) Read(ctx context.Context, id resourceid.ID, request ReadReques
 		return Page{}, err
 	}
 	return page, nil
+}
+
+// --- File-private helpers ---
+
+// encode shares bounded canonical encoding and scope validation for local
+// identification and submission. Failures return no bytes or reference.
+func (h *History) encode(id resourceid.ID, commit format.Commit) ([]byte, CommitRef, error) {
+	if id == (resourceid.ID{}) {
+		return nil, CommitRef{}, invalid("history ID must be set")
+	}
+	canonical, err := codec.Encode(commit, h.policy.CommitLimits)
+	if err != nil {
+		return nil, CommitRef{}, invalid("commit is invalid or exceeds policy")
+	}
+	if commit.HistoryID != nil && *commit.HistoryID != id {
+		return nil, CommitRef{}, invalid("root history ID does not match scope")
+	}
+	return canonical, CommitRef{Sequence: commit.Sequence, CID: contentid.Sum(canonical)}, nil
+}
+
+// resolve interprets coherent indexed evidence, without historical adjudication
+// outside the instance's retry window. It performs no I/O or write retry.
+func (h *History) resolve(o Observation, proposal CommitRef) (Resolution, error) {
+	if err := o.validate(proposal.Sequence); err != nil {
+		return Resolution{}, err
+	}
+	r := Resolution{Proposal: proposal, Head: o.Head, Status: StatusNotObserved}
+	if proposal.Sequence > o.Head.Sequence {
+		return r, nil
+	}
+	if proposal.Sequence < max(int64(1), o.Head.Sequence-h.policy.RetryWindow+1) {
+		r.Status = StatusRetryExpired
+	} else if o.Commit == proposal {
+		r.Status = StatusAccepted
+	} else {
+		r.Status = StatusConflict
+	}
+	return r, nil
 }
 
 // checkScope validates the shared public operation boundary without leaking input.

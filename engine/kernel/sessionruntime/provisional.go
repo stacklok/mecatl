@@ -80,20 +80,6 @@ type ProvisionalItem struct {
 	Call *ProvisionalCall
 }
 
-// clone deep-copies the item's branch.
-func (it ProvisionalItem) clone() ProvisionalItem {
-	if it.Content != nil {
-		c := ProvisionalContent{Kind: it.Content.Kind, Parts: slices.Clone(it.Content.Parts)}
-		it.Content = &c
-	}
-	if it.Call != nil {
-		c := *it.Call
-		c.Arguments = bytes.Clone(c.Arguments)
-		it.Call = &c
-	}
-	return it
-}
-
 // ProvisionalContent is coalesced text of one content item.
 type ProvisionalContent struct {
 	// Kind is the item's content kind, fixed by its first delta.
@@ -121,6 +107,8 @@ type ProvisionalCall struct {
 	Arguments []byte
 }
 
+// --- Package-internal caller surface ---
+
 // provisionalBuilder coalesces the active request's Progress into a bounded
 // in-memory tip cache. It is guarded by SessionRuntime.mu and owned by the
 // runtime from the request's first Progress until its outcome resolves.
@@ -143,32 +131,6 @@ type provisionalBuilder struct {
 	status          *modelexec.InvocationStatus
 	truncated       bool
 }
-
-// provisionalItem is a builder item with exactly one branch set.
-type provisionalItem struct {
-	index   int
-	content *provisionalContent
-	call    *provisionalCall
-}
-
-type provisionalContent struct {
-	kind  session.ResponseContentKind
-	parts []*provisionalPart
-}
-
-type provisionalPart struct {
-	index int
-	text  strings.Builder
-}
-
-type provisionalCall struct {
-	providerCallID, name string
-	args                 []byte
-}
-
-func compareItem(it *provisionalItem, index int) int { return cmp.Compare(it.index, index) }
-
-func comparePart(p *provisionalPart, index int) int { return cmp.Compare(p.index, index) }
 
 // progressAction describes how SessionRuntime publishes a Progress update after
 // folding it into the provisional tip cache.
@@ -235,6 +197,88 @@ func (b *provisionalBuilder) apply(p modelexec.Progress) progressAction {
 		return progressDrop
 	}
 }
+
+// empty reports whether b holds no items, usage, active trouble status, or
+// truncation flag.
+func (b *provisionalBuilder) empty() bool {
+	return len(b.items) == 0 && b.usage == nil && b.status == nil && !b.truncated
+}
+
+// snapshot returns a freshly allocated, fully detached copy of the cache, or
+// nil when b is empty.
+func (b *provisionalBuilder) snapshot() *ProvisionalInvocation {
+	if b.empty() {
+		return nil
+	}
+	out := &ProvisionalInvocation{Run: b.run, RunID: b.requestID.RunID(), RequestID: b.requestID, Truncated: b.truncated}
+	if len(b.items) > 0 {
+		out.Items = make([]ProvisionalItem, len(b.items))
+		for i, it := range b.items {
+			item := ProvisionalItem{ItemIndex: it.index}
+			if it.content != nil {
+				parts := make([]ProvisionalTextPart, len(it.content.parts))
+				for j, p := range it.content.parts {
+					parts[j] = ProvisionalTextPart{PartIndex: p.index, Text: p.text.String()}
+				}
+				item.Content = &ProvisionalContent{Kind: it.content.kind, Parts: parts}
+			} else {
+				item.Call = &ProvisionalCall{ProviderCallID: it.call.providerCallID, Name: it.call.name, Arguments: bytes.Clone(it.call.args)}
+			}
+			out.Items[i] = item
+		}
+	}
+	if b.usage != nil {
+		u := b.usage.Clone()
+		out.Usage = &u
+	}
+	if b.status != nil {
+		s := b.status.Clone()
+		out.Status = &s
+	}
+	return out
+}
+
+// --- File-private state and helpers ---
+
+// clone deep-copies the item's branch.
+func (it ProvisionalItem) clone() ProvisionalItem {
+	if it.Content != nil {
+		c := ProvisionalContent{Kind: it.Content.Kind, Parts: slices.Clone(it.Content.Parts)}
+		it.Content = &c
+	}
+	if it.Call != nil {
+		c := *it.Call
+		c.Arguments = bytes.Clone(c.Arguments)
+		it.Call = &c
+	}
+	return it
+}
+
+// provisionalItem is a builder item with exactly one branch set.
+type provisionalItem struct {
+	index   int
+	content *provisionalContent
+	call    *provisionalCall
+}
+
+type provisionalContent struct {
+	kind  session.ResponseContentKind
+	parts []*provisionalPart
+}
+
+type provisionalPart struct {
+	index int
+	text  strings.Builder
+}
+
+type provisionalCall struct {
+	providerCallID, name string
+	args                 []byte
+}
+
+func compareItem(it *provisionalItem, index int) int { return cmp.Compare(it.index, index) }
+
+func comparePart(p *provisionalPart, index int) int { return cmp.Compare(p.index, index) }
 
 // applyContent appends d's text to its part, creating the item and part as
 // needed, or truncates on a branch/kind conflict or limit overflow.
@@ -348,44 +392,4 @@ func (b *provisionalBuilder) applyCall(d modelexec.RequestedCallDelta) {
 	c.args = append(c.args, d.Arguments...)
 	b.elements += newElems
 	b.bytes = l.MaxBytes - avail
-}
-
-// empty reports whether b holds no items, usage, active trouble status, or
-// truncation flag.
-func (b *provisionalBuilder) empty() bool {
-	return len(b.items) == 0 && b.usage == nil && b.status == nil && !b.truncated
-}
-
-// snapshot returns a freshly allocated, fully detached copy of the cache, or
-// nil when b is empty.
-func (b *provisionalBuilder) snapshot() *ProvisionalInvocation {
-	if b.empty() {
-		return nil
-	}
-	out := &ProvisionalInvocation{Run: b.run, RunID: b.requestID.RunID(), RequestID: b.requestID, Truncated: b.truncated}
-	if len(b.items) > 0 {
-		out.Items = make([]ProvisionalItem, len(b.items))
-		for i, it := range b.items {
-			item := ProvisionalItem{ItemIndex: it.index}
-			if it.content != nil {
-				parts := make([]ProvisionalTextPart, len(it.content.parts))
-				for j, p := range it.content.parts {
-					parts[j] = ProvisionalTextPart{PartIndex: p.index, Text: p.text.String()}
-				}
-				item.Content = &ProvisionalContent{Kind: it.content.kind, Parts: parts}
-			} else {
-				item.Call = &ProvisionalCall{ProviderCallID: it.call.providerCallID, Name: it.call.name, Arguments: bytes.Clone(it.call.args)}
-			}
-			out.Items[i] = item
-		}
-	}
-	if b.usage != nil {
-		u := b.usage.Clone()
-		out.Usage = &u
-	}
-	if b.status != nil {
-		s := b.status.Clone()
-		out.Status = &s
-	}
-	return out
 }

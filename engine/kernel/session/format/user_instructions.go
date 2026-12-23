@@ -30,5 +30,7 @@ func (v UserInstructions) Validate() error {
 	return v.validateLocal()
 }
 
+// --- Package-internal caller surface ---
+
 // validateLocal checks key uniqueness after bounded child traversal.
 func (v UserInstructions) validateLocal() error { return validateInstructionKeys(v.Blocks) }

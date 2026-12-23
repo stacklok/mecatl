@@ -75,6 +75,8 @@ func (s *Store) LookupGroup(ctx context.Context, id resourceid.ID) (groupid.Grou
 	return gid, nil
 }
 
+// --- File-private state and helpers ---
+
 // group is one group's lease and membership state, guarded by Store.mu.
 // currentGen only increases; zero means never claimed.
 type group struct {

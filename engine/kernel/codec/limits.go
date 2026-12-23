@@ -33,6 +33,8 @@ type Limits struct {
 	MaxCollectionElements int
 }
 
+// --- Package-internal caller surface ---
+
 // validate checks all global policy once per operation.
 func (l Limits) validate() error {
 	if l.MaxBytes <= 0 || l.MaxStringBytes <= 0 || l.MaxByteStringBytes <= 0 ||

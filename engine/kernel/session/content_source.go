@@ -10,14 +10,6 @@ type ContentSource = sessionformat.ContentSource
 // The path is not a global locator or permission to read it.
 type WorkspaceFileSource = sessionformat.WorkspaceFileSource
 
-func checkContentSourceSize(v ContentSource, b *valueBudget) {
-	b.text(v.Description)
-	if v.WorkspaceFile != nil {
-		b.pointer()
-		b.text(v.WorkspaceFile.Path)
-	}
-}
-
 // ContentSourceView retains immutable backing storage. Capture and navigation
 // cost O(1); zero has an empty description and no workspace-file label.
 //
@@ -30,4 +22,14 @@ type ContentSourceView struct{ value *sessionformat.ContentSource }
 //dtogen:include
 type WorkspaceFileSourceView struct {
 	value *sessionformat.WorkspaceFileSource
+}
+
+// --- Package-internal caller surface ---
+
+func checkContentSourceSize(v ContentSource, b *valueBudget) {
+	b.text(v.Description)
+	if v.WorkspaceFile != nil {
+		b.pointer()
+		b.text(v.WorkspaceFile.Path)
+	}
 }

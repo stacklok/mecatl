@@ -24,6 +24,8 @@ type Renderer struct {
 	MaxTextBytes int
 }
 
+// --- Package-internal caller surface ---
+
 // lines accumulates a header followed by indented payload lines.
 type lines struct{ b strings.Builder }
 
@@ -73,18 +75,6 @@ func (r Renderer) jsonOrQuote(raw []byte) string {
 	return r.quote(string(raw))
 }
 
-func isPrintableSingleLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, ru := range s {
-		if !unicode.IsPrint(ru) {
-			return false
-		}
-	}
-	return true
-}
-
 // shortScopedID strips the leading "<session>:" prefix from a scoped session
 // occurrence ID ("<session>:run:1:req:2" -> "run:1:req:2"), leaving non-scoped
 // or empty strings unchanged.
@@ -108,4 +98,18 @@ func writeShortRunRequest(w *summaryfmt.Writer, runID session.RunID, reqID sessi
 	if run := shortScopedID(runID.String()); run != "" {
 		w.Field("run", run)
 	}
+}
+
+// --- File-private helpers ---
+
+func isPrintableSingleLine(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, ru := range s {
+		if !unicode.IsPrint(ru) {
+			return false
+		}
+	}
+	return true
 }
