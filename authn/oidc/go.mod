@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/lestrrat-go/jwx/v4 v4.7.2
 	github.com/stacklok/mecatl/engine v0.21.0
-	github.com/stacklok/toolhive-core v0.0.65
+	github.com/stacklok/toolhive-core v0.0.70
 )
 
 require (
