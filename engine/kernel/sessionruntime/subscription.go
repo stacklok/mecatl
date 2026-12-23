@@ -3,23 +3,12 @@ package sessionruntime
 import (
 	"bytes"
 	"context"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
-	"github.com/stacklok/mecatl/engine/kernel/history"
-	"github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
-)
-
-const (
-	// defaultSubscribeBuffer is SubscribeOptions.Buffer's zero-value default.
-	defaultSubscribeBuffer = 256
-	// initialRingCap caps initial ring-buffer allocation until demand grows.
-	initialRingCap = 16
 )
 
 // SubscribeOptions bounds one Subscription's in-memory queue.
@@ -31,17 +20,6 @@ type SubscribeOptions struct {
 	// coalesce in place; when Buffer still fills, the subscriber closes with
 	// ErrSubscriberLagged. Zero selects 256; negative is invalid.
 	Buffer int
-}
-
-// resolve applies defaults and validates o.
-func (o SubscribeOptions) resolve() (int, error) {
-	if o.Buffer < 0 {
-		return 0, resourcegroup.ErrInvalid
-	}
-	if o.Buffer == 0 {
-		return defaultSubscribeBuffer, nil
-	}
-	return o.Buffer, nil
 }
 
 // SubscribeState is the state atomically captured when a Subscription
@@ -61,506 +39,6 @@ type SubscribeState struct {
 	// retry status (CommitStatusWaitingRetry or CommitStatusRetrying), or nil
 	// when no automatic commit retry is active.
 	CommitStatus *CommitStatusEvent
-}
-
-// EventKind discriminates Event. It is a closed in-memory vocabulary.
-type EventKind int
-
-const (
-	// EventCommitted reports one locally applied accepted commit.
-	EventCommitted EventKind = iota
-	// EventReloaded reports state replaced by an explicit Reload.
-	EventReloaded
-	// EventModelProgress delivers one provisional streamed update (possibly
-	// coalesced across unread deltas for the same item/part, usage, or status
-	// key). See modelexec.Progress for status-clearing semantics.
-	EventModelProgress
-	// EventProvisionalTruncated reports that the active request's provisional
-	// content/call stream froze (see ProvisionalInvocation.Truncated).
-	EventProvisionalTruncated
-	// EventProvisionalDiscarded reports that the active request's provisional
-	// output was proven not persisted.
-	EventProvisionalDiscarded
-	// EventRunStage reports a run entering a stage.
-	EventRunStage
-	// EventRunPaused reports a run paused on unknown acceptance.
-	EventRunPaused
-	// EventRunEnded reports a run launch terminating.
-	EventRunEnded
-	// EventCommitStatus reports ephemeral automatic storage-commit retry status
-	// (see CommitStatusEvent and SubscribeOptions).
-	EventCommitStatus
-)
-
-// String returns a stable lowercase label, or EventKind(n) for unknown values.
-func (k EventKind) String() string {
-	switch k {
-	case EventCommitted:
-		return "committed"
-	case EventReloaded:
-		return "reloaded"
-	case EventModelProgress:
-		return "model-progress"
-	case EventProvisionalTruncated:
-		return "provisional-truncated"
-	case EventProvisionalDiscarded:
-		return "provisional-discarded"
-	case EventRunStage:
-		return "run-stage"
-	case EventRunPaused:
-		return "run-paused"
-	case EventRunEnded:
-		return "run-ended"
-	case EventCommitStatus:
-		return "commit-status"
-	}
-	return "EventKind(" + strconv.Itoa(int(k)) + ")"
-}
-
-// CommitSource attributes an EventCommitted or EventCommitStatus. It is a
-// closed in-memory vocabulary.
-type CommitSource int
-
-const (
-	// CommitSourceOutOfBand is a commit not made by a run or recovery, such as
-	// SessionRuntime.Commit or the creation record.
-	CommitSourceOutOfBand CommitSource = iota
-	// CommitSourceRun is a commit made by the run identified by CommittedEvent.Run.
-	CommitSourceRun
-	// CommitSourceRecovery is a commit made by
-	// SessionRuntime.CloseInterruptedRun to close out a foreign active run in
-	// accepted history.
-	CommitSourceRecovery
-)
-
-// String returns a stable lowercase label, or CommitSource(n) for unknown
-// values.
-func (s CommitSource) String() string {
-	switch s {
-	case CommitSourceOutOfBand:
-		return "out-of-band"
-	case CommitSourceRun:
-		return "run"
-	case CommitSourceRecovery:
-		return "recovery"
-	}
-	return "CommitSource(" + strconv.Itoa(int(s)) + ")"
-}
-
-// Event is one subscription event: Kind selects exactly one non-nil payload.
-// Committed and Reloaded carry durable accepted state; every other kind is
-// runtime-local and provisional, never persisted and carrying no durable
-// cursor. Each Next call returns a copy whose mutable fields the caller owns.
-type Event struct {
-	// Kind selects the payload.
-	Kind EventKind
-	// Committed is set for EventCommitted.
-	Committed *CommittedEvent
-	// Reloaded is set for EventReloaded.
-	Reloaded *ReloadedEvent
-	// ModelProgress is set for EventModelProgress.
-	ModelProgress *ModelProgressEvent
-	// ProvisionalTruncated is set for EventProvisionalTruncated.
-	ProvisionalTruncated *ProvisionalTruncatedEvent
-	// ProvisionalDiscarded is set for EventProvisionalDiscarded.
-	ProvisionalDiscarded *ProvisionalDiscardedEvent
-	// RunStage is set for EventRunStage.
-	RunStage *RunStageEvent
-	// RunPaused is set for EventRunPaused.
-	RunPaused *RunPausedEvent
-	// RunEnded is set for EventRunEnded.
-	RunEnded *RunEndedEvent
-	// CommitStatus is set for EventCommitStatus.
-	CommitStatus *CommitStatusEvent
-}
-
-// Summary returns one bounded diagnostic line: the kind label, structural
-// metadata (sequences, counts, stages, classes, or modelexec.Progress.Summary),
-// and non-zero scoped IDs (omitting run when request already carries its
-// prefix), or "payload=missing" when Kind's payload is nil. Records, delta
-// text, tool arguments/outputs, and other payloads are omitted, and errors are
-// reduced to err=true. Diagnostic-only, not a wire or parseable format; Event
-// intentionally has no String method so fmt never renders payloads implicitly.
-func (e Event) Summary() string {
-	var w summaryfmt.Writer
-	w.Write(e.Kind.String())
-	switch e.Kind {
-	case EventCommitted:
-		summarizeCommittedEvent(&w, e.Committed)
-	case EventReloaded:
-		if e.Reloaded == nil {
-			w.Field("payload", "missing")
-			break
-		}
-		w.Field("head", commitSequence(e.Reloaded.Snapshot.Head().Sequence))
-		w.Count("records", e.Reloaded.Snapshot.RecordCount())
-	case EventModelProgress:
-		if e.ModelProgress == nil {
-			w.Field("payload", "missing")
-			break
-		}
-		m := e.ModelProgress
-		w.Byte(' ')
-		w.Write(m.Progress.Summary())
-		writeRunRequest(&w, m.RunID, m.RequestID)
-	case EventProvisionalTruncated:
-		if e.ProvisionalTruncated == nil {
-			w.Field("payload", "missing")
-			break
-		}
-		writeRunRequest(&w, e.ProvisionalTruncated.RunID, e.ProvisionalTruncated.RequestID)
-	case EventProvisionalDiscarded:
-		if e.ProvisionalDiscarded == nil {
-			w.Field("payload", "missing")
-			break
-		}
-		writeRunRequest(&w, e.ProvisionalDiscarded.RunID, e.ProvisionalDiscarded.RequestID)
-	case EventRunStage:
-		if e.RunStage == nil {
-			w.Field("payload", "missing")
-			break
-		}
-		r := e.RunStage
-		w.Token("stage", r.Stage.String())
-		writeRunRequest(&w, r.RunID, r.RequestID)
-	case EventRunPaused:
-		summarizeRunPausedEvent(&w, e.RunPaused)
-	case EventRunEnded:
-		summarizeRunEndedEvent(&w, e.RunEnded)
-	case EventCommitStatus:
-		summarizeCommitStatusEvent(&w, e.CommitStatus)
-	}
-	return w.String()
-}
-
-func summarizeCommitStatusEvent(w *summaryfmt.Writer, c *CommitStatusEvent) {
-	if c == nil {
-		w.Field("payload", "missing")
-		return
-	}
-	w.Token("phase", c.Status.Phase.String())
-	if c.Status.Attempt != 0 {
-		w.Count("attempt", c.Status.Attempt)
-	}
-	if c.Status.MaxAttempts != 0 {
-		w.Count("max-attempts", c.Status.MaxAttempts)
-	}
-	if !c.Status.NextAttemptAt.IsZero() {
-		w.Field("next", c.Status.NextAttemptAt.UTC().Format(time.RFC3339Nano))
-	}
-	if c.Status.Proposal != (history.CommitRef{}) {
-		w.Field("proposal", commitSequence(c.Status.Proposal.Sequence))
-	}
-	w.Token("source", c.Source.String())
-	if c.Stage != RunStageInitial {
-		w.Token("stage", c.Stage.String())
-	}
-	writeRunRequest(w, c.RunID, c.RequestID)
-}
-
-func summarizeCommittedEvent(w *summaryfmt.Writer, c *CommittedEvent) {
-	if c == nil {
-		w.Field("payload", "missing")
-		return
-	}
-	w.Field("seq", commitSequence(c.PrevHead.Sequence)+"->"+commitSequence(c.Snapshot.Head().Sequence))
-	w.Token("source", c.Source.String())
-	if records, err := c.Snapshot.RecordsBetween(c.PrevHead, c.Snapshot.Head()); err == nil {
-		n := 0
-		for range records {
-			n++
-		}
-		noun := "records"
-		if n == 1 {
-			noun = "record"
-		}
-		w.Write(" +")
-		w.Write(strconv.Itoa(n))
-		w.Byte(' ')
-		w.Write(noun)
-		w.Write(" (total=")
-		w.Write(strconv.Itoa(c.Snapshot.RecordCount()))
-		w.Byte(')')
-	} else {
-		w.Count("records", c.Snapshot.RecordCount())
-	}
-	if c.ReloadRequired {
-		w.Field("reload-required", "true")
-	}
-}
-
-// writeRunRequest appends non-zero run/request IDs, omitting run when request
-// already carries the same run prefix.
-func writeRunRequest(w *summaryfmt.Writer, runID session.RunID, reqID session.ModelRequestID) {
-	if req := reqID.String(); req != "" {
-		if run := runID.String(); run != "" && !runID.Equal(reqID.RunID()) {
-			w.Field("run", run)
-		}
-		w.Field("request", req)
-		return
-	}
-	if run := runID.String(); run != "" {
-		w.Field("run", run)
-	}
-}
-
-func summarizeRunPausedEvent(w *summaryfmt.Writer, r *RunPausedEvent) {
-	if r == nil {
-		w.Field("payload", "missing")
-		return
-	}
-	w.Token("stage", r.Stage.String())
-	summarizeRunResult(w, r.Result)
-	if r.Err != nil {
-		w.Field("err", "true")
-	}
-	if run := r.RunID.String(); run != "" {
-		w.Field("run", run)
-	}
-}
-
-func summarizeRunEndedEvent(w *summaryfmt.Writer, r *RunEndedEvent) {
-	if r == nil {
-		w.Field("payload", "missing")
-		return
-	}
-	summarizeRunResult(w, r.Result)
-	if r.Err != nil {
-		w.Field("err", "true")
-	}
-	if run := r.RunID.String(); run != "" {
-		w.Field("run", run)
-	}
-}
-
-// summarizeRunResult appends r's stage, counters, closed-vocabulary classes and
-// reload flag. Request contents, commit results and error text are omitted.
-func summarizeRunResult(w *summaryfmt.Writer, r RunResult) {
-	w.Token("result-stage", r.Stage.String())
-	w.Count("model-steps", r.ModelSteps)
-	w.Count("tool-calls", r.ToolCalls)
-	if r.EndReason != "" {
-		w.Token("end-reason", string(r.EndReason))
-	}
-	if r.ResponseTerminal != "" {
-		w.Token("terminal", string(r.ResponseTerminal))
-	}
-	if r.FailureClass != "" {
-		w.Token("failure-class", string(r.FailureClass))
-	}
-	if r.ReloadRequired {
-		w.Field("reload-required", "true")
-	}
-}
-
-// commitSequence renders a commit sequence, with "none" for the zero reference.
-func commitSequence(n int64) string {
-	if n == 0 {
-		return "none"
-	}
-	return strconv.FormatInt(n, 10)
-}
-
-// clone copies e's payload and detaches its mutable fields, so subscribers
-// sharing one queued event never alias each other.
-func (e Event) clone() Event {
-	switch {
-	case e.Committed != nil:
-		c := *e.Committed
-		e.Committed = &c
-	case e.Reloaded != nil:
-		c := *e.Reloaded
-		e.Reloaded = &c
-	case e.ModelProgress != nil:
-		c := *e.ModelProgress
-		c.Progress = c.Progress.Clone()
-		e.ModelProgress = &c
-	case e.ProvisionalTruncated != nil:
-		c := *e.ProvisionalTruncated
-		e.ProvisionalTruncated = &c
-	case e.ProvisionalDiscarded != nil:
-		c := *e.ProvisionalDiscarded
-		e.ProvisionalDiscarded = &c
-	case e.RunStage != nil:
-		c := *e.RunStage
-		e.RunStage = &c
-	case e.RunPaused != nil:
-		c := *e.RunPaused
-		c.Result = c.Result.clone()
-		e.RunPaused = &c
-	case e.RunEnded != nil:
-		c := *e.RunEnded
-		c.Result = c.Result.clone()
-		e.RunEnded = &c
-	case e.CommitStatus != nil:
-		c := e.CommitStatus.clone()
-		e.CommitStatus = &c
-	}
-	return e
-}
-
-// prunedBy reports whether e is removed by a structural event with scope.
-func (e Event) prunedBy(scope pruneScope, request session.ModelRequestID) bool {
-	if scope&pruneCommitStatus != 0 && e.Kind == EventCommitStatus {
-		return true
-	}
-	if scope&pruneAllProgress != 0 {
-		return e.progress(request, true)
-	}
-	if scope&pruneRequest != 0 {
-		return e.progress(request, false)
-	}
-	return false
-}
-
-// progress reports whether e is provisional progress for request (any
-// request when all is true).
-func (e Event) progress(request session.ModelRequestID, all bool) bool {
-	switch {
-	case e.ModelProgress != nil:
-		return all || e.ModelProgress.RequestID == request
-	case e.ProvisionalTruncated != nil:
-		return all || e.ProvisionalTruncated.RequestID == request
-	}
-	return false
-}
-
-// CommittedEvent reports one locally applied accepted commit, including one
-// accepted with a newer storage head. Successive events chain PrevHead to the
-// previous Snapshot.Head until EventReloaded.
-type CommittedEvent struct {
-	// PrevHead is the head before this commit; read the new records with
-	// Snapshot.RecordsBetween(PrevHead, Snapshot.Head()).
-	PrevHead history.CommitRef
-	// Snapshot is the immutable state pinned at the new head.
-	Snapshot session.Snapshot
-	// Source attributes the commit.
-	Source CommitSource
-	// Run is the committing run handle with CommitSourceRun, else nil.
-	Run *Run
-	// ReloadRequired reports that the commit applied locally but storage had
-	// a newer head, so an explicit Reload is needed before further writes.
-	ReloadRequired bool
-}
-
-// ReloadedEvent reports state replaced by an explicit Reload; it does not
-// chain from the previous CommittedEvent.
-type ReloadedEvent struct {
-	// Snapshot is the reloaded state.
-	Snapshot session.Snapshot
-}
-
-// ModelProgressEvent is one provisional streamed update of the active request.
-// Unread updates for the same content part, call item, usage snapshot, or
-// invocation status may be coalesced before delivery, and an unread status slot
-// is dropped when superseded by a ContentDelta or CallDelta for the same
-// request. See modelexec.Progress for status-clearing semantics.
-type ModelProgressEvent struct {
-	// Run is the streaming run handle.
-	Run *Run
-	// RunID is the accepted run.
-	RunID session.RunID
-	// RequestID is the accepted request being answered.
-	RequestID session.ModelRequestID
-	// Progress is the detached update.
-	Progress modelexec.Progress
-}
-
-// ProvisionalTruncatedEvent reports that the active request's provisional
-// content/call stream froze (see ProvisionalInvocation.Truncated); the
-// committed ModelResponse supersedes provisional output.
-type ProvisionalTruncatedEvent struct {
-	// Run is the streaming run handle.
-	Run *Run
-	// RunID is the accepted run.
-	RunID session.RunID
-	// RequestID is the request whose provisional output truncated.
-	RequestID session.ModelRequestID
-}
-
-// ProvisionalDiscardedEvent reports that the request's provisional output was
-// proven not persisted: the invocation failed or was canceled, its outcome
-// was uncapturable, or the outcome batch was rejected before any append. It
-// is never sent when persistence is uncertain.
-type ProvisionalDiscardedEvent struct {
-	// Run is the streaming run handle.
-	Run *Run
-	// RunID is the accepted run.
-	RunID session.RunID
-	// RequestID is the request whose provisional output is discarded.
-	RequestID session.ModelRequestID
-}
-
-// RunStageEvent reports a run entering Stage.
-type RunStageEvent struct {
-	// Run is the run handle.
-	Run *Run
-	// RunID is the accepted run, or zero before its request commit is accepted.
-	RunID session.RunID
-	// RequestID is the accepted request, or zero before acceptance.
-	RequestID session.ModelRequestID
-	// Stage is the stage entered.
-	Stage RunStage
-}
-
-// RunPausedEvent reports a run paused on unknown acceptance; Run.RetryCommit
-// resumes it.
-type RunPausedEvent struct {
-	// Run is the run handle.
-	Run *Run
-	// RunID is the accepted run, or zero if its request commit is unresolved.
-	RunID session.RunID
-	// Stage is the paused commit stage.
-	Stage RunStage
-	// Result is the detached paused result.
-	Result RunResult
-	// Err matches session.ErrAcceptanceUnknown.
-	Err error
-}
-
-// RunEndedEvent reports runtime termination of a run launch, as Run.Wait
-// would report it. It is not proof that a persisted session.RunEnded record
-// was written: Result.EndReason is empty when no closeout was accepted, such
-// as after a failed request commit, ownership loss, or a commit refused by an
-// already shut-down gate. A Shutdown closeout instead records
-// session.RunEndedInterrupted, and Run.Cancel session.RunEndedCancelled.
-type RunEndedEvent struct {
-	// Run is the run handle.
-	Run *Run
-	// RunID is the accepted run, or zero if its request commit was never
-	// accepted.
-	RunID session.RunID
-	// Result is the detached final result.
-	Result RunResult
-	// Err is the run's primary error, or nil.
-	Err error
-}
-
-// progressKind discriminates unread tail-coalescing keys in Subscription.
-type progressKind uint8
-
-const (
-	progressContent progressKind = iota + 1
-	progressCall
-	progressUsage
-	progressStatus
-	progressCommitStatus
-)
-
-// progressKey identifies one coalescing progress slot within the unread tail.
-type progressKey struct {
-	kind      progressKind
-	itemIndex int
-	partIndex int
-}
-
-// queuedEvent is one ring-buffer slot. For EventModelProgress entries, key is
-// non-zero and text or args holds the subscriber-owned append buffer until pop.
-type queuedEvent struct {
-	ev   Event
-	key  progressKey
-	text *strings.Builder
-	args []byte
 }
 
 // Subscription is one pull-based, bounded, session-scoped event stream from
@@ -622,6 +100,65 @@ func (r *SessionRuntime) Subscribe(opts SubscribeOptions) (SubscribeState, *Subs
 	return st, sub, nil
 }
 
+// Next returns the next event, blocking until one is queued or ctx ends. It
+// returns ErrSubscriptionClosed after Close and ErrSubscriberLagged after a
+// buffer overflow, both before any queued event. Otherwise queued events drain
+// first; then it returns resourcegroup.ErrGroupShuttingDown after Shutdown or
+// the ownership context's error after lease loss. If ctx ends first it returns
+// ctx.Err() and leaves the subscription open. A nil or zero receiver or nil ctx
+// returns resourcegroup.ErrInvalid.
+func (s *Subscription) Next(ctx context.Context) (Event, error) {
+	if s == nil || s.rt == nil || ctx == nil {
+		return Event{}, resourcegroup.ErrInvalid
+	}
+	owned := s.rt.handle.Context()
+	for {
+		s.mu.Lock()
+		ev, ready, err := s.tryNextLocked(ctx, owned)
+		s.mu.Unlock()
+		if ready {
+			if err != nil {
+				return Event{}, err
+			}
+			// EventModelProgress and EventCommitStatus slots are already
+			// subscriber-owned on enqueue.
+			if ev.Kind == EventModelProgress || ev.Kind == EventCommitStatus {
+				return ev, nil
+			}
+			return ev.clone(), nil
+		}
+		select {
+		case <-s.notify:
+		case <-owned.Done():
+		case <-ctx.Done():
+			return Event{}, ctx.Err()
+		}
+	}
+}
+
+// Close unregisters the subscription and discards its queue; Next then
+// returns ErrSubscriptionClosed. It is idempotent, safe concurrently with
+// Next, and a no-op on a nil or zero receiver.
+func (s *Subscription) Close() {
+	if s == nil || s.rt == nil {
+		return
+	}
+	r := s.rt
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.subs, s)
+	s.mu.Lock()
+	s.closed = true
+	s.queue = nil
+	s.head = 0
+	s.count = 0
+	s.tail = nil
+	s.wakeLocked()
+	s.mu.Unlock()
+}
+
+// --- Package-internal caller surface ---
+
 // pruneScope selects which queued ephemeral events a structural event makes
 // obsolete.
 type pruneScope uint8
@@ -673,6 +210,62 @@ func (r *SessionRuntime) publishCommitStatusLocked(ev Event) {
 			delete(r.subs, sub)
 		}
 	}
+}
+
+// shutdownLocked ends delivery after Shutdown's drain; queued events remain
+// readable. Caller holds SessionRuntime.mu.
+func (s *Subscription) shutdownLocked() {
+	s.mu.Lock()
+	s.shutdown = true
+	s.wakeLocked()
+	s.mu.Unlock()
+}
+
+// --- File-private state and helpers ---
+
+const (
+	// defaultSubscribeBuffer is SubscribeOptions.Buffer's zero-value default.
+	defaultSubscribeBuffer = 256
+	// initialRingCap caps initial ring-buffer allocation until demand grows.
+	initialRingCap = 16
+)
+
+// resolve applies defaults and validates o.
+func (o SubscribeOptions) resolve() (int, error) {
+	if o.Buffer < 0 {
+		return 0, resourcegroup.ErrInvalid
+	}
+	if o.Buffer == 0 {
+		return defaultSubscribeBuffer, nil
+	}
+	return o.Buffer, nil
+}
+
+// progressKind discriminates unread tail-coalescing keys in Subscription.
+type progressKind uint8
+
+const (
+	progressContent progressKind = iota + 1
+	progressCall
+	progressUsage
+	progressStatus
+	progressCommitStatus
+)
+
+// progressKey identifies one coalescing progress slot within the unread tail.
+type progressKey struct {
+	kind      progressKind
+	itemIndex int
+	partIndex int
+}
+
+// queuedEvent is one ring-buffer slot. For EventModelProgress entries, key is
+// non-zero and text or args holds the subscriber-owned append buffer until pop.
+type queuedEvent struct {
+	ev   Event
+	key  progressKey
+	text *strings.Builder
+	args []byte
 }
 
 // wakeLocked signals a waiting Next without blocking.
@@ -962,15 +555,6 @@ func (s *Subscription) enqueueStructuralLocked(ev Event, scope pruneScope, reque
 	return false
 }
 
-// shutdownLocked ends delivery after Shutdown's drain; queued events remain
-// readable. Caller holds SessionRuntime.mu.
-func (s *Subscription) shutdownLocked() {
-	s.mu.Lock()
-	s.shutdown = true
-	s.wakeLocked()
-	s.mu.Unlock()
-}
-
 // tryNextLocked attempts one non-blocking dequeue or terminal check under s.mu.
 // ready is true when ev or err settles Next without waiting.
 func (s *Subscription) tryNextLocked(ctx, owned context.Context) (ev Event, ready bool, err error) {
@@ -992,61 +576,4 @@ func (s *Subscription) tryNextLocked(ctx, owned context.Context) (ev Event, read
 		return Event{}, true, ctx.Err()
 	}
 	return Event{}, false, nil
-}
-
-// Next returns the next event, blocking until one is queued or ctx ends. It
-// returns ErrSubscriptionClosed after Close and ErrSubscriberLagged after a
-// buffer overflow, both before any queued event. Otherwise queued events drain
-// first; then it returns resourcegroup.ErrGroupShuttingDown after Shutdown or
-// the ownership context's error after lease loss. If ctx ends first it returns
-// ctx.Err() and leaves the subscription open. A nil or zero receiver or nil ctx
-// returns resourcegroup.ErrInvalid.
-func (s *Subscription) Next(ctx context.Context) (Event, error) {
-	if s == nil || s.rt == nil || ctx == nil {
-		return Event{}, resourcegroup.ErrInvalid
-	}
-	owned := s.rt.handle.Context()
-	for {
-		s.mu.Lock()
-		ev, ready, err := s.tryNextLocked(ctx, owned)
-		s.mu.Unlock()
-		if ready {
-			if err != nil {
-				return Event{}, err
-			}
-			// EventModelProgress and EventCommitStatus slots are already
-			// subscriber-owned on enqueue.
-			if ev.Kind == EventModelProgress || ev.Kind == EventCommitStatus {
-				return ev, nil
-			}
-			return ev.clone(), nil
-		}
-		select {
-		case <-s.notify:
-		case <-owned.Done():
-		case <-ctx.Done():
-			return Event{}, ctx.Err()
-		}
-	}
-}
-
-// Close unregisters the subscription and discards its queue; Next then
-// returns ErrSubscriptionClosed. It is idempotent, safe concurrently with
-// Next, and a no-op on a nil or zero receiver.
-func (s *Subscription) Close() {
-	if s == nil || s.rt == nil {
-		return
-	}
-	r := s.rt
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.subs, s)
-	s.mu.Lock()
-	s.closed = true
-	s.queue = nil
-	s.head = 0
-	s.count = 0
-	s.tail = nil
-	s.wakeLocked()
-	s.mu.Unlock()
 }
