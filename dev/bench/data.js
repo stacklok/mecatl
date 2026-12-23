@@ -540449,6 +540449,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1797980984258,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "joe.github@bedafamily.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "distinct": true,
+          "id": "6d8833f1260e7ce92a81d9232636ef654800c558",
+          "message": "docs(kernel): regenerate dtogen view comments\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-23T11:19:54-08:00",
+          "tree_id": "b5771486467345857e2eadb68023650a45b02885",
+          "url": "https://github.com/stacklok/mecatl/commit/6d8833f1260e7ce92a81d9232636ef654800c558"
+        },
+        "date": 1798054393543,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13206.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12916,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -702253,6 +702292,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798054386962,
+  "lastUpdate": 1798054394624,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
