@@ -702613,9 +702613,123 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798054377898,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "joe.github@bedafamily.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "distinct": true,
+          "id": "8d90609f4f6e1effedebf98f230e021044fdf2a1",
+          "message": "test(apicheck): enforce kernel outside-in layout across governed trees\n\nAdd TestKernelOutsideInLayout and synthetic positive/negative controls\n(TestKernelLayoutChecker) in internal/apicheck/kernel_layout_test.go to\nenforce outside-in tier ordering, standardized section banners, and\npackage-level file-private boundaries across engine/kernel,\nengine/adapter/history, internal/dtogen, provider/openai/kernel, and\nadapters/history. Document the package-level guard scope in\nengine/kernel/AGENTS.md.\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-23T13:06:49-08:00",
+          "tree_id": "8b71f81b50331f1ef64f1b4af8bb9754a4ebbc5f",
+          "url": "https://github.com/stacklok/mecatl/commit/8d90609f4f6e1effedebf98f230e021044fdf2a1"
+        },
+        "date": 1798060830616,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "background_subagents/allocs_per_op",
+            "value": 786.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "background_subagents/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "background_subagents/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "compaction_cycle/allocs_per_op",
+            "value": 3111,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "compaction_cycle/tokens_total",
+            "value": 40110,
+            "unit": "tokens"
+          },
+          {
+            "name": "compaction_cycle/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "single_session_long/allocs_per_op",
+            "value": 32205,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "single_session_long/tokens_total",
+            "value": 521040,
+            "unit": "tokens"
+          },
+          {
+            "name": "single_session_long/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "team_fanout/allocs_per_op",
+            "value": 2207,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "team_fanout/tokens_total",
+            "value": 12880,
+            "unit": "tokens"
+          },
+          {
+            "name": "team_fanout/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_scrollback_view_steady/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_scrollback_view_steady/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/tokens_total",
+            "value": 0,
+            "unit": "tokens"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/goroutine_delta",
+            "value": 0,
+            "unit": "goroutines"
+          }
+        ]
       }
     ]
   },
-  "lastUpdate": 1798060822316,
+  "lastUpdate": 1798060832035,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
