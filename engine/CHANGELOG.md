@@ -10,6 +10,52 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
+### Added
+
+- **Persisted nested project instructions**: adds `session.InstructionMeta`
+  (with `NoticeKind`, `Provenance`, `IsNotice`, and `Clone`),
+  `session.InstructionNoticeKind` and its `InstructionNotice*` constants,
+  `prompt.ProjectInstructionTagPrefix`, `prompt.InstructionManifest.NoticeKind`,
+  `session.Message.Instruction`, `session.UserPromptPayload.Instruction`,
+  `session.InstructionScope.Bytes`, `session.InstructionScope.ContentBytes`,
+  `session.Session.RecordHarnessInstruction`,
+  `session.Session.RevokeProjectInstructions`, and `session.StripProjectInstructions`.
+  Added (minor).
+- **Scoped instruction discovery and admission**: adds
+  `prompt.ScopedInstructionDiscoverer`, `prompt.RunInstructionBinder`,
+  `prompt.InstructionAdmitter`, `prompt.HasScopedDiscovery`, `prompt.BindRun`,
+  `prompt.DiscoverScopesWithManifest`, `prompt.AdmitPersistedInstruction`,
+  `prompt.RootAssembler.SourceKey`, `prompt.RootAssembler.DiscoverScopes`,
+  `prompt.RootAssembler.AdmitPersistedInstruction`,
+  `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
+  `prompt.MultiAssembler.AdmitPersistedInstruction`. Added (minor).
+
+### Changed
+
+- **`prompt.InstructionKindTurn0` renamed to `prompt.InstructionKind`**: the label
+  covers turn-0 guidance and mid-run nested deliveries. Changed (breaking, pre-v1 minor).
+- **Split `prompt.InstructionAssembler` lifecycle**: `InstructionAssembler.Assemble`
+  drops the `directories []string` parameter (matching `AssembleWithManifest`) and
+  `InstructionAssembler` drops `TargetScoped() bool` (moved to
+  `ScopedInstructionDiscoverer`). Turn-0 assemblers (`RulesAssembler`, `SoulAssembler`,
+  `MemoryIndexAssembler`, `UserModelAssembler`) drop `TargetScoped()` and the unused
+  `directories` parameter. `RootAssembler.Assemble` now renders only starting-folder
+  (`scope="."`) guidance while `RootAssembler.DiscoverScopes` delivers newly discovered
+  nested scopes for append-only persistence, framed in `<project-instructions>` blocks.
+  Changed (breaking, pre-v1 minor).
+- **Project-instruction framing**: `prompt.DiscoverInstructions` renders each file as a
+  `<project-instructions path="..." scope="...">` block instead of the
+  `Project instructions (AGENTS.md): [scope: "..."]` header. `prompt.IsInjectedTurn0Fragment`
+  recognises the new block and no longer the legacy header. Changed (breaking
+  behavioral contract, pre-v1 minor); exported signatures are unchanged.
+- **`session.IsGenuineUserPrompt`** now excludes harness-delivered project-instruction
+  messages. Changed (breaking behavioral contract, pre-v1 minor); exported
+  signatures are unchanged.
+- **`session.CloneMessages` and `session.StripProviderState`** now deep-copy each
+  message's `Instruction` metadata so the result never aliases the input.
+  Changed (breaking behavioral contract, pre-v1 minor); exported signatures are
+  unchanged.
+
 ## [0.21.0] - 2026-12-17
 
 ### Added

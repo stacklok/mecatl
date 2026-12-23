@@ -58,11 +58,8 @@ type MemoryIndexAssembler struct {
 // Compile-time assertion that MemoryIndexAssembler satisfies the interface.
 var _ InstructionAssembler = MemoryIndexAssembler{}
 
-// TargetScoped reports that the memory index does not depend on a selected workspace target.
-func (MemoryIndexAssembler) TargetScoped() bool { return false }
-
 // Assemble renders the capped tier-0 index into one user-role message.
-func (a MemoryIndexAssembler) Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
+func (a MemoryIndexAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
 	messages := a.assembleIndex(ctx)
 	return messages, manifestFor(messages, InstructionProvenanceMemory), nil
 }

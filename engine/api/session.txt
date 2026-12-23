@@ -1,5 +1,6 @@
     method func (*Conversation).Append(m Message)
     method func (*Conversation).Len() int
+    method func (*InstructionMeta).Clone() *InstructionMeta
     method func (*Principal).Clone() *Principal
     method func (*Principal).IdentityWellFramed() bool
     method func (*Principal).SameIdentity(other *Principal) bool
@@ -38,6 +39,7 @@
     method func (*Session).RecordAssistant(m Message) error
     method func (*Session).RecordAuxiliaryUsage(usage AuxiliaryUsage)
     method func (*Session).RecordFailureMetadata(metadata RetryMetadata) error
+    method func (*Session).RecordHarnessInstruction(text string, meta InstructionMeta) error
     method func (*Session).RecordHarnessPrompt(text string) error
     method func (*Session).RecordLastError(cause string) error
     method func (*Session).RecordLatestContextOccupancy(occupancy ContextOccupancy)
@@ -66,6 +68,7 @@
     method func (*Session).RestoreTokenUsage(usage map[UsageKind]TokenUsage)
     method func (*Session).RestoreWorkspaceEnrollmentBrokerKeys(keys []string, present bool) error
     method func (*Session).ResumeWith() (PendingAsk, error)
+    method func (*Session).RevokeProjectInstructions(keep func(InstructionMeta) bool) (bool, error)
     method func (*Session).RunID() string
     method func (*Session).RunOwner() *Principal
     method func (*Session).SeedHistory(messages []Message) error
@@ -94,6 +97,8 @@
     method func (EnvironmentRef).Valid() bool
     method func (GrantType).Valid() bool
     method func (IncarnationID).Valid() bool
+    method func (InstructionMeta).IsNotice() bool
+    method func (InstructionScope).ContentBytes() int
     method func (InstructionSnapshot).MetadataBytes() int
     method func (Limits).WithDefaults(d Limits) Limits
     method func (PendingAuthorization).Clone() PendingAuthorization
@@ -184,6 +189,12 @@ const HookAdvisory HookDecision = "advisory"
 const HookBlocked HookDecision = "blocked"
 const HookInfo HookDecision = "info"
 const HookModified HookDecision = "modified"
+const InstructionNoticeContentBudget InstructionNoticeKind = "content_budget"
+const InstructionNoticeMetadataBudget InstructionNoticeKind = "metadata_budget"
+const InstructionNoticeOther InstructionNoticeKind = "other"
+const InstructionNoticeReplacementIncomplete InstructionNoticeKind = "replacement_incomplete"
+const InstructionNoticeUnavailable InstructionNoticeKind = "unavailable"
+const InstructionNoticeUnmapped InstructionNoticeKind = "unmapped"
 const MaxMediaBytes untyped int = 10485760
 const MaxPromptMediaBytes untyped int = 20971520
 const MaxPromptMediaParts untyped int = 16
@@ -342,6 +353,7 @@ func PrincipalFromClaims(claims map[string]any) *Principal
 func PrincipalFromContext(ctx context.Context) *Principal
 func PrincipalScopeHash(p *Principal) [32]byte
 func RepairToolResult(r ToolResult) ToolResult
+func StripProjectInstructions(messages []Message, keep func(InstructionMeta) bool) ([]Message, bool)
 func StripProviderState(messages []Message) []Message
 func ToValidUTF8(s string) string
 func ToolBlockText(b Content) string
@@ -389,11 +401,13 @@ type GuardrailReviewPayload struct{ReviewID string; Job string; Assessment strin
 type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
-type InstructionScope struct{SourceID string; Directory string; File string; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool}
+type InstructionMeta struct{SourceID string "json:\"source_id,omitempty\""; SourceKey string "json:\"source_key,omitempty\""; Directory string "json:\"directory,omitempty\""; Scope string "json:\"scope,omitempty\""; File string "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
+type InstructionNoticeKind string
+type InstructionScope struct{SourceID string; Directory string; File string; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
 type InstructionSnapshot struct{Directories []string; Scopes []InstructionScope; DiscoveryExhausted bool}
 type Limits struct{MaxTurns int; MaxToolCalls int; MaxConsecutiveFailures int}
 type MediaKind string
-type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance}
+type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance; Instruction *InstructionMeta}
 type ModelRetryPayload struct{Disposition RetryDisposition; Progress StreamProgress}
 type NetworkAttemptPayload struct{SessionID SessionID "json:\"session_id\""; RunSerial int64 "json:\"run_serial\""; Turn int "json:\"turn\""; Attempt int "json:\"attempt\""; MaxAttempts int "json:\"max_attempts\""; ElapsedMs int64 "json:\"elapsed_ms\""; RetryDisposition string "json:\"retry_disposition\""; StreamProgress string "json:\"stream_progress\""; Decision string "json:\"decision\""; SuppressionReason string "json:\"suppression_reason,omitempty\""; BackoffMs int64 "json:\"backoff_ms\""; FailureClass string "json:\"failure_class\""; HTTPStatus int "json:\"http_status,omitempty\""; InBandStatus int "json:\"in_band_status,omitempty\""; CorrelationKind string "json:\"correlation_kind,omitempty\""; CorrelationDigest string "json:\"correlation_digest,omitempty\""}
 type ParallelEventKind string
@@ -443,7 +457,7 @@ type Turn struct{Index int; Assistant Message; Results []ToolResult; Usage Usage
 type TurnEndPayload struct{Usage Usage; Estimated bool; DurationMs int64; TTFTMs int64; InterTokenMeanMs int64; InterTokenMaxMs int64}
 type Usage struct{InputTokens int; OutputTokens int; CacheReadTokens int; CacheWriteTokens int; ReasoningTokens int}
 type UsageKind string
-type UserPromptPayload struct{Text string; Parts []Content; Synthetic bool; Provenance UserPromptProvenance}
+type UserPromptPayload struct{Text string; Parts []Content; Synthetic bool; Provenance UserPromptProvenance; Instruction *InstructionMeta}
 type UserPromptProvenance string
 type WorkspaceEnrollmentID string
 var ErrIllegalTransition error

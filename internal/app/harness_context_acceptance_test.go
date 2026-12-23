@@ -23,10 +23,8 @@ import (
 
 type hcAssembler string
 
-func (hcAssembler) TargetScoped() bool { return false }
-
-func (a hcAssembler) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return []session.Message{session.NewUserMessage(string(a))}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceCustom, HasGuidance: true}}, nil
+func (a hcAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+	return []session.Message{session.NewUserMessage(string(a))}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom, HasGuidance: true}}, nil
 }
 
 type hcCommands struct {

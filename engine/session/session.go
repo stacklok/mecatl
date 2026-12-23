@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -720,7 +721,23 @@ func (s *Session) RecordHarnessPrompt(text string) error {
 	return s.recordUserPromptWithParts(text, nil, nil, UserPromptProvenanceHarness)
 }
 
+// RecordHarnessInstruction records a harness-delivered project-instruction
+// message (or mid-run instruction notice) carrying structured metadata. It
+// shares RecordUserPrompt's state guard.
+func (s *Session) RecordHarnessInstruction(text string, meta InstructionMeta) error {
+	message := NewUserMessage(text)
+	message.UserPromptProvenance = UserPromptProvenanceHarness
+	message.Instruction = &meta
+	return s.recordUserMessage(nil, message)
+}
+
 func (s *Session) recordUserPromptWithParts(text string, parts []Content, instructions []Message, provenance UserPromptProvenance) error {
+	message := NewUserMessageWithParts(text, parts)
+	message.UserPromptProvenance = provenance
+	return s.recordUserMessage(instructions, message)
+}
+
+func (s *Session) recordUserMessage(instructions []Message, message Message) error {
 	if err := s.rejectWhileWorkspaceEnrollmentPending("RecordUserPrompt"); err != nil {
 		return err
 	}
@@ -730,8 +747,6 @@ func (s *Session) recordUserPromptWithParts(text string, parts []Content, instru
 	for _, m := range instructions {
 		s.Conversation.Append(m)
 	}
-	message := NewUserMessageWithParts(text, parts)
-	message.UserPromptProvenance = provenance
 	s.Conversation.Append(message)
 	return nil
 }
@@ -756,6 +771,57 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 	}
 	s.Conversation.Messages = messages
 	return nil
+}
+
+// RevokeProjectInstructions drops the persisted harness project-instruction
+// messages that keep rejects (see StripProjectInstructions), clearing provider
+// replay state when anything is dropped, prunes matching revoked scopes from the
+// live instruction snapshot so revoked guidance cannot continue consuming the
+// session's content budget, and resets its visited directories to the root so
+// they cannot block rediscovery. It is the run-start revocation seam, so unlike ReplaceHistory it
+// is legal from idle, running, and awaiting: removing standalone user-role
+// instruction messages never alters tool-call/result pairing, so a parked
+// dangling call stays exactly as parked. It is rejected from terminal and
+// authorizing states, and while a workspace enrollment is pending, but only
+// when there is something to drop.
+func (s *Session) RevokeProjectInstructions(keep func(InstructionMeta) bool) (bool, error) {
+	type scopeKey struct{ sourceID, directory string }
+	var droppedScopes map[scopeKey]bool
+	stripped, changed := StripProjectInstructions(s.Conversation.Messages, func(meta InstructionMeta) bool {
+		if keep != nil && keep(meta) {
+			return true
+		}
+		if !meta.IsNotice() {
+			if droppedScopes == nil {
+				droppedScopes = map[scopeKey]bool{}
+			}
+			droppedScopes[scopeKey{meta.SourceID, meta.Directory}] = true
+		}
+		return false
+	})
+	if !changed {
+		return false, nil
+	}
+	if err := s.rejectWhileWorkspaceEnrollmentPending("RevokeProjectInstructions"); err != nil {
+		return false, err
+	}
+	if s.State.IsTerminal() || s.State == StateAuthorizing {
+		return false, fmt.Errorf("%w: RevokeProjectInstructions from %q", ErrIllegalTransition, s.State)
+	}
+	s.Conversation.Messages = stripped
+	if droppedScopes != nil {
+		s.instructionSnapshot.Scopes = slices.DeleteFunc(s.instructionSnapshot.Scopes, func(scope InstructionScope) bool {
+			return droppedScopes[scopeKey{scope.SourceID, scope.Directory}]
+		})
+	}
+	// A visited directory may sit below the revoked scope's directory, so exact
+	// matching cannot find every entry that blocks rediscovery; keep only the root.
+	if slices.Contains(s.instructionSnapshot.Directories, ".") {
+		s.instructionSnapshot.Directories = []string{"."}
+	} else {
+		s.instructionSnapshot.Directories = nil
+	}
+	return true, nil
 }
 
 // ReplaceHistoryAtBoundary atomically replaces conversation history while no

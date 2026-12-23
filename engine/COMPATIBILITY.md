@@ -169,12 +169,16 @@ falls back to the first genuine user-prompt event.
 
 User-role turns (the genuine client prompt AND the harness-authored synthetic
 continuations — the no-progress nudge, the background-pending nudge, the
-background-completion notice) **are** event-carried, via the log-only `EvUserPrompt`
-event the loop emits at every user-message record site. So a fold reconstructs the
+background-completion notice, and harness-delivered nested project instructions whose
+`UserPromptPayload.Instruction` metadata folds onto `Message.Instruction`) **are**
+event-carried, via the log-only `EvUserPrompt` event the loop emits at every
+user-message record site. So a fold reconstructs the
 **complete** conversation, in stream order — closing the "the log can't show what the
 user asked" gap. (Turn-0 project-instruction messages discovered from
 AGENTS.md/CLAUDE.md are not event-carried; they are derivable from the workspace and are
-outside the reconstructed conversation.)
+outside the reconstructed conversation.) `Session.RevokeProjectInstructions` is not
+event-carried; the loop re-applies it fail-closed at run entry, so an event-sourced fold
+may retain revoked nested instruction messages until a run-entry revocation runs.
 
 ### Replay-fidelity limitation (the one honest boundary)
 

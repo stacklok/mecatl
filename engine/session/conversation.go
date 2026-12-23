@@ -88,6 +88,9 @@ type Message struct {
 	// UserPromptProvenance is explicit positive/non-principal provenance for a
 	// user-role message. Unknown is deliberately not treated as principal authority.
 	UserPromptProvenance UserPromptProvenance
+	// Instruction marks a harness-provenance user message as a delivered project
+	// instruction (or mid-run instruction notice); nil for every other message.
+	Instruction *InstructionMeta
 }
 
 // NewUserMessage constructs a user-role message.
@@ -197,10 +200,15 @@ func ValidateToolPairing(msgs []Message) error {
 // constructors build them once; the only mutation of a Conversation is Append,
 // which adds whole new Messages, never edits an existing one's fields). A fork
 // child therefore shares the parent's per-message tool-call / part data safely:
-// it only appends new Messages, it never rewrites a copied one. A nil input
-// returns nil.
+// it only appends new Messages, it never rewrites a copied one. Instruction is
+// the exception: it is deep-copied so no caller can alias the metadata. A nil
+// input returns nil.
 func CloneMessages(msgs []Message) []Message {
-	return slices.Clone(msgs)
+	out := slices.Clone(msgs)
+	for i := range out {
+		out[i].Instruction = out[i].Instruction.Clone()
+	}
+	return out
 }
 
 // ForkSnapshot returns a deep-enough copy (CloneMessages — fresh backing array,
@@ -295,9 +303,44 @@ func StripProviderState(messages []Message) []Message {
 			}
 			m.ToolCalls = calls
 		}
+		m.Instruction = m.Instruction.Clone()
 		out[i] = m
 	}
 	return out
+}
+
+// isProjectInstructionMessage reports whether m is a persisted harness-delivered
+// project-instruction message (or mid-run instruction notice).
+func isProjectInstructionMessage(m Message) bool {
+	return m.Role == RoleUser && m.UserPromptProvenance == UserPromptProvenanceHarness && m.Instruction != nil
+}
+
+// StripProjectInstructions returns messages without the persisted harness
+// project-instruction messages that keep rejects (a nil keep drops them all);
+// every other message is kept. When nothing is dropped it returns messages
+// untouched and false. Otherwise it returns a fresh slice with provider state
+// stripped (StripProviderState) and true: removing a prefix message invalidates
+// provider replay and thinking-block bindings. The input is never mutated.
+func StripProjectInstructions(messages []Message, keep func(InstructionMeta) bool) ([]Message, bool) {
+	var filtered []Message
+	dropped := false
+	for i, m := range messages {
+		if isProjectInstructionMessage(m) && (keep == nil || !keep(*m.Instruction)) {
+			if !dropped {
+				filtered = make([]Message, i, len(messages)-1)
+				copy(filtered, messages[:i])
+				dropped = true
+			}
+			continue
+		}
+		if dropped {
+			filtered = append(filtered, m)
+		}
+	}
+	if !dropped {
+		return messages, false
+	}
+	return StripProviderState(filtered), true
 }
 
 // Turn records one model call together with the tools it triggered. It is a

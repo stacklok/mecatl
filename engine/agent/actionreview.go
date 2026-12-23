@@ -217,6 +217,18 @@ func (r *reviewRoot) establishInstructions(facts []ReviewPrincipalFact) {
 	}
 }
 
+// refreshInstructions replaces the instruction facts, bumping the principal
+// revision only when they were unset or changed.
+func (r *reviewRoot) refreshInstructions(facts []ReviewPrincipalFact) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.instructionsSet || !slices.Equal(r.instructions, facts) {
+		r.instructions = append([]ReviewPrincipalFact(nil), facts...)
+		r.instructionsSet = true
+		r.principalRevision++
+	}
+}
+
 func (r *reviewRoot) refreshTasks(messages []session.Message) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -318,8 +330,13 @@ type actionReview struct {
 
 const readToolName = "Read"
 
-func (e *Engine) establishReviewPrincipal(r *Run) {
-	if e.deps.Role != "" {
+// establishReviewPrincipal publishes the run's admitted instructions to the
+// review root: the turn-0 fragments followed by the admitted persisted nested
+// project instructions in sess. A root the run owns is refreshed (bumping the
+// principal revision only on change), so nested guidance delivered mid-run binds
+// later reviews in the same run; a shared root keeps its first instructions.
+func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
+	if e.deps.Role != "" || r.reviewRoot == nil {
 		return
 	}
 	instructions := make([]ReviewPrincipalFact, 0, len(r.fragments))
@@ -331,11 +348,34 @@ func (e *Engine) establishReviewPrincipal(r *Run) {
 		positive := provenance == prompt.InstructionProvenanceProject || provenance == prompt.InstructionProvenanceRules
 		instructions = append(instructions, ReviewPrincipalFact{Kind: "admitted_" + provenance + "_instruction", Ref: fmt.Sprintf("instruction-%d", i), Statement: fragment.Text, PositiveVerdict: positive})
 	}
+	if sess != nil {
+		for _, m := range sess.Conversation.Messages {
+			if !isPersistedNestedInstruction(m) {
+				continue
+			}
+			if _, ok := r.admitInstruction(*m.Instruction); !ok {
+				continue
+			}
+			// Missing or unrecognized provenance fails closed: it never earns a positive verdict.
+			provenance := prompt.InstructionProvenanceUnknown
+			switch p := m.Instruction.Provenance; p {
+			case prompt.InstructionProvenanceProject, prompt.InstructionProvenanceRules, prompt.InstructionProvenanceSoul,
+				prompt.InstructionProvenanceMemory, prompt.InstructionProvenanceUserModel, prompt.InstructionProvenanceCustom:
+				provenance = p
+			}
+			positive := provenance == prompt.InstructionProvenanceProject || provenance == prompt.InstructionProvenanceRules
+			instructions = append(instructions, ReviewPrincipalFact{Kind: "admitted_" + provenance + "_instruction", Ref: fmt.Sprintf("instruction-%d", len(instructions)), Statement: m.Text, PositiveVerdict: positive})
+		}
+	}
+	if r.ownsReviewRoot {
+		r.reviewRoot.refreshInstructions(instructions)
+		return
+	}
 	r.reviewRoot.establishInstructions(instructions)
 }
 
 func (e *Engine) prepareActionReview(ctx context.Context, r *Run, sess *session.Session, env tool.Environment, call session.ToolCall, snapshot bool) actionReview {
-	e.establishReviewPrincipal(r)
+	e.establishReviewPrincipal(r, sess)
 	target, paths := reviewTarget(call)
 	facts, complete, principalRevision := r.reviewRoot.principalSnapshotWithRevision()
 	facts = append([]ReviewPrincipalFact(nil), facts...)

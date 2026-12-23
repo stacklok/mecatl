@@ -155,3 +155,81 @@ func TestEngineCompactSessionRejectsActiveStatesBeforeCompactor(t *testing.T) {
 		}
 	}
 }
+
+func manualNestedSession(t *testing.T) *session.Session {
+	t.Helper()
+	msgs := []session.Message{
+		session.NewUserMessage("ACTUAL TASK"),
+		nestedInstr("WEB-RULES", "web"),
+		nestedNotice("Project instructions: additional guidance unavailable"),
+	}
+	for i := 0; i < 4; i++ {
+		id := session.ToolCallID(string(rune('a' + i)))
+		msgs = append(msgs,
+			session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall(id, "Read", []byte(`{"path":"f.go"}`))}),
+			session.NewToolMessage(session.NewToolResult(id, strings.Repeat("X", 4000))))
+	}
+	for i := 0; i < 8; i++ {
+		msgs = append(msgs, session.NewUserMessage("chatter"))
+	}
+	sess := session.New("manual-nested", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	if err := sess.SeedHistory(msgs); err != nil {
+		t.Fatalf("SeedHistory: %v", err)
+	}
+	return sess
+}
+
+func TestEngineCompactSessionCarriesDroppedNestedInstruction(t *testing.T) {
+	sess := manualNestedSession(t)
+	eng := agent.NewEngine(agent.Deps{Compactor: agent.HeuristicCompactor{}, TokenCounter: agent.HeuristicTokenCounter{}})
+	result, err := eng.CompactSession(context.Background(), sess)
+	if err != nil || !result.Changed {
+		t.Fatalf("CompactSession = %+v, %v", result, err)
+	}
+	got := sess.Conversation.Messages
+	// [goal, paths summary, carried nested instruction, tail...]
+	if len(got) < 3 || !strings.HasPrefix(got[1].Text, session.CompactionSummaryMarker) {
+		t.Fatalf("unexpected history: %+v", got)
+	}
+	carried := got[2]
+	if carried.Text != "WEB-RULES" || carried.UserPromptProvenance != session.UserPromptProvenanceHarness || carried.Instruction == nil || carried.Instruction.Directory != "web" || carried.Instruction.IsNotice() {
+		t.Fatalf("carried = %+v", carried)
+	}
+	if n := countNotices(got); n != 0 {
+		t.Fatalf("notice carried forward: %d", n)
+	}
+	var archived *session.InstructionMeta
+	for _, m := range result.Archive {
+		if m.Text == "WEB-RULES" {
+			archived = m.Instruction
+		}
+	}
+	if archived == nil || archived == carried.Instruction {
+		t.Fatalf("archived meta %p aliases the compacted history's %p", archived, carried.Instruction)
+	}
+}
+
+// instructionMutatingCompactor writes through InstructionMeta on its input.
+type instructionMutatingCompactor struct{ err error }
+
+func (c instructionMutatingCompactor) Compact(_ context.Context, conv *session.Conversation) ([]session.Message, string, session.AuxiliaryUsage, error) {
+	for i := range conv.Messages {
+		if conv.Messages[i].Instruction != nil {
+			conv.Messages[i].Instruction.Directory = "mutated"
+		}
+	}
+	return conv.Messages, "", session.AuxiliaryUsage{}, c.err
+}
+
+func TestEngineCompactSessionIsolatesInstructionMeta(t *testing.T) {
+	sess := manualNestedSession(t)
+	eng := agent.NewEngine(agent.Deps{Compactor: instructionMutatingCompactor{err: errors.New("failed after mutation")}, TokenCounter: textLengthCounter{}})
+	if _, err := eng.CompactSession(context.Background(), sess); err == nil {
+		t.Fatal("want compactor error")
+	}
+	for _, m := range sess.Conversation.Messages {
+		if m.Instruction != nil && m.Instruction.Directory == "mutated" {
+			t.Fatal("compactor mutation reached the aggregate's InstructionMeta")
+		}
+	}
+}

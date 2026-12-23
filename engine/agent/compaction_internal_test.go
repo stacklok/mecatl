@@ -28,7 +28,7 @@ func (s internalIndexSrc) Index(context.Context) ([]tool.MemoryEntry, error) {
 
 func injectedSoulFragment(t *testing.T) session.Message {
 	t.Helper()
-	msgs, _, err := (prompt.SoulAssembler{Src: internalSoulSrc{body: "terse engineer"}}).Assemble(context.Background(), nil, nil, 65536)
+	msgs, _, err := (prompt.SoulAssembler{Src: internalSoulSrc{body: "terse engineer"}}).Assemble(context.Background(), nil, 65536)
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("render soul fragment: msgs=%d err=%v", len(msgs), err)
 	}
@@ -38,7 +38,7 @@ func injectedSoulFragment(t *testing.T) session.Message {
 func injectedMemoryFragment(t *testing.T) session.Message {
 	t.Helper()
 	entries := []tool.MemoryEntry{{Key: "pref/runner", Description: "preferred test runner"}}
-	msgs, _, err := (prompt.MemoryIndexAssembler{Src: internalIndexSrc{entries: entries}}).Assemble(context.Background(), nil, nil, 65536)
+	msgs, _, err := (prompt.MemoryIndexAssembler{Src: internalIndexSrc{entries: entries}}).Assemble(context.Background(), nil, 65536)
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("render memory fragment: msgs=%d err=%v", len(msgs), err)
 	}
@@ -311,4 +311,35 @@ func TestTruncateToolBodyPreservesParts(t *testing.T) {
 			t.Fatalf("Parts dropped by truncation of an error result: got %d blocks, want 1", len(got.ToolResult.Parts))
 		}
 	})
+}
+
+// TestCompactionAnchorPredicateNestedInstructionVsScheduledDelivery pins that a
+// delivered nested instruction (harness provenance + InstructionMeta, notice or
+// not) is never a genuine user turn, while a scheduled-delivery harness prompt
+// (harness provenance, no InstructionMeta) still is — so it keeps anchoring
+// the preserved head and the recent-user tail.
+func TestCompactionAnchorPredicateNestedInstructionVsScheduledDelivery(t *testing.T) {
+	harness := func(text string, meta *session.InstructionMeta) session.Message {
+		m := session.NewUserMessage(text)
+		m.UserPromptProvenance = session.UserPromptProvenanceHarness
+		m.Instruction = meta
+		return m
+	}
+	for _, tc := range []struct {
+		name string
+		msg  session.Message
+		want bool
+	}{
+		{"scheduled delivery", harness("Scheduled run: check the nightly build", nil), true},
+		{"nested instruction", harness("ENGINE-RULES", &session.InstructionMeta{SourceID: "ws", Directory: "engine"}), false},
+		{"nested notice", harness("Project instructions: additional guidance unavailable", &session.InstructionMeta{NoticeKind: session.InstructionNoticeUnavailable}), false},
+		{"principal prompt", session.NewUserMessage("fix it"), true},
+	} {
+		if got := isGenuineUserTurn(tc.msg); got != tc.want {
+			t.Errorf("%s: isGenuineUserTurn = %v, want %v", tc.name, got, tc.want)
+		}
+		if got := isRecentUserTurn(tc.msg); got != tc.want {
+			t.Errorf("%s: isRecentUserTurn = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

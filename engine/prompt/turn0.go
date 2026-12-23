@@ -20,12 +20,6 @@ import "strings"
 // harness-authored RoleUser message — the turn-0 context fragments rather than
 // the mid-run compaction summaries.
 
-// projectInstructionsPrefix is the common prefix of every project-instruction
-// marker (see instructionFiles in builder.go: "Project instructions (AGENTS.md):"
-// / "Project instructions (CLAUDE.md):"). The markers themselves remain the source
-// of truth for the rendered text; this is only the recognition prefix they share.
-const projectInstructionsPrefix = "Project instructions ("
-
 // soulHeader is the header SoulAssembler.renderSoul prepends to the fenced <soul>
 // block. It is the source of truth for both the rendered text and the predicate.
 const soulHeader = "The following is the operator's persona/\"soul\": a user-authored " +
@@ -78,8 +72,12 @@ const rulesHeader = "The following project rules were discovered from this works
 // It does NOT recognise compaction summaries — those are a separate class of
 // harness-authored RoleUser message owned by the agent package's
 // isSynthesisedSummary predicate; a "genuine user turn" test composes both.
+//
+// Only the current rendered forms are recognised: the project-instruction
+// block (ProjectInstructionTagPrefix, "<project-instructions ") and the
+// rules, soul, memory-index, and user-model headers.
 func IsInjectedTurn0Fragment(text string) bool {
-	return strings.HasPrefix(text, projectInstructionsPrefix) ||
+	return strings.HasPrefix(text, ProjectInstructionTagPrefix) ||
 		strings.HasPrefix(text, rulesHeader) ||
 		strings.HasPrefix(text, soulHeader) ||
 		strings.HasPrefix(text, memoryIndexHeader) ||

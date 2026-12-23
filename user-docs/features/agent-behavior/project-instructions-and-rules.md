@@ -73,30 +73,33 @@ In each directory, a nonblank `AGENTS.md` takes precedence. A missing or blank
 another file or host source.
 
 Combined sources share the same instruction-content budget. In `replace` mode,
-the first nonempty source wins as a whole. For example, a higher-priority source
-with guidance in one sibling can suppress a lower-priority source's root
-guidance even when the agent works in another sibling.
+the first source that produces starting-folder guidance wins and stays pinned
+for the run. When no source produces starting-folder guidance, the first source
+that delivers nested guidance wins and stays pinned across turns and restarts.
 
-If Mecatl cannot read a later scope, valid guidance loaded earlier in the same
-refresh remains available, along with a warning that does not expose instruction
-content. A configured-source failure stops that refresh's source chain without
-falling back to a lower-priority source. In combine mode, contributions already
-admitted from later sources during that run remain available without rereading
-those sources.
+If Mecatl cannot read a later scope, valid guidance loaded earlier remains
+available, along with a warning that does not expose instruction content. A
+configured-source failure stops that discovery pass's source chain without
+falling back to a lower-priority source. In `combine` mode, guidance already
+loaded in the session remains available without rereading earlier sources.
 
 ### Session lifetime and content limits
 
 Mecatl retains automatically loaded guidance for the live session. Editing a
 loaded instruction file does not refresh its body, even across messages,
 permission approvals, and compaction. Further file operations can discover
-additional directories. Restarting or reattaching to a different server process
-rediscovers guidance from the current admitted source.
+additional directories.
 
-Automatically loaded instruction bodies are not saved in the conversation or
-tool results. Explicitly reading an instruction file produces an ordinary saved
-tool result. The server can release a settled instruction snapshot that contains
-no guidance; a later file operation can still discover a newly created
-instruction file.
+Starting-folder guidance is ephemeral: it is not saved in the conversation, and
+restarting or reattaching to a different server process rediscovers it from the
+current admitted source. Nested guidance discovered mid-run is appended to the
+conversation as hidden harness messages (excluded from human transcripts) so
+the prompt prefix stays append-only across turns, restarts, and compaction. If
+project admission is revoked or a source is deselected, Mecatl strips those
+persisted nested instructions before the next model request. Explicitly reading
+an instruction file produces an ordinary saved tool result. The server can
+release a settled instruction snapshot that contains no guidance; a later file
+operation can still discover a newly created instruction file.
 
 The operator setting `harness_context.project_instruction_max_bytes` limits
 combined retained instruction content to 65,536 bytes by default. To allow more
@@ -118,9 +121,12 @@ guidance; a source backend can use more memory while reading a file. See the
 ### Guidance in child agents
 
 Fresh-context children start with an empty instruction snapshot and read current
-guidance from the parent's admitted sources. Conversation forks instead copy
-loaded guidance, covered targets, and the discovery budget independently. Edits
-to loaded files do not replace that guidance on the fork's first request.
+guidance from the parent's admitted sources. Mapped conversation forks inherit
+the parent's starting guidance, persisted nested instructions, covered targets,
+and discovery budget independently without duplicating loaded files. Unmapped
+and filesystem-less forks keep only starting guidance and strip persisted
+nested instructions. Edits to loaded files do not replace inherited guidance on
+the fork's first request.
 
 An isolated child can discover nested instructions when the server maps its
 relative execution paths to the admitted source, including the default

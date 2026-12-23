@@ -43,11 +43,8 @@ type SoulAssembler struct {
 // Compile-time assertion that SoulAssembler satisfies the interface.
 var _ InstructionAssembler = SoulAssembler{}
 
-// TargetScoped reports that the soul does not depend on a selected workspace target.
-func (SoulAssembler) TargetScoped() bool { return false }
-
 // Assemble renders the soul body into one user-role message.
-func (a SoulAssembler) Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
+func (a SoulAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
 	messages := a.assembleSoul(ctx)
 	return messages, manifestFor(messages, InstructionProvenanceSoul), nil
 }

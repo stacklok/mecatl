@@ -102,7 +102,7 @@ func (e *Engine) prepareInboundAssessment(ctx context.Context, r *Run, sess *ses
 func (e *Engine) prepareInboundRequest(ctx context.Context, r *Run, sess *session.Session, env tool.Environment, call session.ToolCall, result session.ToolResult, assessment *inboundAssessment) {
 	reviewCtx, cancel := context.WithTimeoutCause(ctx, reviewAssessmentTimeout, reviewFailure(ReviewFailureTimeout))
 	assessment.ctx, assessment.cancel = reviewCtx, cancel
-	e.establishReviewPrincipal(r)
+	e.establishReviewPrincipal(r, sess)
 	principal, principalComplete, principalRevision := r.reviewRoot.principalSnapshotWithRevision()
 	assessment.principalRevision = principalRevision
 	trajectory, trajectoryComplete := r.reviewRoot.snapshot()

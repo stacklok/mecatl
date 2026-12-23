@@ -200,6 +200,8 @@ type messageDTO struct {
 	Parts []contentDTO `json:"parts,omitempty"`
 	// UserPromptProvenance is additive; absent legacy snapshots remain unknown.
 	UserPromptProvenance session.UserPromptProvenance `json:"user_prompt_provenance,omitempty"`
+	// Instruction is additive (no version bump); absent legacy snapshots decode nil.
+	Instruction *session.InstructionMeta `json:"instruction,omitempty"`
 }
 
 // contentDTO mirrors session.Content with JSON tags. Data []byte marshals as
@@ -760,6 +762,7 @@ func toDTO(m session.Message) messageDTO {
 		ReasoningItemID:      m.ReasoningItemID,
 		Parts:                contentToDTO(m.Parts),
 		UserPromptProvenance: m.UserPromptProvenance,
+		Instruction:          m.Instruction.Clone(),
 	}
 }
 
@@ -774,6 +777,7 @@ func fromDTO(dto messageDTO) session.Message {
 		ReasoningItemID:      dto.ReasoningItemID,
 		Parts:                contentFromDTO(dto.Parts),
 		UserPromptProvenance: dto.UserPromptProvenance,
+		Instruction:          dto.Instruction.Clone(),
 	}
 }
 

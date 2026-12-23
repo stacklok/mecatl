@@ -25,10 +25,8 @@ import (
 
 type nativeContextInstructions string
 
-func (nativeContextInstructions) TargetScoped() bool { return false }
-
-func (s nativeContextInstructions) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return []session.Message{session.NewUserMessage(string(s))}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, HasGuidance: true}}, nil
+func (s nativeContextInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+	return []session.Message{session.NewUserMessage(string(s))}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, HasGuidance: true}}, nil
 }
 
 type contextPublicationBackend struct {

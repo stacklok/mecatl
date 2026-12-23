@@ -134,7 +134,7 @@ func IsSynthesisedSummary(text string) bool {
 // IsGenuineUserPrompt reports whether m is a GENUINE user instruction — the thing
 // the title fallback and the event-sourced Fold anchor a session label on — as
 // opposed to a harness-authored RoleUser compaction summary, no-progress nudge,
-// or background notice. Empty-text and multimodal user messages remain genuine.
+// background notice, or delivered project instruction. Empty-text and multimodal user messages remain genuine.
 //
 // It deliberately does NOT check prompt.IsInjectedTurn0Fragment: the domain leaf
 // cannot import engine/prompt, and the turn-0 fragments are
@@ -149,6 +149,9 @@ func IsGenuineUserPrompt(m Message) bool {
 		return false
 	}
 	if m.Text == NoProgressNudgeText || m.Text == NoProgressExtractiveNudgeText {
+		return false
+	}
+	if isProjectInstructionMessage(m) {
 		return false
 	}
 	return !isHarnessBackgroundNotice(m.Text)

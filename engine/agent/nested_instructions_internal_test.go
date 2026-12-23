@@ -1,0 +1,309 @@
+package agent
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/engine/adapter/memfs"
+	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/engine/prompt"
+	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
+)
+
+func TestMidRunNestedDeliveryBumpsReviewPrincipalRevision(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	for name, body := range map[string]string{"AGENTS.md": "ROOT-RULES", "engine/AGENTS.md": "ENGINE-RULES"} {
+		if err := ws.Write(t.Context(), name, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}})
+	sess := session.New("review", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
+	env := testEnvironment(ws, nil)
+	e.initRunInstructions(t.Context(), r, sess, env)
+	e.buildRequest(t.Context(), r, sess, env)
+	e.establishReviewPrincipal(r, sess)
+	_, _, before := r.reviewRoot.principalSnapshotWithRevision()
+	e.establishReviewPrincipal(r, sess)
+	if _, _, again := r.reviewRoot.principalSnapshotWithRevision(); again != before {
+		t.Fatalf("unchanged instructions bumped revision %d -> %d", before, again)
+	}
+	r.noteInstructionTargets(ws.Root(), session.NewToolCall("read", "Read", []byte(`{"path":"engine/file.txt"}`)))
+	e.flushPendingInstructions(t.Context(), r, sess)
+	facts, _, after := r.reviewRoot.principalSnapshotWithRevision()
+	if after != before+1 || len(facts) != 2 || facts[1].Kind != "admitted_project_instruction" || facts[1].Ref != "instruction-1" || !facts[1].PositiveVerdict {
+		t.Fatalf("revision %d -> %d facts=%+v", before, after, facts)
+	}
+	if len(r.fragments) != 1 {
+		t.Fatalf("mid-run delivery mutated turn-0 fragments: %v", r.fragments)
+	}
+	e.flushPendingInstructions(t.Context(), r, sess) // clean: no work, no bump
+	if _, _, clean := r.reviewRoot.principalSnapshotWithRevision(); clean != after {
+		t.Fatalf("clean flush bumped revision %d -> %d", after, clean)
+	}
+}
+
+func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	if err := parent.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.RecordHarnessInstruction("NESTED-RULES", session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}); err != nil {
+		t.Fatal(err)
+	}
+	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []string{"engine"}, Scopes: []session.InstructionScope{
+		{SourceID: "ws", Directory: ".", Examined: true, Bytes: 10},
+		{SourceID: "ws", Directory: "engine", Examined: true, Bytes: 12},
+	}})
+	local := testEnvironment(ws, nil)
+	noFS := tool.MustEnvironment(session.EnvironmentRef{Kind: session.EnvKindNoFS, ID: "/ws", Revision: "in-tree-v1"}, ws, memledger.New(), nil)
+	for _, tc := range []struct {
+		name         string
+		instructions prompt.InstructionAssembler
+		env          tool.Environment
+		keep         bool
+		directories  []string
+		scopes       []string
+	}{
+		{"mapped", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, local, true, []string{"engine"}, []string{".", "engine"}},
+		{"unmapped", prompt.RootAssembler{Source: ws, SourceID: "child-only", SourcePrefix: "."}, local, false, nil, []string{"."}},
+		{"unscoped", fixedInstructions{}, local, false, []string{"."}, []string{"."}},
+		{"instruction-less", nil, local, false, nil, nil},
+		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, noFS, false, []string{"."}, []string{"."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: tc.instructions})
+			history, snapshot := forkChildInstructions(child, tc.env, parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
+			nested := 0
+			for _, m := range history {
+				if m.Instruction != nil {
+					nested++
+				}
+			}
+			if (nested == 1) != tc.keep || len(history) != 1+nested {
+				t.Fatalf("fork history = %+v, keep=%v", history, tc.keep)
+			}
+			if len(snapshot.Directories) != len(tc.directories) || (len(tc.directories) > 0 && snapshot.Directories[0] != tc.directories[0]) {
+				t.Fatalf("fork snapshot directories = %v, want %v", snapshot.Directories, tc.directories)
+			}
+			var scopes []string
+			for _, scope := range snapshot.Scopes {
+				scopes = append(scopes, scope.Directory)
+			}
+			if !slices.Equal(scopes, tc.scopes) {
+				t.Fatalf("fork snapshot scopes = %v, want %v", scopes, tc.scopes)
+			}
+		})
+	}
+}
+
+func TestForkChildStrippingClearsDeeperVisitedDirectories(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	if err := parent.RecordHarnessInstruction("ENGINE-RULES", session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}); err != nil {
+		t.Fatal(err)
+	}
+	// Reading engine/sub/deep/file.txt delivered engine/AGENTS.md, so the visited
+	// directory sits below the delivered scope.
+	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []string{".", "engine/sub/deep"}, Scopes: []session.InstructionScope{
+		{SourceID: "ws", Directory: ".", Examined: true},
+		{SourceID: "ws", Directory: "engine", Examined: true, Bytes: 12},
+	}})
+	child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "child-only", SourcePrefix: "."}})
+	_, snapshot := forkChildInstructions(child, testEnvironment(ws, nil), parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
+	if !slices.Equal(snapshot.Directories, []string{"."}) {
+		t.Fatalf("fork snapshot directories = %v, want [.]", snapshot.Directories)
+	}
+}
+
+func TestReviewPrincipalFollowsPersistedInstructionProvenance(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}})
+	sess := session.New("review", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	record := func(text, dir, sourceID, provenance string) {
+		t.Helper()
+		if err := sess.RecordHarnessInstruction(text, session.InstructionMeta{SourceID: sourceID, Directory: dir, Scope: dir, File: dir + "/AGENTS.md", Bytes: len(text), Provenance: provenance}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rec := range []struct{ text, dir, provenance string }{
+		{"PROJECT-RULES", "engine", prompt.InstructionProvenanceProject},
+		{"CUSTOM-RULES", "web", prompt.InstructionProvenanceCustom},
+		{"RULES-RULES", "rules", prompt.InstructionProvenanceRules},
+		{"EMPTY-RULES", "empty", ""},
+		{"BOGUS-RULES", "bogus", "bogus"},
+	} {
+		record(rec.text, rec.dir, "ws", rec.provenance)
+	}
+	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
+	env := testEnvironment(ws, nil)
+	e.initRunInstructions(t.Context(), r, sess, env)
+	e.buildRequest(t.Context(), r, sess, env)
+	// Recorded after run-start revocation so only the review-principal admission
+	// check can reject it.
+	record("UNADMITTED-RULES", "other", "gone", prompt.InstructionProvenanceProject)
+	e.establishReviewPrincipal(r, sess)
+	facts, _, _ := r.reviewRoot.principalSnapshotWithRevision()
+	for _, fact := range facts {
+		if fact.Statement == "UNADMITTED-RULES" {
+			t.Fatalf("unadmitted persisted instruction reached principal facts: %+v", fact)
+		}
+	}
+	want := map[string]struct {
+		kind     string
+		positive bool
+	}{
+		"PROJECT-RULES": {"admitted_project_instruction", true},
+		"CUSTOM-RULES":  {"admitted_custom_instruction", false},
+		"RULES-RULES":   {"admitted_rules_instruction", true},
+		"EMPTY-RULES":   {"admitted_unknown_instruction", false},
+		"BOGUS-RULES":   {"admitted_unknown_instruction", false},
+	}
+	seen := 0
+	for _, fact := range facts {
+		w, ok := want[fact.Statement]
+		if !ok {
+			continue
+		}
+		seen++
+		if fact.Kind != w.kind || fact.PositiveVerdict != w.positive {
+			t.Fatalf("fact %q = %+v, want kind %q positive %v", fact.Statement, fact, w.kind, w.positive)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("persisted instructions missing from principal facts: %+v", facts)
+	}
+}
+
+func TestBuildRequestRevokesUnadmittedInstructions(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "current", SourcePrefix: "."}})
+	sess := session.New("build", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+	if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.RecordHarnessInstruction("STALE-RULES", session.InstructionMeta{SourceID: "gone", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 11}); err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
+	req := e.buildRequest(t.Context(), r, sess, testEnvironment(ws, nil))
+	if strings.Contains(fmt.Sprint(req.Messages), "STALE-RULES") {
+		t.Fatalf("request carried an unadmitted persisted instruction: %v", req.Messages)
+	}
+	if strings.Contains(fmt.Sprint(sess.Conversation.Messages), "STALE-RULES") {
+		t.Fatalf("unadmitted persisted instruction not revoked: %v", sess.Conversation.Messages)
+	}
+}
+
+func TestDeliveredInstructionMetaManifestProvenanceIsAuthoritative(t *testing.T) {
+	spoofed := session.NewUserMessage("body")
+	spoofed.Instruction = &session.InstructionMeta{SourceID: "ws", Directory: "engine", Provenance: prompt.InstructionProvenanceProject}
+	manifest := []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom, SourceID: "ws", HasGuidance: true}}
+	if got := deliveredInstructionMeta(spoofed, manifest, 0); got.Provenance != prompt.InstructionProvenanceCustom || got.SourceID != "ws" || got.Directory != "engine" {
+		t.Fatalf("meta = %+v, want manifest provenance %q over the message's", got, prompt.InstructionProvenanceCustom)
+	}
+	if spoofed.Instruction.Provenance != prompt.InstructionProvenanceProject {
+		t.Fatalf("deliveredInstructionMeta mutated the message metadata: %+v", spoofed.Instruction)
+	}
+	if got := deliveredInstructionMeta(spoofed, nil, 0); got.Provenance != prompt.InstructionProvenanceProject {
+		t.Fatalf("without a manifest row meta provenance = %q, want the message's", got.Provenance)
+	}
+
+	bare := session.NewUserMessage("notice")
+	row := prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws"}
+	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{row}, 0); got.NoticeKind != session.InstructionNoticeOther || got.Provenance != prompt.InstructionProvenanceProject {
+		t.Fatalf("unclassified notice meta = %+v, want NoticeKind %q", got, session.InstructionNoticeOther)
+	}
+	row.NoticeKind = session.InstructionNoticeUnavailable
+	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{row}, 0); got.NoticeKind != session.InstructionNoticeUnavailable {
+		t.Fatalf("classified notice meta = %+v, want NoticeKind %q", got, session.InstructionNoticeUnavailable)
+	}
+}
+
+func TestInstructionNoticeDeliveredKeysOnTypedKind(t *testing.T) {
+	existing := instructionNoticeMessage("first wording", session.InstructionNoticeContentBudget)
+	existing.Instruction.SourceID, existing.Instruction.Directory = "ws", "engine"
+	messages := []session.Message{session.NewUserMessage("task"), existing}
+	probe := func(kind session.InstructionNoticeKind, sourceID, dir string) bool {
+		return instructionNoticeDelivered(messages, session.InstructionMeta{SourceID: sourceID, Directory: dir, NoticeKind: kind})
+	}
+	if !probe(session.InstructionNoticeContentBudget, "ws", "engine") {
+		t.Fatal("same (SourceID, Directory, NoticeKind) must dedupe regardless of notice text")
+	}
+	if probe(session.InstructionNoticeUnavailable, "ws", "engine") {
+		t.Fatal("a different NoticeKind in the same scope must not dedupe")
+	}
+	if probe(session.InstructionNoticeContentBudget, "ws", "web") || probe(session.InstructionNoticeContentBudget, "other", "engine") {
+		t.Fatal("a different scope must not dedupe")
+	}
+}
+
+func TestInstructionWarningsRouteByNoticeKindNotText(t *testing.T) {
+	const arbitrary = "arbitrary text"
+	const canonical = "Some project instruction files were omitted because the content budget was reached."
+	row := func(kind session.InstructionNoticeKind) []prompt.InstructionManifest {
+		return []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws", NoticeKind: kind}}
+	}
+	warnings := func(text string, kind session.InstructionNoticeKind) []string {
+		r := &Run{events: make(chan session.Event, 8)}
+		messages := []session.Message{session.NewUserMessage(text)}
+		(&Engine{}).warnInstructionAssembly(r, session.InstructionSnapshot{}, session.InstructionSnapshot{}, false, false, messages, row(kind))
+		var got []string
+		for len(r.events) > 0 {
+			got = append(got, (<-r.events).Text)
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		kind session.InstructionNoticeKind
+		want string
+	}{
+		{session.InstructionNoticeContentBudget, instructionContentWarning},
+		{session.InstructionNoticeUnmapped, instructionUnmappedWarning},
+		{session.InstructionNoticeReplacementIncomplete, instructionReplaceWarning},
+	} {
+		if got := warnings(arbitrary, tc.kind); len(got) != 1 || got[0] != tc.want {
+			t.Fatalf("kind %q with arbitrary text: warnings = %q, want [%q]", tc.kind, got, tc.want)
+		}
+	}
+	if got := warnings(canonical, ""); len(got) != 0 {
+		t.Fatalf("canonical English text with no NoticeKind warned: %q", got)
+	}
+	if !instructionOmissionWarning([]session.Message{session.NewUserMessage(arbitrary)}, row(session.InstructionNoticeContentBudget)) {
+		t.Fatal("ContentBudget notice with arbitrary text must be an omission warning")
+	}
+	if instructionOmissionWarning([]session.Message{session.NewUserMessage(canonical)}, row("")) {
+		t.Fatal("canonical text without NoticeKind must not be an omission warning")
+	}
+}
+
+func TestBoundProjectFragmentsLimitedByNoticeKindNotText(t *testing.T) {
+	limited := func(text string, kind session.InstructionNoticeKind) bool {
+		diag := newInternalCapturingDiag()
+		r := &Run{diag: diag, fragments: []session.Message{session.NewUserMessage(text)}, fragmentManifest: []prompt.InstructionManifest{
+			{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws", NoticeKind: kind},
+		}}
+		boundProjectFragments(t.Context(), r, 1000)
+		for _, rec := range diag.snapshot() {
+			if rec.level == port.LevelWarn {
+				return true
+			}
+		}
+		return false
+	}
+	for _, kind := range []session.InstructionNoticeKind{session.InstructionNoticeContentBudget, session.InstructionNoticeMetadataBudget} {
+		if !limited("arbitrary text", kind) {
+			t.Fatalf("kind %q with arbitrary text did not mark the fragments limited", kind)
+		}
+	}
+	if limited("Some project instruction files were omitted because the content budget was reached.", "") {
+		t.Fatal("canonical English text with no NoticeKind marked the fragments limited")
+	}
+}
