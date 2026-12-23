@@ -487956,6 +487956,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798054385781,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "joe.github@bedafamily.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "distinct": true,
+          "id": "8d90609f4f6e1effedebf98f230e021044fdf2a1",
+          "message": "test(apicheck): enforce kernel outside-in layout across governed trees\n\nAdd TestKernelOutsideInLayout and synthetic positive/negative controls\n(TestKernelLayoutChecker) in internal/apicheck/kernel_layout_test.go to\nenforce outside-in tier ordering, standardized section banners, and\npackage-level file-private boundaries across engine/kernel,\nengine/adapter/history, internal/dtogen, provider/openai/kernel, and\nadapters/history. Document the package-level guard scope in\nengine/kernel/AGENTS.md.\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-23T13:06:49-08:00",
+          "tree_id": "8b71f81b50331f1ef64f1b4af8bb9754a4ebbc5f",
+          "url": "https://github.com/stacklok/mecatl/commit/8d90609f4f6e1effedebf98f230e021044fdf2a1"
+        },
+        "date": 1798060839907,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -702730,6 +702764,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798060832035,
+  "lastUpdate": 1798060841019,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
