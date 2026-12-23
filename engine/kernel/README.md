@@ -94,9 +94,9 @@ Each layer's `format` package owns mutable persistence DTOs, generated codecs,
 and payload-local validation. Aggregates own cross-record legality; valid encoding
 alone proves neither lifecycle legality nor storage acceptance.
 
-[`views`](views/doc.go) supplies read-only borrowed containers. Its package
-contract describes backing ownership and lifetime. Before changing these
-containers, read the [views implementation guidance](views/AGENTS.md).
+[`views`](views/doc.go) supplies stdlib-only, read-only borrowed containers
+independent of identity, codecs, storage, and sessions; its package contract
+describes backing ownership and lifetime.
 
 [`codec`](codec/doc.go) provides bounded canonical encoding and decoding;
 [`contentid`](contentid/cid.go) identifies exact encoded bytes. Resource policy is
