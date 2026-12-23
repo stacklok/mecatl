@@ -540846,6 +540846,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798054393543,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "joe.github@bedafamily.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "distinct": true,
+          "id": "8d90609f4f6e1effedebf98f230e021044fdf2a1",
+          "message": "test(apicheck): enforce kernel outside-in layout across governed trees\n\nAdd TestKernelOutsideInLayout and synthetic positive/negative controls\n(TestKernelLayoutChecker) in internal/apicheck/kernel_layout_test.go to\nenforce outside-in tier ordering, standardized section banners, and\npackage-level file-private boundaries across engine/kernel,\nengine/adapter/history, internal/dtogen, provider/openai/kernel, and\nadapters/history. Document the package-level guard scope in\nengine/kernel/AGENTS.md.\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-23T13:06:49-08:00",
+          "tree_id": "8b71f81b50331f1ef64f1b4af8bb9754a4ebbc5f",
+          "url": "https://github.com/stacklok/mecatl/commit/8d90609f4f6e1effedebf98f230e021044fdf2a1"
+        },
+        "date": 1798060847696,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13197,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12907.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -702764,6 +702803,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798060841019,
+  "lastUpdate": 1798060848684,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
