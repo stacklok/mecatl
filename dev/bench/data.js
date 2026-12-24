@@ -541640,6 +541640,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798124370595,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f970e7a3c2f88005171389d5e99c19dcd5cf875b",
+          "message": "fix(openaichat): read delta.reasoning when reasoning_content is absent (#3187)\n\nThe `openai-chat-completions` adapter now falls back to\n`delta.reasoning` when `delta.reasoning_content` is absent, null or\nempty, so thinking streamed by Ollama, vLLM and OpenRouter is shown and\ncounts as progress for the idle watchdog. Absent fields are skipped\nbefore any decode.",
+          "timestamp": "2026-12-24T15:47:53+01:00",
+          "tree_id": "469fda1aecfda6c38a57a942b931c5478008cc1f",
+          "url": "https://github.com/stacklok/mecatl/commit/f970e7a3c2f88005171389d5e99c19dcd5cf875b"
+        },
+        "date": 1798125244017,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13192,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12900,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -703786,6 +703825,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798125238481,
+  "lastUpdate": 1798125245200,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
