@@ -35,8 +35,8 @@ const maxToolArgsBytes = 8 << 20
 // arrives on (or alongside) the finish chunk; it is captured whenever seen so a
 // finish chunk that also carries usage emits it before the terminal ChunkDone.
 type streamState struct {
-	toolCalls    map[int64]*session.ToolCall // partial calls, keyed by delta index
-	order        []int64                     // index arrival order, for deterministic flush
+	toolCalls    map[int64]*session.ToolCall // latest partial call per delta index
+	order        []*session.ToolCall         // all calls in arrival order, for deterministic flush
 	argBytes     int                         // running total of accumulated tool-arg bytes (bounded by maxToolArgsBytes)
 	usage        session.Usage
 	hasUsage     bool
@@ -125,8 +125,8 @@ func translate(chunk oai.ChatCompletionChunk, st *streamState) ([]port.Chunk, er
 // errTruncatedStream (fail closed), never finalized. Callers MUST enforce that.
 func finalize(st *streamState) []port.Chunk {
 	out := make([]port.Chunk, 0, len(st.order)+2)
-	for _, idx := range st.order {
-		out = append(out, port.Chunk{Kind: port.ChunkToolCall, ToolCall: st.toolCalls[idx]})
+	for _, call := range st.order {
+		out = append(out, port.Chunk{Kind: port.ChunkToolCall, ToolCall: call})
 	}
 	if st.hasUsage {
 		u := st.usage
@@ -140,16 +140,19 @@ func finalize(st *streamState) []port.Chunk {
 // first fragment for an index carries id + function name; later fragments append
 // argument text. (OpenCode Go/GLM currently sends a whole call in one fragment;
 // the accumulator handles both that degenerate case and spec-compliant
-// multi-fragment streaming.)
+// multi-fragment streaming.) Some compatible endpoints reuse one index for
+// parallel calls, so a fragment with a function name and a different id starts
+// a new call at that index.
 func (st *streamState) mergeToolCall(tc oai.ChatCompletionChunkChoiceDeltaToolCall) error {
 	if st.toolCalls == nil {
 		st.toolCalls = make(map[int64]*session.ToolCall)
 	}
 	call, ok := st.toolCalls[tc.Index]
-	if !ok {
+	newID := tc.ID != "" && tc.Function.Name != ""
+	if !ok || (newID && call.ID != "" && call.ID != session.ToolCallID(tc.ID)) {
 		call = &session.ToolCall{}
 		st.toolCalls[tc.Index] = call
-		st.order = append(st.order, tc.Index)
+		st.order = append(st.order, call)
 	}
 	if tc.ID != "" {
 		call.ID = session.ToolCallID(tc.ID)
