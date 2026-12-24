@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
-	"path/filepath"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -33,14 +32,13 @@ func TestRunTemplatePolicyWithdrawalOverMTLS(t *testing.T) {
 				ca, cert, key, clientCert := rpcSecurityPKI(t, now, scopeCreator)
 				writeRotationMaterial(t, dir, map[string][]byte{"server.crt": cert, "server.key": key, "clients.pem": ca})
 				manifest := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "server.crt", PrivateKeyFile: "server.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: scopeCreator, MayAttestOwner: true, ExecutionTemplates: []string{"go"}}}}
-				path := filepath.Join(dir, "manifest.json")
-				writeManifest(t, path, manifest)
 				kube := kubefake.NewSimpleClientset()
-				manager := NewSecurityManager(path, dir, "ns", "authority", kube)
+				writeManifest(t, kube, dir, manifest)
+				manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 				if err := manager.Reload(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				storeManager := NewSecurityManager(path, dir, "ns", "authority", kube)
+				storeManager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 				if err := storeManager.Reload(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -111,8 +109,10 @@ func TestRunTemplatePolicyWithdrawalOverMTLS(t *testing.T) {
 				// template grant, including after handler admission or a failed CAS.
 				manifest.Generation++
 				manifest.Clients[0].ExecutionTemplates = nil
-				writeManifest(t, path, manifest)
 				withdraw := func() error {
+					if err := putManifest(t.Context(), kube, dir, manifest); err != nil {
+						return err
+					}
 					if err := manager.Reload(t.Context()); err != nil {
 						return err
 					}

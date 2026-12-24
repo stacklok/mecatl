@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -8,16 +9,27 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/informers"
+	clientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 func TestSecurityPolicyAuthorityRevokesExistingClient(t *testing.T) {
@@ -26,10 +38,9 @@ func TestSecurityPolicyAuthorityRevokesExistingClient(t *testing.T) {
 	ca, server, key, client := rpcSecurityPKI(t, now, "spiffe://example/client")
 	writeRotationMaterial(t, dir, map[string][]byte{"server.crt": server, "server.key": key, "clients.pem": ca})
 	manifest := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "server.crt", PrivateKeyFile: "server.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: "spiffe://example/client", MayAttestOwner: true, ExecutionTemplates: []string{"go"}}}}
-	path := filepath.Join(dir, "manifest.json")
-	writeManifest(t, path, manifest)
-	kube := fake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "authority", Namespace: "ns"}})
-	manager := NewSecurityManager(path, dir, "ns", "authority", kube)
+	kube := fake.NewSimpleClientset()
+	writeManifest(t, kube, dir, manifest)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 	if err := manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -43,13 +54,10 @@ func TestSecurityPolicyAuthorityRevokesExistingClient(t *testing.T) {
 	manifest.Generation++
 	manifest.Clients[0].MayAttestOwner = false
 	manifest.Clients[0].ExecutionTemplates = nil
-	writeManifest(t, path, manifest)
-	other := NewSecurityManager(path, dir, "ns", "authority", kube)
-	if err := other.Reload(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := manager.authorize(t.Context(), []*x509.Certificate{leaf}); err == nil {
-		t.Fatal("superseded client policy accepted before local projection reload")
+	writeManifest(t, kube, dir, manifest)
+	_, _, err = manager.authorize(t.Context(), []*x509.Certificate{leaf})
+	if !errors.Is(err, errAuthorityUnavailable) {
+		t.Fatalf("superseded client policy accepted before reload: %v", err)
 	}
 	if err := manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
@@ -58,20 +66,152 @@ func TestSecurityPolicyAuthorityRevokesExistingClient(t *testing.T) {
 		t.Fatalf("new policy not applied: %+v %v", policy, err)
 	}
 	manifest.Generation--
-	writeManifest(t, path, manifest)
+	writeManifest(t, kube, dir, manifest)
 	if err := manager.Reload(t.Context()); err == nil || manager.Ready() {
 		t.Fatal("policy generation rollback accepted")
+	}
+	manifest.Generation++
+	manifest.Clients[0].Administrator = true
+	writeManifest(t, kube, dir, manifest)
+	if err := manager.Reload(t.Context()); err == nil || manager.Ready() {
+		t.Fatal("different policy at an accepted generation was accepted")
+	}
+}
+
+func TestSecurityManifestAnnotationMustMatchGeneration(t *testing.T) {
+	dir := t.TempDir()
+	ca, server, key := syntheticPKI(t, time.Now().UTC())
+	writeRotationMaterial(t, dir, map[string][]byte{
+		"server.crt":  server,
+		"server.key":  key,
+		"clients.pem": ca,
+	})
+	manifest := serverSecurityManifest(2)
+	kube := fake.NewSimpleClientset()
+	writeManifest(t, kube, dir, manifest)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
+	if err := manager.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, annotation := range []string{"", "1", "3", "02"} {
+		setManifestAnnotation(t, kube, annotation)
+		if manager.CheckReady(t.Context()) {
+			t.Fatalf("annotation %q accepted for generation 2", annotation)
+		}
+		if err := manager.Reload(t.Context()); err == nil {
+			t.Fatalf("reload accepted annotation %q for generation 2", annotation)
+		}
+	}
+	setManifestAnnotation(t, kube, "2")
+	if err := manager.Reload(t.Context()); err != nil || !manager.CheckReady(t.Context()) {
+		t.Fatalf("matching annotation rejected: %v", err)
+	}
+}
+
+func TestSecurityManifestUnreadableIsRetryable(t *testing.T) {
+	dir := t.TempDir()
+	ca, server, key := syntheticPKI(t, time.Now().UTC())
+	writeRotationMaterial(t, dir, map[string][]byte{
+		"server.crt":  server,
+		"server.key":  key,
+		"clients.pem": ca,
+	})
+	manifest := serverSecurityManifest(1)
+	kube := fake.NewSimpleClientset()
+	writeManifest(t, kube, dir, manifest)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
+	if err := manager.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	kube.PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("apiserver unavailable")
+	})
+	_, err := manager.authoritative(t.Context())
+	if !errors.Is(err, errAuthorityUnavailable) {
+		t.Fatalf("unreadable manifest = %v, want errAuthorityUnavailable", err)
+	}
+	if got := securityAuthorizationError(err); providerCode(got) != kubernetes.CodeNotReady {
+		t.Fatalf("unreadable manifest maps to %v, want retryable not ready", got)
+	}
+}
+
+func TestSecurityRunReloadsOnManifestChange(t *testing.T) {
+	dir := t.TempDir()
+	ca, server, key := syntheticPKI(t, time.Now().UTC())
+	writeRotationMaterial(t, dir, map[string][]byte{
+		"server.crt":  server,
+		"server.key":  key,
+		"clients.pem": ca,
+	})
+	manifest := serverSecurityManifest(1)
+	kube := fake.NewSimpleClientset()
+	writeManifest(t, kube, dir, manifest)
+	selectors := make(chan string, 4)
+	observe := func(a k8stesting.Action) (bool, watch.Interface, error) {
+		select {
+		case selectors <- a.(k8stesting.WatchAction).GetWatchRestrictions().Fields.String():
+		default:
+		}
+		return false, nil, nil
+	}
+	kube.PrependWatchReactor("configmaps", observe)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
+	if err := manager.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { manager.Run(ctx, time.Minute); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case got := <-selectors:
+		if want := "metadata.name=" + testSecurityManifestConfigMap; got != want {
+			t.Fatalf("manifest watch selector = %q, want %q", got, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("manifest watch did not start")
+	}
+	manifest.Generation++
+	writeManifest(t, kube, dir, manifest)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if state := manager.state.Load(); state != nil && state.snapshot.generation == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("manifest change did not trigger a reload before the reload interval")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSecurityManifestWatchFailureIsReported(t *testing.T) {
+	diag := &recordedDiagnostics{}
+	manager := NewSecurityManager(t.TempDir(), "ns", testSecurityManifestConfigMap, nil).
+		WithDiagnostics(diag)
+	stopped := informers.NewSharedInformerFactory(fake.NewSimpleClientset(), 0).
+		Core().V1().ConfigMaps().Informer()
+	stop := make(chan struct{})
+	close(stop)
+	stopped.Run(stop)
+	if manager.notifyOnChange(t.Context(), stopped, make(chan struct{}, 1)) {
+		t.Fatal("handler registered on a stopped informer")
+	}
+	if len(diag.records) != 1 || !strings.Contains(diag.records[0], "watch unavailable") {
+		t.Fatalf("diagnostics = %v", diag.records)
+	}
+	live := informers.NewSharedInformerFactory(fake.NewSimpleClientset(), 0).
+		Core().V1().ConfigMaps().Informer()
+	registered := manager.notifyOnChange(t.Context(), live, make(chan struct{}, 1))
+	if !registered || len(diag.records) != 1 {
+		t.Fatalf("live informer rejected: %v", diag.records)
 	}
 }
 
 func TestSecurityManifestRejectsOldSigningFields(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "manifest.json")
-	if err := os.WriteFile(path, []byte(`{"version":1,"generation":1,"issuer":"old","tls":{},"clients":[{"uri":"spiffe://example/client"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	manager := NewSecurityManager(path, dir, "ns", "authority", nil)
-	if _, err := manager.loadManifest(); err == nil {
+	raw := `{"version":1,"generation":1,"issuer":"old","tls":{},` +
+		`"clients":[{"uri":"spiffe://example/client"}]}`
+	if _, err := decodeManifest([]byte(raw)); err == nil {
 		t.Fatal("old signing-key configuration was accepted")
 	}
 }
@@ -94,13 +234,86 @@ func TestAuthorityDigestIgnoresTLSButBindsClientPermissions(t *testing.T) {
 	}
 }
 
-func writeManifest(t *testing.T, path string, manifest securityManifest) {
+const testSecurityManifestConfigMap = "security-manifest"
+
+func serverSecurityManifest(generation uint64) securityManifest {
+	return securityManifest{
+		Version:    1,
+		Generation: generation,
+		TLS: securityTLSManifest{
+			CertificateFile: "server.crt",
+			PrivateKeyFile:  "server.key",
+			ClientCAFile:    "clients.pem",
+		},
+		Clients: []securityClientManifest{{URI: "spiffe://example/client"}},
+	}
+}
+
+func writeManifest(t *testing.T, kube clientset.Interface, dir string, manifest securityManifest) {
 	t.Helper()
+	if err := putManifest(t.Context(), kube, dir, manifest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// putManifest projects the copy before the API write, as a kubelet that has
+// caught up would leave it.
+func putManifest(
+	ctx context.Context,
+	kube clientset.Interface,
+	dir string,
+	manifest securityManifest,
+) error {
 	b, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	staged := filepath.Join(dir, ".manifest.json.tmp")
+	if err := os.WriteFile(staged, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(staged, filepath.Join(dir, securityManifestDataKey)); err != nil {
+		return err
+	}
+	return putAPIManifest(ctx, kube, manifest)
+}
+
+func putAPIManifest(
+	ctx context.Context,
+	kube clientset.Interface,
+	manifest securityManifest,
+) error {
+	b, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      testSecurityManifestConfigMap,
+			Namespace: "ns",
+			Annotations: map[string]string{
+				SecurityGenerationAnnotation: strconv.FormatUint(manifest.Generation, 10),
+			},
+		},
+		Data: map[string]string{securityManifestDataKey: string(b)},
+	}
+	cms := kube.CoreV1().ConfigMaps("ns")
+	_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = cms.Create(ctx, cm, metav1.CreateOptions{})
+	}
+	return err
+}
+
+func setManifestAnnotation(t *testing.T, kube clientset.Interface, generation string) {
+	t.Helper()
+	cms := kube.CoreV1().ConfigMaps("ns")
+	cm, err := cms.Get(t.Context(), testSecurityManifestConfigMap, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	cm.Annotations = map[string]string{SecurityGenerationAnnotation: generation}
+	if _, err := cms.Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }

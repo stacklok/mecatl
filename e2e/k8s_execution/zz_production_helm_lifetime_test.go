@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,16 +208,12 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 		name := "mecatl-exec-alloc-" + hex.EncodeToString(sum[:16])
 		capacityBefore[name] = lifetimeConfigMap(ctx, t, kubeconfig, name)
 	}
-	authorityBefore := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-authority")
-	var beforePolicy struct {
-		Generation uint64 `json:"generation"`
-		Digest     string `json:"digest"`
-	}
-	if err := json.Unmarshal([]byte(authorityBefore.Data["state.json"]), &beforePolicy); err != nil || beforePolicy.Generation == 0 || beforePolicy.Digest == "" {
-		t.Fatal("missing pre-upgrade policy authority")
+	currentGeneration := strconv.FormatUint(uint64(generation), 10)
+	if current.Annotations[securityGenerationAnnotation] != currentGeneration {
+		t.Fatal("pre-upgrade security manifest generation annotation does not match its manifest")
 	}
 	policiesBefore := lifetimePolicies(ctx, t, kubeconfig)
-	liveLedgers := map[string]corev1.ConfigMap{authorityBefore.Name: authorityBefore, current.Name: current}
+	liveLedgers := map[string]corev1.ConfigMap{current.Name: current}
 	for name, ledger := range capacityBefore {
 		liveLedgers[name] = ledger
 	}
@@ -273,12 +270,9 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	for name := range liveLedgers {
 		ledgers[name] = lifetimeConfigMap(ctx, t, kubeconfig, name)
 	}
-	var highWater struct {
-		Generation uint64 `json:"generation"`
-		Digest     string `json:"digest"`
-	}
-	if err := json.Unmarshal([]byte(ledgers["mecatl-execution-security-authority"].Data["state.json"]), &highWater); err != nil || highWater.Generation != uint64(generation+1) || highWater.Digest == "" || highWater.Digest == beforePolicy.Digest {
-		t.Fatal("upgrade did not advance the generation-bound client policy authority")
+	upgradedManifest := ledgers["mecatl-execution-security-manifest"]
+	if upgradedManifest.Data["manifest.json"] == oldManifest {
+		t.Fatal("upgrade did not advance the generation-bound client policy")
 	}
 	for name, before := range capacityBefore {
 		if after := ledgers[name]; after.UID != before.UID || !reflect.DeepEqual(after.Data, before.Data) {
@@ -467,22 +461,36 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	logQualificationStage(t, &stageStarted, "reinstall_and_reattach", "stale_authority_restore")
 
 	// The old manifest still has valid key material, windows, and clients. Only
-	// its generation is older. An existing connection must fail after reload.
-	patch, err := json.Marshal(map[string]any{"data": map[string]string{"manifest.json": oldManifest}})
-	if err != nil {
-		t.Fatal(err)
+	// its generation is older, so admission refuses it and the provider keeps serving.
+	for _, stale := range []map[string]any{
+		{"data": map[string]string{"manifest.json": oldManifest}},
+		{
+			"metadata": map[string]any{"annotations": map[string]string{
+				securityGenerationAnnotation: currentGeneration,
+			}},
+			"data": map[string]string{"manifest.json": oldManifest},
+		},
+	} {
+		patch, err := json.Marshal(stale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := command(
+			ctx,
+			kubeconfig,
+			"patch",
+			"configmap/mecatl-execution-security-manifest",
+			"-n", namespace,
+			"--type=merge",
+			"-p", string(patch),
+		).CombinedOutput()
+		if err == nil || !bytes.Contains(out, []byte("ValidatingAdmissionPolicy")) {
+			t.Fatalf("stale security manifest was not refused by admission: %v", err)
+		}
 	}
-	runKubectl(t, ctx, kubeconfig, "patch", "configmap/mecatl-execution-security-manifest", "-n", namespace, "--type=merge", "-p", string(patch))
-	waitProviderReadyReplicas(t, ctx, kubeconfig, 0)
-	if _, err := reattachedClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: attached.Environment, Owner: owner, BindingID: binding}, Purpose: kubernetes.PurposeSession}); !isRemoteCode(err, kubernetes.CodeNotReady) {
-		t.Fatal("older still-valid authority did not fail closed with not_ready after reinstall:", remoteErrorCode(err))
-	}
-	authority := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-authority")
-	if !reflect.DeepEqual(authority.Data, ledgers[authority.Name].Data) {
-		t.Fatal("stale candidate reset authority history")
-	}
-	if err := restore(ctx); err != nil {
-		t.Fatal("restore current authority:", err)
+	live := lifetimeConfigMap(ctx, t, kubeconfig, upgradedManifest.Name)
+	if !reflect.DeepEqual(live.Data, upgradedManifest.Data) {
+		t.Fatal("refused stale manifest changed the current policy")
 	}
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2)
 	restoredClient, _ := productionClient(t, ctx, state, kubeconfig)
@@ -962,3 +970,5 @@ func (b *lifetimeOutput) Write(p []byte) (int, error) {
 	}
 	return b.buffer.Write(p)
 }
+
+const securityGenerationAnnotation = kubeprovider.SecurityGenerationAnnotation

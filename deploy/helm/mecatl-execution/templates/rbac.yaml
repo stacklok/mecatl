@@ -25,8 +25,11 @@ rules:
   verbs: ["get", "update", "patch"]
 - apiGroups: [""]
   resources: ["configmaps"]
+  resourceNames: [{{ include "mecatl-execution.securityManifestConfigMap" . | quote }}]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["configmaps"]
   resourceNames:
-  - {{ printf "%s-security-authority" (include "mecatl-execution.fullname" .) | quote }}
   {{- range $id, $_ := .Values.templates }}
   - {{ printf "mecatl-exec-alloc-%s" (sha256sum $id | trunc 32) | quote }}
   {{- end }}

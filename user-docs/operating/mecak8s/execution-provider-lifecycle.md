@@ -15,8 +15,16 @@ operation.
 
 Client authorization policy and TLS materials rotate independently. Publish a
 higher `provider.securityManifest` generation for changed client URI, owner, or
-template scope. A policy update is durable only after provider replicas agree on
-the new generation; a lagging replica fails closed. For provider/client
+template scope. The chart writes the generation to the
+`execution.mecatl.dev/security-generation` annotation of the
+`mecatl-execution-security-manifest` ConfigMap, and a ValidatingAdmissionPolicy
+refuses any update that lowers it or changes the manifest at the same
+generation. Providers read the manifest from the Kubernetes API, reload it when
+it changes, and check every authorization against the live object, so a lagging
+replica fails closed. A provider applies a new generation only once the kubelet
+has also projected it next to the TLS files, which can take about a minute;
+until then the replica is not ready and refuses calls with a retryable error.
+For provider/client
 certificates, the provider's executor client certificate, and CA bundles, use
 platform PKI and projected Secrets. Stage trust
 overlap, renew identities, and withdraw old trust only after the new chain is
@@ -25,9 +33,7 @@ trust withdrawal refuses new calls and closes file and command calls in
 progress within `provider.policyRecheckInterval` (default `10s`, from `1s` to
 `1m`). A shorter interval withdraws access sooner at the cost of more
 Kubernetes API reads: each recheck reads every environment with calls in
-progress and the security authority once. Do not reuse a
-policy generation for different policy bytes or reset the authority ConfigMap to
-bypass a failed check. Verify readiness and a known authorized operation after
+progress and the security manifest once. Verify readiness and a known authorized operation after
 each change without logging private keys or credential values.
 
 ## Upgrade, uninstall, and reinstall the execution provider
@@ -48,16 +54,15 @@ The provider creates and deletes only its per-executor certificate Secrets.
 Upgrade the provider and `mecak8s` together, from the same release.
 
 Finish and verify any external authority rotation before starting a chart
-upgrade. Do not rotate the authority ConfigMap while Helm is writing chart
-resources. Each Helm lifecycle command below initializes `HELM_APPLY_MODE` for
+upgrade. Each Helm lifecycle command below initializes `HELM_APPLY_MODE` for
 the current shell. Helm 4 selects client-side field ownership, while Helm 3.16
 leaves the value empty. Continue to use reviewed current values and the
 quiescence procedure below. Do not use `--force-conflicts` or `--take-ownership`
 as a blanket takeover.
 
 Before upgrading, verify that the retained templates ConfigMap contains a
-nonempty `data["lifetime.json"]`, the policy authority and **per-template-ID**
-capacity ledgers are intact, and the release still owns its retained executor
+nonempty `data["lifetime.json"]`, the **per-template-ID** capacity ledgers are
+intact, and the release still owns its retained executor
 ServiceAccount. That account must have token automount disabled and no inherited
 pull Secrets. Stop if any check fails; do not synthesize missing history or
 reset authority. `templates.<ID>.maxEnvironments` and explicit namespace
@@ -117,9 +122,10 @@ that covers every revision with live environments first.
      crd/executionenvironments.execution.mecatl.dev --timeout=60s
    ```
 
-3. Upgrade with the preserved lifetime configuration and current authority
-   manifest. Helm reads the existing ConfigMaps and includes their actual ledger
-   data, rather than empty bootstrap data, in the new release:
+3. Upgrade with the preserved lifetime configuration and the current security
+   manifest, or one with a higher generation. Helm reads the existing ConfigMaps
+   and includes their actual ledger data, rather than empty bootstrap data, in
+   the new release:
 
    ```sh
    HELM_APPLY_MODE=
@@ -140,6 +146,15 @@ that covers every revision with live environments first.
    provider version on all replicas. Environments carry an `ExecutorOutdated`
    condition until their executor is replaced, and report `Ready=False` briefly
    during that replacement, as described after these steps.
+
+5. Releases before this one kept a security generation high-water mark in the
+   `mecatl-execution-security-authority` ConfigMap. The provider no longer reads
+   it, and the chart no longer manages it. Once the provider is ready, delete it:
+
+   ```sh
+   kubectl --namespace <NAMESPACE> delete configmap \
+     mecatl-execution-security-authority --ignore-not-found
+   ```
 
 After the upgrade, retained environments still run the previous executor. Each
 reports `Ready=True` with an `ExecutorOutdated` condition, and the provider
@@ -424,8 +439,9 @@ must remain, keep the definition instead.
 ### Uninstall and reinstall with retained state
 
 Default uninstall removes the provider but keeps runtime CRs, PVCs, surviving
-executors, workload default-deny and profile NetworkPolicies, security authority
-and per-template-ID capacity ledgers, and the template/security-manifest ConfigMaps. Uninstall is not
+executors, workload default-deny and profile NetworkPolicies, per-template-ID
+capacity ledgers, and the template/security-manifest ConfigMaps. It removes the
+admission policy that protects the security manifest generation. Uninstall is not
 executor termination proof or storage disposal:
 
 ```sh
@@ -453,8 +469,8 @@ Use the [pruning procedure](#prune-an-unused-retained-revision) for a
 retired definition.
 Template removal or egress edits require careful retention and quiescence:
 retained allow policies are additive, so leaving an obsolete policy could widen
-access. The provider rejects an older policy manifest against the retained
-high-water generation; never reset that ledger to make readiness pass.
+access. No retained state rejects an older policy manifest across a reinstall;
+reinstall with the current generation or a higher one.
 
 Use live Helm install/upgrade for this lifecycle. Offline `helm template` cannot
 perform ownership or history lookups and is not an adoption mechanism. Keep
@@ -534,8 +550,7 @@ reference access. See the
 [scope constraints](/features/security-and-execution/execution-environments.md#production-security-material).
 
 Publish administrator scope changes in a reviewed manifest with a higher
-`generation`, preserve the authority high-water ConfigMap, and verify provider
-readiness. All provider replicas must use the same version.
+`generation` and verify provider readiness. All provider replicas must use the same version.
 
 Run the RPC examples from an operator-managed administration Pod inside the
 cluster, not from an executor Pod. In `execution-values.yaml`, include an ingress

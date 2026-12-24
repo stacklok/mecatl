@@ -389,7 +389,13 @@ func TestProductionHelmInstallsCurrentCRDAndCanonicalTemplates(t *testing.T) {
 // Run the actual clean-environment live entrypoint and shared digest against
 // an owned offline fixture. Fake executables reject private-data projections.
 func TestQualifiedLiveHandoffRejectsDriftBeforeCredentialLoader(t *testing.T) {
-	for _, fault := range []string{"", "leaf-renewal", "default", "sha", "run", "attempt", "cluster", "state", "session", "missing", "malformed", "selector", "config", "spec", "deployment-uid", "image", "revision", "trust", "catalog", "authority", "alias", "node", "secret-uid", "read", "ready", "checkout", "oidc-spec", "oidc-uid", "oidc-image", "oidc-ready", "networkpolicy", "service", "serviceaccount", "role", "rolebinding"} {
+	for _, fault := range []string{
+		"", "leaf-renewal", "default", "sha", "run", "attempt", "cluster", "state", "session",
+		"missing", "malformed", "selector", "config", "spec", "deployment-uid", "image", "revision",
+		"trust", "catalog", "manifest", "alias", "node", "secret-uid", "read", "ready", "checkout",
+		"oidc-spec", "oidc-uid", "oidc-image", "oidc-ready", "networkpolicy", "service",
+		"serviceaccount", "role", "rolebinding",
+	} {
 		t.Run("fault="+fault, func(t *testing.T) {
 			root := t.TempDir()
 			state := filepath.Join(root, ".scratch/k8s-execution/owned")
@@ -518,13 +524,18 @@ case "$*" in
   test "$fault" != read || exit 1
   marker=stable
   case "$*:$fault" in
-  *deployment/*:spec|*configmap/execution-mock*:config|*configmap/mecatl-execution-templates*:catalog|*configmap/mecatl-execution-security-authority*:authority) marker=drift ;;
+  *deployment/*:spec|*configmap/execution-mock*:config|\
+  *configmap/mecatl-execution-templates*:catalog|\
+  *configmap/mecatl-execution-security-manifest*:manifest) marker=drift ;;
   esac
   case "$4" in
   deployment/mecatl-execution) image=ko.local/provider@`+digest+`; app=mecatl-execution; container=provider ;;
   deployment/mecak8s) image=ko.local/agent@`+digest+`; app=mecak8s; container=agent ;;
   deployment/oidc-issuer) image=ko.local/oidc@`+digest+`; app=oidc-issuer; container=issuer ;;
-  namespace/execution-qualification|configmap/execution-mock|configmap/mecatl-execution-templates|configmap/mecatl-execution-security-manifest|configmap/mecatl-execution-security-authority|issuer/execution-fixture-ca|certificate/execution-provider-tls|certificate/execution-client-tls)
+  namespace/execution-qualification|configmap/execution-mock|\
+  configmap/mecatl-execution-templates|configmap/mecatl-execution-security-manifest|\
+  issuer/execution-fixture-ca|certificate/execution-provider-tls|\
+  certificate/execution-client-tls)
     case "$4" in namespace/*) kind=Namespace ;; configmap/*) kind=ConfigMap ;; issuer/*) kind=Issuer ;; certificate/*) kind=Certificate ;; esac
     printf '{"kind":"%s","metadata":{"name":"%s","uid":"uid-%s"},"spec":{"marker":"%s"},"data":{"marker":"%s"}}\n' "$kind" "${4#*/}" "$4" "$marker" "$marker"
     exit 0 ;;
@@ -569,7 +580,10 @@ handoff_digest
 			}
 			// Only modeled state changes affect the digest; status/leaf clocks don't.
 			commandFault := ""
-			if strings.Contains(" config spec deployment-uid image trust catalog authority node secret-uid read ready checkout leaf-renewal oidc-spec oidc-uid oidc-image oidc-ready networkpolicy service serviceaccount role rolebinding ", " "+fault+" ") {
+			commandFaults := " config spec deployment-uid image trust catalog manifest node" +
+				" secret-uid read ready checkout leaf-renewal oidc-spec oidc-uid oidc-image" +
+				" oidc-ready networkpolicy service serviceaccount role rolebinding "
+			if strings.Contains(commandFaults, " "+fault+" ") {
 				commandFault = fault
 			}
 			writeFixture(t, filepath.Join(root, "fault"), commandFault, 0o600)
