@@ -36,9 +36,9 @@ func main() {
 	}
 }
 func run() error { //nolint:gocyclo // Startup validation and owned-resource shutdown stay in one composition root.
-	var addr, healthAddr, namespace, templatesPath, manifestConfigMap, keyDirectory string
+	var addr, healthAddr, namespace, templatesConfigMap, manifestConfigMap, keyDirectory string
 	var executorServiceAccount string
-	var executorClientDirectory, executorClientURI, historyPath string
+	var executorClientDirectory, executorClientURI string
 	var executorCASecret, executorCAKey, executorTrustConfigMap, executorImage string
 	var reloadInterval, recheckInterval time.Duration
 	executorKeepalive := protocol.DefaultExecutorKeepalive()
@@ -46,9 +46,8 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	flag.StringVar(&addr, "listen", ":8443", "gRPC listen address")
 	flag.StringVar(&namespace, "namespace", "", "managed Kubernetes namespace")
 	flag.StringVar(&executorServiceAccount, "executor-service-account", "", "chart-owned RBAC-free executor ServiceAccount name")
-	flag.StringVar(&templatesPath, "templates", "/etc/mecatl-execution/templates.yaml", "strict versioned execution template file")
-	flag.StringVar(&historyPath, "template-history", "",
-		"retained lifetime.json used once to backfill environment recipes; empty disables")
+	flag.StringVar(&templatesConfigMap, "templates-configmap", "",
+		"watched ConfigMap holding templates.yaml and the retained lifetime.json history")
 	flag.StringVar(&healthAddr, "health-listen", ":8081", "operational HTTP health listen address; empty disables")
 	flag.StringVar(&manifestConfigMap, "security-manifest-configmap", "",
 		"ConfigMap holding the versioned client authorization policy manifest")
@@ -104,7 +103,7 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if err := provider.ValidateExecutorImage(executorImage); err != nil {
 		return fmt.Errorf("--executor-image: %w", err)
 	}
-	if namespace == "" || manifestConfigMap == "" ||
+	if namespace == "" || manifestConfigMap == "" || templatesConfigMap == "" ||
 		reloadInterval <= 0 || reloadInterval > time.Minute ||
 		maxConcurrentStreams < 1 || maxConcurrentStreams > 1024 ||
 		maxConcurrentRPCs < 1 || maxConcurrentRPCs > 4096 ||
@@ -114,23 +113,6 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if recheckInterval < time.Second || recheckInterval > time.Minute {
 		return errors.New("--policy-recheck-interval must be between 1s and 1m")
 	}
-	templates, err := provider.LoadTemplates(templatesPath)
-	if err != nil {
-		return err
-	}
-	if historyPath != "" {
-		if err := templates.LoadHistory(historyPath); err != nil {
-			return err
-		}
-	}
-	templates.WithExecutorServiceAccount(executorServiceAccount).
-		WithExecutorTrust(provider.ExecutorTrust{
-			CASecret:        executorCASecret,
-			CAKey:           executorCAKey,
-			ClientConfigMap: executorTrustConfigMap,
-		}).
-		WithExecutorKeepalive(executorKeepalive).
-		WithExecutorImage(executorImage)
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		return fmt.Errorf("build in-cluster Kubernetes config: %w", err)
@@ -146,6 +128,27 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		return err
 	}
 	diagnostics := slogdiag.New(os.Stderr, true, port.LevelInfo)
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	catalog, err := provider.WatchTemplateConfigMap(
+		ctx,
+		kube,
+		namespace,
+		templatesConfigMap,
+		diagnostics,
+	)
+	if err != nil {
+		return err
+	}
+	templates := catalog.Profiles().
+		WithExecutorServiceAccount(executorServiceAccount).
+		WithExecutorTrust(provider.ExecutorTrust{
+			CASecret:        executorCASecret,
+			CAKey:           executorCAKey,
+			ClientConfigMap: executorTrustConfigMap,
+		}).
+		WithExecutorKeepalive(executorKeepalive).
+		WithExecutorImage(executorImage)
 	security := provider.NewSecurityManager(keyDirectory, namespace, manifestConfigMap, kube).
 		WithDiagnostics(diagnostics)
 	if err := security.Reload(context.Background()); err != nil {
@@ -171,12 +174,12 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		Diagnostics:           diagnostics,
 		PolicyRecheckInterval: recheckInterval,
 	}, store)
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
 	go security.Run(ctx, reloadInterval)
 	if err := reconciler.Initialize(ctx); err != nil {
 		return fmt.Errorf("initialize controller: %w", err)
 	}
+	catalog.OnChange(reconciler.CatalogChanged)
+	reconciler.CatalogChanged(ctx)
 	controllerErr := make(chan error, 1)
 	go func() { controllerErr <- reconciler.Run(ctx) }()
 	ln, err := net.Listen("tcp", addr)

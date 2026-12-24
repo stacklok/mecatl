@@ -23,8 +23,8 @@ import (
 
 func retentionProfiles(policy WorkspaceRetention) *Profiles {
 	p := testProfiles()
-	p.retention = map[string]map[string]WorkspaceRetention{
-		"go": {p.defaultRevision["go"]: policy},
+	p.current().retention = map[string]map[string]WorkspaceRetention{
+		"go": {p.DefaultRevision("go"): policy},
 	}
 	return p
 }
@@ -32,10 +32,10 @@ func retentionProfiles(policy WorkspaceRetention) *Profiles {
 func absentRetentionProfiles(t *testing.T) *Profiles {
 	t.Helper()
 	p := testProfiles()
-	revision := p.defaultRevision["go"]
-	entries := map[string]TemplateRevision{revision: {Execution: p.byName["go"].Spec}}
+	revision := p.DefaultRevision("go")
+	entries := map[string]TemplateRevision{revision: {Execution: p.current().byName["go"].Spec}}
 	loaded, _ := templateFixture(t, entries, revision)
-	p.retention = loaded.retention
+	p.current().retention = loaded.current().retention
 	return p
 }
 
@@ -171,9 +171,9 @@ func TestRetiredEnvironmentReclaimSkips(t *testing.T) {
 		"createdAt":      time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	revoked := retentionProfiles(WorkspaceDelete)
-	revoked.eligibility["go"][revoked.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	revokeDefault(revoked)
 	missing := retentionProfiles(WorkspaceDelete)
-	delete(missing.revisions, "go")
+	delete(missing.current().revisions, "go")
 	deleting := retentionProfiles(WorkspaceDelete)
 	cases := map[string]struct {
 		profiles *Profiles

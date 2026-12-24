@@ -82,7 +82,7 @@ func newAdmissionFixture(t *testing.T, profiles *Profiles) admissionFixture {
 			Owner:       &executionv1.Owner{Issuer: "issuer", Subject: "alice"},
 			OperationId: "op",
 			Template: &executionv1.TemplateSelector{
-				Id: "go", Revision: profiles.defaultRevision["go"],
+				Id: "go", Revision: profiles.DefaultRevision("go"),
 			},
 		},
 	}
@@ -160,10 +160,10 @@ func TestEnsureTemplateAdmitsAndRecordsCapabilities(t *testing.T) {
 
 func TestEnsureTemplateRefusesCapabilityOutsideTemplate(t *testing.T) {
 	profiles := testProfiles()
-	revision := profiles.defaultRevision["go"]
-	fileOnly := profiles.revisions["go"][revision]
+	revision := profiles.DefaultRevision("go")
+	fileOnly := profiles.current().revisions["go"][revision]
 	fileOnly.Spec.Capabilities = []string{CapabilityFilesystem}
-	profiles.revisions["go"][revision] = fileOnly
+	profiles.current().revisions["go"][revision] = fileOnly
 	f := newAdmissionFixture(t, profiles)
 	_, err := f.ensure(CapabilityFilesystem, CapabilityForegroundCommand)
 	wantRefusal(t, err, codes.PermissionDenied, `does not declare capability "foreground-command"`)

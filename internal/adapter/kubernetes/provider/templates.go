@@ -13,6 +13,8 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 // TemplatesFile is the single operator-owned execution definition source. A
@@ -78,15 +80,24 @@ type TemplatePolicy struct {
 	Revoked    bool
 }
 
-// LoadTemplates rejects unknown fields and any revision not matching its v1
-// canonical execution digest. Display and policy edits do not change revisions.
-//
-//nolint:gocyclo // Keep definition validation and catalog bounds in one auditable load path.
+// LoadTemplates reads a catalog file; see parseTemplates for validation.
 func LoadTemplates(path string) (*Profiles, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read execution templates: %w", err)
 	}
+	c, err := parseTemplates(b)
+	if err != nil {
+		return nil, err
+	}
+	return newProfiles(c), nil
+}
+
+// parseTemplates rejects unknown fields and any revision not matching its v1
+// canonical execution digest. Display and policy edits do not change revisions.
+//
+//nolint:gocyclo // Keep definition validation and catalog bounds in one auditable load path.
+func parseTemplates(b []byte) (*templateCatalog, error) {
 	if len(b) > 1<<20 {
 		return nil, errors.New("execution templates file exceeds Kubernetes 1 MiB ConfigMap data limit")
 	}
@@ -97,14 +108,14 @@ func LoadTemplates(path string) (*Profiles, error) {
 	if len(f.Templates) == 0 || len(f.Templates) > 64 {
 		return nil, errors.New("execution templates require 1..64 IDs")
 	}
-	p := &Profiles{
+	p := &templateCatalog{
 		byName:          make(map[string]resolvedProfile),
 		defaultRevision: make(map[string]string),
 		revisions:       make(map[string]map[string]resolvedProfile),
 		eligibility:     make(map[string]map[string]TemplatePolicy),
 		retention:       make(map[string]map[string]WorkspaceRetention),
 		capacityLimit:   make(map[string]int),
-		catalog:         make(map[string]map[string]TemplateDisplay),
+		display:         make(map[string]map[string]TemplateDisplay),
 	}
 	total := 0
 	for id, t := range f.Templates {
@@ -115,7 +126,7 @@ func LoadTemplates(path string) (*Profiles, error) {
 		p.revisions[id] = make(map[string]resolvedProfile)
 		p.eligibility[id] = make(map[string]TemplatePolicy)
 		p.retention[id] = make(map[string]WorkspaceRetention)
-		p.catalog[id] = make(map[string]TemplateDisplay)
+		p.display[id] = make(map[string]TemplateDisplay)
 		for revision, definition := range t.Revisions {
 			resolved, err := validateProfile(id, definition.Execution)
 			if err != nil {
@@ -146,7 +157,7 @@ func LoadTemplates(path string) (*Profiles, error) {
 					return nil, errors.New("execution template inventory exceeds 64 selectable revisions")
 				}
 			}
-			p.catalog[id][revision] = definition.Display
+			p.display[id][revision] = definition.Display
 		}
 		if t.Default != "" {
 			selected, ok := p.revisions[id][t.Default]
@@ -205,25 +216,46 @@ func validateTemplateDisplay(d TemplateDisplay) error {
 }
 
 // DefaultRevision returns the exact operator-pinned revision for an ID.
-func (p *Profiles) DefaultRevision(id string) string { return p.defaultRevision[id] }
+func (p *Profiles) DefaultRevision(id string) string { return p.current().defaultRevision[id] }
 
 func (p *Profiles) getRevision(id, revision string) (resolvedProfile, bool) {
-	if p == nil {
-		return resolvedProfile{}, false
-	}
-	v, ok := p.revisions[id][revision]
+	return p.current().getRevision(id, revision)
+}
+
+func (c *templateCatalog) getRevision(id, revision string) (resolvedProfile, bool) {
+	v, ok := c.revisions[id][revision]
 	return v, ok
 }
 
 func (p *Profiles) selectRevision(id, revision string) (resolvedProfile, bool) {
-	v, ok := p.getRevision(id, revision)
-	return v, ok && p.eligibility[id][revision] == (TemplatePolicy{})
+	return p.current().selectRevision(id, revision)
 }
 
-func (p *Profiles) capacity(id string) int {
-	return p.capacityLimit[id]
+func (c *templateCatalog) selectRevision(id, revision string) (resolvedProfile, bool) {
+	v, ok := c.getRevision(id, revision)
+	return v, ok && c.eligibility[id][revision] == (TemplatePolicy{})
+}
+
+// selectable refuses a revision this snapshot lacks as retryable: another
+// replica may already serve a newer catalog.
+func (c *templateCatalog) selectable(id, revision string) (resolvedProfile, error) {
+	if _, known := c.getRevision(id, revision); !known {
+		return resolvedProfile{}, &kubernetes.Error{
+			Code:      kubernetes.CodeNotReady,
+			Message:   templateUnknownMessage,
+			Retryable: true,
+		}
+	}
+	v, ok := c.selectRevision(id, revision)
+	if !ok {
+		return resolvedProfile{}, &kubernetes.Error{
+			Code:    kubernetes.CodeNotFound,
+			Message: "execution template not found",
+		}
+	}
+	return v, nil
 }
 
 func (p *Profiles) templateIDs() []string {
-	return slices.Sorted(maps.Keys(p.capacityLimit))
+	return slices.Sorted(maps.Keys(p.current().capacityLimit))
 }

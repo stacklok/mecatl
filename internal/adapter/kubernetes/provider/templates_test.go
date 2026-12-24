@@ -55,7 +55,7 @@ func fixtureRevision(t *testing.T, spec ProfileSpec) string {
 }
 
 func TestExecutionTemplateHistoryAcrossRestart(t *testing.T) {
-	oldSpec := testProfiles().byName["go"].Spec
+	oldSpec := testProfiles().current().byName["go"].Spec
 	newSpec := oldSpec
 	newSpec.Image = strings.Replace(oldSpec.Image, "aaaa", "bbbb", 1)
 	oldRev, newRev := fixtureRevision(t, oldSpec), fixtureRevision(t, newSpec)
@@ -85,12 +85,12 @@ func TestExecutionTemplateHistoryAcrossRestart(t *testing.T) {
 		t.Fatalf("allocation lacks exact revision: %v: %v", env, err)
 	}
 	updated, _ := templateFixture(t, map[string]TemplateRevision{oldRev: {Execution: oldSpec, Deprecated: true, Display: TemplateDisplay{Name: "Renamed"}}, newRev: newer}, newRev)
-	if updated.capacity("go") != 100 {
+	if updated.current().capacityLimit["go"] != 100 {
 		t.Fatal("template revisions do not share the ID-wide policy capacity")
 	}
 	oldLoaded, err := environmentRecipe(env)
 	if err != nil || oldLoaded.Spec.Image != oldSpec.Image ||
-		oldLoaded.Digest != initial.revisions["go"][oldRev].Digest {
+		oldLoaded.Digest != initial.current().revisions["go"][oldRev].Digest {
 		t.Fatal("historical recipe changed or was lost after restart")
 	}
 	if _, ok := updated.selectRevision("go", oldRev); ok {
@@ -160,7 +160,7 @@ func TestExecutionTemplateHistoryAcrossRestart(t *testing.T) {
 }
 
 func TestHistoricalDefinitionsDoNotConsumeSelectableSlots(t *testing.T) {
-	base := testProfiles().byName["go"].Spec
+	base := testProfiles().current().byName["go"].Spec
 	revisions := make(map[string]TemplateRevision)
 	var current string
 	for i := range 65 {
@@ -180,28 +180,32 @@ func TestHistoricalDefinitionsDoNotConsumeSelectableSlots(t *testing.T) {
 		"ns",
 		profiles,
 	).CatalogTemplates()
-	if len(profiles.revisions["go"]) != 65 || len(items) != 1 || items[0].GetTemplate().GetRevision() != current {
+	if len(profiles.current().revisions["go"]) != 65 || len(items) != 1 ||
+		items[0].GetTemplate().GetRevision() != current {
 		t.Fatal("historical revisions consumed public selectable catalog slots")
 	}
 }
 
 func TestTemplateQuotaPolicyDoesNotChangeRecipe(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	entries := map[string]TemplateRevision{revision: {Execution: spec}}
 	old, _ := templateFixture(t, entries, revision, 100)
 	grown, _ := templateFixture(t, entries, revision, 1000)
 	shrunk, _ := templateFixture(t, entries, revision, 1)
-	if old.revisions["go"][revision].Digest != grown.revisions["go"][revision].Digest || grown.revisions["go"][revision].Digest != shrunk.revisions["go"][revision].Digest || old.capacity("go") != 100 || grown.capacity("go") != 1000 || shrunk.capacity("go") != 1 {
+	digest := func(p *Profiles) string { return p.current().revisions["go"][revision].Digest }
+	limit := func(p *Profiles) int { return p.current().capacityLimit["go"] }
+	if digest(old) != digest(grown) || digest(grown) != digest(shrunk) ||
+		limit(old) != 100 || limit(grown) != 1000 || limit(shrunk) != 1 {
 		t.Fatal("quota changed immutable recipe or did not follow current policy")
 	}
 }
 
 func TestExecutionTemplateDisplayDoesNotChangeRevision(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	p, path := templateFixture(t, map[string]TemplateRevision{revision: {Execution: spec, Display: TemplateDisplay{Name: "Display"}}}, revision)
-	if p.capacity("go") != 100 {
+	if p.current().capacityLimit["go"] != 100 {
 		t.Fatal("capacity is not pooled by template ID")
 	}
 	display := NewStore(
@@ -216,7 +220,8 @@ func TestExecutionTemplateDisplayDoesNotChangeRevision(t *testing.T) {
 		p2,
 	).CatalogTemplates()[0]
 	if changed.DisplayToken == display.DisplayToken ||
-		p2.revisions["go"][revision].Digest != p.revisions["go"][revision].Digest {
+		p2.current().revisions["go"][revision].Digest !=
+			p.current().revisions["go"][revision].Digest {
 		t.Fatal("display token and execution revision are coupled")
 	}
 	bad := strings.Replace(string(mustReadTemplate(t, path)), "templates:", "profiles:", 1)
@@ -235,7 +240,7 @@ func TestExecutionTemplateDisplayDoesNotChangeRevision(t *testing.T) {
 }
 
 func TestExecutionTemplateRetainedOnlyLastRevisionReload(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	initial, path := templateFixture(t, map[string]TemplateRevision{revision: {Execution: spec}}, revision)
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
@@ -268,7 +273,7 @@ func TestExecutionTemplateRetainedOnlyLastRevisionReload(t *testing.T) {
 			t.Fatal(err)
 		}
 		catalog := NewStore(dyn, "ns", reloaded).CatalogTemplates()
-		if reloaded.DefaultRevision("go") != "" || len(reloaded.revisions["go"]) != 1 ||
+		if reloaded.DefaultRevision("go") != "" || len(reloaded.current().revisions["go"]) != 1 ||
 			len(catalog) != 0 {
 			t.Fatal("retained-only revision became selectable or disappeared")
 		}
@@ -296,7 +301,7 @@ func TestExecutionTemplateRetainedOnlyLastRevisionReload(t *testing.T) {
 }
 
 func TestExecutionTemplateMetadataAggregateBound(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	// 238-byte namespace plus separator and 14-byte schema_version key.
 	namespace := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 38) + "/catalog"
@@ -332,7 +337,7 @@ func mustReadTemplate(t *testing.T, path string) []byte {
 const pinnedGoRevision = "v1-7bef3b9ba40dc209f726786d2387aad29ef9bb2524bfc485e0db8bcbb3198e83"
 
 func TestWorkspaceRetentionPolicyLeavesRevisionUnchanged(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	if revision != pinnedGoRevision {
 		t.Fatalf("canonical revision changed: %s", revision)
@@ -348,15 +353,15 @@ func TestWorkspaceRetentionPolicyLeavesRevisionUnchanged(t *testing.T) {
 			revision: {Execution: spec, WorkspaceRetention: tc.declared},
 		}
 		p, _ := templateFixture(t, entries, revision)
-		if p.retention["go"][revision] != tc.want || p.DefaultRevision("go") != revision {
+		if p.current().retention["go"][revision] != tc.want || p.DefaultRevision("go") != revision {
 			t.Fatalf("declared %q: retention=%q revision=%s",
-				tc.declared, p.retention["go"][revision], p.DefaultRevision("go"))
+				tc.declared, p.current().retention["go"][revision], p.DefaultRevision("go"))
 		}
 	}
 }
 
 func TestWorkspaceRetentionRejectsUnknownValues(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	path := filepath.Join(t.TempDir(), "templates.yaml")
 	for _, value := range []WorkspaceRetention{"delete", "RETAIN", "Orphan", "true"} {
@@ -381,7 +386,7 @@ func TestWorkspaceRetentionRejectsUnknownValues(t *testing.T) {
 }
 
 func TestRetainsWorkspaceFailsSafe(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	load := func(r TemplateRevision) *Profiles {
 		r.Execution = spec

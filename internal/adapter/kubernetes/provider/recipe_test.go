@@ -3,8 +3,6 @@ package provider
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +50,7 @@ func withTestRecipe(spec map[string]any, s ProfileSpec) map[string]any {
 }
 
 func TestRecipeRoundTripKeepsTheCanonicalRevision(t *testing.T) {
-	base := testProfiles().byName["go"].Spec
+	base := testProfiles().current().byName["go"].Spec
 	seconds := int64(30)
 	variants := map[string]func(*ProfileSpec){
 		"base":                   func(*ProfileSpec) {},
@@ -110,7 +108,7 @@ func TestEnvironmentRecipeRejectsTampering(t *testing.T) {
 		"snapshot image": {setSpec("other@"+zeroDigest, "image"), errRecipeMismatch},
 		"not an object":  {setSpec("recipe", recipeField), errRecipeMismatch},
 		"rejected": {func(env *unstructured.Unstructured) {
-			spec := testProfiles().byName["go"].Spec
+			spec := testProfiles().current().byName["go"].Spec
 			spec.MaxFileBytes = 64 << 20
 			setTestRecipe(env, spec)
 		}, errRecipeRejected},
@@ -159,13 +157,14 @@ func getNamed(
 func TestPrunedRevisionKeepsServingFromTheRecipe(t *testing.T) {
 	env := testEnvironment()
 	profiles := testProfiles()
-	profiles.revisions["go"] = map[string]resolvedProfile{}
-	profiles.retention["go"] = map[string]WorkspaceRetention{}
+	profiles.current().revisions["go"] = map[string]resolvedProfile{}
+	profiles.current().retention["go"] = map[string]WorkspaceRetention{}
 	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	k := kubefake.NewSimpleClientset()
 	reconcileTwice(t, NewReconciler(d, k, "ns", profiles), env.GetName())
 	pod, err := k.CoreV1().Pods("ns").Get(t.Context(), "executor-test", metav1.GetOptions{})
-	if err != nil || pod.Spec.Containers[0].Image != testProfiles().byName["go"].Spec.Image {
+	want := testProfiles().current().byName["go"].Spec.Image
+	if err != nil || pod.Spec.Containers[0].Image != want {
 		t.Fatalf("pruned revision did not provision from its recipe: %v", err)
 	}
 	if !profiles.retainsWorkspace(env) || profiles.declaresWorkspaceDelete(env) {
@@ -174,7 +173,7 @@ func TestPrunedRevisionKeepsServingFromTheRecipe(t *testing.T) {
 }
 
 func TestReconcileBackfillsTheRecipeFromHistory(t *testing.T) {
-	base := testProfiles().byName["go"].Spec
+	base := testProfiles().current().byName["go"].Spec
 	oversized := base
 	oversized.MaxFileBytes = 64 << 20
 	for name, tc := range map[string]struct {
@@ -202,9 +201,13 @@ func TestReconcileBackfillsTheRecipeFromHistory(t *testing.T) {
 			profiles := testProfiles()
 			if tc.history != nil {
 				setTestRecipe(env, *tc.history)
-				if err := profiles.LoadHistory(historyFile(t, *tc.history)); err != nil {
+				history, err := parseHistory(historyData(t, *tc.history))
+				if err != nil {
 					t.Fatal(err)
 				}
+				next := *profiles.current()
+				next.history = history
+				profiles.catalog.Store(&next)
 			}
 			unstructured.RemoveNestedField(env.Object, "spec", recipeField)
 			if tc.env != nil {
@@ -228,7 +231,7 @@ func TestReconcileBackfillsTheRecipeFromHistory(t *testing.T) {
 func TestReconcileRefusesARecipeThisReleaseRejectsWithoutFencing(t *testing.T) {
 	env := testEnvironment()
 	env.SetFinalizers([]string{environmentFinalizer})
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	spec.MaxFileBytes = 64 << 20
 	setTestRecipe(env, spec)
 	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
@@ -248,7 +251,7 @@ func TestReconcileRefusesARecipeThisReleaseRejectsWithoutFencing(t *testing.T) {
 	}
 }
 
-func historyFile(t *testing.T, s ProfileSpec) string {
+func historyData(t *testing.T, s ProfileSpec) []byte {
 	t.Helper()
 	revision, err := CanonicalTemplateRevision(s)
 	if err != nil {
@@ -271,26 +274,14 @@ func historyFile(t *testing.T, s ProfileSpec) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "lifetime.json")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return body
 }
 
-func TestLoadHistoryRejectsANonCanonicalRevision(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
-	path := historyFile(t, spec)
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestParseHistoryRejectsANonCanonicalRevision(t *testing.T) {
+	spec := testProfiles().current().byName["go"].Spec
 	revision, _ := CanonicalTemplateRevision(spec)
-	tampered := strings.Replace(string(body), revision, zeroRevision, 1)
-	if err := os.WriteFile(path, []byte(tampered), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := testProfiles().LoadHistory(path); err == nil {
+	tampered := strings.Replace(string(historyData(t, spec)), revision, zeroRevision, 1)
+	if _, err := parseHistory([]byte(tampered)); err == nil {
 		t.Fatal("history entry not matching its revision was accepted")
 	}
 }
@@ -299,7 +290,7 @@ func TestRevocationIsStickyOnTheEnvironment(t *testing.T) {
 	env := testEnvironment()
 	env.SetFinalizers([]string{environmentFinalizer})
 	revoking := testProfiles()
-	revoking.eligibility["go"][revoking.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	revokeDefault(revoking)
 	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	k := kubefake.NewSimpleClientset()
 	reconcileTwice(t, NewReconciler(d, k, "ns", revoking), env.GetName())
@@ -309,7 +300,7 @@ func TestRevocationIsStickyOnTheEnvironment(t *testing.T) {
 	}
 	for name, profiles := range map[string]*Profiles{
 		"unrevoked": testProfiles(),
-		"pruned":    {revisions: map[string]map[string]resolvedProfile{}},
+		"pruned":    newProfiles(&templateCatalog{}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := profiles.usableRecipe(got); !codeIs(err, kubernetes.CodeNotReady) {
@@ -340,7 +331,7 @@ func TestReconcileFencesARecipeDigestMismatch(t *testing.T) {
 }
 
 func TestInFlightReplacementHoldsARejectedRecipeAndFencesAMismatch(t *testing.T) {
-	rejected := testProfiles().byName["go"].Spec
+	rejected := testProfiles().current().byName["go"].Spec
 	rejected.MaxFileBytes = 64 << 20
 	for _, phase := range []string{"Quiescing", "CreatingReplacement"} {
 		for name, tc := range map[string]struct {

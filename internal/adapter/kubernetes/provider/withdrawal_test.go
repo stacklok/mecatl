@@ -453,7 +453,7 @@ func TestTemplateRevocationDeletesTheExecutorAndClosesCalls(t *testing.T) {
 	kube := kubefake.NewSimpleClientset(executor)
 	// A replica started with the revised templates file reconciles the environment.
 	revoked := proxyProfiles(proxyOptions{})
-	revoked.eligibility["go"][revoked.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	revokeDefault(revoked)
 	r := NewReconciler(f.dynamic, kube, "ns", revoked)
 	t.Cleanup(r.queue.ShutDown)
 	if err := r.Reconcile(t.Context(), "env"); err != nil {
