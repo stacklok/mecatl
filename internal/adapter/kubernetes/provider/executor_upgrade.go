@@ -197,7 +197,7 @@ func (r *Reconciler) replaceOutdatedExecutor(
 		q = upgradeRequest(o)
 		now := r.now()
 		if o.GetUID() != env.GetUID() || q.ExpectedPodUID != string(pod.UID) ||
-			requireCurrentSchema(o) != nil || r.profiles.isRevoked(o) ||
+			requireCurrentSchema(o) != nil || r.profiles.unusable(o) ||
 			!upgradeAdmissible(o, q, now) {
 			return nil
 		}
@@ -235,7 +235,8 @@ func (r *Reconciler) deferredUpgradeRetry(name string, claimExpires time.Time) t
 }
 
 // activeUpgrades counts unfenced automatic replacements across every
-// replica, including those AcquireRun admitted.
+// replica, including those AcquireRun admitted. A replacement held on a
+// recipe this release rejects never finishes, so it holds no upgrade slot.
 func (r *Reconciler) activeUpgrades(ctx context.Context) (int, error) {
 	var objects []any
 	if r.upgrades.environments != nil {
@@ -260,7 +261,9 @@ func (r *Reconciler) activeUpgrades(ctx context.Context) (int, error) {
 		if text(op, "type") == replaceExecutor &&
 			strings.HasPrefix(text(op, "id"), upgradeOperationPrefix) &&
 			textNested(o.Object, statusField, "fenceState") == fenceHealthy {
-			active++
+			if _, err := r.replacementProfile(o); !errors.Is(err, errRecipeRejected) {
+				active++
+			}
 		}
 	}
 	return active, nil

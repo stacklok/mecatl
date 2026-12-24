@@ -59,6 +59,7 @@ type Profiles struct {
 	retention              map[string]map[string]WorkspaceRetention
 	capacityLimit          map[string]int
 	catalog                map[string]map[string]TemplateDisplay
+	history                map[string]map[string]ProfileSpec
 	executorServiceAccount string
 	executorTrust          ExecutorTrust
 	executorKeepalive      kubernetes.ExecutorKeepalive

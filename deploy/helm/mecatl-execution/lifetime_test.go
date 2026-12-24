@@ -424,13 +424,6 @@ func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
 		{"orphan pod", "cannot identify orphan", func(m map[string]map[string]any) {
 			m["Pod/orphan"] = map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "orphan", "namespace": "ns", "labels": map[string]any{"execution.mecatl.dev/environment": "missing"}}}
 		}},
-		{"missing deployment", "observed, scaled-to-zero", func(m map[string]map[string]any) { delete(m, "Deployment/test-mecatl-execution") }},
-		{"stale deployment", "observed, scaled-to-zero", func(m map[string]map[string]any) {
-			m["Deployment/test-mecatl-execution"]["status"].(map[string]any)["observedGeneration"] = int64(1)
-		}},
-		{"ready provider replica", "observed, scaled-to-zero", func(m map[string]map[string]any) {
-			m["Deployment/test-mecatl-execution"]["status"].(map[string]any)["readyReplicas"] = int64(1)
-		}},
 		{"active deployment", "quiesce the execution provider", func(m map[string]map[string]any) {
 			m["Deployment/test-mecatl-execution"]["spec"].(map[string]any)["replicas"] = int64(1)
 		}},
@@ -451,6 +444,24 @@ func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
 				t.Fatalf("prune error=%v, want %q", err, tc.want)
 			}
 		})
+	}
+	for name, change := range map[string]func(map[string]map[string]any){
+		"missing deployment": func(m map[string]map[string]any) {
+			delete(m, "Deployment/test-mecatl-execution")
+		},
+		"unobserved deployment status": func(m map[string]map[string]any) {
+			status := m["Deployment/test-mecatl-execution"]["status"].(map[string]any)
+			status["observedGeneration"], status["readyReplicas"] = int64(1), int64(1)
+		},
+	} {
+		objects := map[string]map[string]any{}
+		for k, obj := range retained {
+			objects[k] = (&unstructured.Unstructured{Object: obj}).DeepCopy().Object
+		}
+		change(objects)
+		if _, err := renderLifetimeWithFile(t, objects, file, optIn...); err != nil {
+			t.Fatalf("%s blocked pruning: %v", name, err)
+		}
 	}
 	wrong := []string{"--set-json", "maintenance.pruneRevisions.go=[\"" + last + "\"]"}
 	if _, err := renderLifetimeWithFile(t, retained, file, wrong...); err == nil || !strings.Contains(err.Error(), "retained execution template definition") {

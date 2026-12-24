@@ -148,7 +148,12 @@ that covers every revision with live environments first.
    mismatch; do not reset or delete them to bypass validation. Run the same
    provider version on all replicas. Environments carry an `ExecutorOutdated`
    condition until their executor is replaced, and report `Ready=False` briefly
-   during that replacement, as described after these steps.
+   during that replacement, as described after these steps. The provider copies
+   each environment's recipe from the retained `lifetime.json` history; an
+   environment whose revision is missing from that history reports
+   `Ready=False` with reason `RecipeUnavailable`. An environment whose recorded
+   recipe no longer passes this release's template validation reports
+   `Ready=False` with reason `RecipeRejected` and keeps its workspace.
 
 5. Releases before this one kept a security generation high-water mark in the
    `mecatl-execution-security-authority` ConfigMap. The provider no longer reads
@@ -339,9 +344,8 @@ workspace data you need first.
    Steps 1 to 3 of this procedure already did the
    [pruning procedure's](#prune-an-unused-retained-revision) retirement step.
    Its inspection step is optional here: the chart repeats those checks and
-   fails if the provider Deployment hasn't observed zero replicas or an
-   execution Pod or PVC remains. Omit
-   `prune-values.yaml` from later upgrades.
+   fails if an execution Pod or PVC remains. Omit `prune-values.yaml` from
+   later upgrades.
 6. Set `execution.templateRevision` in the `mecak8s` values to the regenerated
    key, then upgrade `mecak8s` to the same release. Helm restores the replica
    count from `replicaCount` in your values. `kubectl scale` in step 2 took
@@ -373,7 +377,10 @@ the same upgrade that adds the next revision. Keep every definition still used
 by an environment. The chart requires explicit `maintenance.pruneRevisions`
 consent for each removed ID/revision pair; ordinary upgrades reject any
 removal. The combined rendered `templates.yaml` and `lifetime.json` must also
-fit within Kubernetes's 1 MiB ConfigMap data limit. This procedure requires
+fit within Kubernetes's 1 MiB ConfigMap data limit. Pruning only stops new
+environments from using the revision: the chart's checks for remaining
+allocations are best effort, and an environment that still uses the revision
+keeps running from the recipe recorded on it. This procedure requires
 storage deletion for allocations of the revision being pruned. If that data
 must remain, keep the definition instead.
 
@@ -383,20 +390,16 @@ must remain, keep the definition instead.
    unreferenced allocations itself unless they carry `ReclaimBlocked`. Unless
    the revision is revoked, it also deletes the PVC of each allocation you
    retire. Keep unrelated workspaces, including surviving revisions of the same
-   ID. Stop client traffic and scale the provider to zero as in the upgrade
-   procedure; keep it stopped through Helm apply. Lookup and apply do not form a
-   transaction.
-2. Verify that the existing Deployment has observed its zero-replica
-   generation. An orphan executor/PVC without an identifiable allocation, or
-   an environment of the removed revision, blocks pruning. A Pod or PVC with execution
+   ID. Stop client traffic and scale the provider to zero as the upgrade
+   procedure requires.
+2. An orphan executor/PVC without an identifiable allocation, or an
+   environment of the removed revision, blocks pruning. A Pod or PVC with execution
    labels or an `ExecutionEnvironment` owner reference must have a nonempty
    `execution.mecatl.dev/environment` label and verifiable allocation identity.
    Ordinary resources without execution evidence and verified allocations of
    other IDs do not block pruning. Inspect the live resources before continuing:
 
    ```sh
-   kubectl --namespace <NAMESPACE> get deployment mecatl-execution \
-     -o jsonpath='{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.spec.replicas}{" "}{.status.replicas}{"\n"}'
    kubectl --namespace <NAMESPACE> get executionenvironments,pods,pvc
    ```
 

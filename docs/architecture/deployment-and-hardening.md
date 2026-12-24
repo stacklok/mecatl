@@ -103,14 +103,20 @@ ResourceQuota budgets are explicit operator configuration, or operator-owned
 when `resourceGovernance.enabled` is false. The combined template/history
 ConfigMap has a Kubernetes 1 MiB data limit. The selectable catalog remains
 bounded to 64 items while retained-only history is bounded by storage bytes.
-Startup validates every retained allocation's exact template and digest, then
-checks each distinct RuntimeClass and StorageClass required by selectable recipes
-or existing allocations once, including allocations of ineligible revisions.
-Unused ineligible history is skipped. A missing required class blocks global
-provider startup; there is no
-per-allocation startup isolation or runtime fallback. Pruning checks the removed
-revision against retained CRs and
-resolved PVC/Pod identities under observed provider quiescence. Execution labels
+Each environment snapshots its recipe in immutable `spec.recipe`; the provider
+rehashes it against `templateDigest` before every use and fences a mismatch. A
+matching recipe that the running release's validation rejects is refused with
+`RecipeRejected` but not fenced. Environments created before the snapshot are
+backfilled once from retained `lifetime.json` history. After creation the catalog
+supplies only revocation and `workspaceRetention`; a revision missing from it
+retains its workspace. The first replica that sees a revision revoked sets sticky
+`spec.revoked` on its environments.
+Startup checks each distinct RuntimeClass and StorageClass required by selectable
+recipes or existing allocations once, including allocations of ineligible
+revisions. Unused ineligible history is skipped. A missing required class blocks
+global provider startup; there is no runtime fallback. Pruning only prevents new
+environments. As a best-effort guard, it checks the removed revision against
+retained CRs and resolved PVC/Pod identities. Execution labels
 or an `ExecutionEnvironment` owner reference without an environment label block
 pruning; ordinary resources without execution evidence and verified unrelated
 workspaces remain intact. The offline `deploy/execution-templates` generator and

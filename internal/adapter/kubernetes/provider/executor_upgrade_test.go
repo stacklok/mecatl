@@ -266,6 +266,43 @@ func TestReconcilerReplacesIdleOutdatedExecutorsUnderACap(t *testing.T) {
 	}
 }
 
+func TestHeldRejectedUpgradesDoNotConsumeTheCap(t *testing.T) {
+	rejected := testProfiles().byName["go"].Spec
+	rejected.MaxFileBytes = 64 << 20
+	for name, tc := range map[string]struct {
+		mutate func(*unstructured.Unstructured)
+		admit  bool
+	}{
+		"rejected": {func(e *unstructured.Unstructured) { setTestRecipe(e, rejected) }, true},
+		"mismatch": {setSpec("2Gi", recipeField, "storageSize"), false},
+		"healthy":  {func(*unstructured.Unstructured) {}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			for _, suffix := range []string{"a", "b"} {
+				peer := testEnvironment()
+				peer.SetName("exec-peer-" + suffix)
+				_ = unstructured.SetNestedMap(peer.Object, map[string]any{
+					"id":    upgradeOperationPrefix + suffix,
+					"type":  replaceExecutor,
+					"phase": "Quiescing",
+				}, "status", "lifecycleOperation")
+				_ = unstructured.SetNestedField(peer.Object, fenceHealthy, "status", "fenceState")
+				tc.mutate(peer)
+				_, err := f.environments().Create(t.Context(), peer, metav1.CreateOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.r.upgrades.limit = 2
+			f.reconcile(t)
+			if hasLifecycleOperation(f.get(t)) != tc.admit {
+				t.Fatalf("admitted = %v, want %v", !tc.admit, tc.admit)
+			}
+		})
+	}
+}
+
 func TestExecutorNewerThanTheProviderIsNotReplaced(t *testing.T) {
 	f := newUpgradeFixture(t)
 	f.r.buildID, f.store.buildID = "v1.2.0", "v1.2.0"

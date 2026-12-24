@@ -163,7 +163,7 @@ func (r *Reconciler) unreferencedRetirement(
 		return unreferencedRetirement{blocker: "ExecutorFenced"}, q
 	case hasLifecycleOperation(o):
 		return unreferencedRetirement{}, q
-	case r.profiles.isRevoked(o):
+	case r.profiles.revoked(o):
 		return unreferencedRetirement{blocker: "TemplateRevoked"}, q
 	case isFenced(o):
 		return unreferencedRetirement{blocker: "ExecutorFenced"}, q

@@ -108,6 +108,7 @@ spec:
         - --namespace={{ .Release.Namespace }}
         - --executor-service-account={{ include "mecatl-execution.executorServiceAccount" . }}
         - --templates=/etc/mecatl-execution/templates.yaml
+        - --template-history=/etc/mecatl-execution/lifetime.json
         - --tls-directory=/etc/mecatl-execution/security
         - --security-manifest-configmap={{ $manifestName }}
         - --security-reload-interval={{ .Values.provider.securityReloadInterval }}
@@ -145,6 +146,10 @@ spec:
 {{ toYaml .Values.provider.resources | indent 10 }}
         volumeMounts:
         - {name: templates, mountPath: /etc/mecatl-execution/templates.yaml, subPath: templates.yaml, readOnly: true}
+        - name: templates
+          mountPath: /etc/mecatl-execution/lifetime.json
+          subPath: lifetime.json
+          readOnly: true
         - {name: security, mountPath: /etc/mecatl-execution/security, readOnly: true}
         - {name: executor-client, mountPath: /etc/mecatl-execution/executor-client, readOnly: true}
         - {name: tmp, mountPath: /tmp}
