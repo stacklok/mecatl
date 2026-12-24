@@ -31,6 +31,26 @@ func newResp(status int, body string) *http.Response {
 
 const testBaseURL = "http://127.0.0.1:14000/v1"
 
+func listBody(t *testing.T, body string) []Model {
+	t.Helper()
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return newResp(http.StatusOK, body), nil
+	})}
+	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	return models
+}
+
+func modelsByID(models []Model) map[string]Model {
+	byID := make(map[string]Model, len(models))
+	for _, m := range models {
+		byID[m.ID] = m
+	}
+	return byID
+}
+
 func TestListModels_MappingFromFixture(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/models.json")
 	if err != nil {
@@ -56,10 +76,7 @@ func TestListModels_MappingFromFixture(t *testing.T) {
 	if len(models) != 3 {
 		t.Fatalf("got %d models, want 3", len(models))
 	}
-	byID := map[string]Model{}
-	for _, m := range models {
-		byID[m.ID] = m
-	}
+	byID := modelsByID(models)
 	if got := byID["claude-sonnet-4-6"].DisplayName; got != "Claude Sonnet 4.6" {
 		t.Errorf("DisplayName = %q", got)
 	}
@@ -76,25 +93,65 @@ func TestListModels_MappingFromFixture(t *testing.T) {
 	}
 }
 
-func TestListModels_PreservesDeclaredInputModalities(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return newResp(http.StatusOK, `{"data":[{"id":"text-only","input":["text"]},{"id":"no-input","input":[]}]}`), nil
-	})}
+func TestListModels_LlamaServerFixtures(t *testing.T) {
+	for file, want := range map[string][]string{
+		"llama-text-models.json":       {"text"},
+		"llama-multimodal-models.json": {"text", "image", "audio", "video"},
+	} {
+		t.Run(file, func(t *testing.T) {
+			fixture, err := os.ReadFile("testdata/" + file)
+			if err != nil {
+				t.Fatalf("read fixture: %v", err)
+			}
+			models := listBody(t, string(fixture))
+			if len(models) != 1 {
+				t.Fatalf("got %d models, want 1", len(models))
+			}
+			if got := models[0].InputModalities; !slices.Equal(got, want) {
+				t.Errorf("InputModalities = %v, want %v", got, want)
+			}
+		})
+	}
+}
 
-	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
+func TestListModels_InputModalities(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry string
+		want  []string // nil means unknown
+	}{
+		{"input", `{"id":"m","input":["text"]}`, []string{"text"}},
+		{"input empty", `{"id":"m","input":[]}`, []string{}},
+		{"architecture", `{"id":"m","architecture":{"input_modalities":["text"]}}`, []string{"text"}},
+		{"architecture empty", `{"id":"m","architecture":{"input_modalities":[]}}`, []string{}},
+		{"input wins", `{"id":"m","input":["text","audio"],"architecture":{"input_modalities":["text"]}}`, []string{"text", "audio"}},
+		{"neither", `{"id":"m"}`, nil},
+		{"architecture without input_modalities", `{"id":"m","architecture":{"output_modalities":["text"]}}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			models := listBody(t, `{"data":[`+tc.entry+`]}`)
+			if len(models) != 1 {
+				t.Fatalf("got %d models, want 1", len(models))
+			}
+			got := models[0].InputModalities
+			if (got == nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
+				t.Errorf("InputModalities = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
-	if len(models) != 2 {
-		t.Fatalf("got %d models, want 2", len(models))
-	}
-	if got, want := models[0].InputModalities, []string{"text"}; !slices.Equal(got, want) {
-		t.Errorf("text-only InputModalities = %v, want %v", got, want)
-	}
-	if models[1].InputModalities == nil {
-		t.Error("explicit empty input declaration became nil (unknown)")
-	} else if len(models[1].InputModalities) != 0 {
-		t.Errorf("empty input declaration = %v, want []", models[1].InputModalities)
+}
+
+func TestListModels_UnexpectedArchitectureIsUnknown(t *testing.T) {
+	for _, arch := range []string{`"llama"`, `null`, `{"input_modalities":"text"}`} {
+		t.Run(arch, func(t *testing.T) {
+			byID := modelsByID(listBody(t, `{"data":[{"id":"odd","architecture":`+arch+`},{"id":"ok","input":["text"]}]}`))
+			if m, ok := byID["odd"]; !ok || m.InputModalities != nil {
+				t.Errorf("odd = %+v (present %v), want present with nil InputModalities", m, ok)
+			}
+			if _, ok := byID["ok"]; !ok {
+				t.Error("valid entry dropped from the listing")
+			}
+		})
 	}
 }
 
@@ -108,17 +165,7 @@ func TestListModels_ReasoningEfforts(t *testing.T) {
 		`{"id":"reasoning-without-efforts","reasoning":{"mandatory":false}},` +
 		`{"id":"null-reasoning","reasoning":null},` +
 		`{"id":"absent"}]}`
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return newResp(http.StatusOK, body), nil
-	})}
-	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
-	byID := map[string]Model{}
-	for _, m := range models {
-		byID[m.ID] = m
-	}
+	byID := modelsByID(listBody(t, body))
 	for _, tc := range []struct {
 		id     string
 		listed bool
@@ -156,13 +203,7 @@ func TestListModels_NoBearerToken_NoAuthHeader(t *testing.T) {
 }
 
 func TestListModels_EmptyData(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return newResp(http.StatusOK, `{"object":"list","data":[]}`), nil
-	})}
-	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
+	models := listBody(t, `{"object":"list","data":[]}`)
 	if len(models) != 0 {
 		t.Fatalf("got %d models, want 0", len(models))
 	}
@@ -294,13 +335,7 @@ func TestListModels_ContextCancelIsError(t *testing.T) {
 
 func TestListModels_EmptyIDSkipped(t *testing.T) {
 	body := `{"data":[{"id":"","display_name":"ghost"},{"id":"real-model","display_name":"Real"}]}`
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return newResp(http.StatusOK, body), nil
-	})}
-	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
+	models := listBody(t, body)
 	if len(models) != 1 || models[0].ID != "real-model" {
 		t.Fatalf("empty-id entry not skipped: %+v", models)
 	}
@@ -321,13 +356,7 @@ func TestListModels_ControlBytesStripped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal fixture: %v", err)
 	}
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return newResp(http.StatusOK, string(payload)), nil
-	})}
-	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
+	models := listBody(t, string(payload))
 	if len(models) != 1 {
 		t.Fatalf("got %d models, want 1", len(models))
 	}
@@ -349,13 +378,7 @@ func TestListModels_PerFieldTruncation(t *testing.T) {
 	bigID := strings.Repeat("a", maxIDRunes+50)
 	bigName := strings.Repeat("b", maxNameRunes+50)
 	body := `{"data":[{"id":"` + bigID + `","display_name":"` + bigName + `"}]}`
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return newResp(http.StatusOK, body), nil
-	})}
-	models, err := NewLister(testBaseURL, "", client).ListModels(context.Background())
-	if err != nil {
-		t.Fatalf("ListModels: %v", err)
-	}
+	models := listBody(t, body)
 	if len(models) != 1 {
 		t.Fatalf("got %d models, want 1", len(models))
 	}
