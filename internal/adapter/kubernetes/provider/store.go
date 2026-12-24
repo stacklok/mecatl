@@ -20,7 +20,6 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
-	"github.com/stacklok/mecatl/internal/buildinfo"
 )
 
 // ExecutionEnvironmentGVR identifies the private execution-environment CRD.
@@ -45,7 +44,6 @@ type Store struct {
 	security  *SecurityManager
 	namespace string
 	now       func() time.Time
-	buildID   string
 }
 
 // NewStore constructs a namespace-scoped execution state store.
@@ -55,7 +53,6 @@ func NewStore(client dynamic.Interface, namespace string, profiles *Profiles) *S
 		profiles:  profiles,
 		namespace: namespace,
 		now:       func() time.Time { return time.Now().UTC() },
-		buildID:   buildinfo.BuildID,
 	}
 }
 
@@ -475,14 +472,18 @@ func epochMatches(o *unstructured.Unstructured, expected uint64) bool {
 }
 
 func conditionTrue(o *unstructured.Unstructured, name string) bool {
+	return trueCondition(o, name) != nil
+}
+
+func trueCondition(o *unstructured.Unstructured, name string) map[string]any {
 	conds, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
 	for _, raw := range conds {
 		m, ok := raw.(map[string]any)
 		if ok && text(m, "type") == name && text(m, "status") == "True" {
-			return true
+			return m
 		}
 	}
-	return false
+	return nil
 }
 func text(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 func textNested(m map[string]any, p ...string) string {

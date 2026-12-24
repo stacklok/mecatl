@@ -275,7 +275,7 @@ func (s *Store) AcquireRun(ctx context.Context, ref kubernetes.EnvironmentRef, c
 			}
 		}
 		var upgradeErr error
-		replacing, upgradeErr = s.upgradeForRun(ctx, o)
+		replacing, upgradeErr = s.upgradeForRun(o)
 		if replacing || upgradeErr != nil {
 			return upgradeErr
 		}
