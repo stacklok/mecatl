@@ -424,9 +424,6 @@ func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
 		{"orphan pod", "cannot identify orphan", func(m map[string]map[string]any) {
 			m["Pod/orphan"] = map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "orphan", "namespace": "ns", "labels": map[string]any{"execution.mecatl.dev/environment": "missing"}}}
 		}},
-		{"active deployment", "quiesce the execution provider", func(m map[string]map[string]any) {
-			m["Deployment/test-mecatl-execution"]["spec"].(map[string]any)["replicas"] = int64(1)
-		}},
 		{"missing history", "missing lifetime.json history", func(m map[string]map[string]any) {
 			delete(m["ConfigMap/test-mecatl-execution-templates"]["data"].(map[string]any), "lifetime.json")
 		}},
@@ -453,6 +450,7 @@ func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
 			status := m["Deployment/test-mecatl-execution"]["status"].(map[string]any)
 			status["observedGeneration"], status["readyReplicas"] = int64(1), int64(1)
 		},
+		"running provider": addRunningProvider,
 	} {
 		objects := map[string]map[string]any{}
 		for k, obj := range retained {
@@ -622,18 +620,20 @@ func TestChartRetainedLifetime(t *testing.T) {
 			}
 		})
 	}
+	running := make(map[string]map[string]any, len(retained))
+	for key, obj := range retained {
+		running[key] = (&unstructured.Unstructured{Object: obj}).DeepCopy().Object
+	}
+	addRunningProvider(running)
+	if _, err := renderLifetime(t, running, "--is-upgrade"); err != nil {
+		t.Fatalf("upgrade with the provider running was refused: %v", err)
+	}
 	tests := []struct {
 		name   string
 		mutate func(map[string]map[string]any)
 		args   []string
 		want   string
 	}{
-		{name: "active provider deployment", mutate: func(m map[string]map[string]any) {
-			m["Deployment/test-mecatl-execution"] = map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "test-mecatl-execution", "namespace": "ns"}, "spec": map[string]any{"replicas": 2}}
-		}, want: "quiesce the execution provider"},
-		{name: "provider pod still terminating", mutate: func(m map[string]map[string]any) {
-			m["Pod/provider"] = map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "provider", "namespace": "ns", "deletionTimestamp": "2026-09-21T00:00:00Z", "labels": map[string]any{"app.kubernetes.io/name": "test-mecatl-execution"}}}
-		}, want: "wait for all execution provider Pods"},
 		{name: "surviving pod without CR", mutate: func(m map[string]map[string]any) {
 			delete(m, "ExecutionEnvironment/exec-test")
 			delete(m, authority)
@@ -1327,5 +1327,36 @@ func TestChartTemplateWorkspaceRetention(t *testing.T) {
 		if _, err := renderLifetime(t, nil, "--set-string", key+"="+value); err == nil {
 			t.Fatalf("invalid workspaceRetention accepted: %q", value)
 		}
+	}
+}
+
+// addRunningProvider adds a provider mid-rollout: two Ready replicas and one terminating Pod.
+func addRunningProvider(m map[string]map[string]any) {
+	const name = "test-mecatl-execution"
+	m["Deployment/"+name] = map[string]any{
+		"apiVersion": "apps/v1",
+		"kind":       "Deployment",
+		"metadata": map[string]any{
+			"name":      name,
+			"namespace": "ns",
+			"labels":    map[string]any{"app.kubernetes.io/managed-by": "Helm"},
+			"annotations": map[string]any{
+				"meta.helm.sh/release-name":      "test",
+				"meta.helm.sh/release-namespace": "ns",
+			},
+		},
+		"spec":   map[string]any{"replicas": int64(2)},
+		"status": map[string]any{"replicas": int64(3), "readyReplicas": int64(2)},
+	}
+	for _, pod := range []string{"provider-new", "provider-old", "provider-terminating"} {
+		metadata := map[string]any{
+			"name":      pod,
+			"namespace": "ns",
+			"labels":    map[string]any{"app.kubernetes.io/name": name},
+		}
+		if pod == "provider-terminating" {
+			metadata["deletionTimestamp"] = "2026-09-21T00:00:00Z"
+		}
+		m["Pod/"+pod] = map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": metadata}
 	}
 }

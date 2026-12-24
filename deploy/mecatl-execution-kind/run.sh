@@ -502,12 +502,8 @@ go_revision=$(dev env CGO_ENABLED=0 go run -trimpath ./deploy/execution-template
 case "$go_revision" in v1-*) ;; *) echo "missing generated go template revision" >&2; exit 1 ;; esac
 printf '%s\n' "$go_revision" >"$state/go-template-revision"
 
-# The chart requires a quiesced provider for every upgrade. On explicit
-# task-owned resume, stop only this fixture's provider and retain Pods/PVCs
-# belonging to existing execution environments.
+# On explicit task-owned resume, the provider keeps serving while Helm rolls it.
 if [ -n "$resume" ] && kube -n execution-qualification get deployment/mecatl-execution >/dev/null 2>&1; then
-  kube -n execution-qualification scale deployment/mecatl-execution --replicas=0
-  kube -n execution-qualification wait --for=delete pod -l app.kubernetes.io/name=mecatl-execution --timeout=4m
   # A previous interrupted qualification may have published a policy with
   # kubectl client-side apply. Return only this release-owned manifest's field
   # ownership to Helm before upgrading; preserve its data until Helm writes the
@@ -526,10 +522,6 @@ helm_kube "$@" \
   --set provider.imagePullPolicy=IfNotPresent \
   --set-file provider.securityManifest="$state/pki/manifest.json" \
   --wait --timeout=4m
-if [ -n "$resume" ]; then
-  kube -n execution-qualification scale deployment/mecatl-execution --replicas=2
-  kube -n execution-qualification rollout status deployment/mecatl-execution --timeout=4m
-fi
 # The API server refuses creates under a ResourceQuota until the quota controller
 # has computed both its hard limits and its usage for every listed resource; for
 # the custom ExecutionEnvironment count that waits on CRD discovery. A test that

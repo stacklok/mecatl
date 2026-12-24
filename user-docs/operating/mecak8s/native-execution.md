@@ -792,7 +792,7 @@ supported retirement and storage-deletion workflow for affected allocations.
 Keep their data if disposal is not authorized. For an unused revision, mark it
 deprecated or revoked in `template-values.yaml`, select another eligible default
 (or omit the default for a wholly ineligible ID), and update any explicit
-`mecak8s` pin through a reviewed deployment. Use the quiesced lifecycle procedure
+`mecak8s` pin through a reviewed deployment. Use the lifecycle upgrade procedure
 to apply configuration; retain the immutable recipe unless explicit pruning is
 safe. A deprecated or revoked revision with an allocation still requires its
 classes. There is no runtime fallback or per-allocation startup isolation.
