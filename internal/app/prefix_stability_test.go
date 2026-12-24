@@ -306,10 +306,11 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 			t.Fatalf("requests = %d, want 4", len(requests))
 		}
 		assertRequestsAppendOnly(t, requests)
+		unmappedRootTag := `<project-instructions scope=".">`
 		rootTag := prefixTag("AGENTS.md", ".")
 		for i, req := range requests {
 			if !reflect.DeepEqual(prefixIndices(req, "PFX-ROOT"), []int{0}) || !reflect.DeepEqual(prefixIndices(req, "PFX-WEB"), []int{1}) ||
-				!strings.HasPrefix(req.Messages[0].Text, rootTag) || !strings.HasPrefix(req.Messages[1].Text, rootTag) {
+				!strings.HasPrefix(req.Messages[0].Text, unmappedRootTag) || !strings.HasPrefix(req.Messages[1].Text, rootTag) {
 				t.Fatalf("request %d: starting guidance not both turn-0 fragments at scope \".\": %+v", i, req.Messages[:2])
 			}
 			if want := map[bool]int{true: 1, false: 0}[i >= 1]; len(prefixIndices(req, "PFX-SRC")) != want {

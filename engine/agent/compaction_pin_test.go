@@ -346,7 +346,7 @@ func TestNestedInstructionSurvivesAutoCompaction(t *testing.T) {
 				if sess, err = snap.Restore(); err != nil {
 					t.Fatal(err)
 				}
-				if len(sess.InstructionSnapshot().Scopes) != 0 {
+				if len(sess.InstructionSnapshot().Entries) != 0 {
 					t.Fatal("discovery snapshot unexpectedly persisted")
 				}
 			}

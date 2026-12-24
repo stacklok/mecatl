@@ -331,7 +331,7 @@ func TestCompactionAnchorPredicateNestedInstructionVsScheduledDelivery(t *testin
 		want bool
 	}{
 		{"scheduled delivery", harness("Scheduled run: check the nightly build", nil), true},
-		{"nested instruction", harness("ENGINE-RULES", &session.InstructionMeta{SourceID: "ws", Directory: "engine"}), false},
+		{"nested instruction", harness("ENGINE-RULES", &session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine"}}), false},
 		{"nested notice", harness("Project instructions: additional guidance unavailable", &session.InstructionMeta{NoticeKind: session.InstructionNoticeUnavailable}), false},
 		{"principal prompt", session.NewUserMessage("fix it"), true},
 	} {

@@ -51,11 +51,11 @@ func TestCombineDeselectedSourceInstructionsRevokedOnResume(t *testing.T) {
 		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
 	}
 	persisted := map[string]session.InstructionMeta{
-		"KEPT-RULES": {SourceID: "kept", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10},
-		"GONE-RULES": {SourceID: "gone", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10},
+		"KEPT-RULES": {InstructionKey: session.InstructionKey{SourceID: "kept", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 10},
+		"GONE-RULES": {InstructionKey: session.InstructionKey{SourceID: "gone", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 10},
 	}
 	both := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{source("kept"), source("gone")}}
-	if _, ok := prompt.AdmitPersistedInstruction(both, persisted["GONE-RULES"]); !ok {
+	if !prompt.AdmitPersistedInstruction(both, persisted["GONE-RULES"]) {
 		t.Fatal("selected source rejected its own persisted instruction")
 	}
 	deselected := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{source("kept")}}
@@ -70,18 +70,18 @@ func TestCombineDeselectedSourceInstructionsRevokedOnResume(t *testing.T) {
 
 func TestProjectAdmissionRevocationStripsScopedInstructions(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	meta := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10}
+	meta := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 10}
 	for _, policy := range []HarnessProvenancePolicy{{Fixed: harnessProjectTier}, {PreserveAllowed: []string{harnessProjectTier}}} {
 		t.Run(fmt.Sprintf("%+v", policy), func(t *testing.T) {
 			fixed := fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, provenance: policy, projectAdmitted: true}
-			if _, ok := prompt.AdmitPersistedInstruction(fixed, meta); !fixed.TargetScoped() || !ok {
+			if !fixed.TargetScoped() || !prompt.AdmitPersistedInstruction(fixed, meta) {
 				t.Fatal("admitted project source must discover and admit its scopes")
 			}
 			fixed.projectAdmitted = false
 			if fixed.TargetScoped() {
 				t.Fatal("revoked project source still reports scoped discovery")
 			}
-			if _, ok := fixed.AdmitPersistedInstruction(meta); ok {
+			if fixed.AdmitPersistedInstruction(meta) {
 				t.Fatal("revoked project source admitted persisted instruction")
 			}
 			request, conversation := resumeWithPersistedInstructions(t, ws, fixed, map[string]session.InstructionMeta{"NESTED-RULES": meta})
@@ -106,20 +106,20 @@ func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories [
 	return a.inner.DiscoverScopes(ctx, directories, state, maxContentBytes)
 }
 
-func (a opaqueScopedAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool) {
+func (a opaqueScopedAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
 	return a.inner.AdmitPersistedInstruction(meta)
 }
 
 func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	meta := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10}
+	meta := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 10}
 	fixed := fixedInstructionAssembler{
 		id:         "project",
 		inner:      opaqueScopedAssembler{inner: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}},
 		provenance: HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier}},
 	}
-	if remapped, ok := fixed.AdmitPersistedInstruction(meta); ok || remapped != "" {
-		t.Fatalf("unadmitted project source admitted persisted instruction: %q %v", remapped, ok)
+	if fixed.AdmitPersistedInstruction(meta) {
+		t.Fatal("unadmitted project source admitted persisted instruction")
 	}
 	request, conversation := resumeWithPersistedInstructions(t, ws, fixed, map[string]session.InstructionMeta{"OPAQUE-RULES": meta})
 	if strings.Contains(request, "OPAQUE-RULES") || strings.Contains(conversation, "OPAQUE-RULES") {
@@ -192,16 +192,18 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 	if _, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	sourceID, ok := prompt.AdmitPersistedInstruction(run, meta)
-	if !ok || sourceID == "" || sourceID != meta.SourceID {
-		t.Fatalf("persisted instruction not admitted with stable SourceID: %q %v (was %q)", sourceID, ok, meta.SourceID)
+	if !prompt.AdmitPersistedInstruction(run, meta) {
+		t.Fatalf("persisted instruction not admitted with stable SourceID (was %q)", meta.SourceID)
 	}
 	stale := meta
 	stale.SourceID = "binding:stale"
-	if _, ok := prompt.AdmitPersistedInstruction(run, stale); ok {
+	if prompt.AdmitPersistedInstruction(run, stale) {
 		t.Fatal("unknown source admitted after restart")
 	}
-	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: sourceID, Directory: meta.Directory, File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true})
+	if state.Entries == nil {
+		state.Entries = map[session.InstructionKey]session.InstructionEntry{}
+	}
+	state.Entries[meta.InstructionKey] = session.InstructionEntry{File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true}
 	again, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested", "other"}, state, 65536)
 	text := fmt.Sprint(again)
 	if err != nil || strings.Contains(text, "SELECTED-NESTED") || !strings.Contains(text, "SELECTED-OTHER") || strings.Contains(text, "LOWER-OTHER") {

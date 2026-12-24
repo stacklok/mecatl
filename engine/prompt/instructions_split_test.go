@@ -133,7 +133,7 @@ func TestProjectInstructionsOmittedRendersEmptyBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Seed the rest of the content budget as used by an earlier scope.
-	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: "other", Directory: "x", Examined: true, Bytes: 59})
+	state.Entries[session.InstructionKey{SourceID: "other", Directory: "x", Scope: "x"}] = session.InstructionEntry{Examined: true, Bytes: 59}
 	msgs, rows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"nested"}, state, 64)
 	if err != nil || len(msgs) != 1 || len(rows) != 1 {
 		t.Fatalf("messages=%v rows=%v err=%v", msgs, rows, err)
@@ -158,10 +158,17 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 	if err != nil || len(root) != 2 || len(rootRows) != 2 {
 		t.Fatalf("root: messages=%v rows=%v err=%v", root, rootRows, err)
 	}
-	for i, want := range []string{"source root", "execution root"} {
+	rootWants := []struct{ header, body string }{
+		{`<project-instructions scope=".">`, "source root"},
+		{`<project-instructions path="AGENTS.md" scope=".">`, "execution root"},
+	}
+	for i, want := range rootWants {
 		m := root[i]
-		if !strings.HasPrefix(m.Text, `<project-instructions path="AGENTS.md" scope=".">`+"\n"+want) || m.Instruction != nil || m.UserPromptProvenance != session.UserPromptProvenanceUnknown || rootRows[i].Directory != "." {
+		if m.Text != want.header+"\n"+want.body+"\n</project-instructions>" || m.Instruction != nil || m.UserPromptProvenance != session.UserPromptProvenanceUnknown || rootRows[i].Directory != "." {
 			t.Fatalf("root %d: %+v row=%+v", i, m, rootRows[i])
+		}
+		if !prompt.IsInjectedTurn0Fragment(m.Text) {
+			t.Fatalf("root %d not recognized as turn-0 fragment: %q", i, m.Text)
 		}
 	}
 
@@ -173,8 +180,8 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		header, body string
 		meta         session.InstructionMeta
 	}{
-		{`<project-instructions path="engine/AGENTS.md" scope="engine">`, "engine guidance", session.InstructionMeta{SourceID: "src@2", Directory: "website/engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: len("engine guidance"), Provenance: prompt.InstructionProvenanceProject}},
-		{`<project-instructions path="engine/sub/CLAUDE.md" scope="engine/sub">`, "sub guidance", session.InstructionMeta{SourceID: "src@2", Directory: "website/engine/sub", Scope: "engine/sub", File: "engine/sub/CLAUDE.md", Bytes: len("sub guidance"), Provenance: prompt.InstructionProvenanceProject}},
+		{`<project-instructions path="engine/AGENTS.md" scope="engine">`, "engine guidance", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website/engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: len("engine guidance"), Provenance: prompt.InstructionProvenanceProject}},
+		{`<project-instructions path="engine/sub/CLAUDE.md" scope="engine/sub">`, "sub guidance", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website/engine/sub", Scope: "engine/sub"}, File: "engine/sub/CLAUDE.md", Bytes: len("sub guidance"), Provenance: prompt.InstructionProvenanceProject}},
 	}
 	for i, want := range wants {
 		m := nested[i]
@@ -208,13 +215,16 @@ func TestDiscoverScopesSeededBytesCountAgainstBudget(t *testing.T) {
 	a := prompt.RootAssembler{Source: ws, SourceID: "ws@2", ExecPrefix: "."}
 	// A cold restart seeds the delivered scope from persisted metadata: no
 	// Text, only Bytes.
-	state := &session.InstructionSnapshot{Scopes: []session.InstructionScope{{SourceID: "ws@2", Directory: ".", Examined: true}, {SourceID: "ws@2", Directory: "big", File: "big/AGENTS.md", Examined: true, Bytes: 100}}}
+	state := &session.InstructionSnapshot{Entries: map[session.InstructionKey]session.InstructionEntry{
+		{SourceID: "ws@2", Directory: ".", Scope: "."}:     {Examined: true},
+		{SourceID: "ws@2", Directory: "big", Scope: "big"}: {File: "big/AGENTS.md", Examined: true, Bytes: 100},
+	}}
 	msgs, rows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"big", "other"}, state, 100)
 	if err != nil || ws.reads != 0 || len(msgs) != 1 || len(rows) != 1 || rows[0].HasGuidance {
 		t.Fatalf("seeded budget: reads=%d messages=%v err=%v", ws.reads, msgs, err)
 	}
 	if msgs[0].Text != "Project instructions: further scopes omitted (content budget exhausted)." || msgs[0].UserPromptProvenance != session.UserPromptProvenanceHarness ||
-		msgs[0].Instruction == nil || *msgs[0].Instruction != (session.InstructionMeta{SourceID: "ws@2", NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) {
+		msgs[0].Instruction == nil || *msgs[0].Instruction != (session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) {
 		t.Fatalf("content notice: %+v", msgs[0])
 	}
 }
@@ -254,29 +264,27 @@ func TestAdmitPersistedInstructionFailsClosed(t *testing.T) {
 		name     string
 		a        prompt.InstructionAssembler
 		meta     session.InstructionMeta
-		want     string
 		wantKeep bool
 	}{
-		{"nil", nil, session.InstructionMeta{SourceID: "ws@2"}, "", false},
-		{"nil global notice", nil, global, "", false},
-		{"non-scoped global notice", prompt.RulesAssembler{}, global, "", false},
-		{"sourceless root", prompt.RootAssembler{SourceID: "ws@2"}, session.InstructionMeta{SourceID: "ws@2"}, "", false},
-		{"sourceless root global notice", prompt.RootAssembler{SourceID: "ws@2"}, global, "", false},
-		{"exact source", root, session.InstructionMeta{SourceID: "ws@2", Directory: "a"}, "ws@2", true},
-		{"exact source notice", root, session.InstructionMeta{SourceID: "ws@2", NoticeKind: session.InstructionNoticeContentBudget}, "ws@2", true},
-		{"mismatched source", root, session.InstructionMeta{SourceID: "other@1"}, "", false},
-		{"mismatched source notice", root, session.InstructionMeta{SourceID: "other@1", NoticeKind: session.InstructionNoticeContentBudget}, "", false},
-		{"empty source id", prompt.RootAssembler{Source: ws, ExecPrefix: "."}, session.InstructionMeta{SourceID: "ws@2"}, "", false},
-		{"empty meta source id", root, session.InstructionMeta{}, "", false},
-		{"global notice", root, global, "", true},
-		{"scoped without admitter", plainScoped{}, session.InstructionMeta{SourceID: "ws@2"}, "", false},
-		{"scoped without admitter global notice", plainScoped{}, global, "", true},
+		{"nil", nil, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
+		{"nil global notice", nil, global, false},
+		{"non-scoped global notice", prompt.RulesAssembler{}, global, false},
+		{"sourceless root", prompt.RootAssembler{SourceID: "ws@2"}, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
+		{"sourceless root global notice", prompt.RootAssembler{SourceID: "ws@2"}, global, false},
+		{"exact source", root, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2", Directory: "a"}}, true},
+		{"exact source notice", root, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}, NoticeKind: session.InstructionNoticeContentBudget}, true},
+		{"mismatched source", root, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "other@1"}}, false},
+		{"mismatched source notice", root, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "other@1"}, NoticeKind: session.InstructionNoticeContentBudget}, false},
+		{"empty source id", prompt.RootAssembler{Source: ws, ExecPrefix: "."}, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
+		{"empty meta source id", root, session.InstructionMeta{}, false},
+		{"global notice", root, global, true},
+		{"scoped without admitter", plainScoped{}, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
+		{"scoped without admitter global notice", plainScoped{}, global, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, keep := prompt.AdmitPersistedInstruction(tc.a, tc.meta)
-			if got != tc.want || keep != tc.wantKeep {
-				t.Fatalf("got (%q, %v), want (%q, %v)", got, keep, tc.want, tc.wantKeep)
+			if keep := prompt.AdmitPersistedInstruction(tc.a, tc.meta); keep != tc.wantKeep {
+				t.Fatalf("got %v, want %v", keep, tc.wantKeep)
 			}
 		})
 	}
@@ -321,19 +329,19 @@ func TestMultiAssemblerScopedHelpers(t *testing.T) {
 	if !prompt.HasScopedDiscovery(two) {
 		t.Fatal("multi with a source must be scoped")
 	}
-	for meta, want := range map[session.InstructionMeta]string{
-		{SourceID: "one@2"}: "one@2",
-		{SourceID: "two@2"}: "two@2",
-		{NoticeKind: session.InstructionNoticeContentBudget}: "",
+	for _, meta := range []session.InstructionMeta{
+		{InstructionKey: session.InstructionKey{SourceID: "one@2"}},
+		{InstructionKey: session.InstructionKey{SourceID: "two@2"}},
+		{NoticeKind: session.InstructionNoticeContentBudget},
 	} {
-		if got, keep := prompt.AdmitPersistedInstruction(two, meta); !keep || got != want {
-			t.Fatalf("admit %+v = (%q, %v), want %q", meta, got, keep, want)
+		if !prompt.AdmitPersistedInstruction(two, meta) {
+			t.Fatalf("admit %+v = false, want true", meta)
 		}
 	}
-	if _, keep := prompt.AdmitPersistedInstruction(two, session.InstructionMeta{SourceID: "three@1"}); keep {
+	if prompt.AdmitPersistedInstruction(two, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "three@1"}}) {
 		t.Fatal("unknown source admitted")
 	}
-	if _, keep := prompt.AdmitPersistedInstruction(prompt.NewMultiAssembler(prompt.RulesAssembler{}), session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}); keep {
+	if prompt.AdmitPersistedInstruction(prompt.NewMultiAssembler(prompt.RulesAssembler{}), session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}) {
 		t.Fatal("global notice admitted without scoped discovery")
 	}
 }
@@ -376,7 +384,7 @@ func TestMultiAssemblerDiscoverScopes(t *testing.T) {
 		t.Fatalf("content notices: %v err=%v", notices, err)
 	}
 	for i, source := range []string{"full@1", "next@1"} {
-		if notices[i].Instruction == nil || *notices[i].Instruction != (session.InstructionMeta{SourceID: source, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) || notices[i].UserPromptProvenance != session.UserPromptProvenanceHarness {
+		if notices[i].Instruction == nil || *notices[i].Instruction != (session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: source}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) || notices[i].UserPromptProvenance != session.UserPromptProvenanceHarness {
 			t.Fatalf("content notice %d: %+v", i, notices[i])
 		}
 	}

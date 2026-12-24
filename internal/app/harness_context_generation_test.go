@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,38 +182,18 @@ func TestHarnessInstructionBindingIdentitySeparatesSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	entry := &commandBindingEntry{id: "one-session"}
 	selected := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{
 		fixedInstructionAssembler{id: "one", inner: prompt.RootAssembler{Source: one, SourceID: "shared", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
 		fixedInstructionAssembler{id: "two", inner: prompt.RootAssembler{Source: two, SourceID: "shared", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
 	}}
-	bound, _ := bindInstructionRoots(selected, entry)
+	bound, _ := bindInstructionRoots(selected)
 	messages, rows, err := bound.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(messages) != 2 || len(rows) != 2 || rows[0].SourceID == rows[1].SourceID {
 		t.Fatalf("two selected bindings must not share cached source scope: messages=%v rows=%v err=%v", messages, rows, err)
 	}
-	invalid, _ := bindInstructionRoots(prompt.RootAssembler{Source: one, ExecPrefix: "."}, entry)
+	invalid, _ := bindInstructionRoots(prompt.RootAssembler{Source: one, ExecPrefix: "."})
 	if _, _, err := invalid.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536); err == nil {
 		t.Fatal("binding minted a source ID for an unidentified source")
-	}
-}
-
-func TestForkCorrespondenceRejectsCustomReadersAndChangedBindings(t *testing.T) {
-	one, two := memfs.NewWorkspace("/same"), memfs.NewWorkspace("/same")
-	root := func(source tool.WorkspaceReader, id string, trusted bool) prompt.InstructionAssembler {
-		return fixedInstructionAssembler{id: "repository", inner: prompt.RootAssembler{Source: source, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true, repositoryBinding: trusted}
-	}
-	if correspondingInstructionRoots(root(one, "repository", false), root(two, "repository", false), nil, false) {
-		t.Fatal("custom sources with identical display roots inherited each other's snapshots")
-	}
-	if correspondingInstructionRoots(root(one, "repository", true), root(two, "other", true), nil, false) {
-		t.Fatal("a changed root identity inherited a repository snapshot")
-	}
-	if correspondingInstructionRoots(root(one, "repository", true), root(two, "repository", false), nil, false) {
-		t.Fatal("a custom rebound reader inherited the first-party snapshot")
-	}
-	if !correspondingInstructionRoots(root(one, "repository", true), root(two, "repository", true), nil, false) {
-		t.Fatal("admitted same-placement repository bindings must correspond without pointer equality")
 	}
 }
 
@@ -230,7 +211,7 @@ func TestHarnessGenerationRevisionDropsCachedInstructions(t *testing.T) {
 	}
 	state := &session.InstructionSnapshot{}
 	sessionID := session.SessionID("session")
-	assemble := func() string {
+	assemble := func(snapshot *session.InstructionSnapshot) string {
 		t.Helper()
 		binding, release, borrowErr := resolver.Borrow(t.Context(), sessionID, nil, "")
 		if borrowErr != nil {
@@ -238,15 +219,16 @@ func TestHarnessGenerationRevisionDropsCachedInstructions(t *testing.T) {
 		}
 		defer release()
 		g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "selected", ExecPrefix: "."}}
-		messages, _, assembleErr := g.Assemble(t.Context(), state, 65536)
+		messages, _, assembleErr := g.Assemble(t.Context(), snapshot, 65536)
 		if assembleErr != nil || len(messages) != 1 {
 			t.Fatalf("messages=%v err=%v", messages, assembleErr)
 		}
 		return messages[0].Text
 	}
-	first := assemble()
+	first := assemble(state)
 	// A child copied from this snapshot must not keep a source that the
-	// selected generation no longer admits, even when the binding revision is unchanged.
+	// selected generation no longer admits, even when the binding
+	// revision is unchanged.
 	binding, release, err := resolver.Borrow(t.Context(), sessionID, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -256,24 +238,24 @@ func TestHarnessGenerationRevisionDropsCachedInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	childState := *state
-	childState.Directories = append([]session.ExecPath(nil), state.Directories...)
-	childState.Scopes = append([]session.InstructionScope(nil), state.Scopes...)
+	childState.VisitedScopes = maps.Clone(state.VisitedScopes)
+	childState.Entries = maps.Clone(state.Entries)
 	selected := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: other, SourceID: "replacement", ExecPrefix: "."}}
 	messages, _, err := selected.Assemble(t.Context(), &childState, 65536)
 	release()
-	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, "other guidance") || strings.Contains(fmt.Sprint(messages), "old guidance") || len(childState.Scopes) != 1 {
-		t.Fatalf("removed source remained in copied child snapshot: messages=%v scopes=%v err=%v", messages, childState.Scopes, err)
+	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, "other guidance") || strings.Contains(fmt.Sprint(messages), "old guidance") || len(childState.Entries) != 1 {
+		t.Fatalf("removed source remained in copied child snapshot: messages=%v entries=%v err=%v", messages, childState.Entries, err)
 	}
 	if err := source.Write(t.Context(), "AGENTS.md", []byte("new guidance")); err != nil {
 		t.Fatal(err)
 	}
-	if second := assemble(); second != first {
+	if second := assemble(state); second != first {
 		t.Fatalf("same binding reread guidance: %q vs %q", first, second)
 	}
 	resolver.Retire(sessionID)
 	sessionID = "next-session"
-	if after := assemble(); !strings.Contains(after, "new guidance") || strings.Contains(after, "old guidance") {
-		t.Fatalf("changed binding reused stale scope: %q", after)
+	if after := assemble(&session.InstructionSnapshot{}); !strings.Contains(after, "new guidance") || strings.Contains(after, "old guidance") {
+		t.Fatalf("fresh session reused stale scope: %q", after)
 	}
 }
 

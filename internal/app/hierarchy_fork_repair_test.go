@@ -63,7 +63,7 @@ func TestBuildSamePlacementForkKeepsExaminedInstructions(t *testing.T) {
 	}
 }
 
-func TestForkCorrespondenceDoesNotReuseRetiredIncarnation(t *testing.T) {
+func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 	resolver, err := newHarnessCommandResolver(t.Context(), harnessKindPolicy{mode: harnessModeCombine}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -78,59 +78,103 @@ func TestForkCorrespondenceDoesNotReuseRetiredIncarnation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := parentBinding.(*resolvedCommandBinding)
-	original.context = &Config{harnessInstructions: root}
+	parentGen := generationInstructions{harnessGeneration: parentBinding.(*resolvedCommandBinding).generation, source: root}
+	bound, _ := bindInstructionRoots(root)
+	boundRoot := bound.(prompt.RootAssembler)
+	meta := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: boundRoot.SourceID, Directory: "nested", Scope: "nested"}}
+	if !parentGen.AdmitPersistedInstruction(meta) {
+		t.Fatal("active generation rejected its own bound SourceID")
+	}
+
+	// Retired generation must fail closed on both admission and assembly.
+	resolver.Retire("reused")
+	releaseParent()
+	if parentGen.AdmitPersistedInstruction(meta) {
+		t.Fatal("retired generation admitted persisted instruction")
+	}
+	if _, _, err := parentGen.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536); err == nil {
+		t.Fatal("retired generation assembled instructions")
+	}
+
+	// Unmapped SourceIDs in a snapshot are discarded on Assemble.
 	childBinding, releaseChild, err := resolver.Borrow(t.Context(), "child", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer releaseChild()
-	child := childBinding.(*resolvedCommandBinding)
-	child.context = &Config{harnessInstructions: root}
-
-	// Retired parent must not map sources into a child.
-	resolver.Retire("reused")
-	releaseParent()
-	if got := resolver.inheritedInstructionSources("reused", nil, "", child.generation.entry); len(got) != 0 {
-		t.Fatalf("retired parent mapped into child: %v", got)
+	state := &session.InstructionSnapshot{
+		VisitedScopes: map[session.ExecPath]struct{}{".": {}},
+		Entries: map[session.InstructionKey]session.InstructionEntry{
+			{SourceID: "binding:unmapped", Directory: ".", Scope: "."}: {File: "AGENTS.md", Text: "retired", Examined: true},
+		},
 	}
-
-	if err := resolver.Activate(t.Context(), "reused", nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	currentBinding, releaseCurrent, err := resolver.Borrow(t.Context(), "reused", nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseCurrent()
-	current := currentBinding.(*resolvedCommandBinding)
-	current.context = &Config{harnessInstructions: root}
-
-	// Changed selected source must not map into a child.
-	changed := root
-	changed.SourceID = "replaced"
-	child.context.harnessInstructions = changed
-	if got := resolver.inheritedInstructionSources("reused", nil, "", child.generation.entry); len(got) != 0 {
-		t.Fatalf("changed selected source mapped: %v", got)
-	}
-
-	// Matching active parent maps only its own selected source; unmapped IDs
-	// (such as another session's) are discarded on Assemble.
-	child.context.harnessInstructions = root
-	mapping := resolver.inheritedInstructionSources("reused", nil, "", child.generation.entry)
-	if len(mapping) != 1 {
-		t.Fatalf("active parent mapping = %v, want 1 entry", mapping)
-	}
-	state := &session.InstructionSnapshot{Directories: []session.ExecPath{"."}, Scopes: []session.InstructionScope{{SourceID: "binding:unmapped", Directory: ".", File: "AGENTS.md", Text: "retired", Examined: true}}}
-	g := generationInstructions{harnessGeneration: child.generation, source: root, inherited: mapping}
-	messages, _, err := g.Assemble(t.Context(), state, 65536)
+	childGen := generationInstructions{harnessGeneration: childBinding.(*resolvedCommandBinding).generation, source: root}
+	messages, _, err := childGen.Assemble(t.Context(), state, 65536)
 	if err != nil || strings.Contains(fmt.Sprint(messages), "retired") || !strings.Contains(fmt.Sprint(messages), "current") {
 		t.Fatalf("unmapped snapshot reused: messages=%v err=%v", messages, err)
 	}
+}
 
-	// Unrelated principal must not map sources into a child.
-	if got := resolver.inheritedInstructionSources("reused", &session.Principal{Issuer: "other", Subject: "other", GrantType: session.GrantTypeUser}, "", child.generation.entry); len(got) != 0 {
-		t.Fatalf("unrelated principal mapped: %v", got)
+func TestBuildGrandchildAndColdForkKeepPersistedInstructions(t *testing.T) {
+	ws := osfsWorkspaceForHierarchy(t)
+	if err := os.WriteFile(filepath.Join(ws.Root(), "nested/draft.txt"), []byte("draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := hcConfiguredFiles(t, ws)
+	cfg.Workspace = ws.Root()
+	cfg.AllowAllTools, cfg.GuardrailsDisabled = true, true
+	var requests []port.LLMRequest
+	cfg.MockProvider = mockllm.NewWith(
+		[]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { requests = append(requests, r) })},
+		mockllm.ToolCallTurn(session.ToolCall{ID: "r1", Name: "Read", Args: json.RawMessage(`{"path":"nested/draft.txt"}`)}),
+		mockllm.TextTurn("parent done"),
+		mockllm.TextTurn("grandchild done"),
+		mockllm.ToolCallTurn(session.ToolCall{ID: "r2", Name: "Read", Args: json.RawMessage(`{"path":"nested/draft.txt"}`)}),
+		mockllm.TextTurn("cold fork done"),
+	)
+	built, err := buildIsolated(t, t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer built.Close()
+
+	// Session A discovers nested/CLAUDE.md.
+	sessionA := harnessCreate(t, built, t.Context())
+	harnessRun(t, built, t.Context(), sessionA, "read draft")
+	if len(requests) != 2 || !strings.Contains(fmt.Sprint(requests[1].Messages), "NESTED-HIERARCHY") {
+		t.Fatalf("parent requests=%v", requests)
+	}
+
+	// Grandchild fork A -> B -> C preserves persisted nested guidance even
+	// though B never ran before C forked from it.
+	sessionB, err := built.Service.ForkSessionSuccessor(t.Context(), server.ForkSuccessorRequest{Source: sessionA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionC, err := built.Service.ForkSessionSuccessor(t.Context(), server.ForkSuccessorRequest{Source: sessionB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harnessRun(t, built, t.Context(), sessionC, "continue grandchild")
+	if len(requests) != 3 || strings.Count(fmt.Sprint(requests[2].Messages), "NESTED-HIERARCHY") != 1 {
+		t.Fatalf("grandchild fork lost persisted nested guidance: %v", requests[2].Messages)
+	}
+
+	// Cold fork after closing A's live session still admits A's persisted
+	// nested guidance without revoking or duplicating it on a repeat Read.
+	built.Service.CloseSession(sessionA)
+	coldFork, err := built.Service.ForkSessionSuccessor(t.Context(), server.ForkSuccessorRequest{Source: sessionA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harnessRun(t, built, t.Context(), coldFork, "read again")
+	if len(requests) != 5 {
+		t.Fatalf("requests=%d, want 5", len(requests))
+	}
+	for _, idx := range []int{3, 4} {
+		if got := strings.Count(fmt.Sprint(requests[idx].Messages), "NESTED-HIERARCHY"); got != 1 {
+			t.Fatalf("cold fork request[%d] nested count = %d, want 1: %v", idx, got, requests[idx].Messages)
+		}
 	}
 }
 
@@ -158,11 +202,10 @@ func TestBuildForkDiscardsRemovedBinding(t *testing.T) {
 	binds := 0
 	cfg.HarnessInstructionSources[0].Bind = func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
 		binds++
-		source := old
 		if binds > 1 {
-			source = replacement
+			return prompt.RootAssembler{Source: replacement, SourceID: "replacement", ExecPrefix: "."}, nil, nil
 		}
-		return prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}, nil, nil
+		return prompt.RootAssembler{Source: old, SourceID: "old", ExecPrefix: "."}, nil, nil
 	}
 	var requests []port.LLMRequest
 	cfg.MockProvider = mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { requests = append(requests, r) })},

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -4512,24 +4512,28 @@ func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps,
 	instructions := child.deps.Instructions
 	noFS := env.Ref().Kind == session.EnvKindNoFS
 	scoped := !noFS && engineprompt.HasScopedDiscovery(instructions)
-	type scopeKey struct {
-		sourceID  string
-		directory session.SourcePath
-	}
-	var dropped map[scopeKey]bool
-	history, droppedAny := session.StripProjectInstructions(history, func(meta session.InstructionMeta) bool {
-		ok := false
-		if scoped {
-			_, ok = engineprompt.AdmitPersistedInstruction(instructions, meta)
-		}
-		if !ok && !meta.IsNotice() {
-			if dropped == nil {
-				dropped = map[scopeKey]bool{}
+	var keepSource func(string) bool
+	if scoped {
+		var cache map[string]bool
+		keepSource = func(sourceID string) bool {
+			if keep, ok := cache[sourceID]; ok {
+				return keep
 			}
-			dropped[scopeKey{meta.SourceID, meta.Directory}] = true
+			if cache == nil {
+				cache = map[string]bool{}
+			}
+			meta := session.InstructionMeta{
+				InstructionKey: session.InstructionKey{SourceID: sourceID},
+			}
+			if sourceID == "" {
+				meta.NoticeKind = session.InstructionNoticeOther
+			}
+			keep := engineprompt.AdmitPersistedInstruction(instructions, meta)
+			cache[sourceID] = keep
+			return keep
 		}
-		return ok
-	})
+	}
+	history, droppedAny := session.StripProjectInstructions(history, keepSource)
 	var snapshot session.InstructionSnapshot
 	if caps.forkSession == nil || instructions == nil {
 		return history, snapshot
@@ -4537,23 +4541,27 @@ func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps,
 	snapshot = caps.forkSession.InstructionSnapshot()
 	if !scoped {
 		// Only the source assembler knows which source-relative ancestors
-		// correspond to starting guidance in an unmapped child.
-		snapshot.Directories = []session.ExecPath{"."}
-	} else if droppedAny {
-		// Allow a scoped child with a different source to rediscover guidance
-		// stripped from the parent source. A visited directory may sit below
-		// the stripped scope's directory, so keep only the root.
-		if slices.Contains(snapshot.Directories, ".") {
-			snapshot.Directories = []session.ExecPath{"."}
-		} else {
-			snapshot.Directories = nil
-		}
-	}
-	if dropped != nil {
-		// A stripped nested scope must not consume the child's content budget.
-		snapshot.Scopes = slices.DeleteFunc(snapshot.Scopes, func(scope session.InstructionScope) bool {
-			return dropped[scopeKey{scope.SourceID, scope.Directory}]
+		// correspond to starting guidance in an unmapped or NoFS child.
+		snapshot.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
+		maps.DeleteFunc(snapshot.Entries, func(key session.InstructionKey, _ session.InstructionEntry) bool {
+			return key.Scope != "."
 		})
+	} else {
+		prevLen := len(snapshot.Entries)
+		maps.DeleteFunc(snapshot.Entries, func(key session.InstructionKey, _ session.InstructionEntry) bool {
+			return key.SourceID == "" || !keepSource(key.SourceID)
+		})
+		if droppedAny || len(snapshot.Entries) < prevLen {
+			// Allow a scoped child with a different source to
+			// rediscover guidance stripped from the parent source.
+			// A visited scope may sit below a stripped scope, so
+			// keep only the root.
+			if _, ok := snapshot.VisitedScopes["."]; ok {
+				snapshot.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
+			} else {
+				snapshot.VisitedScopes = nil
+			}
+		}
 	}
 	return history, snapshot
 }

@@ -211,9 +211,9 @@ func TestHierarchyFreshChildDiscoveryAndBudgetAreIndependent(t *testing.T) {
 			t.Fatalf("child discovery or budget leaked: %v", r.Messages)
 		}
 	}
-	for _, scope := range sess.InstructionSnapshot().Scopes {
-		if scope.Directory != "." && scope.Directory != "parent" {
-			t.Fatalf("child scope entered parent snapshot: %+v", scope)
+	for key := range sess.InstructionSnapshot().Entries {
+		if key.Directory != "." && key.Directory != "parent" {
+			t.Fatalf("child scope entered parent snapshot: %+v", key)
 		}
 	}
 }
@@ -376,14 +376,8 @@ func TestHierarchyRetentionOverflowDoesNotBlockWrites(t *testing.T) {
 		t.Fatalf("metadata warnings=%d", metadataWarnings)
 	}
 	state := sess.InstructionSnapshot()
-	metadata := 0
-	for _, dir := range state.Directories {
-		metadata += len(dir) + 1
-	}
-	for _, scope := range state.Scopes {
-		metadata += len(scope.SourceID) + len(scope.Directory) + len(scope.File) + 1
-	}
-	if !state.DiscoveryExhausted || metadata > 512 || readCounts[1] > 2*len(state.Scopes) {
+	metadata := state.MetadataBytes()
+	if !state.DiscoveryExhausted || metadata > 512 || readCounts[1] > 2*len(state.Entries) {
 		t.Fatalf("state=%+v metadata=%d reads=%v", state, metadata, readCounts)
 	}
 	retained := fmt.Sprint(requests[1].Messages)

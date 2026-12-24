@@ -8,11 +8,11 @@ import (
 
 func TestInstructionWarningAggregationPerRun(t *testing.T) {
 	prior := session.InstructionSnapshot{}
-	snapshot := session.InstructionSnapshot{Scopes: []session.InstructionScope{
-		{SourceID: "source", Directory: "one", File: "AGENTS.md", Partial: true},
-		{SourceID: "source", Directory: "two", File: "AGENTS.md", Omitted: true},
-		{SourceID: "source", Directory: "three", File: "AGENTS.md", Unavailable: true},
-		{SourceID: "source", Directory: "four", File: "AGENTS.md", Unavailable: true},
+	snapshot := session.InstructionSnapshot{Entries: map[session.InstructionKey]session.InstructionEntry{
+		{SourceID: "source", Directory: "one", Scope: "one"}:     {File: "AGENTS.md", Partial: true},
+		{SourceID: "source", Directory: "two", Scope: "two"}:     {File: "AGENTS.md", Omitted: true},
+		{SourceID: "source", Directory: "three", Scope: "three"}: {File: "AGENTS.md", Unavailable: true},
+		{SourceID: "source", Directory: "four", Scope: "four"}:   {File: "AGENTS.md", Unavailable: true},
 	}}
 	warnings := func(r *Run) []string {
 		e := &Engine{}

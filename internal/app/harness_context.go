@@ -58,9 +58,7 @@ type HarnessSourceRegistration[T any] struct {
 	Provenance HarnessProvenancePolicy
 	// UsesExecutionWorkspace declares this source's workspace dependency; it neither enables it nor grants authority.
 	UsesExecutionWorkspace bool
-	// repositoryBinding marks the built-in repository workspace source; never inferred from ID.
-	repositoryBinding bool
-	Bind              func(context.Context, HarnessSourceScope) (T, func() error, error)
+	Bind                   func(context.Context, HarnessSourceScope) (T, func() error, error)
 }
 
 const (
@@ -1282,11 +1280,10 @@ func (staticCommandResolver) Activate(context.Context, session.SessionID, *sessi
 func (staticCommandResolver) Retire(session.SessionID) {}
 
 type fixedInstructionAssembler struct {
-	id                HarnessSourceID
-	inner             prompt.InstructionAssembler
-	provenance        HarnessProvenancePolicy
-	projectAdmitted   bool
-	repositoryBinding bool
+	id              HarnessSourceID
+	inner           prompt.InstructionAssembler
+	provenance      HarnessProvenancePolicy
+	projectAdmitted bool
 }
 
 // projectTierBlocked reports whether every scope this source could discover is
@@ -1323,12 +1320,12 @@ func (a fixedInstructionAssembler) BindRun() prompt.InstructionAssembler {
 	return a
 }
 
-func (a fixedInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool) {
+func (a fixedInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
 	// Persisted nested deliveries are project-tier by construction, so excluded
 	// project admission revokes them regardless of what the inner source
 	// claims.
 	if !a.projectAdmitted || !a.TargetScoped() {
-		return "", false
+		return false
 	}
 	return prompt.AdmitPersistedInstruction(a.inner, meta)
 }
@@ -1421,13 +1418,13 @@ func (a policyInstructionAssembler) TargetScoped() bool {
 	return false
 }
 
-func (a policyInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool) {
+func (a policyInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
 	for _, source := range a.sources {
-		if remapped, ok := prompt.AdmitPersistedInstruction(source, meta); ok {
-			return remapped, true
+		if prompt.AdmitPersistedInstruction(source, meta) {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
 // Assemble renders turn-0 guidance. In replace mode the first source with
@@ -1503,19 +1500,20 @@ func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, director
 	return out, metadata, nil
 }
 
-// persistedWinner finds the source owning guidance already delivered in an
-// earlier run (seeded into state from persisted metadata after turn 0), so a
-// resumed or cold-restarted run keeps that run's replacement winner.
+// persistedWinner finds the highest-priority source owning guidance already
+// delivered in an earlier run (seeded into state from persisted metadata after
+// turn 0), so a resumed or cold-restarted run keeps that run's replacement
+// winner deterministically.
 func (a policyInstructionAssembler) persistedWinner(state *session.InstructionSnapshot) (int, bool) {
 	if state == nil {
 		return 0, false
 	}
-	for _, scope := range state.Scopes {
-		if scope.File == "" && scope.ContentBytes() == 0 && !scope.Omitted {
-			continue
-		}
-		for i, source := range a.sources {
-			if _, ok := prompt.AdmitPersistedInstruction(source, session.InstructionMeta{SourceID: scope.SourceID}); ok {
+	for i, source := range a.sources {
+		for key, entry := range state.Entries {
+			if entry.File == "" && entry.ContentBytes() == 0 && !entry.Omitted {
+				continue
+			}
+			if prompt.AdmitPersistedInstruction(source, session.InstructionMeta{InstructionKey: key}) {
 				return i, true
 			}
 		}
@@ -1613,7 +1611,7 @@ func bindProcessHarnessInstructionSource(ctx context.Context, cfg Config, reg Ha
 		}
 		return nil, nil, false, err
 	}
-	fixed := fixedInstructionAssembler{id: reg.ID, inner: assembler, provenance: reg.Provenance, projectAdmitted: projectIngestionAdmitted(cfg), repositoryBinding: reg.repositoryBinding}
+	fixed := fixedInstructionAssembler{id: reg.ID, inner: assembler, provenance: reg.Provenance, projectAdmitted: projectIngestionAdmitted(cfg)}
 	if mode != harnessModeCombine {
 		return []prompt.InstructionAssembler{fixed}, cleanup, false, nil
 	}

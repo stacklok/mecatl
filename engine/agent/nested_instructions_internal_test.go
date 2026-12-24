@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -55,13 +56,20 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 	if err := parent.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := parent.RecordHarnessInstruction("NESTED-RULES", session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}); err != nil {
+	if err := parent.RecordHarnessInstruction("NESTED-RULES", session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"},
+		File:           "engine/AGENTS.md",
+		Bytes:          12,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []session.ExecPath{"engine"}, Scopes: []session.InstructionScope{
-		{SourceID: "ws", Directory: ".", Examined: true, Bytes: 10},
-		{SourceID: "ws", Directory: "engine", Examined: true, Bytes: 12},
-	}})
+	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{
+		VisitedScopes: map[session.ExecPath]struct{}{"engine": {}},
+		Entries: map[session.InstructionKey]session.InstructionEntry{
+			{SourceID: "ws", Directory: ".", Scope: "."}:           {Examined: true, Bytes: 10},
+			{SourceID: "ws", Directory: "engine", Scope: "engine"}: {Examined: true, Bytes: 12},
+		},
+	})
 	local := testEnvironment(ws, nil)
 	noFS := tool.MustEnvironment(session.EnvironmentRef{Kind: session.EnvKindNoFS, ID: "/ws", Revision: "in-tree-v1"}, ws, memledger.New(), nil)
 	for _, tc := range []struct {
@@ -69,14 +77,14 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 		instructions prompt.InstructionAssembler
 		env          tool.Environment
 		keep         bool
-		directories  []session.ExecPath
-		scopes       []session.SourcePath
+		visited      map[session.ExecPath]struct{}
+		entries      []session.SourcePath
 	}{
-		{"mapped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, local, true, []session.ExecPath{"engine"}, []session.SourcePath{".", "engine"}},
-		{"unmapped", prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}, local, false, nil, []session.SourcePath{"."}},
-		{"unscoped", fixedInstructions{}, local, false, []session.ExecPath{"."}, []session.SourcePath{"."}},
+		{"mapped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, local, true, map[session.ExecPath]struct{}{"engine": {}}, []session.SourcePath{".", "engine"}},
+		{"unmapped", prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}, local, false, nil, nil},
+		{"unscoped", fixedInstructions{}, local, false, map[session.ExecPath]struct{}{".": {}}, []session.SourcePath{"."}},
 		{"instruction-less", nil, local, false, nil, nil},
-		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, false, []session.ExecPath{"."}, []session.SourcePath{"."}},
+		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, false, map[session.ExecPath]struct{}{".": {}}, []session.SourcePath{"."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: tc.instructions})
@@ -90,15 +98,16 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 			if (nested == 1) != tc.keep || len(history) != 1+nested {
 				t.Fatalf("fork history = %+v, keep=%v", history, tc.keep)
 			}
-			if len(snapshot.Directories) != len(tc.directories) || (len(tc.directories) > 0 && snapshot.Directories[0] != tc.directories[0]) {
-				t.Fatalf("fork snapshot directories = %v, want %v", snapshot.Directories, tc.directories)
+			if !maps.Equal(snapshot.VisitedScopes, tc.visited) {
+				t.Fatalf("fork snapshot VisitedScopes = %v, want %v", snapshot.VisitedScopes, tc.visited)
 			}
-			var scopes []session.SourcePath
-			for _, scope := range snapshot.Scopes {
-				scopes = append(scopes, scope.Directory)
+			var dirs []session.SourcePath
+			for key := range snapshot.Entries {
+				dirs = append(dirs, key.Directory)
 			}
-			if !slices.Equal(scopes, tc.scopes) {
-				t.Fatalf("fork snapshot scopes = %v, want %v", scopes, tc.scopes)
+			slices.Sort(dirs)
+			if !slices.Equal(dirs, tc.entries) {
+				t.Fatalf("fork snapshot entries = %v, want %v", dirs, tc.entries)
 			}
 		})
 	}
@@ -107,19 +116,26 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 func TestForkChildStrippingClearsDeeperVisitedDirectories(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
-	if err := parent.RecordHarnessInstruction("ENGINE-RULES", session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}); err != nil {
+	if err := parent.RecordHarnessInstruction("ENGINE-RULES", session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"},
+		File:           "engine/AGENTS.md",
+		Bytes:          12,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// Reading engine/sub/deep/file.txt delivered engine/AGENTS.md, so the
-	// visited directory sits below the delivered scope.
-	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []session.ExecPath{".", "engine/sub/deep"}, Scopes: []session.InstructionScope{
-		{SourceID: "ws", Directory: ".", Examined: true},
-		{SourceID: "ws", Directory: "engine", Examined: true, Bytes: 12},
-	}})
+	// visited scope sits below the delivered scope.
+	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{
+		VisitedScopes: map[session.ExecPath]struct{}{".": {}, "engine/sub/deep": {}},
+		Entries: map[session.InstructionKey]session.InstructionEntry{
+			{SourceID: "ws", Directory: ".", Scope: "."}:           {Examined: true},
+			{SourceID: "ws", Directory: "engine", Scope: "engine"}: {Examined: true, Bytes: 12},
+		},
+	})
 	child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}})
 	_, snapshot := forkChildInstructions(child, testEnvironment(ws, nil), parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
-	if !slices.Equal(snapshot.Directories, []session.ExecPath{"."}) {
-		t.Fatalf("fork snapshot directories = %v, want [.]", snapshot.Directories)
+	if !maps.Equal(snapshot.VisitedScopes, map[session.ExecPath]struct{}{".": {}}) {
+		t.Fatalf("fork snapshot VisitedScopes = %v, want [.]", snapshot.VisitedScopes)
 	}
 }
 
@@ -129,7 +145,12 @@ func TestReviewPrincipalFollowsPersistedInstructionProvenance(t *testing.T) {
 	sess := session.New("review", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	record := func(text, dir, sourceID, provenance string) {
 		t.Helper()
-		if err := sess.RecordHarnessInstruction(text, session.InstructionMeta{SourceID: sourceID, Directory: session.SourcePath(dir), Scope: session.ExecPath(dir), File: session.ExecPath(dir + "/AGENTS.md"), Bytes: len(text), Provenance: provenance}); err != nil {
+		if err := sess.RecordHarnessInstruction(text, session.InstructionMeta{
+			InstructionKey: session.InstructionKey{SourceID: sourceID, Directory: session.SourcePath(dir), Scope: session.ExecPath(dir)},
+			File:           session.ExecPath(dir + "/AGENTS.md"),
+			Bytes:          len(text),
+			Provenance:     provenance,
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -189,7 +210,11 @@ func TestBuildRequestRevokesUnadmittedInstructions(t *testing.T) {
 	if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := sess.RecordHarnessInstruction("STALE-RULES", session.InstructionMeta{SourceID: "gone", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 11}); err != nil {
+	if err := sess.RecordHarnessInstruction("STALE-RULES", session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "gone", Directory: "engine", Scope: "engine"},
+		File:           "engine/AGENTS.md",
+		Bytes:          11,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
@@ -204,7 +229,10 @@ func TestBuildRequestRevokesUnadmittedInstructions(t *testing.T) {
 
 func TestDeliveredInstructionMetaManifestProvenanceIsAuthoritative(t *testing.T) {
 	spoofed := session.NewUserMessage("body")
-	spoofed.Instruction = &session.InstructionMeta{SourceID: "ws", Directory: "engine", Provenance: prompt.InstructionProvenanceProject}
+	spoofed.Instruction = &session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine"},
+		Provenance:     prompt.InstructionProvenanceProject,
+	}
 	manifest := []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom, SourceID: "ws", HasGuidance: true}}
 	if got := deliveredInstructionMeta(spoofed, manifest, 0); got.Provenance != prompt.InstructionProvenanceCustom || got.SourceID != "ws" || got.Directory != "engine" {
 		t.Fatalf("meta = %+v, want manifest provenance %q over the message's", got, prompt.InstructionProvenanceCustom)
@@ -246,32 +274,30 @@ func TestSeedPersistedInstructionScopesDerivesSourceRelativeFile(t *testing.T) {
 		targetedInstructions: true,
 		instructionAssembly:  prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "website"},
 	}
+	engineKey := session.InstructionKey{SourceID: "ws", Directory: "website/engine", Scope: "engine"}
+	emptyKey := session.InstructionKey{SourceID: "ws", Directory: "website/empty", Scope: "empty"}
 	msg := session.NewUserMessage("guidance")
 	msg.UserPromptProvenance = session.UserPromptProvenanceHarness
 	msg.Instruction = &session.InstructionMeta{
-		SourceID:  "ws",
-		Directory: "website/engine",
-		Scope:     "engine",
-		File:      "engine/AGENTS.md",
-		Bytes:     8,
+		InstructionKey: engineKey,
+		File:           "engine/AGENTS.md",
+		Bytes:          8,
 	}
 	noFile := session.NewUserMessage("empty")
 	noFile.UserPromptProvenance = session.UserPromptProvenanceHarness
 	noFile.Instruction = &session.InstructionMeta{
-		SourceID:  "ws",
-		Directory: "website/empty",
-		Scope:     "empty",
+		InstructionKey: emptyKey,
 	}
 	snapshot := &session.InstructionSnapshot{}
 	used := r.seedPersistedInstructionScopes([]session.Message{msg, noFile}, snapshot)
-	if used != 8 || len(snapshot.Scopes) != 2 {
-		t.Fatalf("used=%d scopes=%+v", used, snapshot.Scopes)
+	if used != 8 || len(snapshot.Entries) != 2 {
+		t.Fatalf("used=%d entries=%+v", used, snapshot.Entries)
 	}
-	if snapshot.Scopes[0].Directory != "website/engine" || snapshot.Scopes[0].File != "website/engine/AGENTS.md" {
-		t.Fatalf("seeded scope[0] = %+v, want source-relative file", snapshot.Scopes[0])
+	if got, ok := snapshot.Entries[engineKey]; !ok || got.File != "website/engine/AGENTS.md" {
+		t.Fatalf("seeded engine entry = %+v (ok=%v), want source-relative file", got, ok)
 	}
-	if snapshot.Scopes[1].Directory != "website/empty" || snapshot.Scopes[1].File != "" {
-		t.Fatalf("seeded scope[1] = %+v, want empty file", snapshot.Scopes[1])
+	if got, ok := snapshot.Entries[emptyKey]; !ok || got.File != "" {
+		t.Fatalf("seeded empty entry = %+v (ok=%v), want empty file", got, ok)
 	}
 }
 
@@ -280,7 +306,10 @@ func TestInstructionNoticeDeliveredKeysOnTypedKind(t *testing.T) {
 	existing.Instruction.SourceID, existing.Instruction.Directory = "ws", "engine"
 	messages := []session.Message{session.NewUserMessage("task"), existing}
 	probe := func(kind session.InstructionNoticeKind, sourceID string, dir session.SourcePath) bool {
-		return instructionNoticeDelivered(messages, session.InstructionMeta{SourceID: sourceID, Directory: dir, NoticeKind: kind})
+		return instructionNoticeDelivered(messages, session.InstructionMeta{
+			InstructionKey: session.InstructionKey{SourceID: sourceID, Directory: dir},
+			NoticeKind:     kind,
+		})
 	}
 	if !probe(session.InstructionNoticeContentBudget, "ws", "engine") {
 		t.Fatal("same (SourceID, Directory, NoticeKind) must dedupe regardless of notice text")

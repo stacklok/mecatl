@@ -10858,7 +10858,14 @@ func (s *Service) releaseSettledInstructionSnapshotLocked(id session.SessionID, 
 	if entry, ok := s.instructionSnapshots[id]; ok && entry.incarnation == st.sess.Incarnation() && !preserveAwaiting && (st.sess.State == session.StateIdle || st.sess.State.IsTerminal()) {
 		// Keep examined absence/errors while parked or alongside retained text,
 		// but do not charge settled guidance-free sessions for load metadata.
-		if !slices.ContainsFunc(entry.snapshot.Scopes, func(scope session.InstructionScope) bool { return scope.Text != "" }) {
+		hasText := false
+		for _, item := range entry.snapshot.Entries {
+			if item.Text != "" {
+				hasText = true
+				break
+			}
+		}
+		if !hasText {
 			delete(s.instructionSnapshots, id)
 		}
 	}

@@ -158,43 +158,33 @@ func (h HeuristicCompactor) Compact(_ context.Context, conv *session.Conversatio
 	return out, summary, session.AuxiliaryUsage{}, nil
 }
 
-// nestedInstructionKey identifies one delivered nested instruction scope.
-type nestedInstructionKey struct {
-	sourceID  string
-	directory session.SourcePath
-	scope     session.ExecPath
-}
-
 // carryForwardNestedInstructions returns the persisted nested
-// project-instruction messages of original whose scope is absent from every
-// kept slice, so compaction does not silently drop delivered guidance (the root
-// fragments are ephemeral and never in history). Notices are not carried. Per
-// scope the LATEST delivery wins; results keep the order of those winning
-// deliveries, with a cloned InstructionMeta so they never alias the original
-// history. It returns nil when nothing was dropped.
+// project-instruction messages of original whose InstructionKey is absent from
+// every kept slice, so compaction does not silently drop delivered guidance
+// (the root fragments are ephemeral and never in history). Notices are not
+// carried. Per InstructionKey the LATEST delivery wins; results keep the order
+// of those winning deliveries, with a cloned InstructionMeta so they never
+// alias the original history. It returns nil when nothing was dropped.
 func carryForwardNestedInstructions(original []session.Message, keptSlices ...[]session.Message) []session.Message {
-	keyOf := func(m session.Message) nestedInstructionKey {
-		return nestedInstructionKey{m.Instruction.SourceID, m.Instruction.Directory, m.Instruction.Scope}
-	}
-	kept := map[nestedInstructionKey]bool{}
+	kept := map[session.InstructionKey]bool{}
 	for _, slice := range keptSlices {
 		for _, m := range slice {
 			if isPersistedNestedInstruction(m) {
-				kept[keyOf(m)] = true
+				kept[m.Instruction.InstructionKey] = true
 			}
 		}
 	}
-	var lastIdx map[nestedInstructionKey]int
+	var lastIdx map[session.InstructionKey]int
 	for i, m := range original {
 		if !isPersistedNestedInstruction(m) {
 			continue
 		}
-		key := keyOf(m)
+		key := m.Instruction.InstructionKey
 		if kept[key] {
 			continue
 		}
 		if lastIdx == nil {
-			lastIdx = map[nestedInstructionKey]int{}
+			lastIdx = map[session.InstructionKey]int{}
 		}
 		lastIdx[key] = i
 	}

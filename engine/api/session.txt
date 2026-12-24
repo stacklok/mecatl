@@ -68,7 +68,7 @@
     method func (*Session).RestoreTokenUsage(usage map[UsageKind]TokenUsage)
     method func (*Session).RestoreWorkspaceEnrollmentBrokerKeys(keys []string, present bool) error
     method func (*Session).ResumeWith() (PendingAsk, error)
-    method func (*Session).RevokeProjectInstructions(keep func(InstructionMeta) bool) (bool, error)
+    method func (*Session).RevokeProjectInstructions(keepSource func(sourceID string) bool) (bool, error)
     method func (*Session).RunID() string
     method func (*Session).RunOwner() *Principal
     method func (*Session).SeedHistory(messages []Message) error
@@ -97,8 +97,8 @@
     method func (EnvironmentRef).Valid() bool
     method func (GrantType).Valid() bool
     method func (IncarnationID).Valid() bool
+    method func (InstructionEntry).ContentBytes() int
     method func (InstructionMeta).IsNotice() bool
-    method func (InstructionScope).ContentBytes() int
     method func (InstructionSnapshot).MetadataBytes() int
     method func (Limits).WithDefaults(d Limits) Limits
     method func (PendingAuthorization).Clone() PendingAuthorization
@@ -353,7 +353,7 @@ func PrincipalFromClaims(claims map[string]any) *Principal
 func PrincipalFromContext(ctx context.Context) *Principal
 func PrincipalScopeHash(p *Principal) [32]byte
 func RepairToolResult(r ToolResult) ToolResult
-func StripProjectInstructions(messages []Message, keep func(InstructionMeta) bool) ([]Message, bool)
+func StripProjectInstructions(messages []Message, keepSource func(sourceID string) bool) ([]Message, bool)
 func StripProviderState(messages []Message) []Message
 func ToValidUTF8(s string) string
 func ToolBlockText(b Content) string
@@ -402,10 +402,11 @@ type GuardrailReviewPayload struct{ReviewID string; Job string; Assessment strin
 type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
-type InstructionMeta struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
+type InstructionEntry struct{File SourcePath; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
+type InstructionKey struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""}
+type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
 type InstructionNoticeKind string
-type InstructionScope struct{SourceID string; Directory SourcePath; File SourcePath; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
-type InstructionSnapshot struct{Directories []ExecPath; Scopes []InstructionScope; DiscoveryExhausted bool}
+type InstructionSnapshot struct{VisitedScopes map[ExecPath]struct{}; Entries map[InstructionKey]InstructionEntry; DiscoveryExhausted bool}
 type Limits struct{MaxTurns int; MaxToolCalls int; MaxConsecutiveFailures int}
 type MediaKind string
 type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance; Instruction *InstructionMeta}

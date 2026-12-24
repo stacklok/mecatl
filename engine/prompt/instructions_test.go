@@ -50,16 +50,16 @@ func TestRootAssemblerReservesFullSelectedPath(t *testing.T) {
 	state := &session.InstructionSnapshot{}
 	messages, rows, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
 	if err != nil || state.MetadataBytes() != limit || state.DiscoveryExhausted || len(rows) != 1 || rows[0].File != "prefix/sub/child/CLAUDE.md" || !strings.Contains(messages[0].Text, "child guidance") {
-		t.Fatalf("exact cap: metadata=%d limit=%d scopes=%v rows=%v err=%v", state.MetadataBytes(), limit, state.Scopes, rows, err)
+		t.Fatalf("exact cap: metadata=%d limit=%d entries=%v rows=%v err=%v", state.MetadataBytes(), limit, state.Entries, rows, err)
 	}
 	before := ws.reads
 	short := &session.InstructionSnapshot{}
 	_, _, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, short, limit-1)
-	if err != nil || !short.DiscoveryExhausted || short.MetadataBytes() > limit-1 || ws.reads-before > 2*(len(short.Scopes)) {
-		t.Fatalf("short cap: metadata=%d scopes=%v reads=%d err=%v", short.MetadataBytes(), short.Scopes, ws.reads-before, err)
+	if err != nil || !short.DiscoveryExhausted || short.MetadataBytes() > limit-1 || ws.reads-before > 2*(len(short.Entries)) {
+		t.Fatalf("short cap: metadata=%d entries=%v reads=%d err=%v", short.MetadataBytes(), short.Entries, ws.reads-before, err)
 	}
-	for _, scope := range short.Scopes {
-		if scope.Directory == "prefix/sub/child" {
+	for key := range short.Entries {
+		if key.Directory == "prefix/sub/child" {
 			t.Fatal("probed a scope without reserving its full selected path")
 		}
 	}
@@ -72,8 +72,8 @@ func TestRootAssemblerDeepTargetIsBudgetBoundedAndCancelable(t *testing.T) {
 	const limit = 61000
 	state := &session.InstructionSnapshot{}
 	_, _, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
-	if err != nil || !state.DiscoveryExhausted || state.MetadataBytes() > limit || len(state.Scopes) > 200 || ws.reads > 2*len(state.Scopes) {
-		t.Fatalf("deep target: metadata=%d scopes=%d reads=%d err=%v", state.MetadataBytes(), len(state.Scopes), ws.reads, err)
+	if err != nil || !state.DiscoveryExhausted || state.MetadataBytes() > limit || len(state.Entries) > 200 || ws.reads > 2*len(state.Entries) {
+		t.Fatalf("deep target: metadata=%d entries=%d reads=%d err=%v", state.MetadataBytes(), len(state.Entries), ws.reads, err)
 	}
 	if allocs := testing.AllocsPerRun(1, func() {
 		_, _, assembleErr := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)

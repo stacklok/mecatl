@@ -316,18 +316,58 @@ func isProjectInstructionMessage(m Message) bool {
 	return m.Role == RoleUser && m.UserPromptProvenance == UserPromptProvenanceHarness && m.Instruction != nil
 }
 
+// memoizeKeepSource wraps keepSource so each unique sourceID is evaluated at
+// most once and receives a single consistent decision. A nil keepSource fails
+// closed and rejects every sourceID.
+func memoizeKeepSource(keepSource func(sourceID string) bool) func(string) bool {
+	if keepSource == nil {
+		return func(string) bool { return false }
+	}
+	var cache map[string]bool
+	return func(sourceID string) bool {
+		if keep, ok := cache[sourceID]; ok {
+			return keep
+		}
+		if cache == nil {
+			cache = make(map[string]bool)
+		}
+		keep := keepSource(sourceID)
+		cache[sourceID] = keep
+		return keep
+	}
+}
+
+// keepProjectInstructionMessage applies a memoized source predicate to meta.
+// Non-notice messages with an empty SourceID always fail closed; an empty
+// SourceID is eligible only on a notice (the global budget notice).
+func keepProjectInstructionMessage(meta InstructionMeta, memoKeep func(string) bool) bool {
+	if meta.SourceID == "" && !meta.IsNotice() {
+		return false
+	}
+	return memoKeep(meta.SourceID)
+}
+
 // StripProjectInstructions returns messages without the persisted harness
-// project-instruction messages that keep rejects (a nil keep drops them all);
-// every other message is kept. When nothing is dropped it returns messages
-// untouched and false. Otherwise it returns a fresh slice with Reasoning and
-// ReasoningItemID cleared on messages at or after the first dropped position
-// (leaving earlier turns intact for prompt-cache reuse and preserving
-// ProviderPhase and ToolCall.ItemID) and true. The input is never mutated.
-func StripProjectInstructions(messages []Message, keep func(InstructionMeta) bool) ([]Message, bool) {
+// project-instruction messages whose source keepSource rejects (a nil
+// keepSource drops them all, including global notices); every other message is
+// kept. keepSource is memoized per unique sourceID so every message from a
+// source gets one consistent decision. Non-notice messages with an empty
+// SourceID fail closed without calling keepSource; global notices (IsNotice
+// with empty SourceID) consult keepSource(""). When nothing is dropped it
+// returns messages untouched and false. Otherwise it returns a fresh slice with
+// Reasoning and ReasoningItemID cleared on messages at or after the first
+// dropped position (leaving earlier turns intact for prompt-cache reuse and
+// preserving ProviderPhase and ToolCall.ItemID) and true. The input is never
+// mutated.
+func StripProjectInstructions(messages []Message, keepSource func(sourceID string) bool) ([]Message, bool) {
+	return stripProjectInstructions(messages, memoizeKeepSource(keepSource))
+}
+
+func stripProjectInstructions(messages []Message, memoKeep func(string) bool) ([]Message, bool) {
 	var filtered []Message
 	firstDrop := -1
 	for i, m := range messages {
-		if isProjectInstructionMessage(m) && (keep == nil || !keep(*m.Instruction)) {
+		if isProjectInstructionMessage(m) && !keepProjectInstructionMessage(*m.Instruction, memoKeep) {
 			if firstDrop < 0 {
 				firstDrop = i
 				filtered = make([]Message, i, len(messages)-1)

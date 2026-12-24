@@ -333,7 +333,7 @@ func TestTranscriptHidesHarnessProjectInstructions(t *testing.T) {
 	messages := []session.Message{
 		{Role: session.RoleUser, Text: "operator prompt", UserPromptProvenance: session.UserPromptProvenancePrincipal},
 		{Role: session.RoleUser, Text: summary, UserPromptProvenance: harness},
-		{Role: session.RoleUser, Text: nested, UserPromptProvenance: harness, Instruction: &session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: len("ENGINE-RULES")}},
+		{Role: session.RoleUser, Text: nested, UserPromptProvenance: harness, Instruction: &session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: len("ENGINE-RULES")}},
 		{Role: session.RoleUser, Text: notice, UserPromptProvenance: harness, Instruction: &session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}},
 		{Role: session.RoleUser, Text: principalTagged, UserPromptProvenance: session.UserPromptProvenancePrincipal},
 		{Role: session.RoleUser, Text: "scheduled delivery result", UserPromptProvenance: harness},

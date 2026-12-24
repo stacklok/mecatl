@@ -55,7 +55,8 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 	cached := &session.InstructionSnapshot{}
 	faultSource := prompt.RootAssembler{Source: fault, SourceID: "fault@1", ExecPrefix: "."}
 	delivered, deliveredRows, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
-	if !errors.Is(err, context.DeadlineExceeded) || len(cached.Scopes) != 2 || !cached.Scopes[1].Unavailable {
+	nestedKey := session.InstructionKey{SourceID: "fault@1", Directory: "nested", Scope: "nested"}
+	if !errors.Is(err, context.DeadlineExceeded) || len(cached.Entries) != 2 || !cached.Entries[nestedKey].Unavailable {
 		t.Fatalf("unavailable scope not recorded: %+v err=%v", cached, err)
 	}
 	// The unavailable notice is delivered once, with the error, as persisted
@@ -66,7 +67,7 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 	}
 	fault.readClaude = false
 	retained, rows, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
-	if err != nil || fault.readClaude || len(cached.Scopes) != 2 || len(retained) != 1 || len(rows) != 1 || !rows[0].HasGuidance {
+	if err != nil || fault.readClaude || len(cached.Entries) != 2 || len(retained) != 1 || len(rows) != 1 || !rows[0].HasGuidance {
 		t.Fatalf("examined fault reread, fell back, or was redelivered: %+v messages=%v err=%v", cached, retained, err)
 	}
 }
@@ -110,7 +111,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	if err != nil || ws.reads != first {
 		t.Fatalf("cached reads=%d first=%d error=%v", ws.reads, first, err)
 	}
-	if len(state.Directories) != 3 || len(state.Scopes) != 5 {
+	if len(state.VisitedScopes) != 3 || len(state.Entries) != 5 {
 		t.Fatalf("state=%+v", state)
 	}
 	limited := &session.InstructionSnapshot{}
@@ -126,7 +127,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	probeLimited := &countedHierarchyWorkspace{Workspace: memfs.NewWorkspace("/probe-limited")}
 	probeState := &session.InstructionSnapshot{}
 	_, _, err = assembleAndDiscover(t.Context(), prompt.RootAssembler{Source: probeLimited, SourceID: "budget@1", ExecPrefix: "."}, []session.ExecPath{".", "a"}, probeState, 32)
-	if err != nil || !probeState.DiscoveryExhausted || len(probeState.Scopes) != 1 || probeLimited.reads != 2 {
+	if err != nil || !probeState.DiscoveryExhausted || len(probeState.Entries) != 1 || probeLimited.reads != 2 {
 		t.Fatalf("scope reservation failed before candidate: reads=%d state=%+v err=%v", probeLimited.reads, probeState, err)
 	}
 	shortState := &session.InstructionSnapshot{}
@@ -163,16 +164,16 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	both := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "remote@1", ExecPrefix: "."}, prompt.RootAssembler{Source: other, SourceID: "other@1", ExecPrefix: "."})
 	multiState := &session.InstructionSnapshot{}
 	_, _, err = assembleAndDiscover(t.Context(), both, []session.ExecPath{"a/b", "z/deep/branch/leaf"}, multiState, 1024)
-	if err != nil || len(multiState.Scopes) != 14 || ws.reads-before > 14 || other.reads > 14 {
-		t.Fatalf("multi-source cost: scopes=%d calls=%d,%d err=%v", len(multiState.Scopes), ws.reads-before, other.reads, err)
+	if err != nil || len(multiState.Entries) != 14 || ws.reads-before > 14 || other.reads > 14 {
+		t.Fatalf("multi-source cost: entries=%d calls=%d,%d err=%v", len(multiState.Entries), ws.reads-before, other.reads, err)
 	}
 	calls := ws.reads - before + other.reads
-	if cost := ws.cost + other.cost; cost != time.Duration(calls)*fixtureLatency || cost > time.Duration(2*len(multiState.Scopes))*fixtureLatency {
-		t.Fatalf("fixture remote cost=%v for %d calls and %d pairs", cost, calls, len(multiState.Scopes))
+	if cost := ws.cost + other.cost; cost != time.Duration(calls)*fixtureLatency || cost > time.Duration(2*len(multiState.Entries))*fixtureLatency {
+		t.Fatalf("fixture remote cost=%v for %d calls and %d pairs", cost, calls, len(multiState.Entries))
 	}
-	for _, scope := range multiState.Scopes {
-		if scope.Directory == ".." || strings.HasPrefix(string(scope.Directory), "../") || !scope.Examined {
-			t.Fatalf("unadmitted or unexamined scope: %+v", scope)
+	for key, entry := range multiState.Entries {
+		if key.Directory == ".." || strings.HasPrefix(string(key.Directory), "../") || !entry.Examined {
+			t.Fatalf("unadmitted or unexamined entry: %+v -> %+v", key, entry)
 		}
 	}
 	for _, source := range []*countedHierarchyWorkspace{ws, other} {
@@ -182,14 +183,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	if err != nil || ws.reads+other.reads != 0 {
 		t.Fatalf("shared ancestor reread: calls=%d,%d err=%v", ws.reads, other.reads, err)
 	}
-	metadata := 0
-	for _, dir := range multiState.Directories {
-		metadata += len(dir) + 1
-	}
-	for _, scope := range multiState.Scopes {
-		metadata += len(scope.SourceID) + len(scope.Directory) + len(scope.File) + 1
-	}
-	if metadata > 1024 {
+	if metadata := multiState.MetadataBytes(); metadata > 1024 {
 		t.Fatalf("metadata=%d exceeds allowance", metadata)
 	}
 	// Previously absent scopes are snapshots too, even if the remote backend changes.

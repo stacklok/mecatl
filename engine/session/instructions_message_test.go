@@ -1,7 +1,7 @@
 package session
 
 import (
-	"slices"
+	"maps"
 	"testing"
 	"time"
 )
@@ -15,7 +15,7 @@ func harnessInstruction(text string, meta InstructionMeta) Message {
 
 func TestRecordHarnessInstructionRecordsDetachedMetadata(t *testing.T) {
 	s := New("instr", ModeDefault, EnvironmentRef{Kind: EnvKindLocal, ID: "/ws", Revision: "v1"}, Limits{}, time.Unix(0, 0))
-	meta := InstructionMeta{SourceID: "ws", Scope: "engine", File: "engine/AGENTS.md", Bytes: 7}
+	meta := InstructionMeta{InstructionKey: InstructionKey{SourceID: "ws", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 7}
 	if err := s.RecordHarnessInstruction("<project-instructions …>", meta); err != nil {
 		t.Fatal(err)
 	}
@@ -63,16 +63,16 @@ func TestStripProjectInstructions(t *testing.T) {
 
 	principal := NewUserMessageWithParts(`<project-instructions path="x">principal text</project-instructions>`, []Content{{Kind: MediaImage, MIMEType: "image/png"}})
 	principal.UserPromptProvenance = UserPromptProvenancePrincipal
-	keepMe := harnessInstruction("keep", InstructionMeta{SourceID: "ws", File: "keep/AGENTS.md"})
-	dropMe := harnessInstruction("drop", InstructionMeta{SourceID: "old", File: "drop/AGENTS.md"})
+	keepMe := harnessInstruction("keep", InstructionMeta{InstructionKey: InstructionKey{SourceID: "ws"}, File: "keep/AGENTS.md"})
+	dropMe := harnessInstruction("drop", InstructionMeta{InstructionKey: InstructionKey{SourceID: "old"}, File: "drop/AGENTS.md"})
 	unknownWithMeta := NewUserMessage("unknown")
-	unknownWithMeta.Instruction = &InstructionMeta{SourceID: "old"}
+	unknownWithMeta.Instruction = &InstructionMeta{InstructionKey: InstructionKey{SourceID: "old"}}
 	msgs := []Message{principal, keepMe, assistantBefore, dropMe, assistantAfter, unknownWithMeta}
 	before := CloneMessages(msgs)
-	keepWS := func(m InstructionMeta) bool { return m.SourceID == "ws" }
+	keepWS := func(sourceID string) bool { return sourceID == "ws" }
 
 	t.Run("nothing dropped returns input untouched", func(t *testing.T) {
-		out, dropped := StripProjectInstructions(msgs[:3], func(InstructionMeta) bool { return true })
+		out, dropped := StripProjectInstructions(msgs[:3], func(string) bool { return true })
 		if dropped || &out[0] != &msgs[0] || out[2].Reasoning != "blob-before" {
 			t.Fatalf("dropped=%v out=%+v, want the input slice unchanged", dropped, out)
 		}
@@ -128,6 +128,29 @@ func TestStripProjectInstructions(t *testing.T) {
 			}
 		}
 	})
+	t.Run("empty SourceID fails closed on non-notice and memoizes per source", func(t *testing.T) {
+		emptyNonNotice := harnessInstruction("empty-non-notice", InstructionMeta{File: "a/AGENTS.md"})
+		globalNotice := harnessInstruction("global-notice", InstructionMeta{NoticeKind: InstructionNoticeMetadataBudget})
+		ws1 := harnessInstruction("ws1", InstructionMeta{InstructionKey: InstructionKey{SourceID: "ws", Directory: "a", Scope: "a"}})
+		ws2 := harnessInstruction("ws2", InstructionMeta{InstructionKey: InstructionKey{SourceID: "ws", Directory: "b", Scope: "b"}})
+		calls := map[string]int{}
+		out, dropped := StripProjectInstructions([]Message{emptyNonNotice, globalNotice, ws1, ws2}, func(sourceID string) bool {
+			calls[sourceID]++
+			// Flip on a second call if memoization were broken.
+			return calls[sourceID] == 1
+		})
+		if !dropped || len(out) != 3 || out[0].Text != "global-notice" || out[1].Text != "ws1" || out[2].Text != "ws2" {
+			t.Fatalf("dropped=%v out=%+v, want global-notice, ws1, ws2", dropped, out)
+		}
+		if calls["ws"] != 1 || calls[""] != 1 {
+			t.Fatalf("keepSource calls = %v, want once per unique sourceID", calls)
+		}
+		// A nil keepSource drops global notices as well.
+		nilOut, nilDropped := StripProjectInstructions([]Message{globalNotice}, nil)
+		if !nilDropped || len(nilOut) != 0 {
+			t.Fatalf("nil keepSource kept global notice: dropped=%v out=%+v", nilDropped, nilOut)
+		}
+	})
 	for i := range msgs {
 		if msgs[i].Text != before[i].Text || msgs[i].Reasoning != before[i].Reasoning ||
 			msgs[i].ReasoningItemID != before[i].ReasoningItemID || msgs[i].ProviderPhase != before[i].ProviderPhase {
@@ -138,7 +161,7 @@ func TestStripProjectInstructions(t *testing.T) {
 
 func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T) {
 	s := New("revoke", ModeDefault, EnvironmentRef{Kind: EnvKindLocal, ID: "/ws", Revision: "v1"}, Limits{}, time.Unix(0, 0))
-	if err := s.RecordHarnessInstruction("gone", InstructionMeta{SourceID: "old", Directory: "x"}); err != nil {
+	if err := s.RecordHarnessInstruction("gone", InstructionMeta{InstructionKey: InstructionKey{SourceID: "old", Directory: "x", Scope: "x"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.BeginTurn(); err != nil {
@@ -155,7 +178,7 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 	if err := s.PauseForApproval(PendingAsk{AskID: "ask"}); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := s.RevokeProjectInstructions(func(InstructionMeta) bool { return true }); changed || err != nil {
+	if changed, err := s.RevokeProjectInstructions(func(string) bool { return true }); changed || err != nil {
 		t.Fatalf("kept everything: changed=%v err=%v", changed, err)
 	}
 	changed, err := s.RevokeProjectInstructions(nil)
@@ -168,7 +191,7 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 		t.Fatalf("parked call altered or reasoning state wrong: %+v", m)
 	}
 	done := New("done", ModeDefault, EnvironmentRef{Kind: EnvKindLocal, ID: "/ws", Revision: "v1"}, Limits{}, time.Unix(0, 0))
-	if err := done.RecordHarnessInstruction("gone", InstructionMeta{SourceID: "old"}); err != nil {
+	if err := done.RecordHarnessInstruction("gone", InstructionMeta{InstructionKey: InstructionKey{SourceID: "old"}}); err != nil {
 		t.Fatal(err)
 	}
 	done.State = StateCompleted
@@ -177,41 +200,75 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 	}
 }
 
-func TestRevokeProjectInstructionsResetsSnapshotDirectories(t *testing.T) {
-	notice := InstructionMeta{SourceID: "old", NoticeKind: InstructionNoticeContentBudget}
-	scope := InstructionMeta{SourceID: "old", Directory: "a/b/c"}
+func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t *testing.T) {
+	notice := InstructionMeta{InstructionKey: InstructionKey{SourceID: "old"}, NoticeKind: InstructionNoticeContentBudget}
+	scope := InstructionMeta{InstructionKey: InstructionKey{SourceID: "old", Directory: "a/b/c", Scope: "a/b/c"}}
 	for _, tc := range []struct {
 		name string
 		meta InstructionMeta
-		dirs []ExecPath
-		want []ExecPath
+		dirs map[ExecPath]struct{}
+		want map[ExecPath]struct{}
 	}{
-		{"root kept with nested", scope, []ExecPath{".", "a/b/c"}, []ExecPath{"."}},
-		{"nested only cleared", scope, []ExecPath{"a/b/c"}, nil},
-		{"notice-only drop keeps root", notice, []ExecPath{".", "a/b/c"}, []ExecPath{"."}},
-		{"notice-only drop clears nested only", notice, []ExecPath{"a/b/c"}, nil},
+		{"root kept with nested", scope, map[ExecPath]struct{}{".": {}, "a/b/c": {}}, map[ExecPath]struct{}{".": {}}},
+		{"nested only cleared", scope, map[ExecPath]struct{}{"a/b/c": {}}, nil},
+		{"notice-only drop keeps root", notice, map[ExecPath]struct{}{".": {}, "a/b/c": {}}, map[ExecPath]struct{}{".": {}}},
+		{"notice-only drop clears nested only", notice, map[ExecPath]struct{}{"a/b/c": {}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := New("revoke-dirs", ModeDefault, EnvironmentRef{Kind: EnvKindLocal, ID: "/ws", Revision: "v1"}, Limits{}, time.Unix(0, 0))
 			if err := s.RecordHarnessInstruction("gone", tc.meta); err != nil {
 				t.Fatal(err)
 			}
-			s.instructionSnapshot.Directories = slices.Clone(tc.dirs)
+			s.instructionSnapshot.VisitedScopes = maps.Clone(tc.dirs)
 			if changed, err := s.RevokeProjectInstructions(nil); !changed || err != nil {
 				t.Fatalf("changed=%v err=%v, want a drop", changed, err)
 			}
-			if got := s.instructionSnapshot.Directories; !slices.Equal(got, tc.want) || (tc.want == nil) != (got == nil) {
-				t.Fatalf("Directories = %#v, want %#v", got, tc.want)
+			if got := s.instructionSnapshot.VisitedScopes; !maps.Equal(got, tc.want) || (tc.want == nil) != (got == nil) {
+				t.Fatalf("VisitedScopes = %#v, want %#v", got, tc.want)
 			}
 		})
 	}
+
+	t.Run("prunes all entries for revoked source and memoizes across history and snapshot", func(t *testing.T) {
+		s := New("revoke-entries", ModeDefault, EnvironmentRef{Kind: EnvKindLocal, ID: "/ws", Revision: "v1"}, Limits{}, time.Unix(0, 0))
+		if err := s.RecordHarnessInstruction("keep-msg", InstructionMeta{InstructionKey: InstructionKey{SourceID: "keep", Directory: "a", Scope: "a"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordHarnessInstruction("old-unavail", InstructionMeta{InstructionKey: InstructionKey{SourceID: "old", Directory: "bad", Scope: "bad"}, NoticeKind: InstructionNoticeUnavailable}); err != nil {
+			t.Fatal(err)
+		}
+		keepKey := InstructionKey{SourceID: "keep", Directory: "a", Scope: "a"}
+		s.instructionSnapshot.Entries = map[InstructionKey]InstructionEntry{
+			keepKey: {File: "a/AGENTS.md", Text: "keep", Examined: true},
+			{SourceID: "old", Directory: "bad", Scope: "bad"}:   {Unavailable: true, Examined: true},
+			{SourceID: "old", Directory: "empty", Scope: "e"}:   {Examined: true},
+			{SourceID: "only-snap", Directory: ".", Scope: "."}: {Text: "stale", Examined: true},
+		}
+		calls := map[string]int{}
+		changed, err := s.RevokeProjectInstructions(func(sourceID string) bool {
+			calls[sourceID]++
+			return sourceID == "keep"
+		})
+		if !changed || err != nil {
+			t.Fatalf("changed=%v err=%v", changed, err)
+		}
+		if len(s.instructionSnapshot.Entries) != 1 {
+			t.Fatalf("Entries = %+v, want only kept source", s.instructionSnapshot.Entries)
+		}
+		if _, ok := s.instructionSnapshot.Entries[keepKey]; !ok {
+			t.Fatalf("kept entry missing: %+v", s.instructionSnapshot.Entries)
+		}
+		if calls["keep"] != 1 || calls["old"] != 1 || calls["only-snap"] != 1 {
+			t.Fatalf("keepSource calls = %v, want once per unique sourceID", calls)
+		}
+	})
 }
 
-func TestInstructionScopeContentBytes(t *testing.T) {
-	if got := (InstructionScope{Text: "abcd", Bytes: 2}).ContentBytes(); got != 4 {
+func TestInstructionEntryContentBytes(t *testing.T) {
+	if got := (InstructionEntry{Text: "abcd", Bytes: 2}).ContentBytes(); got != 4 {
 		t.Fatalf("ContentBytes = %d, want text length 4", got)
 	}
-	if got := (InstructionScope{Bytes: 9}).ContentBytes(); got != 9 {
+	if got := (InstructionEntry{Bytes: 9}).ContentBytes(); got != 9 {
 		t.Fatalf("ContentBytes = %d, want recorded Bytes 9", got)
 	}
 }

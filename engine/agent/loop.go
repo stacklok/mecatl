@@ -2589,17 +2589,13 @@ func (r *Run) noteInstructionTargets(root string, call session.ToolCall) {
 		}
 		scopes.mu.Lock()
 		if !scopes.exhausted && !scopes.snapshot.DiscoveryExhausted {
-			found := false
-			for _, old := range scopes.snapshot.Directories {
-				if old == dir {
-					found = true
-					break
-				}
-			}
-			for _, old := range scopes.dirs {
-				if old == dir {
-					found = true
-					break
+			_, found := scopes.snapshot.VisitedScopes[dir]
+			if !found {
+				for _, old := range scopes.dirs {
+					if old == dir {
+						found = true
+						break
+					}
 				}
 			}
 			if !found {
@@ -3149,11 +3145,10 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 }
 
 // admitInstruction is the run's single persisted-instruction admission
-// predicate. It fails closed unless nested scoped discovery is active, and
-// returns the current SourceID the metadata maps to.
-func (r *Run) admitInstruction(meta session.InstructionMeta) (string, bool) {
+// predicate. It fails closed unless nested scoped discovery is active.
+func (r *Run) admitInstruction(meta session.InstructionMeta) bool {
 	if !r.targetedInstructions {
-		return "", false
+		return false
 	}
 	return prompt.AdmitPersistedInstruction(r.instructionAssembly, meta)
 }
@@ -3176,10 +3171,19 @@ func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.
 	if r.targetedInstructions {
 		r.instructionScopes = &instructionScopes{limit: e.deps.ProjectInstructionMaxBytes}
 	}
-	changed, err := sess.RevokeProjectInstructions(func(meta session.InstructionMeta) bool {
-		_, ok := r.admitInstruction(meta)
-		return ok
-	})
+	var keepSource func(string) bool
+	if r.targetedInstructions {
+		keepSource = func(sourceID string) bool {
+			meta := session.InstructionMeta{
+				InstructionKey: session.InstructionKey{SourceID: sourceID},
+			}
+			if sourceID == "" {
+				meta.NoticeKind = session.InstructionNoticeOther
+			}
+			return r.admitInstruction(meta)
+		}
+	}
+	changed, err := sess.RevokeProjectInstructions(keepSource)
 	if err != nil {
 		r.diag.Log(ctx, port.LevelWarn, "persisted project instructions could not be revoked", "error", err)
 	} else if changed {
@@ -3260,56 +3264,48 @@ func (e *Engine) ensureTurn0Instructions(ctx context.Context, r *Run, sess *sess
 	})
 }
 
-// seedPersistedInstructionScopes restores admitted delivered nested scopes
+// seedPersistedInstructionScopes restores admitted delivered nested entries
 // from persisted InstructionMeta into snapshot (a cold restart has none live).
-// A scope the snapshot already holds is not seeded again: the live snapshot
+// An entry the snapshot already holds is not seeded again: the live snapshot
 // wins. It returns the content bytes the admitted persisted deliveries occupy.
 func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapshot *session.InstructionSnapshot) int {
 	if !r.targetedInstructions {
 		return 0
 	}
-	type scopeKey struct {
-		source    string
-		directory session.SourcePath
-	}
-	var present, counted map[scopeKey]bool
+	var counted map[session.InstructionKey]bool
 	used := 0
 	for _, m := range messages {
 		if !isPersistedNestedInstruction(m) {
 			continue
 		}
-		sourceID, ok := r.admitInstruction(*m.Instruction)
-		if !ok || sourceID == "" {
+		if !r.admitInstruction(*m.Instruction) || m.Instruction.SourceID == "" {
 			continue
 		}
-		if present == nil {
-			present, counted = make(map[scopeKey]bool, len(snapshot.Scopes)), make(map[scopeKey]bool)
-			for _, scope := range snapshot.Scopes {
-				present[scopeKey{scope.SourceID, scope.Directory}] = true
-			}
+		key := m.Instruction.InstructionKey
+		if counted == nil {
+			counted = make(map[session.InstructionKey]bool)
 		}
-		key := scopeKey{sourceID, m.Instruction.Directory}
 		if !counted[key] {
 			counted[key] = true
 			used += m.Instruction.Bytes
 		}
-		if present[key] {
+		if _, exists := snapshot.Entries[key]; exists {
 			continue
 		}
-		present[key] = true
 		var file session.SourcePath
 		if m.Instruction.File != "" {
 			file = session.SourcePath(path.Join(string(m.Instruction.Directory), path.Base(string(m.Instruction.File))))
 		}
-		snapshot.Scopes = append(snapshot.Scopes, session.InstructionScope{
-			SourceID:  sourceID,
-			Directory: m.Instruction.Directory,
-			File:      file,
-			Bytes:     m.Instruction.Bytes,
-			Partial:   m.Instruction.Partial,
-			Omitted:   m.Instruction.Omitted,
-			Examined:  true,
-		})
+		if snapshot.Entries == nil {
+			snapshot.Entries = make(map[session.InstructionKey]session.InstructionEntry)
+		}
+		snapshot.Entries[key] = session.InstructionEntry{
+			File:     file,
+			Bytes:    m.Instruction.Bytes,
+			Partial:  m.Instruction.Partial,
+			Omitted:  m.Instruction.Omitted,
+			Examined: true,
+		}
 	}
 	return used
 }
@@ -3452,7 +3448,13 @@ func deliveredInstructionMeta(msg session.Message, manifest []prompt.Instruction
 		dir = session.SourcePath(path.Dir(string(row.File)))
 		file = session.ExecPath(path.Join(string(row.Directory), path.Base(string(row.File))))
 	}
-	meta := session.InstructionMeta{SourceID: row.SourceID, Directory: dir, Scope: row.Directory, File: file, Partial: row.Partial, Omitted: row.Omitted, Provenance: row.Provenance}
+	meta := session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: row.SourceID, Directory: dir, Scope: row.Directory},
+		File:           file,
+		Partial:        row.Partial,
+		Omitted:        row.Omitted,
+		Provenance:     row.Provenance,
+	}
 	if !row.HasGuidance {
 		meta.NoticeKind = cmp.Or(row.NoticeKind, session.InstructionNoticeOther)
 	}
@@ -3460,11 +3462,11 @@ func deliveredInstructionMeta(msg session.Message, manifest []prompt.Instruction
 }
 
 // instructionNoticeDelivered reports whether a notice of the same kind for the
-// same scope is already in the conversation, so a repeated condition is
-// announced once.
+// same InstructionKey is already in the conversation, so a repeated condition
+// is announced once.
 func instructionNoticeDelivered(messages []session.Message, meta session.InstructionMeta) bool {
 	for _, m := range messages {
-		if m.Instruction != nil && m.Instruction.NoticeKind == meta.NoticeKind && m.Instruction.SourceID == meta.SourceID && m.Instruction.Directory == meta.Directory {
+		if m.Instruction != nil && m.Instruction.NoticeKind == meta.NoticeKind && m.Instruction.InstructionKey == meta.InstructionKey {
 			return true
 		}
 	}
@@ -3604,23 +3606,17 @@ func (e *Engine) warnInstructionAssembly(r *Run, prior, snapshot session.Instruc
 }
 
 func instructionScopeWarnings(prior, snapshot session.InstructionSnapshot) (limited, unavailable bool) {
-	for _, scope := range snapshot.Scopes {
-		if instructionScopeSeen(prior.Scopes, scope) {
+	for key, entry := range snapshot.Entries {
+		if prev, ok := prior.Entries[key]; ok &&
+			prev.Partial == entry.Partial &&
+			prev.Omitted == entry.Omitted &&
+			prev.Unavailable == entry.Unavailable {
 			continue
 		}
-		limited = limited || scope.Partial || scope.Omitted
-		unavailable = unavailable || scope.Unavailable
+		limited = limited || entry.Partial || entry.Omitted
+		unavailable = unavailable || entry.Unavailable
 	}
 	return limited, unavailable
-}
-
-func instructionScopeSeen(scopes []session.InstructionScope, scope session.InstructionScope) bool {
-	for _, previous := range scopes {
-		if previous.SourceID == scope.SourceID && previous.Directory == scope.Directory && previous.Partial == scope.Partial && previous.Omitted == scope.Omitted && previous.Unavailable == scope.Unavailable {
-			return true
-		}
-	}
-	return false
 }
 
 func instructionOmissionWarning(messages []session.Message, manifest []prompt.InstructionManifest) bool {
