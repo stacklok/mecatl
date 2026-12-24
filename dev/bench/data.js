@@ -488314,6 +488314,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798060839907,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e92ac23c0a43f5a8a11dbf12273cda39eb0b3e45",
+          "message": "fix(anthropic): read input_tokens from message_delta (#3390)\n\n`translate` now takes a non-zero `input_tokens` from `message_delta`,\nfollowing the overwrite-if-nonzero rule already used for the other\nusage fields, so endpoints that report input tokens only on the delta\nno longer under-count the turn's `InputTokens`.",
+          "timestamp": "2026-12-24T15:47:00+01:00",
+          "tree_id": "d1eafe70294f6817f59fc8f93f99f651afc07fbb",
+          "url": "https://github.com/stacklok/mecatl/commit/e92ac23c0a43f5a8a11dbf12273cda39eb0b3e45"
+        },
+        "date": 1798124363862,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -703241,6 +703275,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798124357909,
+  "lastUpdate": 1798124364730,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
