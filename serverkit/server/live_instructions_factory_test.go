@@ -30,7 +30,7 @@ func TestFactorySessionLiveInstructionsAcrossRebuild(t *testing.T) {
 				requests = append(requests, m.Text)
 			}
 		})}, mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"))
-		return agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
+		return agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}})
 	}
 	factory := func(context.Context, server.ProviderSelector, []server.MCPServerSpec, server.SessionProfile, string, session.PermissionMode) (server.SessionEngineResult, error) {
 		return server.SessionEngineResult{Engine: build(), Close: func() error { return nil }}, nil

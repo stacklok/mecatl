@@ -774,18 +774,23 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 }
 
 // RevokeProjectInstructions drops the persisted harness project-instruction
-// messages that keep rejects (see StripProjectInstructions), clearing provider
-// replay state when anything is dropped, prunes matching revoked scopes from the
-// live instruction snapshot so revoked guidance cannot continue consuming the
-// session's content budget, and resets its visited directories to the root so
-// they cannot block rediscovery. It is the run-start revocation seam, so unlike ReplaceHistory it
-// is legal from idle, running, and awaiting: removing standalone user-role
-// instruction messages never alters tool-call/result pairing, so a parked
-// dangling call stays exactly as parked. It is rejected from terminal and
-// authorizing states, and while a workspace enrollment is pending, but only
-// when there is something to drop.
+// messages that keep rejects (see StripProjectInstructions), clearing
+// Reasoning and ReasoningItemID at or after the first dropped message while
+// preserving earlier turns and ProviderPhase/ToolCall.ItemID, prunes matching
+// revoked scopes from the live instruction snapshot so revoked guidance cannot
+// continue consuming the session's content budget, and resets its visited
+// directories to the root so they cannot block rediscovery. It is the
+// run-start revocation seam, so unlike ReplaceHistory it is legal from idle,
+// running, and awaiting: removing standalone user-role instruction messages
+// never alters tool-call/result pairing, so a parked dangling call stays
+// exactly as parked. It is rejected from terminal and authorizing states, and
+// while a workspace enrollment is pending, but only when there is something to
+// drop.
 func (s *Session) RevokeProjectInstructions(keep func(InstructionMeta) bool) (bool, error) {
-	type scopeKey struct{ sourceID, directory string }
+	type scopeKey struct {
+		sourceID  string
+		directory SourcePath
+	}
 	var droppedScopes map[scopeKey]bool
 	stripped, changed := StripProjectInstructions(s.Conversation.Messages, func(meta InstructionMeta) bool {
 		if keep != nil && keep(meta) {
@@ -815,9 +820,9 @@ func (s *Session) RevokeProjectInstructions(keep func(InstructionMeta) bool) (bo
 		})
 	}
 	// A visited directory may sit below the revoked scope's directory, so exact
-	// matching cannot find every entry that blocks rediscovery; keep only the root.
+	// matching cannot find every entry that blocks rediscovery; keep only root.
 	if slices.Contains(s.instructionSnapshot.Directories, ".") {
-		s.instructionSnapshot.Directories = []string{"."}
+		s.instructionSnapshot.Directories = []ExecPath{"."}
 	} else {
 		s.instructionSnapshot.Directories = nil
 	}

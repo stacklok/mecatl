@@ -197,7 +197,7 @@ func TestMicroVMIndependentContextIgnoresGuestAndSurvivesUnavailableExecution(t 
 		if scope.AcquireExecutionWorkspace != nil {
 			t.Error("independent source received acquisition")
 		}
-		return prompt.RootAssembler{Source: source, SourceID: "independent", SourcePrefix: "."}, nil, nil
+		return prompt.RootAssembler{Source: source, SourceID: "independent", ExecPrefix: "."}, nil, nil
 	}}}
 	cfg.HarnessCommandSources = []HarnessSourceRegistration[server.CommandSourceBinding]{{ID: "independent", Provenance: HarnessProvenancePolicy{Fixed: "driver"}, Bind: func(context.Context, HarnessSourceScope) (server.CommandSourceBinding, func() error, error) {
 		return prompt.NewDirCommandExpander(source), nil, nil

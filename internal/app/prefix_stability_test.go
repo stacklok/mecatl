@@ -38,8 +38,8 @@ func (r *prefixRequests) all() []port.LLMRequest {
 	return append([]port.LLMRequest(nil), r.requests...)
 }
 
-// assertRequestsAppendOnly requires every request to keep the previous request's
-// system prompt and tools and to extend its messages byte-for-byte.
+// assertRequestsAppendOnly requires every request to keep the previous
+// request's system prompt and tools and extend its messages byte-for-byte.
 func assertRequestsAppendOnly(t *testing.T, requests []port.LLMRequest) {
 	t.Helper()
 	for i := 1; i < len(requests); i++ {
@@ -124,9 +124,9 @@ func prefixSettings(t *testing.T, sources ...string) string {
 	return file
 }
 
-func prefixSource(id string, source *memfs.Workspace, sourcePrefix string) HarnessSourceRegistration[prompt.InstructionAssembler] {
+func prefixSource(id string, source *memfs.Workspace, execPrefix session.SourcePath) HarnessSourceRegistration[prompt.InstructionAssembler] {
 	return HarnessSourceRegistration[prompt.InstructionAssembler]{ID: HarnessSourceID(id), Provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
-		return prompt.RootAssembler{Source: source, SourceID: id, SourcePrefix: sourcePrefix}, nil, nil
+		return prompt.RootAssembler{Source: source, SourceID: id, ExecPrefix: execPrefix}, nil, nil
 	}}
 }
 
@@ -170,10 +170,11 @@ func persistedInstructionMetas(t *testing.T, built *Built, id session.SessionID)
 	return out
 }
 
-// TestRequestPrefixIsAppendOnly drives nested project-instruction delivery through
-// the real internal/app composition (Build, harness instruction sources, the
-// session service, and its on-disk store) across turns, Reopen, on-disk edits, and
-// cold reloads, asserting each request extends the previous one byte-for-byte.
+// TestRequestPrefixIsAppendOnly drives nested project-instruction delivery
+// through the real internal/app composition (Build, harness instruction
+// sources, the session service, and its on-disk store) across turns, Reopen,
+// on-disk edits, and cold reloads, asserting each request extends the previous
+// one byte-for-byte.
 func TestRequestPrefixIsAppendOnly(t *testing.T) {
 	t.Run("default source across reopen, disk edit, and cold reload", func(t *testing.T) {
 		workspace, storeDir, memoryDir, userModelDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
@@ -282,7 +283,7 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 			t.Fatalf("persisted nested instructions before=%+v after=%+v", before, after)
 		}
 		x, y := before[0], before[1]
-		if x.File != "engine/AGENTS.md" || y.File != "engine/AGENTS.md" || x.SourceID == y.SourceID || x.SourceKey == "" || y.SourceKey == "" || x.SourceKey == y.SourceKey {
+		if x.File != "engine/AGENTS.md" || y.File != "engine/AGENTS.md" || x.SourceID == "" || y.SourceID == "" || x.SourceID == y.SourceID {
 			t.Fatalf("combine sources collided: %+v %+v", x, y)
 		}
 	})

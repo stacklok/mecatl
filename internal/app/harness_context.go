@@ -1325,7 +1325,8 @@ func (a fixedInstructionAssembler) BindRun() prompt.InstructionAssembler {
 
 func (a fixedInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool) {
 	// Persisted nested deliveries are project-tier by construction, so excluded
-	// project admission revokes them regardless of what the inner source claims.
+	// project admission revokes them regardless of what the inner source
+	// claims.
 	if !a.projectAdmitted || !a.TargetScoped() {
 		return "", false
 	}
@@ -1336,7 +1337,7 @@ func (a fixedInstructionAssembler) Assemble(ctx context.Context, state *session.
 	return a.admit(prompt.AssembleWithManifest(ctx, a.inner, state, maxContentBytes))
 }
 
-func (a fixedInstructionAssembler) DiscoverScopes(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a fixedInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return a.admit(prompt.DiscoverScopesWithManifest(ctx, a.inner, directories, state, maxContentBytes))
 }
 
@@ -1456,7 +1457,7 @@ func (a policyInstructionAssembler) Assemble(ctx context.Context, state *session
 // DiscoverScopes delivers newly discovered nested guidance. Combine mode asks
 // every source; replace mode asks only the pinned winner, pinning the first
 // source with guidance when none is pinned yet.
-func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
 	var out []session.Message
 	var metadata []prompt.InstructionManifest
 	if a.mode != harnessModeReplace {

@@ -22,8 +22,8 @@ func writeFiles(t *testing.T, ws *memfs.Workspace, files map[string]string) {
 	}
 }
 
-// canonicalTagText strips whitespace and format/control characters and lowercases,
-// the normalization a forged tag must not survive.
+// canonicalTagText strips whitespace and format/control characters and
+// lowercases, the normalization a forged tag must not survive.
 func canonicalTagText(s string) string {
 	return strings.ToLower(strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Cc, r) {
@@ -41,11 +41,12 @@ func TestProjectInstructionsAttributesAreEscaped(t *testing.T) {
 	for _, dir := range dirs {
 		writeFiles(t, ws, map[string]string{dir + "/AGENTS.md": "guidance"})
 	}
-	a := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+	a := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	for _, dir := range dirs {
-		msgs, _, err := a.DiscoverScopes(t.Context(), []string{dir}, &session.InstructionSnapshot{}, 65536)
+		msgs, _, err := a.DiscoverScopes(t.Context(), []session.ExecPath{session.ExecPath(dir)}, &session.InstructionSnapshot{}, 65536)
 		if strings.Contains(dir, `\`) {
-			// Backslashes are not valid instruction directories; nothing is discovered.
+			// Backslashes are not valid instruction directories; nothing is
+			// discovered.
 			if err != nil || len(msgs) != 0 {
 				t.Fatalf("%q: messages=%v err=%v", dir, msgs, err)
 			}
@@ -100,7 +101,7 @@ func TestProjectInstructionsBodyTagsAreNeutralized(t *testing.T) {
 	body := prose + "\n" + strings.Join(forged, "\n") + "\n" + prose
 	ws := memfs.NewWorkspace("/ws")
 	writeFiles(t, ws, map[string]string{"AGENTS.md": body})
-	msgs, _, err := (prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+	msgs, _, err := (prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("messages=%v err=%v", msgs, err)
 	}
@@ -126,14 +127,14 @@ func TestProjectInstructionsOmittedRendersEmptyBlock(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	// One byte of budget remains, which cannot hold the leading two-byte rune.
 	writeFiles(t, ws, map[string]string{"AGENTS.md": "root", "nested/AGENTS.md": "é nested"})
-	a := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+	a := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	state := &session.InstructionSnapshot{}
 	if _, _, err := a.Assemble(t.Context(), state, 64); err != nil {
 		t.Fatal(err)
 	}
-	// Seed the rest of the content budget as used by an earlier delivered scope.
+	// Seed the rest of the content budget as used by an earlier scope.
 	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: "other", Directory: "x", Examined: true, Bytes: 59})
-	msgs, rows, err := a.DiscoverScopes(t.Context(), []string{"nested"}, state, 64)
+	msgs, rows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"nested"}, state, 64)
 	if err != nil || len(msgs) != 1 || len(rows) != 1 {
 		t.Fatalf("messages=%v rows=%v err=%v", msgs, rows, err)
 	}
@@ -151,7 +152,7 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		"website/engine/AGENTS.md":     "engine guidance",
 		"website/engine/sub/CLAUDE.md": "sub guidance",
 	})
-	a := prompt.RootAssembler{Source: ws, SourceID: "src@2", SourceKey: "src", SourcePrefix: "website"}
+	a := prompt.RootAssembler{Source: ws, SourceID: "src@2", ExecPrefix: "website"}
 	state := &session.InstructionSnapshot{}
 	root, rootRows, err := a.Assemble(t.Context(), state, 65536)
 	if err != nil || len(root) != 2 || len(rootRows) != 2 {
@@ -164,7 +165,7 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		}
 	}
 
-	nested, rows, err := a.DiscoverScopes(t.Context(), []string{"engine/sub"}, state, 65536)
+	nested, rows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"engine/sub"}, state, 65536)
 	if err != nil || len(nested) != 2 || len(rows) != 2 {
 		t.Fatalf("nested: messages=%v rows=%v err=%v", nested, rows, err)
 	}
@@ -172,8 +173,8 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		header, body string
 		meta         session.InstructionMeta
 	}{
-		{`<project-instructions path="engine/AGENTS.md" scope="engine">`, "engine guidance", session.InstructionMeta{SourceID: "src@2", SourceKey: "src", Directory: "website/engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: len("engine guidance"), Provenance: prompt.InstructionProvenanceProject}},
-		{`<project-instructions path="engine/sub/CLAUDE.md" scope="engine/sub">`, "sub guidance", session.InstructionMeta{SourceID: "src@2", SourceKey: "src", Directory: "website/engine/sub", Scope: "engine/sub", File: "engine/sub/CLAUDE.md", Bytes: len("sub guidance"), Provenance: prompt.InstructionProvenanceProject}},
+		{`<project-instructions path="engine/AGENTS.md" scope="engine">`, "engine guidance", session.InstructionMeta{SourceID: "src@2", Directory: "website/engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: len("engine guidance"), Provenance: prompt.InstructionProvenanceProject}},
+		{`<project-instructions path="engine/sub/CLAUDE.md" scope="engine/sub">`, "sub guidance", session.InstructionMeta{SourceID: "src@2", Directory: "website/engine/sub", Scope: "engine/sub", File: "engine/sub/CLAUDE.md", Bytes: len("sub guidance"), Provenance: prompt.InstructionProvenanceProject}},
 	}
 	for i, want := range wants {
 		m := nested[i]
@@ -188,14 +189,14 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		}
 	}
 
-	// A later run's turn 0 never re-renders nested scopes already in the snapshot,
-	// and a repeated discovery is delta-only.
+	// A later run's turn 0 never re-renders nested scopes already in the
+	// snapshot, and a repeated discovery is delta-only.
 	again, _, err := a.Assemble(t.Context(), state, 65536)
 	if err != nil || len(again) != 2 || again[0].Text != root[0].Text || again[1].Text != root[1].Text {
 		t.Fatalf("turn 0 changed: %v err=%v", again, err)
 	}
 	reads := ws.reads
-	repeat, repeatRows, err := a.DiscoverScopes(t.Context(), []string{"engine/sub", "engine"}, state, 65536)
+	repeat, repeatRows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"engine/sub", "engine"}, state, 65536)
 	if err != nil || len(repeat) != 0 || len(repeatRows) != 0 || ws.reads != reads {
 		t.Fatalf("repeat discovery: messages=%v reads=%d err=%v", repeat, ws.reads-reads, err)
 	}
@@ -204,27 +205,28 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 func TestDiscoverScopesSeededBytesCountAgainstBudget(t *testing.T) {
 	ws := &countedHierarchyWorkspace{Workspace: memfs.NewWorkspace("/ws")}
 	writeFiles(t, ws.Workspace, map[string]string{"big/AGENTS.md": strings.Repeat("x", 100), "other/AGENTS.md": "other"})
-	a := prompt.RootAssembler{Source: ws, SourceID: "ws@2", SourceKey: "ws", SourcePrefix: "."}
-	// A cold restart seeds the delivered scope from persisted metadata: no Text, only Bytes.
+	a := prompt.RootAssembler{Source: ws, SourceID: "ws@2", ExecPrefix: "."}
+	// A cold restart seeds the delivered scope from persisted metadata: no
+	// Text, only Bytes.
 	state := &session.InstructionSnapshot{Scopes: []session.InstructionScope{{SourceID: "ws@2", Directory: ".", Examined: true}, {SourceID: "ws@2", Directory: "big", File: "big/AGENTS.md", Examined: true, Bytes: 100}}}
-	msgs, rows, err := a.DiscoverScopes(t.Context(), []string{"big", "other"}, state, 100)
+	msgs, rows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"big", "other"}, state, 100)
 	if err != nil || ws.reads != 0 || len(msgs) != 1 || len(rows) != 1 || rows[0].HasGuidance {
 		t.Fatalf("seeded budget: reads=%d messages=%v err=%v", ws.reads, msgs, err)
 	}
 	if msgs[0].Text != "Project instructions: further scopes omitted (content budget exhausted)." || msgs[0].UserPromptProvenance != session.UserPromptProvenanceHarness ||
-		msgs[0].Instruction == nil || *msgs[0].Instruction != (session.InstructionMeta{SourceID: "ws@2", SourceKey: "ws", NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) {
+		msgs[0].Instruction == nil || *msgs[0].Instruction != (session.InstructionMeta{SourceID: "ws@2", NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) {
 		t.Fatalf("content notice: %+v", msgs[0])
 	}
 }
 
 func TestDiscoverScopesMetadataNoticeIsGlobalAndOnce(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	a := prompt.RootAssembler{Source: ws, SourceID: "budget@1", SourcePrefix: "."}
+	a := prompt.RootAssembler{Source: ws, SourceID: "budget@1", ExecPrefix: "."}
 	state := &session.InstructionSnapshot{}
 	if _, _, err := a.Assemble(t.Context(), state, 32); err != nil {
 		t.Fatal(err)
 	}
-	msgs, rows, err := a.DiscoverScopes(t.Context(), []string{"a"}, state, 32)
+	msgs, rows, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"a"}, state, 32)
 	if err != nil || !state.DiscoveryExhausted || len(msgs) != 1 || rows[0].SourceID != "" {
 		t.Fatalf("messages=%v rows=%v state=%+v err=%v", msgs, rows, state, err)
 	}
@@ -232,7 +234,7 @@ func TestDiscoverScopesMetadataNoticeIsGlobalAndOnce(t *testing.T) {
 		msgs[0].Instruction == nil || *msgs[0].Instruction != (session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget}) {
 		t.Fatalf("metadata notice: %+v", msgs[0])
 	}
-	if again, _, err := a.DiscoverScopes(t.Context(), []string{"b"}, state, 32); err != nil || len(again) != 0 {
+	if again, _, err := a.DiscoverScopes(t.Context(), []session.ExecPath{"b"}, state, 32); err != nil || len(again) != 0 {
 		t.Fatalf("notice repeated: %v err=%v", again, err)
 	}
 }
@@ -240,13 +242,13 @@ func TestDiscoverScopesMetadataNoticeIsGlobalAndOnce(t *testing.T) {
 type plainScoped struct{ prompt.RulesAssembler }
 
 func (plainScoped) TargetScoped() bool { return true }
-func (plainScoped) DiscoverScopes(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (plainScoped) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return nil, nil, nil
 }
 
 func TestAdmitPersistedInstructionFailsClosed(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	root := prompt.RootAssembler{Source: ws, SourceID: "ws@2", SourceKey: "ws", SourcePrefix: "."}
+	root := prompt.RootAssembler{Source: ws, SourceID: "ws@2", ExecPrefix: "."}
 	global := session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget}
 	cases := []struct {
 		name     string
@@ -261,12 +263,11 @@ func TestAdmitPersistedInstructionFailsClosed(t *testing.T) {
 		{"sourceless root", prompt.RootAssembler{SourceID: "ws@2"}, session.InstructionMeta{SourceID: "ws@2"}, "", false},
 		{"sourceless root global notice", prompt.RootAssembler{SourceID: "ws@2"}, global, "", false},
 		{"exact source", root, session.InstructionMeta{SourceID: "ws@2", Directory: "a"}, "ws@2", true},
-		{"source key remap", root, session.InstructionMeta{SourceID: "ws@1", SourceKey: "ws"}, "ws@2", true},
-		{"source notice remap", root, session.InstructionMeta{SourceID: "ws@1", SourceKey: "ws", NoticeKind: session.InstructionNoticeContentBudget}, "ws@2", true},
-		{"mismatched source", root, session.InstructionMeta{SourceID: "other@1", SourceKey: "other"}, "", false},
+		{"exact source notice", root, session.InstructionMeta{SourceID: "ws@2", NoticeKind: session.InstructionNoticeContentBudget}, "ws@2", true},
+		{"mismatched source", root, session.InstructionMeta{SourceID: "other@1"}, "", false},
 		{"mismatched source notice", root, session.InstructionMeta{SourceID: "other@1", NoticeKind: session.InstructionNoticeContentBudget}, "", false},
-		{"empty keys never match", prompt.RootAssembler{Source: ws, SourceID: "ws@2", SourcePrefix: "."}, session.InstructionMeta{SourceID: "ws@1"}, "", false},
-		{"empty source id", prompt.RootAssembler{Source: ws, SourceKey: "ws", SourcePrefix: "."}, session.InstructionMeta{SourceKey: "ws"}, "", false},
+		{"empty source id", prompt.RootAssembler{Source: ws, ExecPrefix: "."}, session.InstructionMeta{SourceID: "ws@2"}, "", false},
+		{"empty meta source id", root, session.InstructionMeta{}, "", false},
 		{"global notice", root, global, "", true},
 		{"scoped without admitter", plainScoped{}, session.InstructionMeta{SourceID: "ws@2"}, "", false},
 		{"scoped without admitter global notice", plainScoped{}, global, "", true},
@@ -307,29 +308,29 @@ func TestMultiAssemblerScopedHelpers(t *testing.T) {
 	if prompt.HasScopedDiscovery(prompt.NewMultiAssembler(prompt.RulesAssembler{}, prompt.RootAssembler{})) {
 		t.Fatal("multi without a source must not be scoped")
 	}
-	if msgs, rows, err := prompt.DiscoverScopesWithManifest(t.Context(), prompt.RulesAssembler{}, []string{"a"}, nil, 0); msgs != nil || rows != nil || err != nil {
+	if msgs, rows, err := prompt.DiscoverScopesWithManifest(t.Context(), prompt.RulesAssembler{}, []session.ExecPath{"a"}, nil, 0); msgs != nil || rows != nil || err != nil {
 		t.Fatal("non-scoped discovery must be empty")
 	}
 
 	ws := memfs.NewWorkspace("/ws")
 	two := prompt.NewMultiAssembler(
 		prompt.RulesAssembler{},
-		prompt.RootAssembler{Source: ws, SourceID: "one@2", SourceKey: "one", SourcePrefix: "."},
-		prompt.RootAssembler{Source: ws, SourceID: "two@2", SourceKey: "two", SourcePrefix: "."},
+		prompt.RootAssembler{Source: ws, SourceID: "one@2", ExecPrefix: "."},
+		prompt.RootAssembler{Source: ws, SourceID: "two@2", ExecPrefix: "."},
 	)
 	if !prompt.HasScopedDiscovery(two) {
 		t.Fatal("multi with a source must be scoped")
 	}
 	for meta, want := range map[session.InstructionMeta]string{
-		{SourceID: "one@2"}:                                  "one@2",
-		{SourceID: "two@1", SourceKey: "two"}:                "two@2",
+		{SourceID: "one@2"}: "one@2",
+		{SourceID: "two@2"}: "two@2",
 		{NoticeKind: session.InstructionNoticeContentBudget}: "",
 	} {
 		if got, keep := prompt.AdmitPersistedInstruction(two, meta); !keep || got != want {
 			t.Fatalf("admit %+v = (%q, %v), want %q", meta, got, keep, want)
 		}
 	}
-	if _, keep := prompt.AdmitPersistedInstruction(two, session.InstructionMeta{SourceID: "three@1", SourceKey: "three"}); keep {
+	if _, keep := prompt.AdmitPersistedInstruction(two, session.InstructionMeta{SourceID: "three@1"}); keep {
 		t.Fatal("unknown source admitted")
 	}
 	if _, keep := prompt.AdmitPersistedInstruction(prompt.NewMultiAssembler(prompt.RulesAssembler{}), session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}); keep {
@@ -343,19 +344,19 @@ func TestMultiAssemblerDiscoverScopes(t *testing.T) {
 	writeFiles(t, two, map[string]string{"pkg/CLAUDE.md": "two pkg"})
 	multi := prompt.NewMultiAssembler(
 		prompt.RulesAssembler{},
-		prompt.RootAssembler{Source: one, SourceID: "one@1", SourcePrefix: "."},
-		prompt.RootAssembler{Source: two, SourceID: "two@1", SourcePrefix: "."},
+		prompt.RootAssembler{Source: one, SourceID: "one@1", ExecPrefix: "."},
+		prompt.RootAssembler{Source: two, SourceID: "two@1", ExecPrefix: "."},
 	)
 	state := &session.InstructionSnapshot{}
 	if msgs, _, err := multi.Assemble(t.Context(), state, 65536); err != nil || len(msgs) != 0 {
 		t.Fatalf("turn 0: %v err=%v", msgs, err)
 	}
-	msgs, rows, err := multi.DiscoverScopes(t.Context(), []string{"pkg"}, state, 65536)
+	msgs, rows, err := multi.DiscoverScopes(t.Context(), []session.ExecPath{"pkg"}, state, 65536)
 	if err != nil || len(msgs) != 2 || rows[0].SourceID != "one@1" || rows[1].SourceID != "two@1" ||
 		msgs[0].Instruction == nil || msgs[0].Instruction.File != "pkg/AGENTS.md" || msgs[1].Instruction == nil || msgs[1].Instruction.File != "pkg/CLAUDE.md" {
 		t.Fatalf("messages=%+v rows=%v err=%v", msgs, rows, err)
 	}
-	if again, _, err := multi.DiscoverScopes(t.Context(), []string{"pkg"}, state, 65536); err != nil || len(again) != 0 {
+	if again, _, err := multi.DiscoverScopes(t.Context(), []session.ExecPath{"pkg"}, state, 65536); err != nil || len(again) != 0 {
 		t.Fatalf("repeat: %v err=%v", again, err)
 	}
 
@@ -363,14 +364,14 @@ func TestMultiAssemblerDiscoverScopes(t *testing.T) {
 	full := memfs.NewWorkspace("/full")
 	writeFiles(t, full, map[string]string{"AGENTS.md": strings.Repeat("x", 128)})
 	content := prompt.NewMultiAssembler(
-		prompt.RootAssembler{Source: full, SourceID: "full@1", SourcePrefix: "."},
-		prompt.RootAssembler{Source: memfs.NewWorkspace("/next"), SourceID: "next@1", SourcePrefix: "."},
+		prompt.RootAssembler{Source: full, SourceID: "full@1", ExecPrefix: "."},
+		prompt.RootAssembler{Source: memfs.NewWorkspace("/next"), SourceID: "next@1", ExecPrefix: "."},
 	)
 	contentState := &session.InstructionSnapshot{}
 	if _, _, err := content.Assemble(t.Context(), contentState, 128); err != nil {
 		t.Fatal(err)
 	}
-	notices, _, err := content.DiscoverScopes(t.Context(), []string{"deep/new"}, contentState, 128)
+	notices, _, err := content.DiscoverScopes(t.Context(), []session.ExecPath{"deep/new"}, contentState, 128)
 	if err != nil || len(notices) != 2 {
 		t.Fatalf("content notices: %v err=%v", notices, err)
 	}
@@ -380,16 +381,17 @@ func TestMultiAssemblerDiscoverScopes(t *testing.T) {
 		}
 	}
 
-	// A global notice collapses every omission notice and stays persisted metadata.
+	// A global notice collapses every omission notice and stays persisted
+	// metadata.
 	limited := prompt.NewMultiAssembler(
-		prompt.RootAssembler{Source: memfs.NewWorkspace("/a"), SourceID: "budget@1", SourcePrefix: "."},
-		prompt.RootAssembler{Source: memfs.NewWorkspace("/b"), SourceID: "budget@2", SourcePrefix: "."},
+		prompt.RootAssembler{Source: memfs.NewWorkspace("/a"), SourceID: "budget@1", ExecPrefix: "."},
+		prompt.RootAssembler{Source: memfs.NewWorkspace("/b"), SourceID: "budget@2", ExecPrefix: "."},
 	)
 	limitedState := &session.InstructionSnapshot{}
 	if _, _, err := limited.Assemble(t.Context(), limitedState, 32); err != nil {
 		t.Fatal(err)
 	}
-	collapsed, collapsedRows, err := limited.DiscoverScopes(t.Context(), []string{"a"}, limitedState, 32)
+	collapsed, collapsedRows, err := limited.DiscoverScopes(t.Context(), []session.ExecPath{"a"}, limitedState, 32)
 	if err != nil || len(collapsed) != 1 || len(collapsedRows) != 1 || collapsedRows[0].SourceID != "" ||
 		collapsed[0].Text != "Project instructions: further scopes omitted (instruction budget exhausted)." ||
 		collapsed[0].UserPromptProvenance != session.UserPromptProvenanceHarness || collapsed[0].Instruction == nil || *collapsed[0].Instruction != (session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}) {

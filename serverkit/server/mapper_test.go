@@ -338,7 +338,7 @@ func TestProjectInstructionWarningRealRunToProto(t *testing.T) {
 	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "v1"}
 	env := tool.MustEnvironment(ref, ws, memledger.New(), nil)
 	sess := session.New("instruction-warning", session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0))
-	engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "test", SourcePrefix: "."}, ProjectInstructionMaxBytes: 32})
+	engine := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("done")), Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "test", ExecPrefix: "."}, ProjectInstructionMaxBytes: 32})
 	warnings := 0
 	for ev := range engine.Run(t.Context(), sess, env, agent.RunRequest{Text: "go"}).Events() {
 		if ev.Type != session.EvHook {

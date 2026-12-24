@@ -68,7 +68,7 @@ func TestNestedInstructionsAppendOnlyWithLoadNotice(t *testing.T) {
 		mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/file.txt"}`)),
 		mockllm.ToolCallTurn(toolCall("r2", "Read", `{"path":"engine/file.txt"}`)),
 		mockllm.TextTurn("done"))
-	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}})
+	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}})
 	sess := newSession(t, session.Limits{})
 	events := drain(engine.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "read"}))
 	if lastResult(t, events).Stop != session.StopEndTurn || len(requests) != 3 {
@@ -112,7 +112,7 @@ func TestNestedInstructionsSeededAfterColdRestart(t *testing.T) {
 	if err := ws.Write(t.Context(), "engine/other.txt", []byte("other")); err != nil {
 		t.Fatal(err)
 	}
-	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	first := newEngine(agent.Deps{LLM: mockllm.New(mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/file.txt"}`)), mockllm.TextTurn("done")), Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: instructions})
 	sess := newSession(t, session.Limits{})
 	drain(first.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "read"}))
@@ -154,7 +154,7 @@ func TestNestedInstructionsSeededAfterColdRestart(t *testing.T) {
 
 func TestNestedInstructionLoadNoticeStaysInChild(t *testing.T) {
 	ws := nestedInstructionWorkspace(t)
-	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	var childRequests []port.LLMRequest
 	childLLM := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { childRequests = append(childRequests, r) })},
 		mockllm.ToolCallTurn(toolCall("read", "Read", `{"path":"engine/file.txt"}`)), mockllm.TextTurn("child done"))
@@ -202,12 +202,12 @@ func TestForkChildReadAfterParentNestedDiscovery(t *testing.T) {
 			mockllm.ToolCallTurn(toolCall("c1", "Read", `{"path":"engine/bar.go"}`)),
 			mockllm.ToolCallTurn(toolCall("c2", "Read", `{"path":"docs/x.go"}`)),
 			mockllm.TextTurn("child done"))
-		child := newEngine(agent.Deps{LLM: childLLM, Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, ProjectInstructionMaxBytes: limit})
+		child := newEngine(agent.Deps{LLM: childLLM, Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, ProjectInstructionMaxBytes: limit})
 		parentLLM := mockllm.New(
 			mockllm.ToolCallTurn(toolCall("p0", "Read", `{"path":"engine/file.txt"}`)),
 			mockllm.ToolCallTurn(toolCall("p1", "Subagent", `{"prompt":"continue","fork":true}`)),
 			mockllm.TextTurn("done"))
-		parent := newEngine(agent.Deps{LLM: parentLLM, Catalog: catalogWith(t, fstools.ReadTool{}, agent.NewSubagentTool(child)), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, ProjectInstructionMaxBytes: limit})
+		parent := newEngine(agent.Deps{LLM: parentLLM, Catalog: catalogWith(t, fstools.ReadTool{}, agent.NewSubagentTool(child)), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, ProjectInstructionMaxBytes: limit})
 		sess := newSession(t, session.Limits{})
 		events := drain(parent.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "delegate"}))
 		if lastResult(t, events).Stop != session.StopEndTurn || len(childRequests) != 3 || toolResultError(events, "p1") {
@@ -217,7 +217,8 @@ func TestForkChildReadAfterParentNestedDiscovery(t *testing.T) {
 			t.Fatal("parent did not deliver engine/AGENTS.md before forking")
 		}
 		assertAppendOnlyRequests(t, childRequests)
-		// Mapped fork inherits engine/AGENTS.md once; child Read("engine/bar.go") does not re-deliver it.
+		// Mapped fork inherits engine/AGENTS.md once; child
+		// Read("engine/bar.go") does not re-deliver it.
 		for i, req := range childRequests {
 			if got := countRequestText(req, "PARENT-ENGINE-RULES"); got != 1 {
 				t.Fatalf("child request %d carries engine guidance %d times, want 1: %v", i, got, req.Messages)
@@ -251,12 +252,12 @@ func TestForkChildReadAfterParentNestedDiscovery(t *testing.T) {
 			mockllm.ToolCallTurn(toolCall("c1", "Read", `{"path":"engine/bar.go"}`)),
 			mockllm.ToolCallTurn(toolCall("c2", "Read", `{"path":"docs/x.go"}`)),
 			mockllm.TextTurn("child done"))
-		child := newEngine(agent.Deps{LLM: childLLM, Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: childWS, SourceID: "child-only", SourcePrefix: "."}, ProjectInstructionMaxBytes: limit})
+		child := newEngine(agent.Deps{LLM: childLLM, Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: childWS, SourceID: "child-only", ExecPrefix: "."}, ProjectInstructionMaxBytes: limit})
 		parentLLM := mockllm.New(
 			mockllm.ToolCallTurn(toolCall("p0", "Read", `{"path":"engine/file.txt"}`)),
 			mockllm.ToolCallTurn(toolCall("p1", "Subagent", `{"prompt":"continue","fork":true}`)),
 			mockllm.TextTurn("done"))
-		parent := newEngine(agent.Deps{LLM: parentLLM, Catalog: catalogWith(t, fstools.ReadTool{}, agent.NewSubagentTool(child)), Instructions: prompt.RootAssembler{Source: parentWS, SourceID: "ws", SourcePrefix: "."}, ProjectInstructionMaxBytes: limit})
+		parent := newEngine(agent.Deps{LLM: parentLLM, Catalog: catalogWith(t, fstools.ReadTool{}, agent.NewSubagentTool(child)), Instructions: prompt.RootAssembler{Source: parentWS, SourceID: "ws", ExecPrefix: "."}, ProjectInstructionMaxBytes: limit})
 		sess := newSession(t, session.Limits{})
 		events := drain(parent.Run(t.Context(), sess, agent.EnvForWS(parentWS, nil), agent.RunRequest{Text: "delegate"}))
 		if lastResult(t, events).Stop != session.StopEndTurn || len(childRequests) != 3 || toolResultError(events, "p1") {
@@ -269,7 +270,8 @@ func TestForkChildReadAfterParentNestedDiscovery(t *testing.T) {
 				t.Fatalf("child request %d leaked parent engine guidance %d times: %v", i, got, req.Messages)
 			}
 		}
-		// Child discovers its OWN engine/AGENTS.md on Read("engine/bar.go") and is not budget-starved by parent's stripped 900B scope.
+		// Child discovers its OWN engine/AGENTS.md on Read("engine/bar.go")
+		// and is not budget-starved by parent's stripped 900B scope.
 		if countRequestText(childRequests[0], "CHILD-ENGINE-RULES") != 0 || countRequestText(childRequests[1], "CHILD-ENGINE-RULES") != 1 {
 			t.Fatalf("child did not discover its own engine guidance on Read: req0=%v req1=%v", childRequests[0].Messages, childRequests[1].Messages)
 		}
@@ -286,7 +288,7 @@ func TestNestedInstructionNoticeDeduplicatedAcrossColdRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	notices := func(msgs []session.Message) int {
 		n := 0
 		for _, m := range msgs {
@@ -342,10 +344,10 @@ func TestProjectInstructionNoteReachesSystemPromptOnlyWithScopedDiscovery(t *tes
 		sessKind     session.EnvironmentKind
 		want         bool
 	}{
-		{"scoped", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, agent.EnvForWS(ws, nil), session.EnvKindLocal, true},
+		{"scoped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, agent.EnvForWS(ws, nil), session.EnvKindLocal, true},
 		{"no instructions", nil, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
 		{"custom unscoped", projectInstructionFixture{text: "custom"}, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
-		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, noFS, session.EnvKindNoFS, false},
+		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, session.EnvKindNoFS, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var request port.LLMRequest
@@ -380,7 +382,7 @@ func TestNestedInstructionsFlushAfterAuthorizationContinuations(t *testing.T) {
 	}{{"continuation", false}, {"after authorization", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := nestedInstructionWorkspace(t)
-			instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+			instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 			store := memstore.New()
 			first := newEngine(agent.Deps{
 				LLM: mockllm.New(mockllm.ChunksTurn(
@@ -445,11 +447,12 @@ func TestNestedInstructionsFlushAfterAuthorizationContinuations(t *testing.T) {
 
 func TestNestedInstructionsFlushAfterResumeApproval(t *testing.T) {
 	ws := nestedInstructionWorkspace(t)
-	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	policy := hierarchyPermissionPolicy{effects: map[string]governance.Effect{"Read": governance.Allow, "Write": governance.Ask}}
-	// The approved call itself discovers engine/: driveFromAwaiting executes it and
-	// the shared runLoop flush must deliver its scope before the next model call.
-	// (An ask park records no sibling results, so no open-turn Read survives it.)
+	// The approved call itself discovers engine/: driveFromAwaiting executes
+	// it and the shared runLoop flush must deliver its scope before the next
+	// model call. (An ask park records no sibling results, so no open-turn
+	// Read survives it.)
 	first := newEngine(agent.Deps{
 		LLM:     mockllm.New(mockllm.ToolCallTurn(toolCall("write", "Write", `{"path":"engine/out.txt","content":"new"}`))),
 		Catalog: catalogWith(t, fstools.ReadTool{}, fstools.WriteTool{}), Policy: policy, Instructions: instructions,
@@ -493,7 +496,7 @@ func TestActionReviewSeesNestedInstructionsDeliveredMidRun(t *testing.T) {
 		mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/file.txt"}`)),
 		mockllm.ToolCallTurn(toolCall("r2", "Read", `{"path":"engine/file.txt"}`)),
 		mockllm.TextTurn("done"))
-	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t, fstools.ReadTool{}), ToolReviewer: reviewer, Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}})
+	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t, fstools.ReadTool{}), ToolReviewer: reviewer, Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}})
 	sess := newSession(t, session.Limits{})
 	// A persisted instruction from a source this configuration no longer admits
 	// must never reach the reviewer.
@@ -552,9 +555,9 @@ func TestPersistedNestedInstructionsRevokedAtRunStart(t *testing.T) {
 		kind         session.EnvironmentKind
 		keep         bool
 	}{
-		{"admitted source kept", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, agent.EnvForWS(ws, nil), session.EnvKindLocal, true},
+		{"admitted source kept", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, agent.EnvForWS(ws, nil), session.EnvKindLocal, true},
 		{"no instructions", nil, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
-		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, noFS, session.EnvKindNoFS, false},
+		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, session.EnvKindNoFS, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := seed(t)
@@ -590,7 +593,7 @@ func TestRevokedInstructionClearsDeeperVisitedDirectories(t *testing.T) {
 		return []mockllm.Turn{mockllm.ToolCallTurn(toolCall(id, "Read", `{"path":"engine/sub/deep/file.txt"}`)), mockllm.TextTurn("done")}
 	}
 	sess := newSession(t, session.Limits{})
-	first := newEngine(agent.Deps{LLM: mockllm.New(read("r1")...), Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "old", SourcePrefix: "."}})
+	first := newEngine(agent.Deps{LLM: mockllm.New(read("r1")...), Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "old", ExecPrefix: "."}})
 	if lastResult(t, drain(first.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "read"}))).Stop != session.StopEndTurn {
 		t.Fatal("first run did not finish")
 	}
@@ -607,7 +610,7 @@ func TestRevokedInstructionClearsDeeperVisitedDirectories(t *testing.T) {
 	var requests []port.LLMRequest
 	second := newEngine(agent.Deps{
 		LLM:     mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { requests = append(requests, r) })}, read("r2")...),
-		Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "new", SourcePrefix: "."},
+		Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: prompt.RootAssembler{Source: ws, SourceID: "new", ExecPrefix: "."},
 	})
 	events := drain(second.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "again"}))
 	if lastResult(t, events).Stop != session.StopEndTurn || len(requests) != 2 {
@@ -631,7 +634,7 @@ func TestRevokedLiveSnapshotScopeDoesNotStarveCurrentSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess.ReplaceInstructionSnapshot(session.InstructionSnapshot{
-		Directories: []string{"engine"},
+		Directories: []session.ExecPath{"engine"},
 		Scopes: []session.InstructionScope{
 			{SourceID: "gone", Directory: "engine", File: "engine/AGENTS.md", Bytes: limit, Examined: true},
 		},
@@ -645,7 +648,7 @@ func TestRevokedLiveSnapshotScopeDoesNotStarveCurrentSource(t *testing.T) {
 	engine := newEngine(agent.Deps{
 		LLM:                        llm,
 		Catalog:                    catalogWith(t, fstools.ReadTool{}),
-		Instructions:               prompt.RootAssembler{Source: ws, SourceID: "current", SourcePrefix: "."},
+		Instructions:               prompt.RootAssembler{Source: ws, SourceID: "current", ExecPrefix: "."},
 		ProjectInstructionMaxBytes: limit,
 	})
 	events := drain(engine.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "resume"}))

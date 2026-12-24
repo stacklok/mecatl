@@ -446,7 +446,7 @@ func TestTurn0InjectsMemoryIndexAfterAgentsMD(t *testing.T) {
 	}
 	llm, firstReq := captureFirstRequest(t, mockllm.TextTurn("done"))
 	cat := catalogWith(t, &fakeTool{name: "Read", readOnly: true, exec: okExec})
-	asm := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, prompt.MemoryIndexAssembler{Src: store})
+	asm := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, prompt.MemoryIndexAssembler{Src: store})
 	e := newEngine(agent.Deps{LLM: llm, Catalog: cat, Instructions: asm})
 
 	sess := newSession(t, session.Limits{})
@@ -509,7 +509,7 @@ func TestTurn0InjectsSoulAfterAgentsMD(t *testing.T) {
 	llm, firstReq := captureFirstRequest(t, mockllm.TextTurn("done"))
 	cat := catalogWith(t, &fakeTool{name: "Read", readOnly: true, exec: okExec})
 	asm := prompt.NewMultiAssembler(
-		prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."},
+		prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
 		prompt.SoulAssembler{Src: fakeSoulSrc{body: "PERSONA-MARKER terse engineer"}},
 		prompt.MemoryIndexAssembler{Src: store},
 	)

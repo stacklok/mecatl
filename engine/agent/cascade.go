@@ -298,9 +298,9 @@ func (c CascadeCompactor) fits(counter TokenCounter, original, head, middle, tai
 
 // assemble stitches the preserved head, the synthesised paths summary, the
 // compacted middle, and the preserved tail into the final history. Nested
-// instruction messages dropped from original are carried forward right after the
-// paths summary; when summarized, the middle is the tier-4 LLM summary and they
-// follow it instead, so the summary stays adjacent to the paths summary.
+// instruction messages dropped from original are carried forward right after
+// the paths summary; when summarized, the middle is the tier-4 LLM summary and
+// they follow it instead, so the summary stays adjacent to the paths summary.
 func (CascadeCompactor) assemble(original, head, middle, tail []session.Message, paths []string, summarized bool) []session.Message {
 	carried := carryForwardNestedInstructions(original, head, middle, tail)
 	out := make([]session.Message, 0, len(head)+len(middle)+len(tail)+len(carried)+1)

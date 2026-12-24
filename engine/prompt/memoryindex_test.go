@@ -149,7 +149,7 @@ func TestMultiAssemblerConcatenatesInOrder(t *testing.T) {
 	src := fakeIndexSource{entries: []tool.MemoryEntry{{Key: "pref/x", Description: "a pref"}}}
 
 	multi := prompt.NewMultiAssembler(
-		prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."},
+		prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
 		prompt.MemoryIndexAssembler{Src: src},
 	)
 	got, _, err := multi.Assemble(context.Background(), nil, 65536)

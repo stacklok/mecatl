@@ -333,8 +333,8 @@ const readToolName = "Read"
 // establishReviewPrincipal publishes the run's admitted instructions to the
 // review root: the turn-0 fragments followed by the admitted persisted nested
 // project instructions in sess. A root the run owns is refreshed (bumping the
-// principal revision only on change), so nested guidance delivered mid-run binds
-// later reviews in the same run; a shared root keeps its first instructions.
+// principal revision only on change), so mid-run nested guidance binds later
+// reviews in the same run; a shared root keeps its first instructions.
 func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 	if e.deps.Role != "" || r.reviewRoot == nil {
 		return
@@ -356,7 +356,8 @@ func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 			if _, ok := r.admitInstruction(*m.Instruction); !ok {
 				continue
 			}
-			// Missing or unrecognized provenance fails closed: it never earns a positive verdict.
+			// Missing or unrecognized provenance fails closed: it never earns a
+			// positive verdict.
 			provenance := prompt.InstructionProvenanceUnknown
 			switch p := m.Instruction.Provenance; p {
 			case prompt.InstructionProvenanceProject, prompt.InstructionProvenanceRules, prompt.InstructionProvenanceSoul,

@@ -67,7 +67,7 @@ func TestHierarchyGlobalContributorRunsOnceWhenScopesExpand(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls int
-	instructions := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}, countingGlobalInstructions{calls: &calls})
+	instructions := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}, countingGlobalInstructions{calls: &calls})
 	e := NewEngine(Deps{Catalog: benchInternalCatalog(), Instructions: instructions})
 	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16)}
 	sess := session.New("global", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
@@ -90,7 +90,7 @@ func TestHierarchyEmptyGlobalContributorRunsOnceAcrossScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls int
-	instructions := prompt.NewMultiAssembler(prompt.NewMultiAssembler(countingEmptyInstructions{calls: &calls}), prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."})
+	instructions := prompt.NewMultiAssembler(prompt.NewMultiAssembler(countingEmptyInstructions{calls: &calls}), prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."})
 	e := NewEngine(Deps{Catalog: benchInternalCatalog(), Instructions: instructions})
 	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16)}
 	sess := session.New("empty-global", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))

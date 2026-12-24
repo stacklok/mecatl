@@ -1,5 +1,15 @@
 package session
 
+// SourcePath is a clean slash-separated relative path in an instruction
+// source's own tree (for example ".", "website/engine", or
+// "website/engine/AGENTS.md").
+type SourcePath string
+
+// ExecPath is a clean slash-separated relative path rooted inside a source's
+// ExecPrefix (the execution workspace root). Source ancestors at or above
+// ExecPrefix collapse to "." when projected to ExecPath.
+type ExecPath string
+
 // InstructionNoticeKind classifies a persisted harness instruction notice so
 // consumers never match on its rendered text. The constants below are the
 // closed vocabulary; a persisted unknown non-empty value is still a notice
@@ -7,9 +17,11 @@ package session
 type InstructionNoticeKind string
 
 const (
-	// InstructionNoticeContentBudget reports scopes omitted by the content budget.
+	// InstructionNoticeContentBudget reports scopes omitted by the content
+	// budget.
 	InstructionNoticeContentBudget InstructionNoticeKind = "content_budget"
-	// InstructionNoticeMetadataBudget reports discovery stopped by the metadata budget.
+	// InstructionNoticeMetadataBudget reports discovery stopped by the metadata
+	// budget.
 	InstructionNoticeMetadataBudget InstructionNoticeKind = "metadata_budget"
 	// InstructionNoticeUnavailable reports guidance that could not be read.
 	InstructionNoticeUnavailable InstructionNoticeKind = "unavailable"
@@ -29,15 +41,12 @@ const (
 type InstructionMeta struct {
 	// SourceID is the active assembler SourceID (e.g. "ws" or a binding hash).
 	SourceID string `json:"source_id,omitempty"`
-	// SourceKey is an optional revision-independent logical source key used for
-	// cold-restart matching.
-	SourceKey string `json:"source_key,omitempty"`
 	// Directory is the source-relative directory.
-	Directory string `json:"directory,omitempty"`
+	Directory SourcePath `json:"directory,omitempty"`
 	// Scope is the execution-relative scope ("engine", etc.).
-	Scope string `json:"scope,omitempty"`
+	Scope ExecPath `json:"scope,omitempty"`
 	// File is the execution-relative file ("engine/AGENTS.md").
-	File string `json:"file,omitempty"`
+	File ExecPath `json:"file,omitempty"`
 	// Bytes is the body byte length counted against the session's
 	// project-instruction content budget.
 	Bytes   int  `json:"bytes,omitempty"`
@@ -66,12 +75,15 @@ func (m *InstructionMeta) Clone() *InstructionMeta {
 
 // InstructionScope is an ephemeral examined source-relative instruction scope.
 type InstructionScope struct {
-	SourceID, Directory, File, Text string
-	Partial, Omitted                bool
-	Examined                        bool
-	Unavailable                     bool
-	// Bytes is the delivered body size when Text is not retained (a cold restart
-	// seeded from persisted InstructionMeta), so content-budget accounting holds.
+	SourceID         string
+	Directory, File  SourcePath
+	Text             string
+	Partial, Omitted bool
+	Examined         bool
+	Unavailable      bool
+	// Bytes is the delivered body size when Text is not retained (a cold
+	// restart seeded from persisted InstructionMeta), so content-budget
+	// accounting holds.
 	Bytes int
 }
 
@@ -81,12 +93,13 @@ func (s InstructionScope) ContentBytes() int {
 	return max(len(s.Text), s.Bytes)
 }
 
-// InstructionSnapshot holds the live session's automatically discovered guidance.
-// It is ephemeral: it is not part of the persisted session snapshot. Delivered
-// nested scopes persist instead as harness user messages carrying InstructionMeta
-// in the conversation, from which a cold restart re-seeds this state.
+// InstructionSnapshot holds the live session's automatically discovered
+// guidance. It is ephemeral: it is not part of the persisted session snapshot.
+// Delivered nested scopes persist instead as harness user messages carrying
+// InstructionMeta in the conversation, from which a cold restart re-seeds this
+// state.
 type InstructionSnapshot struct {
-	Directories        []string
+	Directories        []ExecPath
 	Scopes             []InstructionScope
 	DiscoveryExhausted bool
 }
@@ -104,7 +117,7 @@ func (s InstructionSnapshot) MetadataBytes() int {
 }
 
 func (s InstructionSnapshot) clone() InstructionSnapshot {
-	s.Directories = append([]string(nil), s.Directories...)
+	s.Directories = append([]ExecPath(nil), s.Directories...)
 	s.Scopes = append([]InstructionScope(nil), s.Scopes...)
 	return s
 }
@@ -112,7 +125,8 @@ func (s InstructionSnapshot) clone() InstructionSnapshot {
 // InstructionSnapshot returns a detached view of the live discovery state.
 func (s *Session) InstructionSnapshot() InstructionSnapshot { return s.instructionSnapshot.clone() }
 
-// ReplaceInstructionSnapshot replaces live discovery state without aliasing its caller.
+// ReplaceInstructionSnapshot replaces live discovery state without aliasing its
+// caller.
 func (s *Session) ReplaceInstructionSnapshot(snapshot InstructionSnapshot) {
 	s.instructionSnapshot = snapshot.clone()
 }

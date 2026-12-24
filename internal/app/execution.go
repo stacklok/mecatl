@@ -192,7 +192,7 @@ func registerRepositorySources(cfg *Config) {
 			if acquireErr != nil {
 				return nil, nil, acquireErr
 			}
-			return prompt.RootAssembler{Source: workspace, SourceID: "repository", SourcePrefix: "."}, release, nil
+			return prompt.RootAssembler{Source: workspace, SourceID: "repository", ExecPrefix: "."}, release, nil
 		},
 	})
 	cfg.HarnessCommandSources = append(cfg.HarnessCommandSources, HarnessSourceRegistration[server.CommandSourceBinding]{

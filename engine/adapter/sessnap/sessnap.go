@@ -200,7 +200,8 @@ type messageDTO struct {
 	Parts []contentDTO `json:"parts,omitempty"`
 	// UserPromptProvenance is additive; absent legacy snapshots remain unknown.
 	UserPromptProvenance session.UserPromptProvenance `json:"user_prompt_provenance,omitempty"`
-	// Instruction is additive (no version bump); absent legacy snapshots decode nil.
+	// Instruction is additive (no version bump); absent legacy snapshots decode
+	// nil.
 	Instruction *session.InstructionMeta `json:"instruction,omitempty"`
 }
 

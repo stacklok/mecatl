@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -653,7 +654,7 @@ const (
 // terminates.
 type instructionScopes struct {
 	mu        sync.Mutex
-	dirs      []string // pending targets only; examined targets live in snapshot
+	dirs      []session.ExecPath // pending targets only; examined targets live in snapshot
 	snapshot  session.InstructionSnapshot
 	reserved  int
 	limit     int
@@ -847,21 +848,23 @@ type Run struct {
 	// Instructions.Assemble error leaves fragments nil and the run continues. They are
 	// written once (under fragmentsOnce) and read on every turn of the SAME goroutine
 	// (the run loop is single-goroutine for buildRequest), so the Once is belt-and-braces.
-	// Nested scopes discovered mid-run are never added here: they are appended to the
-	// conversation at the turn boundary (flushPendingInstructions), keeping the request
-	// prefix append-only.
+	// Nested scopes discovered mid-run are never added here: they are appended
+	// to the conversation at the turn boundary (flushPendingInstructions),
+	// keeping the request prefix append-only.
 	fragments           []session.Message
 	fragmentManifest    []prompt.InstructionManifest
 	fragmentsOnce       sync.Once
 	instructionScopes   *instructionScopes
 	instructionAssembly prompt.InstructionAssembler
-	// instructionsBound, targetedInstructions: initRunInstructions ran, and whether
-	// nested scoped discovery (and persisted-instruction admission) is active.
+	// instructionsBound, targetedInstructions: initRunInstructions ran, and
+	// whether nested scoped discovery (and persisted-instruction admission) is
+	// active.
 	instructionsBound    bool
 	targetedInstructions bool
-	// projectInstructionBytesUsed is the ProjectInstructionMaxBytes content already
-	// spent this run (turn-0 project bodies, seeded persisted scopes, and mid-run
-	// deliveries); mid-run bodies are bounded against the remainder.
+	// projectInstructionBytesUsed is the ProjectInstructionMaxBytes content
+	// already spent this run (turn-0 project bodies, seeded persisted scopes,
+	// and mid-run deliveries); mid-run bodies are bounded against the
+	// remainder.
 	projectInstructionBytesUsed int
 	warnedInstructionOmission   bool
 	warnedInstructionMetadata   bool
@@ -1943,9 +1946,10 @@ func (e *Engine) runLoop(ctx context.Context, r *Run, sess *session.Session, env
 				return
 			}
 		}
-		// Step 2b: deliver nested project instructions discovered by the previous
-		// tool batch (or by the call a continuation just resolved) at the same
-		// provider-legal seam. Never gated by skipFirstBoundaryInjections.
+		// Step 2b: deliver nested project instructions discovered by the
+		// previous tool batch (or by the call a continuation just resolved) at
+		// the same provider-legal seam. Never gated by
+		// skipFirstBoundaryInjections.
 		e.flushPendingInstructions(ctx, r, sess)
 
 		// Step 2: stop conditions BEFORE the model call (limit / cancellation / token
@@ -2579,7 +2583,7 @@ func (r *Run) noteInstructionTargets(root string, call session.ToolCall) {
 		if rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
 			continue
 		}
-		dir := filepath.ToSlash(filepath.Dir(rel))
+		dir := session.ExecPath(filepath.ToSlash(filepath.Dir(rel)))
 		if dir == "." {
 			continue // the starting scope was already assembled on the first request
 		}
@@ -3155,12 +3159,12 @@ func (r *Run) admitInstruction(meta session.InstructionMeta) (string, bool) {
 }
 
 // initRunInstructions runs once per run, at every run entry and again (as a
-// no-op) from buildRequest, before any model call or tool execution. It binds the
-// run's instruction state — the per-run assembler instance, whether nested scoped
-// discovery (and so persisted instruction admission) is active, and the
+// no-op) from buildRequest, before any model call or tool execution. It binds
+// the run's instruction state — the per-run assembler instance, whether nested
+// scoped discovery (and so persisted instruction admission) is active, and the
 // pending-target tracker, allocated only when discovery is active — and fails
-// closed by revoking persisted nested instructions the current configuration no
-// longer admits (revoked trust, a deselected source, a NoFS run, or no
+// closed by revoking persisted nested instructions the current configuration
+// no longer admits (revoked trust, a deselected source, a NoFS run, or no
 // instructions at all).
 func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.Session, env tool.Environment) {
 	if r.instructionsBound {
@@ -3256,15 +3260,18 @@ func (e *Engine) ensureTurn0Instructions(ctx context.Context, r *Run, sess *sess
 	})
 }
 
-// seedPersistedInstructionScopes restores admitted delivered nested scopes from
-// persisted InstructionMeta into snapshot (a cold restart has none live). A scope
-// the snapshot already holds is not seeded again: the live snapshot wins. It
-// returns the content bytes the admitted persisted deliveries occupy.
+// seedPersistedInstructionScopes restores admitted delivered nested scopes
+// from persisted InstructionMeta into snapshot (a cold restart has none live).
+// A scope the snapshot already holds is not seeded again: the live snapshot
+// wins. It returns the content bytes the admitted persisted deliveries occupy.
 func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapshot *session.InstructionSnapshot) int {
 	if !r.targetedInstructions {
 		return 0
 	}
-	type scopeKey struct{ source, directory string }
+	type scopeKey struct {
+		source    string
+		directory session.SourcePath
+	}
 	var present, counted map[scopeKey]bool
 	used := 0
 	for _, m := range messages {
@@ -3290,10 +3297,14 @@ func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapsho
 			continue
 		}
 		present[key] = true
+		var file session.SourcePath
+		if m.Instruction.File != "" {
+			file = session.SourcePath(path.Join(string(m.Instruction.Directory), path.Base(string(m.Instruction.File))))
+		}
 		snapshot.Scopes = append(snapshot.Scopes, session.InstructionScope{
 			SourceID:  sourceID,
 			Directory: m.Instruction.Directory,
-			File:      m.Instruction.File,
+			File:      file,
 			Bytes:     m.Instruction.Bytes,
 			Partial:   m.Instruction.Partial,
 			Omitted:   m.Instruction.Omitted,
@@ -3303,16 +3314,17 @@ func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapsho
 	return used
 }
 
-// instructionDiscoveryNotice is the model-visible mid-run discovery failure notice.
+// instructionDiscoveryNotice is the model-visible mid-run discovery failure
+// notice.
 const instructionDiscoveryNotice = "Project instructions: additional guidance unavailable; continuing with previously loaded context."
 
-// flushPendingInstructions is the single turn-boundary delivery point for nested
-// project instructions. It discovers the scopes of targets noted since the last
-// flush and appends each newly found scope (and any mid-run budget or error
-// notice) to the conversation as a harness user message carrying
+// flushPendingInstructions is the single turn-boundary delivery point for
+// nested project instructions. It discovers the scopes of targets noted since
+// the last flush and appends each newly found scope (and any mid-run budget or
+// error notice) to the conversation as a harness user message carrying
 // InstructionMeta, so the request prefix stays append-only: r.fragments and
-// earlier messages are never rewritten. It does no work while nothing is pending
-// and never injects inside an unpaired tool-call sequence.
+// earlier messages are never rewritten. It does no work while nothing is
+// pending and never injects inside an unpaired tool-call sequence.
 func (e *Engine) flushPendingInstructions(ctx context.Context, r *Run, sess *session.Session) {
 	scopes := r.instructionScopes
 	if scopes == nil {
@@ -3391,7 +3403,7 @@ func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *se
 		}
 		e.emit(r, session.Event{
 			Type: session.EvHook,
-			Text: "Injecting project instructions: " + strconv.Quote(displayPath),
+			Text: "Injecting project instructions: " + strconv.Quote(string(displayPath)),
 			Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookInfo},
 		})
 	}
@@ -3429,11 +3441,18 @@ func deliveredInstructionMeta(msg session.Message, manifest []prompt.Instruction
 	}
 	if msg.Instruction != nil {
 		meta := *msg.Instruction
-		// The admitted manifest row is authoritative over unvalidated message metadata.
+		// The admitted manifest row is authoritative over unvalidated message
+		// metadata.
 		meta.Provenance = cmp.Or(row.Provenance, meta.Provenance)
 		return meta
 	}
-	meta := session.InstructionMeta{SourceID: row.SourceID, Directory: row.Directory, Scope: row.Directory, File: row.File, Partial: row.Partial, Omitted: row.Omitted, Provenance: row.Provenance}
+	var dir session.SourcePath
+	var file session.ExecPath
+	if row.File != "" {
+		dir = session.SourcePath(path.Dir(string(row.File)))
+		file = session.ExecPath(path.Join(string(row.Directory), path.Base(string(row.File))))
+	}
+	meta := session.InstructionMeta{SourceID: row.SourceID, Directory: dir, Scope: row.Directory, File: file, Partial: row.Partial, Omitted: row.Omitted, Provenance: row.Provenance}
 	if !row.HasGuidance {
 		meta.NoticeKind = cmp.Or(row.NoticeKind, session.InstructionNoticeOther)
 	}
@@ -3452,8 +3471,8 @@ func instructionNoticeDelivered(messages []session.Message, meta session.Instruc
 	return false
 }
 
-// boundProjectFragments bounds the turn-0 project-instruction bodies to limit in
-// order and records the content spent in r.projectInstructionBytesUsed. It
+// boundProjectFragments bounds the turn-0 project-instruction bodies to limit
+// in order and records the content spent in r.projectInstructionBytesUsed. It
 // reports whether it truncated anything.
 func boundProjectFragments(ctx context.Context, r *Run, limit int) bool {
 	used, limited, capped := 0, false, false
@@ -3492,9 +3511,9 @@ const (
 )
 
 // boundProjectText bounds one project-instruction message body to remaining
-// bytes, repairing UTF-8, and returns the text, the body bytes kept, and whether
-// it truncated. It understands <project-instructions> blocks (marking truncation
-// with attributes) and unframed text.
+// bytes, repairing UTF-8, and returns the text, the body bytes kept, and
+// whether it truncated. It understands <project-instructions> blocks (marking
+// truncation with attributes) and unframed text.
 func boundProjectText(text string, remaining int) (string, int, bool) {
 	remaining = max(remaining, 0)
 	if strings.HasPrefix(text, prompt.ProjectInstructionTagPrefix) {
@@ -3532,8 +3551,9 @@ func boundInstructionBody(body string, remaining int) (string, bool) {
 	return body, true
 }
 
-// withInstructionAttr adds attr to a <project-instructions ...> opening tag once.
-// Attribute values are quoted with '<' and '>' escaped, so the final '>' ends the tag.
+// withInstructionAttr adds attr to a <project-instructions ...> opening tag
+// once. Attribute values are quoted with '<' and '>' escaped, so the final '>'
+// ends the tag.
 func withInstructionAttr(openTag, attr string) string {
 	if strings.Contains(openTag, attr) {
 		return openTag
@@ -3551,11 +3571,11 @@ const (
 )
 
 // Operator-facing ProjectInstructions events carry harness-authored text only.
-// HookAdvisory warnings are fixed text: scope names and backend errors are never
-// interpolated, and only they are projected from a child run to its parent.
-// The one narrow exception is the session-local HookInfo load notice, which
-// carries the strconv.Quote-escaped execution-relative path of an injected
-// instruction file and is never forwarded from a child.
+// HookAdvisory warnings are fixed text: scope names and backend errors are
+// never interpolated, and only they are projected from a child run to its
+// parent. The one narrow exception is the session-local HookInfo load notice,
+// which carries the strconv.Quote-escaped execution-relative path of an
+// injected instruction file and is never forwarded from a child.
 //
 // messages/manifest are the instruction messages just assembled (turn 0) or
 // delivered (mid-run), scanned for omission and replacement notices.

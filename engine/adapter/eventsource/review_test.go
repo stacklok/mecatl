@@ -260,10 +260,12 @@ func TestFoldContractDocMatchesSessionFields(t *testing.T) {
 	assertExportedFields(t, reflect.TypeOf(session.Session{}), wantSessionFields,
 		"session.Session — classify the new field in COMPATIBILITY.md's reconstruction contract")
 
-	// Every EXPORTED field of session.Message the fold reconstructs or documents as a
-	// limitation:
-	//   reconstructed: Role, Text, ToolCalls, ToolResult, Parts, UserPromptProvenance, Instruction
-	//   documented limitation (NOT event-carried): Reasoning, ProviderPhase, ReasoningItemID
+	// Every EXPORTED field of session.Message the fold reconstructs or
+	// documents as a limitation:
+	//   reconstructed: Role, Text, ToolCalls, ToolResult, Parts,
+	//     UserPromptProvenance, Instruction
+	//   documented limitation (NOT event-carried): Reasoning, ProviderPhase,
+	//     ReasoningItemID
 	//   (ToolCall.ItemID is on ToolCall, asserted separately below)
 	wantMessageFields := map[string]struct{}{
 		"Role": {}, "Text": {}, "ToolCalls": {}, "ToolResult": {},

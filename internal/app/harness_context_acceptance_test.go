@@ -73,7 +73,7 @@ func hcConfiguredFiles(t *testing.T, source tool.Workspace) Config {
 	}
 	return Config{Workspace: t.TempDir(), UseMock: true, Headless: true, TrustProject: true, UserModelDir: t.TempDir(), SoulPath: filepath.Join(t.TempDir(), "soul.md"), PermissionConfigs: []string{file},
 		HarnessInstructionSources: []HarnessSourceRegistration[prompt.InstructionAssembler]{{ID: "source", Provenance: HarnessProvenancePolicy{Fixed: "project"}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
-			return prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "."}, nil, nil
+			return prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}, nil, nil
 		}}},
 		HarnessCommandSources: []HarnessSourceRegistration[server.CommandSourceBinding]{{ID: "source", Provenance: HarnessProvenancePolicy{Fixed: "project"}, Bind: func(context.Context, HarnessSourceScope) (server.CommandSourceBinding, func() error, error) {
 			return prompt.NewDirCommandExpander(source), nil, nil

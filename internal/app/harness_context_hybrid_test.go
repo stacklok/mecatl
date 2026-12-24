@@ -94,7 +94,7 @@ func harnessHybridConfig(t *testing.T, includeRepository bool, instructionMode s
 			return hcAssembler("ORGANIZATION-INSTRUCTIONS"), nil, nil
 		}},
 		{ID: "repository", Provenance: HarnessProvenancePolicy{Fixed: "project"}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
-			return prompt.RootAssembler{Source: repoWS, SourceID: "repository", SourcePrefix: "."}, nil, nil
+			return prompt.RootAssembler{Source: repoWS, SourceID: "repository", ExecPrefix: "."}, nil, nil
 		}},
 	}
 	cfg.HarnessRulesSources = []HarnessSourceRegistration[prompt.RulesSource]{

@@ -4,7 +4,7 @@ import "testing"
 
 func TestInstructionSnapshotMetadataBytes(t *testing.T) {
 	snapshot := InstructionSnapshot{
-		Directories: []string{".", "nested"},
+		Directories: []ExecPath{".", "nested"},
 		Scopes: []InstructionScope{
 			{SourceID: "source", Directory: ".", File: "AGENTS.md"},
 			{SourceID: "source", Directory: "nested", File: "CLAUDE.md"},

@@ -73,17 +73,28 @@ func TestForkCorrespondenceDoesNotReuseRetiredIncarnation(t *testing.T) {
 	if err := reader.Write(t.Context(), "AGENTS.md", []byte("current")); err != nil {
 		t.Fatal(err)
 	}
-	root := prompt.RootAssembler{Source: reader, SourceID: "source", SourcePrefix: "."}
+	root := prompt.RootAssembler{Source: reader, SourceID: "source", ExecPrefix: "."}
 	parentBinding, releaseParent, err := resolver.Borrow(t.Context(), "reused", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	original := parentBinding.(*resolvedCommandBinding)
 	original.context = &Config{harnessInstructions: root}
-	bound, _ := bindInstructionRoots(root, original.generation.entry)
-	oldID := bound.(prompt.RootAssembler).SourceID
+	childBinding, releaseChild, err := resolver.Borrow(t.Context(), "child", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseChild()
+	child := childBinding.(*resolvedCommandBinding)
+	child.context = &Config{harnessInstructions: root}
+
+	// Retired parent must not map sources into a child.
 	resolver.Retire("reused")
 	releaseParent()
+	if got := resolver.inheritedInstructionSources("reused", nil, "", child.generation.entry); len(got) != 0 {
+		t.Fatalf("retired parent mapped into child: %v", got)
+	}
+
 	if err := resolver.Activate(t.Context(), "reused", nil, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -94,30 +105,30 @@ func TestForkCorrespondenceDoesNotReuseRetiredIncarnation(t *testing.T) {
 	defer releaseCurrent()
 	current := currentBinding.(*resolvedCommandBinding)
 	current.context = &Config{harnessInstructions: root}
-	childBinding, releaseChild, err := resolver.Borrow(t.Context(), "child", nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer releaseChild()
-	child := childBinding.(*resolvedCommandBinding)
-	child.context = &Config{harnessInstructions: root}
+
+	// Changed selected source must not map into a child.
 	changed := root
 	changed.SourceID = "replaced"
 	child.context.harnessInstructions = changed
 	if got := resolver.inheritedInstructionSources("reused", nil, "", child.generation.entry); len(got) != 0 {
 		t.Fatalf("changed selected source mapped: %v", got)
 	}
+
+	// Matching active parent maps only its own selected source; unmapped IDs
+	// (such as another session's) are discarded on Assemble.
 	child.context.harnessInstructions = root
 	mapping := resolver.inheritedInstructionSources("reused", nil, "", child.generation.entry)
-	if mapping[oldID] != "" {
-		t.Fatalf("retired generation mapped into child: %v", mapping)
+	if len(mapping) != 1 {
+		t.Fatalf("active parent mapping = %v, want 1 entry", mapping)
 	}
-	state := &session.InstructionSnapshot{Directories: []string{"."}, Scopes: []session.InstructionScope{{SourceID: oldID, Directory: ".", File: "AGENTS.md", Text: "retired", Examined: true}}}
+	state := &session.InstructionSnapshot{Directories: []session.ExecPath{"."}, Scopes: []session.InstructionScope{{SourceID: "binding:unmapped", Directory: ".", File: "AGENTS.md", Text: "retired", Examined: true}}}
 	g := generationInstructions{harnessGeneration: child.generation, source: root, inherited: mapping}
 	messages, _, err := g.Assemble(t.Context(), state, 65536)
 	if err != nil || strings.Contains(fmt.Sprint(messages), "retired") || !strings.Contains(fmt.Sprint(messages), "current") {
-		t.Fatalf("retired snapshot reused: messages=%v err=%v", messages, err)
+		t.Fatalf("unmapped snapshot reused: messages=%v err=%v", messages, err)
 	}
+
+	// Unrelated principal must not map sources into a child.
 	if got := resolver.inheritedInstructionSources("reused", &session.Principal{Issuer: "other", Subject: "other", GrantType: session.GrantTypeUser}, "", child.generation.entry); len(got) != 0 {
 		t.Fatalf("unrelated principal mapped: %v", got)
 	}
@@ -151,7 +162,7 @@ func TestBuildForkDiscardsRemovedBinding(t *testing.T) {
 		if binds > 1 {
 			source = replacement
 		}
-		return prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "."}, nil, nil
+		return prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}, nil, nil
 	}
 	var requests []port.LLMRequest
 	cfg.MockProvider = mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { requests = append(requests, r) })},

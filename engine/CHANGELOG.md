@@ -12,12 +12,13 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Added
 
-- **Persisted nested project instructions**: adds `session.InstructionMeta`
-  (with `NoticeKind`, `Provenance`, `IsNotice`, and `Clone`),
-  `session.InstructionNoticeKind` and its `InstructionNotice*` constants,
-  `prompt.ProjectInstructionTagPrefix`, `prompt.InstructionManifest.NoticeKind`,
-  `session.Message.Instruction`, `session.UserPromptPayload.Instruction`,
-  `session.InstructionScope.Bytes`, `session.InstructionScope.ContentBytes`,
+- **Persisted nested project instructions**: adds `session.SourcePath`,
+  `session.ExecPath`, `session.InstructionMeta` (with `NoticeKind`, `Provenance`,
+  `IsNotice`, and `Clone`), `session.InstructionNoticeKind` and its
+  `InstructionNotice*` constants, `prompt.ProjectInstructionTagPrefix`,
+  `prompt.InstructionManifest.NoticeKind`, `session.Message.Instruction`,
+  `session.UserPromptPayload.Instruction`, `session.InstructionScope.Bytes`,
+  `session.InstructionScope.ContentBytes`,
   `session.Session.RecordHarnessInstruction`,
   `session.Session.RevokeProjectInstructions`, and `session.StripProjectInstructions`.
   Added (minor).
@@ -25,7 +26,7 @@ API snapshots live in [`engine/api/`](./api/).
   `prompt.ScopedInstructionDiscoverer`, `prompt.RunInstructionBinder`,
   `prompt.InstructionAdmitter`, `prompt.HasScopedDiscovery`, `prompt.BindRun`,
   `prompt.DiscoverScopesWithManifest`, `prompt.AdmitPersistedInstruction`,
-  `prompt.RootAssembler.SourceKey`, `prompt.RootAssembler.DiscoverScopes`,
+  `prompt.RootAssembler.DiscoverScopes`,
   `prompt.RootAssembler.AdmitPersistedInstruction`,
   `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
   `prompt.MultiAssembler.AdmitPersistedInstruction`. Added (minor).
@@ -34,6 +35,12 @@ API snapshots live in [`engine/api/`](./api/).
 
 - **`prompt.InstructionKindTurn0` renamed to `prompt.InstructionKind`**: the label
   covers turn-0 guidance and mid-run nested deliveries. Changed (breaking, pre-v1 minor).
+- **Typed instruction path coordinates**: `session.InstructionScope.{Directory,File}`
+  use `session.SourcePath`, `session.InstructionSnapshot.Directories` uses
+  `[]session.ExecPath`, `prompt.InstructionManifest.Directory` uses `session.ExecPath`
+  and `File` uses `session.SourcePath`, `prompt.RootAssembler.SourcePrefix` is renamed
+  to `ExecPrefix session.SourcePath`, and `prompt.DiscoverInstructions` takes
+  `directory session.SourcePath`. Changed (breaking, pre-v1 minor).
 - **Split `prompt.InstructionAssembler` lifecycle**: `InstructionAssembler.Assemble`
   drops the `directories []string` parameter (matching `AssembleWithManifest`) and
   `InstructionAssembler` drops `TargetScoped() bool` (moved to
@@ -47,7 +54,7 @@ API snapshots live in [`engine/api/`](./api/).
   `<project-instructions path="..." scope="...">` block instead of the
   `Project instructions (AGENTS.md): [scope: "..."]` header. `prompt.IsInjectedTurn0Fragment`
   recognises the new block and no longer the legacy header. Changed (breaking
-  behavioral contract, pre-v1 minor); exported signatures are unchanged.
+  behavioral contract, pre-v1 minor).
 - **`session.IsGenuineUserPrompt`** now excludes harness-delivered project-instruction
   messages. Changed (breaking behavioral contract, pre-v1 minor); exported
   signatures are unchanged.

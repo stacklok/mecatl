@@ -18,9 +18,9 @@ import (
 	"github.com/stacklok/mecatl/serverkit/server"
 )
 
-// resumeWithPersistedInstructions resumes a session holding one persisted nested
-// instruction per source under instructions and returns the run's model request
-// text and the resulting conversation text.
+// resumeWithPersistedInstructions resumes a session holding one persisted
+// nested instruction per source under instructions and returns the run's model
+// request text and the resulting conversation text.
 func resumeWithPersistedInstructions(t *testing.T, ws *memfs.Workspace, instructions prompt.InstructionAssembler, persisted map[string]session.InstructionMeta) (string, string) {
 	t.Helper()
 	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "test"}
@@ -48,7 +48,7 @@ func resumeWithPersistedInstructions(t *testing.T, ws *memfs.Workspace, instruct
 func TestCombineDeselectedSourceInstructionsRevokedOnResume(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	source := func(id string) prompt.InstructionAssembler {
-		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
+		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
 	}
 	persisted := map[string]session.InstructionMeta{
 		"KEPT-RULES": {SourceID: "kept", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10},
@@ -73,7 +73,7 @@ func TestProjectAdmissionRevocationStripsScopedInstructions(t *testing.T) {
 	meta := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10}
 	for _, policy := range []HarnessProvenancePolicy{{Fixed: harnessProjectTier}, {PreserveAllowed: []string{harnessProjectTier}}} {
 		t.Run(fmt.Sprintf("%+v", policy), func(t *testing.T) {
-			fixed := fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, provenance: policy, projectAdmitted: true}
+			fixed := fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, provenance: policy, projectAdmitted: true}
 			if _, ok := prompt.AdmitPersistedInstruction(fixed, meta); !fixed.TargetScoped() || !ok {
 				t.Fatal("admitted project source must discover and admit its scopes")
 			}
@@ -102,7 +102,7 @@ func (a opaqueScopedAssembler) Assemble(ctx context.Context, state *session.Inst
 
 func (a opaqueScopedAssembler) TargetScoped() bool { return a.inner.TargetScoped() }
 
-func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return a.inner.DiscoverScopes(ctx, directories, state, maxContentBytes)
 }
 
@@ -115,7 +115,7 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 	meta := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 10}
 	fixed := fixedInstructionAssembler{
 		id:         "project",
-		inner:      opaqueScopedAssembler{inner: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}},
+		inner:      opaqueScopedAssembler{inner: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}},
 		provenance: HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier}},
 	}
 	if remapped, ok := fixed.AdmitPersistedInstruction(meta); ok || remapped != "" {
@@ -127,7 +127,7 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 	}
 }
 
-func TestGenerationInstructionsRemapSourceKeyAfterRestart(t *testing.T) {
+func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 	ws, lower := memfs.NewWorkspace("/ws"), memfs.NewWorkspace("/lower")
 	for _, item := range []struct {
 		ws         *memfs.Workspace
@@ -150,8 +150,8 @@ func TestGenerationInstructionsRemapSourceKeyAfterRestart(t *testing.T) {
 	// lower is consulted first but has no "nested" guidance, so the selected
 	// source wins replacement in the first run.
 	policy := policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{
-		fixedInstructionAssembler{id: "lower", inner: prompt.RootAssembler{Source: lower, SourceID: "lower", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
-		fixedInstructionAssembler{id: "selected", inner: prompt.RootAssembler{Source: ws, SourceID: "selected", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
+		fixedInstructionAssembler{id: "lower", inner: prompt.RootAssembler{Source: lower, SourceID: "lower", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
+		fixedInstructionAssembler{id: "selected", inner: prompt.RootAssembler{Source: ws, SourceID: "selected", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
 	}}
 	generation := func() (generationInstructions, func()) {
 		t.Helper()
@@ -168,14 +168,16 @@ func TestGenerationInstructionsRemapSourceKeyAfterRestart(t *testing.T) {
 	if _, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	delivered, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"nested"}, state, 65536)
+	delivered, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
 	if err != nil || len(delivered) != 1 || delivered[0].Instruction == nil || !strings.Contains(delivered[0].Text, "SELECTED-NESTED") {
 		t.Fatalf("first run delivery = %v err=%v", delivered, err)
 	}
 	meta := *delivered[0].Instruction
 	release()
 
-	// A cold restart rebinds the session at a new revision with no live snapshot.
+	// A cold restart rebinds the session at a new revision with no live
+	// snapshot; SourceID stays stable so persisted metadata is admitted
+	// without remapping.
 	resolver.Retire("session")
 	if err := resolver.Activate(t.Context(), "session", nil, ""); err != nil {
 		t.Fatal(err)
@@ -191,16 +193,16 @@ func TestGenerationInstructionsRemapSourceKeyAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceID, ok := prompt.AdmitPersistedInstruction(run, meta)
-	if !ok || sourceID == "" || sourceID == meta.SourceID {
-		t.Fatalf("persisted instruction not remapped by SourceKey: %q %v (was %q)", sourceID, ok, meta.SourceID)
+	if !ok || sourceID == "" || sourceID != meta.SourceID {
+		t.Fatalf("persisted instruction not admitted with stable SourceID: %q %v (was %q)", sourceID, ok, meta.SourceID)
 	}
 	stale := meta
-	stale.SourceID, stale.SourceKey = "binding:stale", "source:stale"
+	stale.SourceID = "binding:stale"
 	if _, ok := prompt.AdmitPersistedInstruction(run, stale); ok {
 		t.Fatal("unknown source admitted after restart")
 	}
-	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: sourceID, Directory: meta.Directory, File: meta.File, Bytes: meta.Bytes, Examined: true})
-	again, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"nested", "other"}, state, 65536)
+	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: sourceID, Directory: meta.Directory, File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true})
+	again, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested", "other"}, state, 65536)
 	text := fmt.Sprint(again)
 	if err != nil || strings.Contains(text, "SELECTED-NESTED") || !strings.Contains(text, "SELECTED-OTHER") || strings.Contains(text, "LOWER-OTHER") {
 		t.Fatalf("restarted run duplicated delivery or lost the replace winner: %s err=%v", text, err)
