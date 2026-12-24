@@ -22,6 +22,7 @@ func TestValidateProviderID(t *testing.T) {
 		{"search namespace independent", "websearch", ""},
 		{"exa namespace independent", "exa", ""},
 		{"brave namespace independent", "brave", ""},
+		{"you.com search namespace independent", "you", ""},
 		{"router namespace reserved", "model-router", "reserved"},
 		{"empty rejected", "", "lowercase letter"},
 	} {
