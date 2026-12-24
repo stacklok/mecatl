@@ -183,7 +183,7 @@ func configureMicroVMExecution(cfg Config, egress microvmmanager.GuestEgressSele
 func registerRepositorySources(cfg *Config) {
 	cfg.HarnessInstructionSources = append(cfg.HarnessInstructionSources, HarnessSourceRegistration[prompt.InstructionAssembler]{
 		ID: "repository", Scope: HarnessSourceScopePrincipal,
-		Provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, UsesExecutionWorkspace: true, repositoryBinding: true,
+		Provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, UsesExecutionWorkspace: true,
 		Bind: func(ctx context.Context, sourceScope HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
 			if sourceScope.AcquireExecutionWorkspace == nil {
 				return nil, nil, errors.New("repository instruction source requires execution workspace acquisition")

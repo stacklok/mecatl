@@ -105,7 +105,7 @@ func coldRestart(t *testing.T, sess *session.Session) *session.Session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.InstructionSnapshot().Scopes) != 0 {
+	if len(restored.InstructionSnapshot().Entries) != 0 {
 		t.Fatal("discovery snapshot unexpectedly persisted")
 	}
 	return restored
@@ -305,7 +305,11 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 		// A synthetic persisted scope alone claims the whole budget.
 		reopen(t, sess)
 		big := instructionOpenTag("engine/big/AGENTS.md", "engine/big") + ">\nBIG-RULES\n</project-instructions>"
-		if err := sess.RecordHarnessInstruction(big, session.InstructionMeta{SourceID: "ws", Directory: "engine/big", Scope: "engine/big", File: "engine/big/AGENTS.md", Bytes: limit}); err != nil {
+		if err := sess.RecordHarnessInstruction(big, session.InstructionMeta{
+			InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine/big", Scope: "engine/big"},
+			File:           "engine/big/AGENTS.md",
+			Bytes:          limit,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		cold := coldRestart(t, sess)

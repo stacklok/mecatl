@@ -353,7 +353,7 @@ func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 			if !isPersistedNestedInstruction(m) {
 				continue
 			}
-			if _, ok := r.admitInstruction(*m.Instruction); !ok {
+			if !r.admitInstruction(*m.Instruction) {
 				continue
 			}
 			// Missing or unrecognized provenance fails closed: it never earns a

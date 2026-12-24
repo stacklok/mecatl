@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strings"
 	"time"
 
@@ -774,36 +774,22 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 }
 
 // RevokeProjectInstructions drops the persisted harness project-instruction
-// messages that keep rejects (see StripProjectInstructions), clearing
-// Reasoning and ReasoningItemID at or after the first dropped message while
-// preserving earlier turns and ProviderPhase/ToolCall.ItemID, prunes matching
-// revoked scopes from the live instruction snapshot so revoked guidance cannot
-// continue consuming the session's content budget, and resets its visited
-// directories to the root so they cannot block rediscovery. It is the
-// run-start revocation seam, so unlike ReplaceHistory it is legal from idle,
-// running, and awaiting: removing standalone user-role instruction messages
-// never alters tool-call/result pairing, so a parked dangling call stays
-// exactly as parked. It is rejected from terminal and authorizing states, and
-// while a workspace enrollment is pending, but only when there is something to
-// drop.
-func (s *Session) RevokeProjectInstructions(keep func(InstructionMeta) bool) (bool, error) {
-	type scopeKey struct {
-		sourceID  string
-		directory SourcePath
-	}
-	var droppedScopes map[scopeKey]bool
-	stripped, changed := StripProjectInstructions(s.Conversation.Messages, func(meta InstructionMeta) bool {
-		if keep != nil && keep(meta) {
-			return true
-		}
-		if !meta.IsNotice() {
-			if droppedScopes == nil {
-				droppedScopes = map[scopeKey]bool{}
-			}
-			droppedScopes[scopeKey{meta.SourceID, meta.Directory}] = true
-		}
-		return false
-	})
+// messages whose source keepSource rejects (see StripProjectInstructions),
+// clearing Reasoning and ReasoningItemID at or after the first dropped message
+// while preserving earlier turns and ProviderPhase/ToolCall.ItemID, prunes
+// entries of rejected sources from the live instruction snapshot so revoked
+// guidance, unavailable probes, and examined-empty directories cannot linger or
+// consume content budget, and resets VisitedScopes to the root so they cannot
+// block rediscovery. keepSource is memoized per unique sourceID across both
+// conversation messages and snapshot entries. It is the run-start revocation
+// seam, so unlike ReplaceHistory it is legal from idle, running, and awaiting:
+// removing standalone user-role instruction messages never alters
+// tool-call/result pairing, so a parked dangling call stays exactly as parked.
+// It is rejected from terminal and authorizing states, and while a workspace
+// enrollment is pending, but only when there is something to drop.
+func (s *Session) RevokeProjectInstructions(keepSource func(sourceID string) bool) (bool, error) {
+	memoKeep := memoizeKeepSource(keepSource)
+	stripped, changed := stripProjectInstructions(s.Conversation.Messages, memoKeep)
 	if !changed {
 		return false, nil
 	}
@@ -814,17 +800,15 @@ func (s *Session) RevokeProjectInstructions(keep func(InstructionMeta) bool) (bo
 		return false, fmt.Errorf("%w: RevokeProjectInstructions from %q", ErrIllegalTransition, s.State)
 	}
 	s.Conversation.Messages = stripped
-	if droppedScopes != nil {
-		s.instructionSnapshot.Scopes = slices.DeleteFunc(s.instructionSnapshot.Scopes, func(scope InstructionScope) bool {
-			return droppedScopes[scopeKey{scope.SourceID, scope.Directory}]
-		})
-	}
-	// A visited directory may sit below the revoked scope's directory, so exact
-	// matching cannot find every entry that blocks rediscovery; keep only root.
-	if slices.Contains(s.instructionSnapshot.Directories, ".") {
-		s.instructionSnapshot.Directories = []ExecPath{"."}
+	maps.DeleteFunc(s.instructionSnapshot.Entries, func(key InstructionKey, _ InstructionEntry) bool {
+		return key.SourceID == "" || !memoKeep(key.SourceID)
+	})
+	// A visited scope may sit below a revoked directory, so exact matching
+	// cannot find every entry that blocks rediscovery; keep only root.
+	if _, ok := s.instructionSnapshot.VisitedScopes["."]; ok {
+		s.instructionSnapshot.VisitedScopes = map[ExecPath]struct{}{".": {}}
 	} else {
-		s.instructionSnapshot.Directories = nil
+		s.instructionSnapshot.VisitedScopes = nil
 	}
 	return true, nil
 }

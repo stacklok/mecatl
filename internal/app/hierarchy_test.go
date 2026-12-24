@@ -504,8 +504,10 @@ func TestHierarchyUnmappedPartialRoot(t *testing.T) {
 	ws := &policyFaultWorkspace{Workspace: memfs.NewWorkspace("/selected")}
 	harnessSeed(t, ws.Workspace, "AGENTS.md", "ADMITTED-ROOT")
 	state := session.InstructionSnapshot{
-		Directories: []session.ExecPath{"nested"},
-		Scopes:      []session.InstructionScope{{SourceID: "source", Directory: "bad/nested", File: "bad/nested/AGENTS.md", Text: "NESTED-POISON", Examined: true}},
+		VisitedScopes: map[session.ExecPath]struct{}{"nested": {}},
+		Entries: map[session.InstructionKey]session.InstructionEntry{
+			{SourceID: "source", Directory: "bad/nested", Scope: "nested"}: {File: "bad/nested/AGENTS.md", Text: "NESTED-POISON", Examined: true},
+		},
 	}
 	a := childUnmappedInstructions{source: fixedInstructionAssembler{
 		inner:      prompt.RootAssembler{Source: ws, SourceID: "source", ExecPrefix: "bad"},

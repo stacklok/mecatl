@@ -360,7 +360,7 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	var inheritedSource session.SessionID
 	if copyHistory && source.EnvironmentRef == created.EnvironmentRef {
 		snap := source.InstructionSnapshot()
-		if len(snap.Scopes) > 0 || len(snap.Directories) > 0 || snap.DiscoveryExhausted {
+		if len(snap.Entries) > 0 || len(snap.VisitedScopes) > 0 || snap.DiscoveryExhausted {
 			s.mu.Lock()
 			if s.draining.Load() {
 				s.mu.Unlock()

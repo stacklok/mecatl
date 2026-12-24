@@ -65,13 +65,7 @@ func TestSuccessfulReadsBoundPendingInstructionTargets(t *testing.T) {
 	if !state.DiscoveryExhausted {
 		t.Fatalf("discovery did not exhaust: %+v", state)
 	}
-	metadata := 0
-	for _, dir := range state.Directories {
-		metadata += len(dir) + 1
-	}
-	for _, scope := range state.Scopes {
-		metadata += len(scope.SourceID) + len(scope.Directory) + len(scope.File) + 1
-	}
+	metadata := state.MetadataBytes()
 	pending := 0
 	for _, dir := range run.instructionScopes.dirs {
 		pending += len(dir) + 1
@@ -102,13 +96,7 @@ func TestConcurrentTargetReservationsFitSnapshotBudget(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	metadata := 0
-	for _, dir := range run.instructionScopes.snapshot.Directories {
-		metadata += len(dir) + 1
-	}
-	for _, scope := range run.instructionScopes.snapshot.Scopes {
-		metadata += len(scope.SourceID) + len(scope.Directory) + len(scope.File) + 1
-	}
+	metadata := run.instructionScopes.snapshot.MetadataBytes()
 	if metadata+run.instructionScopes.reserved > 256 || !run.instructionScopes.exhausted {
 		t.Fatalf("concurrent reservations exceeded cap: metadata=%d reserved=%d exhausted=%v", metadata, run.instructionScopes.reserved, run.instructionScopes.exhausted)
 	}

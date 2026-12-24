@@ -4,10 +4,10 @@ import "testing"
 
 func TestInstructionSnapshotMetadataBytes(t *testing.T) {
 	snapshot := InstructionSnapshot{
-		Directories: []ExecPath{".", "nested"},
-		Scopes: []InstructionScope{
-			{SourceID: "source", Directory: ".", File: "AGENTS.md"},
-			{SourceID: "source", Directory: "nested", File: "CLAUDE.md"},
+		VisitedScopes: map[ExecPath]struct{}{".": {}, "nested": {}},
+		Entries: map[InstructionKey]InstructionEntry{
+			{SourceID: "source", Directory: ".", Scope: "."}:           {File: "AGENTS.md"},
+			{SourceID: "source", Directory: "nested", Scope: "nested"}: {File: "CLAUDE.md"},
 		},
 	}
 	want := (len(".") + 1) + (len("nested") + 1) +

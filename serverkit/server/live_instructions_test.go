@@ -59,10 +59,14 @@ func TestLiveInstructionsSurviveStoreReloadButNotServiceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := loaded.InstructionSnapshot()
-	if len(snapshot.Scopes) == 0 {
+	if len(snapshot.Entries) == 0 {
 		t.Fatal("root guidance not captured")
 	}
-	snapshot.Scopes[0].Text = "aliased guidance"
+	for k, v := range snapshot.Entries {
+		v.Text = "aliased guidance"
+		snapshot.Entries[k] = v
+		break
+	}
 	loaded.ReplaceInstructionSnapshot(snapshot)
 	if err := ws.Write(ctx, "AGENTS.md", []byte("changed guidance")); err != nil {
 		t.Fatal(err)

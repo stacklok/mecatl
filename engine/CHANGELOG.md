@@ -13,18 +13,22 @@ API snapshots live in [`engine/api/`](./api/).
 ### Added
 
 - **Persisted nested project instructions**: adds `session.SourcePath`,
-  `session.ExecPath`, `session.InstructionMeta` (with `NoticeKind`, `Provenance`,
-  `IsNotice`, and `Clone`), `session.InstructionNoticeKind` and its
-  `InstructionNotice*` constants, `prompt.ProjectInstructionTagPrefix`,
+  `session.ExecPath`, `session.InstructionKey`, `session.InstructionMeta`
+  (embedding `InstructionKey`, with `NoticeKind`, `Provenance`, `IsNotice`, and
+  `Clone`), `session.InstructionNoticeKind` and its `InstructionNotice*`
+  constants, `prompt.ProjectInstructionTagPrefix`,
   `prompt.InstructionManifest.NoticeKind`, `session.Message.Instruction`,
-  `session.UserPromptPayload.Instruction`, `session.InstructionScope.Bytes`,
-  `session.InstructionScope.ContentBytes`,
+  `session.UserPromptPayload.Instruction`, `session.InstructionEntry.Bytes`,
+  `session.InstructionEntry.ContentBytes`,
   `session.Session.RecordHarnessInstruction`,
-  `session.Session.RevokeProjectInstructions`, and `session.StripProjectInstructions`.
+  `session.Session.RevokeProjectInstructions` (taking a memoized
+  `keepSource func(sourceID string) bool`), and
+  `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
   Added (minor).
 - **Scoped instruction discovery and admission**: adds
   `prompt.ScopedInstructionDiscoverer`, `prompt.RunInstructionBinder`,
-  `prompt.InstructionAdmitter`, `prompt.HasScopedDiscovery`, `prompt.BindRun`,
+  `prompt.InstructionAdmitter` (`AdmitPersistedInstruction(session.InstructionMeta) bool`),
+  `prompt.HasScopedDiscovery`, `prompt.BindRun`,
   `prompt.DiscoverScopesWithManifest`, `prompt.AdmitPersistedInstruction`,
   `prompt.RootAssembler.DiscoverScopes`,
   `prompt.RootAssembler.AdmitPersistedInstruction`,
@@ -35,11 +39,15 @@ API snapshots live in [`engine/api/`](./api/).
 
 - **`prompt.InstructionKindTurn0` renamed to `prompt.InstructionKind`**: the label
   covers turn-0 guidance and mid-run nested deliveries. Changed (breaking, pre-v1 minor).
-- **Typed instruction path coordinates**: `session.InstructionScope.{Directory,File}`
-  use `session.SourcePath`, `session.InstructionSnapshot.Directories` uses
-  `[]session.ExecPath`, `prompt.InstructionManifest.Directory` uses `session.ExecPath`
-  and `File` uses `session.SourcePath`, `prompt.RootAssembler.SourcePrefix` is renamed
-  to `ExecPrefix session.SourcePath`, and `prompt.DiscoverInstructions` takes
+- **Typed instruction path coordinates and map-backed discovery snapshot**:
+  `session.InstructionScope` is renamed to `session.InstructionEntry` (with
+  `File session.SourcePath`), `session.InstructionSnapshot.Directories` is
+  replaced by `VisitedScopes map[session.ExecPath]struct{}`, and
+  `session.InstructionSnapshot.Scopes` is replaced by
+  `Entries map[session.InstructionKey]session.InstructionEntry`.
+  `prompt.InstructionManifest.Directory` uses `session.ExecPath` and `File` uses
+  `session.SourcePath`, `prompt.RootAssembler.SourcePrefix` is renamed to
+  `ExecPrefix session.SourcePath`, and `prompt.DiscoverInstructions` takes
   `directory session.SourcePath`. Changed (breaking, pre-v1 minor).
 - **Split `prompt.InstructionAssembler` lifecycle**: `InstructionAssembler.Assemble`
   drops the `directories []string` parameter (matching `AssembleWithManifest`) and
@@ -48,7 +56,8 @@ API snapshots live in [`engine/api/`](./api/).
   `MemoryIndexAssembler`, `UserModelAssembler`) drop `TargetScoped()` and the unused
   `directories` parameter. `RootAssembler.Assemble` now renders only starting-folder
   (`scope="."`) guidance while `RootAssembler.DiscoverScopes` delivers newly discovered
-  nested scopes for append-only persistence, framed in `<project-instructions>` blocks.
+  nested scopes for append-only persistence, framed in `<project-instructions>` blocks
+  (emitting `path="..."` only when mapped to a visible file inside `ExecPrefix`).
   Changed (breaking, pre-v1 minor).
 - **Project-instruction framing**: `prompt.DiscoverInstructions` renders each file as a
   `<project-instructions path="..." scope="...">` block instead of the

@@ -150,11 +150,13 @@ func TestReplacePolicySeedsPersistedWinnerAfterRestart(t *testing.T) {
 	if _, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	sourceID, ok := prompt.AdmitPersistedInstruction(run, meta)
-	if !ok || sourceID != "b" {
-		t.Fatalf("persisted b admission = %q %v", sourceID, ok)
+	if !prompt.AdmitPersistedInstruction(run, meta) {
+		t.Fatal("persisted b not admitted")
 	}
-	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: sourceID, Directory: meta.Directory, File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true})
+	if state.Entries == nil {
+		state.Entries = map[session.InstructionKey]session.InstructionEntry{}
+	}
+	state.Entries[meta.InstructionKey] = session.InstructionEntry{File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true}
 	next, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"other"}, state, 65536)
 	if err != nil || !strings.Contains(fmt.Sprint(next), "b-other") || strings.Contains(fmt.Sprint(next), "a-other") {
 		t.Fatalf("restarted replace winner not seeded from persisted guidance: %v err=%v", next, err)

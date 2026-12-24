@@ -39,7 +39,13 @@ func TestFoldUserPromptProvenanceIsExplicitAndLegacyFailClosed(t *testing.T) {
 }
 
 func TestFoldUserPromptInstructionIsCarriedAndNotAliased(t *testing.T) {
-	meta := &session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12, Provenance: "project", NoticeKind: session.InstructionNoticeOther}
+	meta := &session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"},
+		File:           "engine/AGENTS.md",
+		Bytes:          12,
+		Provenance:     "project",
+		NoticeKind:     session.InstructionNoticeOther,
+	}
 	events := []session.Event{
 		{Type: session.EvUserPrompt, UserPrompt: &session.UserPromptPayload{Text: "go", Provenance: session.UserPromptProvenancePrincipal}},
 		{Type: session.EvUserPrompt, UserPrompt: &session.UserPromptPayload{Text: "<project-instructions path=\"engine/AGENTS.md\">x</project-instructions>", Provenance: session.UserPromptProvenanceHarness, Instruction: meta}},

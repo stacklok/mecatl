@@ -3,7 +3,7 @@
     ifacemethod func (CommandPostExpansionSource).CommandBodyWithPost(ctx context.Context, name string) (body string, post string, found bool, err error)
     ifacemethod func (CommandSource).CommandBody(ctx context.Context, name string) (body string, found bool, err error)
     ifacemethod func (CommandSource).ListCommands(ctx context.Context) ([]Command, error)
-    ifacemethod func (InstructionAdmitter).AdmitPersistedInstruction(meta session.InstructionMeta) (remappedSourceID string, keep bool)
+    ifacemethod func (InstructionAdmitter).AdmitPersistedInstruction(meta session.InstructionMeta) bool
     ifacemethod func (InstructionAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     ifacemethod func (MemoryIndexSource).Index(ctx context.Context) ([]tool.MemoryEntry, error)
     ifacemethod func (OperatorProfileSource).List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)
@@ -21,14 +21,14 @@
     method func (*SourceExpander).List(ctx context.Context) ([]Command, error)
     method func (Layered).Render() string
     method func (MemoryIndexAssembler).Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
-    method func (MultiAssembler).AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool)
+    method func (MultiAssembler).AdmitPersistedInstruction(meta session.InstructionMeta) bool
     method func (MultiAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     method func (MultiAssembler).BindRun() InstructionAssembler
     method func (MultiAssembler).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     method func (MultiAssembler).TargetScoped() bool
     method func (NoopExpander).Expand(_ context.Context, input string) (string, bool, error)
     method func (NoopExpander).List(_ context.Context) ([]Command, error)
-    method func (RootAssembler).AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool)
+    method func (RootAssembler).AdmitPersistedInstruction(meta session.InstructionMeta) bool
     method func (RootAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     method func (RootAssembler).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     method func (RootAssembler).TargetScoped() bool
@@ -52,7 +52,7 @@ const ProjectInstructionTagPrefix untyped string = "<project-instructions "
 const RuleOriginDriver RuleOrigin = "driver"
 const RuleOriginProject RuleOrigin = "project"
 const RuleOriginUser RuleOrigin = "user"
-func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionMeta) (string, bool)
+func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionMeta) bool
 func AssembleWithManifest(ctx context.Context, a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
 func BindRun(a InstructionAssembler) InstructionAssembler
 func Build(cfg Config) Layered
@@ -78,7 +78,7 @@ type CommandSource interface{CommandBody(ctx context.Context, name string) (body
 type Config struct{Role string; Tone string; Safety string; CommitCoauthor *bool; Tools []tool.ToolSpec; Env Env; OperatorProfile OperatorProfileConfig; ProjectInstructionHierarchy bool; PlanApprovalUnavailable bool}
 type DirCommandExpander struct{}
 type Env struct{Cwd string; OS string; Model string; Date string; Mode string; Shell string; GitStatus string}
-type InstructionAdmitter interface{AdmitPersistedInstruction(meta session.InstructionMeta) (remappedSourceID string, keep bool)}
+type InstructionAdmitter interface{AdmitPersistedInstruction(meta session.InstructionMeta) bool}
 type InstructionAssembler interface{Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)}
 type InstructionManifest struct{Kind string; Provenance string; SourceID string; Directory session.ExecPath; File session.SourcePath; Partial bool; Omitted bool; HasGuidance bool; NoticeKind session.InstructionNoticeKind}
 type Layered struct{StablePrefix string; VolatileSuffix string}

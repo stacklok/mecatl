@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"reflect"
+	"maps"
 
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
@@ -70,10 +70,10 @@ func (g generationCommands) Expand(ctx context.Context, input string) (string, b
 type generationInstructions struct {
 	harnessGeneration
 	source prompt.InstructionAssembler
-	// filterSource retains every selected root when a multi-contributor source is split for per-run caching.
+	// filterSource retains every selected root when a multi-contributor
+	// source is split for per-run caching.
 	filterSource  prompt.InstructionAssembler
 	executionRoot string
-	inherited     map[string]string
 }
 
 func (g generationInstructions) TargetScoped() bool {
@@ -86,20 +86,15 @@ func (g generationInstructions) BindRun() prompt.InstructionAssembler {
 }
 
 // AdmitPersistedInstruction fails closed on a retired generation; otherwise it
-// admits metadata of a currently selected root, following a fork's inherited
-// mapping.
-func (g generationInstructions) AdmitPersistedInstruction(meta session.InstructionMeta) (string, bool) {
+// admits metadata of a currently selected root.
+func (g generationInstructions) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
 	release, err := g.borrow()
 	if err != nil {
-		return "", false
+		return false
 	}
 	defer release()
-	candidate := meta
-	if successor, ok := g.inherited[meta.SourceID]; ok {
-		candidate.SourceID = successor
-	}
-	bound, _ := bindInstructionRoots(g.source, g.entry)
-	return prompt.AdmitPersistedInstruction(bound, candidate)
+	bound, _ := bindInstructionRoots(g.source)
+	return prompt.AdmitPersistedInstruction(bound, meta)
 }
 
 func (g generationInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
@@ -120,124 +115,34 @@ func (g generationInstructions) DiscoverScopes(ctx context.Context, directories 
 	return prompt.DiscoverScopesWithManifest(ctx, g.bind(state), directories, state, maxContentBytes)
 }
 
-// bind returns the generation-bound source and restricts state to scopes of
-// the selected roots, following a fork's inherited mapping.
+// bind returns the generation-bound source and restricts state to entries of
+// the selected roots.
 func (g generationInstructions) bind(state *session.InstructionSnapshot) prompt.InstructionAssembler {
-	bound, selected := bindInstructionRoots(g.source, g.entry)
+	bound, selected := bindInstructionRoots(g.source)
 	if g.filterSource != nil {
-		_, selected = bindInstructionRoots(g.filterSource, g.entry)
+		_, selected = bindInstructionRoots(g.filterSource)
 	}
 	if state != nil {
-		eligible := state.Scopes[:0]
-		for _, scope := range state.Scopes {
-			if successor, ok := g.inherited[scope.SourceID]; ok {
-				scope.SourceID = successor
-			}
-			if selected[scope.SourceID] {
-				eligible = append(eligible, scope)
-			}
-		}
-		state.Scopes = eligible
+		maps.DeleteFunc(state.Entries, func(key session.InstructionKey, _ session.InstructionEntry) bool {
+			return !selected[key.SourceID]
+		})
 	}
 	return bound
 }
 
-// inheritedInstructionSources admits only corresponding selected roots from a live
-// parent binding; session-scoped rebindings that choose another reader do not inherit.
-func (r *harnessCommandResolver) inheritedInstructionSources(source session.SessionID, owner *session.Principal, profile string, destination *commandBindingEntry) map[string]string {
-	if source == "" {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	parent := r.entries[source]
-	if parent == nil || parent.retired || parent.binding == nil || destination == nil || destination.retired ||
-		!sameHarnessPrincipal(parent.principal, owner) || parent.profile != profile ||
-		!sameHarnessPrincipal(destination.principal, owner) || destination.profile != profile {
-		return nil
-	}
-	old := parent.binding.(*resolvedCommandBinding).context
-	newBinding := destination.binding.(*resolvedCommandBinding).context
-	if old == nil || newBinding == nil {
-		return nil
-	}
-	if !correspondingInstructionRoots(old.harnessInstructions, newBinding.harnessInstructions, nil, false) {
-		return nil
-	}
-	oldRoots, _ := bindInstructionRoots(old.harnessInstructions, parent)
-	newRoots, _ := bindInstructionRoots(newBinding.harnessInstructions, destination)
-	mapping := make(map[string]string)
-	if !correspondingInstructionRoots(oldRoots, newRoots, mapping, false) {
-		return nil
-	}
-	return mapping
-}
-
-func correspondingInstructionRoots(old, current prompt.InstructionAssembler, mapping map[string]string, repository bool) bool {
-	switch a := old.(type) {
-	case prompt.RootAssembler:
-		b, ok := current.(prompt.RootAssembler)
-		return ok && correspondingRootAssembler(a, b, mapping, repository)
-	case fixedInstructionAssembler:
-		b, ok := current.(fixedInstructionAssembler)
-		return ok && correspondingFixedInstructionRoots(a, b, mapping)
-	case policyInstructionAssembler:
-		b, ok := current.(policyInstructionAssembler)
-		return ok && a.mode == b.mode && correspondingInstructionChildren(a.sources, b.sources, mapping)
-	case prompt.MultiAssembler:
-		b, ok := current.(prompt.MultiAssembler)
-		return ok && correspondingInstructionChildren(a.Assemblers, b.Assemblers, mapping)
-	default:
-		return old == nil && current == nil
-	}
-}
-
-func correspondingRootAssembler(old, current prompt.RootAssembler, mapping map[string]string, repository bool) bool {
-	if old.Source == nil || current.Source == nil || old.SourceID == "" ||
-		(old.SourceID != current.SourceID && mapping == nil) || old.ExecPrefix != current.ExecPrefix {
-		return false
-	}
-	if !repository && (reflect.TypeOf(old.Source) != reflect.TypeOf(current.Source) ||
-		!reflect.TypeOf(old.Source).Comparable() || old.Source != current.Source) {
-		return false
-	}
-	if mapping != nil {
-		mapping[old.SourceID] = current.SourceID
-	}
-	return true
-}
-
-func correspondingFixedInstructionRoots(old, current fixedInstructionAssembler, mapping map[string]string) bool {
-	return old.id == current.id && old.projectAdmitted == current.projectAdmitted &&
-		old.repositoryBinding == current.repositoryBinding && reflect.DeepEqual(old.provenance, current.provenance) &&
-		correspondingInstructionRoots(old.inner, current.inner, mapping, old.repositoryBinding && current.repositoryBinding)
-}
-
-func correspondingInstructionChildren(old, current []prompt.InstructionAssembler, mapping map[string]string) bool {
-	if len(old) != len(current) {
-		return false
-	}
-	for i := range old {
-		if !correspondingInstructionRoots(old[i], current[i], mapping, false) {
-			return false
-		}
-	}
-	return true
-}
-
-// bindInstructionRoots hashes each selected root's session binding so neither
-// session IDs nor backend paths enter the logical manifest or model-facing
-// scope metadata. Omitting the resolver revision keeps SourceID stable across
-// same-session close/resume and cold restarts while keeping session isolation
-// (a fork admits only through its verified inherited mapping).
-func bindInstructionRoots(a prompt.InstructionAssembler, entry *commandBindingEntry) (prompt.InstructionAssembler, map[string]bool) {
+// bindInstructionRoots hashes each selected root's (registration, SourceID,
+// ExecPrefix) tuple so neither session IDs nor backend paths enter the logical
+// manifest or model-facing scope metadata. Hashing only the source identity
+// keeps SourceID stable across same-session close/resume, cold restarts, and
+// multi-generation forks while distinguishing changed or replaced sources.
+func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAssembler, map[string]bool) {
 	selected := make(map[string]bool)
 	var bind func(prompt.InstructionAssembler, HarnessSourceID) prompt.InstructionAssembler
 	bind = func(source prompt.InstructionAssembler, registration HarnessSourceID) prompt.InstructionAssembler {
 		switch v := source.(type) {
 		case prompt.RootAssembler:
 			if v.Source != nil && v.SourceID != "" {
-				digest := sha256.Sum256([]byte(string(entry.id) + "\x00" + string(registration) + "\x00" + v.SourceID + "\x00" + string(v.ExecPrefix)))
+				digest := sha256.Sum256([]byte(string(registration) + "\x00" + v.SourceID + "\x00" + string(v.ExecPrefix)))
 				v.SourceID = "binding:" + hex.EncodeToString(digest[:16])
 				selected[v.SourceID] = true
 			}
@@ -282,15 +187,15 @@ func (g childUnmappedInstructions) BindRun() prompt.InstructionAssembler {
 	return childUnmappedInstructions{source: prompt.BindRun(g.source)}
 }
 
-func (childUnmappedInstructions) AdmitPersistedInstruction(session.InstructionMeta) (string, bool) {
-	return "", false
+func (childUnmappedInstructions) AdmitPersistedInstruction(session.InstructionMeta) bool {
+	return false
 }
 
 func (g childUnmappedInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
-	// Retain examined source-relative ancestors, but do not project paths visited
-	// only by the parent into an unmapped child workspace.
+	// Retain examined source-relative ancestors, but do not project paths
+	// visited only by the parent into an unmapped child workspace.
 	if state != nil {
-		state.Directories = []session.ExecPath{"."}
+		state.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
 	}
 	messages, rows, err := prompt.AssembleWithManifest(ctx, g.source, state, maxContentBytes)
 	messages = append(messages, session.NewUserMessage("Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available."))
@@ -298,7 +203,8 @@ func (g childUnmappedInstructions) Assemble(ctx context.Context, state *session.
 	return messages, rows, err
 }
 
-// childGenerationInstructions keeps the admitted parent's source generation alive.
+// childGenerationInstructions keeps the admitted parent's source generation
+// alive.
 type childGenerationInstructions struct {
 	generationInstructions
 }

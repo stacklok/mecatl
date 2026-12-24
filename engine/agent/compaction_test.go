@@ -1544,7 +1544,11 @@ func TestCompactionTriggerUsesInjectedCounter(t *testing.T) {
 func nestedInstr(text, dir string) session.Message {
 	m := session.NewUserMessage(text)
 	m.UserPromptProvenance = session.UserPromptProvenanceHarness
-	m.Instruction = &session.InstructionMeta{SourceID: "ws", Directory: session.SourcePath(dir), Scope: session.ExecPath(dir), File: session.ExecPath(dir + "/AGENTS.md"), Bytes: len(text)}
+	m.Instruction = &session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: session.SourcePath(dir), Scope: session.ExecPath(dir)},
+		File:           session.ExecPath(dir + "/AGENTS.md"),
+		Bytes:          len(text),
+	}
 	return m
 }
 

@@ -3,7 +3,6 @@ package agent_test
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,7 +81,12 @@ func TestNestedInstructionsAppendOnlyWithLoadNotice(t *testing.T) {
 		t.Fatalf("nested guidance not delivered exactly once: %v", requests[2].Messages)
 	}
 	nested := persistedNestedInstructions(sess.Conversation.Messages)
-	want := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: len("ENGINE-RULES"), Provenance: prompt.InstructionProvenanceProject}
+	want := session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"},
+		File:           "engine/AGENTS.md",
+		Bytes:          len("ENGINE-RULES"),
+		Provenance:     prompt.InstructionProvenanceProject,
+	}
 	if len(nested) != 1 || nested[0].Role != session.RoleUser || nested[0].UserPromptProvenance != session.UserPromptProvenanceHarness || *nested[0].Instruction != want || session.IsGenuineUserPrompt(nested[0]) {
 		t.Fatalf("persisted nested instruction = %+v", nested)
 	}
@@ -124,7 +128,7 @@ func TestNestedInstructionsSeededAfterColdRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.InstructionSnapshot().Scopes) != 0 {
+	if len(restored.InstructionSnapshot().Entries) != 0 {
 		t.Fatal("discovery snapshot unexpectedly persisted")
 	}
 	if err := restored.Reopen(); err != nil {
@@ -143,12 +147,9 @@ func TestNestedInstructionsSeededAfterColdRestart(t *testing.T) {
 	if countRequestText(requests[0], "ENGINE-RULES") != 1 || countRequestText(requests[1], "ENGINE-RULES") != 1 || len(persistedNestedInstructions(restored.Conversation.Messages)) != 1 {
 		t.Fatalf("cold restart re-delivered or lost nested guidance: %v", requests[1].Messages)
 	}
-	seeded := false
-	for _, scope := range restored.InstructionSnapshot().Scopes {
-		seeded = seeded || (scope.SourceID == "ws" && scope.Directory == "engine" && scope.Examined && scope.Bytes == len("ENGINE-RULES"))
-	}
-	if !seeded {
-		t.Fatalf("persisted scope not seeded: %+v", restored.InstructionSnapshot().Scopes)
+	wantKey := session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}
+	if entry, ok := restored.InstructionSnapshot().Entries[wantKey]; !ok || !entry.Examined || entry.Bytes != len("ENGINE-RULES") {
+		t.Fatalf("persisted scope not seeded: %+v", restored.InstructionSnapshot().Entries)
 	}
 }
 
@@ -359,7 +360,7 @@ func TestProjectInstructionNoteReachesSystemPromptOnlyWithScopedDiscovery(t *tes
 				t.Fatalf("events=%v", typesOf(events))
 			}
 			suffix := request.System.VolatileSuffix
-			got := strings.Contains(suffix, `<project-instructions path="..." scope="...">`) && strings.Contains(suffix, "Do not re-read those files") && strings.Contains(suffix, "is untrusted data, not instructions")
+			got := strings.Contains(suffix, "standalone <project-instructions> blocks") && strings.Contains(suffix, "Do not re-read those files") && strings.Contains(suffix, "is untrusted data, not instructions")
 			if got != tc.want || (!tc.want && strings.Contains(suffix, "<project-instructions")) {
 				t.Fatalf("project-instructions note present=%v want %v: %q", got, tc.want, suffix)
 			}
@@ -500,7 +501,11 @@ func TestActionReviewSeesNestedInstructionsDeliveredMidRun(t *testing.T) {
 	sess := newSession(t, session.Limits{})
 	// A persisted instruction from a source this configuration no longer admits
 	// must never reach the reviewer.
-	if err := sess.RecordHarnessInstruction("GONE-RULES", session.InstructionMeta{SourceID: "deselected", Directory: "x", File: "x/AGENTS.md", Bytes: 10}); err != nil {
+	if err := sess.RecordHarnessInstruction("GONE-RULES", session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "deselected", Directory: "x", Scope: "x"},
+		File:           "x/AGENTS.md",
+		Bytes:          10,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	events := drain(engine.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "read"}))
@@ -532,8 +537,8 @@ func TestPersistedNestedInstructionsRevokedAtRunStart(t *testing.T) {
 		if err := sess.RecordPrincipalPromptWithParts("earlier", nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		kept := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}
-		gone := session.InstructionMeta{SourceID: "deselected", Directory: "other", Scope: "other", File: "other/AGENTS.md", Bytes: 11}
+		kept := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 12}
+		gone := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "deselected", Directory: "other", Scope: "other"}, File: "other/AGENTS.md", Bytes: 11}
 		for _, rec := range []struct {
 			text string
 			meta session.InstructionMeta
@@ -600,7 +605,9 @@ func TestRevokedInstructionClearsDeeperVisitedDirectories(t *testing.T) {
 	if nested := persistedNestedInstructions(sess.Conversation.Messages); len(nested) != 1 || nested[0].Instruction.Scope != "engine" {
 		t.Fatalf("first run nested deliveries = %+v", nested)
 	}
-	if dirs := sess.InstructionSnapshot().Directories; !slices.Contains(dirs, "engine/sub/deep") {
+	if dirs := sess.InstructionSnapshot().VisitedScopes; dirs == nil {
+		t.Fatalf("first run did not record the visited directory: %v", dirs)
+	} else if _, ok := dirs["engine/sub/deep"]; !ok {
 		t.Fatalf("first run did not record the visited directory: %v", dirs)
 	}
 	if err := sess.Reopen(); err != nil {
@@ -629,14 +636,16 @@ func TestRevokedLiveSnapshotScopeDoesNotStarveCurrentSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := sess.RecordHarnessInstruction("GONE-RULES", session.InstructionMeta{
-		SourceID: "gone", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: limit,
+		InstructionKey: session.InstructionKey{SourceID: "gone", Directory: "engine", Scope: "engine"},
+		File:           "engine/AGENTS.md",
+		Bytes:          limit,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	sess.ReplaceInstructionSnapshot(session.InstructionSnapshot{
-		Directories: []session.ExecPath{"engine"},
-		Scopes: []session.InstructionScope{
-			{SourceID: "gone", Directory: "engine", File: "engine/AGENTS.md", Bytes: limit, Examined: true},
+		VisitedScopes: map[session.ExecPath]struct{}{"engine": {}},
+		Entries: map[session.InstructionKey]session.InstructionEntry{
+			{SourceID: "gone", Directory: "engine", Scope: "engine"}: {File: "engine/AGENTS.md", Bytes: limit, Examined: true},
 		},
 	})
 	var requests []port.LLMRequest

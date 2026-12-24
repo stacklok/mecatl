@@ -42,7 +42,14 @@ func TestLiveInstructionAttachmentDroppedOnOwnershipLoss(t *testing.T) {
 	h := &heldLease{ctx: ctx, cancel: cancel, valid: true}
 	svc.mu.Lock()
 	svc.heldLeases[id] = h
-	svc.instructionSnapshots[id] = liveInstructionSnapshot{incarnation: session.NewIncarnationID(), snapshot: session.InstructionSnapshot{Scopes: []session.InstructionScope{{Text: "lost"}}}}
+	svc.instructionSnapshots[id] = liveInstructionSnapshot{
+		incarnation: session.NewIncarnationID(),
+		snapshot: session.InstructionSnapshot{
+			Entries: map[session.InstructionKey]session.InstructionEntry{
+				{SourceID: "ws", Directory: ".", Scope: "."}: {Text: "lost"},
+			},
+		},
+	}
 	svc.mu.Unlock()
 	svc.onLeaseLost(ctx, id, h, errors.New("ownership lost"))
 	svc.mu.Lock()
@@ -66,7 +73,14 @@ func TestLiveInstructionAttachmentRetainedUntilCloseSettlementSucceeds(t *testin
 		t.Fatal(err)
 	}
 	svc.mu.Lock()
-	svc.instructionSnapshots[sess.ID] = liveInstructionSnapshot{incarnation: sess.Incarnation(), snapshot: session.InstructionSnapshot{Scopes: []session.InstructionScope{{Text: "live"}}}}
+	svc.instructionSnapshots[sess.ID] = liveInstructionSnapshot{
+		incarnation: sess.Incarnation(),
+		snapshot: session.InstructionSnapshot{
+			Entries: map[session.InstructionKey]session.InstructionEntry{
+				{SourceID: "ws", Directory: ".", Scope: "."}: {Text: "live"},
+			},
+		},
+	}
 	svc.mu.Unlock()
 	svc.CloseSession(sess.ID)
 	svc.mu.Lock()
