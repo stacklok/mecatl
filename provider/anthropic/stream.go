@@ -115,7 +115,7 @@ func (s *streamState) block(index int64) *blockState {
 //   - content_block_delta signature_delta    -> accumulate signature
 //   - content_block_stop (tool_use)          -> ChunkToolCall (assembled)
 //   - content_block_stop (thinking/redacted) -> append to reasoning list
-//   - message_delta                          -> record stop_reason + output tokens
+//   - message_delta                          -> record stop_reason + cumulative usage
 //   - message_stop                           -> ChunkReasoningItem (packed)? +
 //     ChunkUsage + ChunkDone
 //
@@ -147,6 +147,9 @@ func translate(event sdk.MessageStreamEventUnion, st *streamState) ([]port.Chunk
 	case "message_delta":
 		if event.Delta.StopReason != "" {
 			st.stopReason = event.Delta.StopReason
+		}
+		if event.Usage.InputTokens != 0 {
+			st.inputTokens = event.Usage.InputTokens
 		}
 		if event.Usage.OutputTokens != 0 {
 			st.outputTokens = event.Usage.OutputTokens
