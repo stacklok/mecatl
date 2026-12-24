@@ -21,9 +21,12 @@
 //
 // Accepted history is never rolled back, and canceling a caller's wait context
 // never cancels runtime work. Uncertain commits (session.ErrAcceptanceUnknown)
-// pause for explicit RetryCommit unless Config.CommitRetry is configured. Load
-// and Reload are passive: a foreign active run blocks StartRun with
-// session.ErrTransition until closed via CloseInterruptedRun.
+// pause for explicit RetryCommit unless Config.CommitRetry is configured.
+// Canceled model and tool calls that ignore cancellation are abandoned after
+// Config.SettlementTimeout (or Shutdown's drain), reported through
+// EventWorkAbandoned and Config.Observer. Load and Reload are passive: a
+// foreign active run blocks StartRun with session.ErrTransition until closed
+// via CloseInterruptedRun.
 //
 // Provisional: live tool progress is not streamed, out-of-band Commit and
 // CloseInterruptedRun pauses have no dedicated subscription event, and no

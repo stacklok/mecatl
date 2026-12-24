@@ -35,8 +35,8 @@ type SessionRuntime struct {
 
 	// mu is a short control lock guarding the fields below and each Run's
 	// shared state. It is never held across authoring, storage I/O, Reload, or
-	// invocation. Lock order is modelexec's emit barrier, then mu, then any
-	// Subscription.mu.
+	// invocation. Lock order is a settlement wrapper's fenceMu, then
+	// modelexec's emit barrier, then mu, then any Subscription.mu.
 	mu sync.Mutex
 	// closing is set once by Shutdown and refuses new work.
 	closing bool
@@ -66,8 +66,12 @@ type SessionRuntime struct {
 	commitStatus *CommitStatusEvent
 	// subs are the registered, not closed, lagged, or shut down subscriptions.
 	subs map[*Subscription]struct{}
-	// stateChanged is closed and replaced whenever active work finishes.
+	// stateChanged is closed and replaced whenever active work finishes or the
+	// last abandoned call exits.
 	stateChanged chan struct{}
+	// abandonedCount is the number of abandoned calls whose goroutines have not
+	// returned yet; Shutdown waits for it to reach zero within drainCtx.
+	abandonedCount int
 }
 
 // GroupID returns the hosting group's stable identity, or zero for a zero/nil
@@ -261,11 +265,14 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 // drainCtx.
 //
 // Afterward, subscriptions close (their Next drains queued events then returns
-// resourcegroup.ErrGroupShuttingDown) and the gate shuts down with drainCtx. If
-// drainCtx ends with unresolved work, active commit-retry backoff aborts
-// immediately and Shutdown returns an error matching
-// sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming that work
-// or external effects stopped.
+// resourcegroup.ErrGroupShuttingDown), the gate shuts down with drainCtx, and
+// Shutdown waits up to drainCtx for abandoned calls (see
+// Config.SettlementTimeout) to return. When drainCtx ends, active commit-retry
+// backoff aborts immediately and calls still waiting out their settlement grace
+// period are abandoned with AbandonShutdownDrain. If drainCtx ends with
+// unresolved or still-running abandoned work, Shutdown returns an error
+// matching sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming
+// that work or external effects stopped.
 //
 // Shutdown is idempotent and returns nil on nil/zero receivers; a nil drainCtx
 // returns resourcegroup.ErrInvalid. Captured snapshots remain readable.
@@ -276,6 +283,10 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	if drainCtx == nil {
 		return resourcegroup.ErrInvalid
 	}
+	// drainStop must close on drainCtx expiry in every phase, including while
+	// a paused batch's admitted workers drain with no active driver.
+	stop := context.AfterFunc(drainCtx, r.closeDrainStop)
+	defer stop()
 	r.mu.Lock()
 	if !r.closing {
 		r.closing = true
@@ -289,10 +300,8 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	for r.activeLocked() {
 		if drainCtx.Err() != nil {
 			unresolved = true
-			if !r.drainStopped {
-				r.drainStopped = true
-				close(r.drainStop)
-			}
+			// Close synchronously so drainStop is closed before subscriptions.
+			r.closeDrainStopLocked()
 			break
 		}
 		ch := r.stateChanged
@@ -309,6 +318,22 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	clear(r.subs)
 	r.mu.Unlock()
 	gateErr := r.gate.Shutdown(drainCtx)
+
+	r.mu.Lock()
+	for r.abandonedCount > 0 {
+		if drainCtx.Err() != nil {
+			unresolved = true
+			break
+		}
+		ch := r.stateChanged
+		r.mu.Unlock()
+		select {
+		case <-ch:
+		case <-drainCtx.Done():
+		}
+		r.mu.Lock()
+	}
+	r.mu.Unlock()
 	if unresolved && gateErr == nil {
 		return errors.Join(sessiongate.ErrUnresolvedWork, drainCtx.Err())
 	}
@@ -427,6 +452,21 @@ func resolvesRequest(rec session.RecordView, request session.ModelRequestID) boo
 // validGroup reports whether g can host a resource.
 func validGroup(g *resourcegroup.Group) bool {
 	return g != nil && g.GroupID() != (groupid.GroupID{})
+}
+
+// closeDrainStop closes drainStop once; it runs when Shutdown's drainCtx ends.
+func (r *SessionRuntime) closeDrainStop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeDrainStopLocked()
+}
+
+// closeDrainStopLocked closes drainStop once. r.mu must be held.
+func (r *SessionRuntime) closeDrainStopLocked() {
+	if !r.drainStopped {
+		r.drainStopped = true
+		close(r.drainStop)
+	}
 }
 
 // activeLocked reports whether a runtime goroutine or Reload is still working.

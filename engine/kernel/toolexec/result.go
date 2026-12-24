@@ -38,6 +38,18 @@ var (
 	// ErrCancelled: Call and Batch still return the operation context's Err (or
 	// the gate's refusal error) as documented.
 	ErrCancelled = errors.New("tool execution cancelled")
+	// ErrWorkAbandoned is a sentinel that a wrapped Executor.Execute returns
+	// (errors.Is, so it may be wrapped) when its caller abandons an
+	// unresponsive admitted call after cancellation. Batch commits no
+	// ToolDisposition for that call, stops further launches, and reports the
+	// call in BatchResult.UnsettledInvoked so the caller can close it out under
+	// its own diagnostic policy. The Batch error follows the usual stopping
+	// precedence: an ended operation context's Err, else an earlier sibling's
+	// Execute failure in a parallel-read wave, else the admission context's
+	// cancellation cause (such as resourcegroup.ErrGroupShuttingDown or lost
+	// group ownership), else the returned error. Only Batch recognizes it; Call
+	// settles it like any other Execute error.
+	ErrWorkAbandoned = errors.New("tool execution abandoned")
 )
 
 // Stage is the closed in-memory vocabulary of Call progress. A Result's Stage

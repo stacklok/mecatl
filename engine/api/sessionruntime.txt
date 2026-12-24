@@ -23,6 +23,8 @@
     method func (*SessionRuntime).WaitCommit(waitCtx context.Context) (session.CommitResult, error)
     method func (*Subscription).Close()
     method func (*Subscription).Next(ctx context.Context) (Event, error)
+    method func (AbandonReason).String() string
+    method func (AbandonedWorkKind).String() string
     method func (CommitRetryPolicy).Validate() error
     method func (CommitSource).String() string
     method func (CommitStatus).Clone() CommitStatus
@@ -35,6 +37,10 @@
     method func (ProvisionalInvocation).Clone() ProvisionalInvocation
     method func (RunStage).String() string
     method func (RunState).String() string
+const AbandonSettlementTimeout AbandonReason = 0
+const AbandonShutdownDrain AbandonReason = 1
+const AbandonedWorkModel AbandonedWorkKind = 0
+const AbandonedWorkTool AbandonedWorkKind = 1
 const CommitSourceOutOfBand CommitSource = 0
 const CommitSourceRecovery CommitSource = 2
 const CommitSourceRun CommitSource = 1
@@ -50,6 +56,7 @@ const EventReloaded EventKind = 1
 const EventRunEnded EventKind = 7
 const EventRunPaused EventKind = 6
 const EventRunStage EventKind = 5
+const EventWorkAbandoned EventKind = 9
 const RunStageAdmission RunStage = 2
 const RunStageCaptureFailed RunStage = 6
 const RunStageCloseout RunStage = 7
@@ -64,6 +71,9 @@ const RunStatePaused RunState = 1
 const RunStateRunning RunState = 0
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
+type AbandonReason int
+type AbandonedWork struct{SessionID id.SessionID; RunID session.RunID; RequestID session.ModelRequestID; CallID session.RequestedCallID; Kind AbandonedWorkKind; Reason AbandonReason; Elapsed time.Duration}
+type AbandonedWorkKind int
 type Authoring struct{}
 type CloseInterruptedRunResult struct{RunID session.RunID; Commit session.CommitResult; EndReason session.RunEndedReason}
 type CommitRetryPolicy struct{BaseBackoff time.Duration; MaxBackoff time.Duration; MaxAttempts int; RecoveryBudget time.Duration; Rand func() float64}
@@ -72,10 +82,11 @@ type CommitStatus struct{Phase CommitStatusPhase; Attempt int; MaxAttempts int; 
 type CommitStatusEvent struct{Source CommitSource; Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage; Status CommitStatus}
 type CommitStatusPhase int
 type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
-type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; CommitRetry CommitRetryPolicy; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor}
-type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent; CommitStatus *CommitStatusEvent}
+type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; CommitRetry CommitRetryPolicy; SettlementTimeout time.Duration; Observer Observer; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor}
+type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent; CommitStatus *CommitStatusEvent; WorkAbandoned *WorkAbandonedEvent}
 type EventKind int
 type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
+type Observer struct{OnWorkAbandoned func(AbandonedWork); OnAbandonedWorkExited func(AbandonedWork)}
 type ProvisionalCall struct{ProviderCallID string; Name string; Arguments []byte}
 type ProvisionalContent struct{Kind session.ResponseContentKind; Parts []ProvisionalTextPart}
 type ProvisionalDiscardedEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID}
@@ -97,7 +108,9 @@ type SessionRuntime struct{}
 type SubscribeOptions struct{Buffer int}
 type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalInvocation; CommitStatus *CommitStatusEvent}
 type Subscription struct{}
+type WorkAbandonedEvent struct{Run *Run; Work AbandonedWork}
 var ErrNoInvoker error
 var ErrRunEnded error
+var ErrSettlementTimeout error
 var ErrSubscriberLagged error
 var ErrSubscriptionClosed error

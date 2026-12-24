@@ -496,8 +496,9 @@ func frozenRuntime(t *testing.T, tweak func(*Config)) *SessionRuntime {
 			InstanceID: 1,
 			Now:        clock.Now,
 		},
-		Clock:         clock,
-		CommitTimeout: time.Second,
+		Clock:             clock,
+		CommitTimeout:     time.Second,
+		SettlementTimeout: time.Hour,
 	}
 	tweak(&cfg)
 	rt, _, err := Create(ctx, g, cfg)

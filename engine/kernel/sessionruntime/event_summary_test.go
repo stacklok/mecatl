@@ -12,6 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
+	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 	"github.com/stacklok/mecatl/engine/kernel/sessionruntime"
 )
 
@@ -72,7 +73,7 @@ func TestEventSummaryZeroAndUnknown(t *testing.T) {
 func TestEventSummaryNilPayloadEveryKind(t *testing.T) {
 	for _, kind := range []sessionruntime.EventKind{sessionruntime.EventCommitted, sessionruntime.EventReloaded, sessionruntime.EventModelProgress,
 		sessionruntime.EventProvisionalTruncated, sessionruntime.EventProvisionalDiscarded, sessionruntime.EventRunStage,
-		sessionruntime.EventRunPaused, sessionruntime.EventRunEnded, sessionruntime.EventCommitStatus} {
+		sessionruntime.EventRunPaused, sessionruntime.EventRunEnded, sessionruntime.EventCommitStatus, sessionruntime.EventWorkAbandoned} {
 		t.Run(kind.String(), func(t *testing.T) {
 			if got, want := (sessionruntime.Event{Kind: kind}).Summary(), kind.String()+" payload=missing"; got != want {
 				t.Fatalf("Summary = %q; want %q", got, want)
@@ -242,6 +243,68 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		if !seen[kind] {
 			t.Errorf("EventKind %v not covered", kind)
 		}
+	}
+}
+
+func TestAbandonedEnumStrings(t *testing.T) {
+	for got, want := range map[string]string{
+		sessionruntime.EventWorkAbandoned.String():       "work-abandoned",
+		sessionruntime.AbandonedWorkModel.String():       "model",
+		sessionruntime.AbandonedWorkTool.String():        "tool",
+		sessionruntime.AbandonedWorkKind(7).String():     "AbandonedWorkKind(7)",
+		sessionruntime.AbandonedWorkKind(-1).String():    "AbandonedWorkKind(-1)",
+		sessionruntime.AbandonSettlementTimeout.String(): "settlement-timeout",
+		sessionruntime.AbandonShutdownDrain.String():     "shutdown-drain",
+		sessionruntime.AbandonReason(9).String():         "AbandonReason(9)",
+		sessionruntime.AbandonReason(-2).String():        "AbandonReason(-2)",
+	} {
+		if got != want {
+			t.Errorf("String() = %q; want %q", got, want)
+		}
+	}
+}
+
+func TestEventWorkAbandonedSummary(t *testing.T) {
+	sid := sessionid.NewSessionID()
+	runID, err := session.NewRunID(sid, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqID, err := session.NewModelRequestID(runID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callID, err := session.NewRequestedCallID(reqID, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, req, call := runID.String(), reqID.String(), callID.String()
+	abandoned := func(w sessionruntime.AbandonedWork) sessionruntime.Event {
+		return sessionruntime.Event{Kind: sessionruntime.EventWorkAbandoned, WorkAbandoned: &sessionruntime.WorkAbandonedEvent{Work: w}}
+	}
+	for name, tc := range map[string]struct {
+		ev   sessionruntime.Event
+		want string
+	}{
+		"model": {abandoned(sessionruntime.AbandonedWork{SessionID: sid, RunID: runID, RequestID: reqID,
+			Kind: sessionruntime.AbandonedWorkModel, Reason: sessionruntime.AbandonSettlementTimeout, Elapsed: 1500 * time.Millisecond}),
+			"work-abandoned kind=model reason=settlement-timeout elapsed=1.5s request=" + req},
+		"tool": {abandoned(sessionruntime.AbandonedWork{SessionID: sid, RunID: runID, RequestID: reqID, CallID: callID,
+			Kind: sessionruntime.AbandonedWorkTool, Reason: sessionruntime.AbandonShutdownDrain, Elapsed: 2 * time.Second}),
+			"work-abandoned kind=tool reason=shutdown-drain elapsed=2s call=" + call},
+		"run only": {abandoned(sessionruntime.AbandonedWork{RunID: runID}),
+			"work-abandoned kind=model reason=settlement-timeout elapsed=0s run=" + run},
+		"zero IDs": {abandoned(sessionruntime.AbandonedWork{Kind: 5, Reason: 6}),
+			"work-abandoned kind=AbandonedWorkKind(5) reason=AbandonReason(6) elapsed=0s"},
+		"nil payload": {sessionruntime.Event{Kind: sessionruntime.EventWorkAbandoned}, "work-abandoned payload=missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := tc.ev.Summary()
+			if got != tc.want {
+				t.Fatalf("Summary = %q; want %q", got, tc.want)
+			}
+			assertEventSummarySafe(t, got)
+		})
 	}
 }
 

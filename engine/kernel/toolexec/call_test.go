@@ -497,6 +497,19 @@ func TestExecuteError(t *testing.T) {
 		}
 		requireDisposition(t, f.both(t), f.calls[0], indeterminate(session.ToolIndeterminateExecutorLost))
 	})
+	// Only Batch leaves an abandoned call unsettled; Call settles it like any
+	// other Execute error.
+	t.Run("work abandoned is not special-cased", func(t *testing.T) {
+		f := newFixture(t)
+		exec := &executor{execute: func(context.Context, toolexec.ExecuteInput) (toolexec.Outcome, error) {
+			return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+		}}
+		res, err := newCall(t, f, exec, stepInput(f.calls[0])).Execute(context.Background())
+		if !errors.Is(err, toolexec.ErrWorkAbandoned) || res.Stage != toolexec.StageCompleted || !res.Invoked || res.DispositionKind != toolexec.DispositionIndeterminate {
+			t.Fatalf("Execute() = %+v, %v", res, err)
+		}
+		requireDisposition(t, f.both(t), f.calls[0], indeterminate(session.ToolIndeterminateOther))
+	})
 }
 
 func TestExecutePanicReleasesAdmission(t *testing.T) {

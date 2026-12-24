@@ -320,10 +320,10 @@ type waveSpec struct {
 // workerResult carries one worker goroutine's Executor.Execute return back to
 // the coordinator goroutine after the worker releases its Admission.
 type workerResult struct {
-	idx         int
-	out         Outcome
-	err         error
-	ctxCanceled bool // sampled from adm.Context().Err() != nil before Admission.Release and worker waveCancel
+	idx      int
+	out      Outcome
+	err      error
+	admCause error // sampled from context.Cause(adm.Context()) before Admission.Release and worker waveCancel
 }
 
 // siblingExecuteError wraps a parallel worker's Executor.Execute error when
@@ -832,33 +832,38 @@ func (b *Batch) admitAndLaunch(opCtx context.Context, idx int) (paused bool, pau
 
 	b.calls[idx].state = callInvoked
 	if b.doneCh == nil {
-		out, ctxCanceled, execErr := b.runAdmitted(adm, view)
-		return b.handleWorkerResult(opCtx, workerResult{idx: idx, out: out, err: execErr, ctxCanceled: ctxCanceled})
+		out, admCause, execErr := b.runAdmitted(adm, view)
+		return b.handleWorkerResult(opCtx, workerResult{idx: idx, out: out, err: execErr, admCause: admCause})
 	}
 	b.inFlight++
 	doneCh := b.doneCh
 	waveCancel := b.waveCancel
 	go func(idx int, adm *sessiongate.Admission, view session.ToolInvocationView) {
-		out, ctxCanceled, execErr := b.runAdmitted(adm, view) // adm.Release() completes before waveCancel and doneCh send
+		out, admCause, execErr := b.runAdmitted(adm, view) // adm.Release() completes before waveCancel and doneCh send
 		if execErr != nil {
-			waveCancel(siblingExecuteError{err: execErr})
+			if errors.Is(execErr, ErrWorkAbandoned) && admCause != nil {
+				waveCancel(admCause)
+			} else {
+				waveCancel(siblingExecuteError{err: execErr})
+			}
 		} else if !validOutcome(out) {
 			b.siblingCaptureFailed.Store(true)
 			waveCancel(ErrCaptureFailed)
 		}
-		doneCh <- workerResult{idx: idx, out: out, err: execErr, ctxCanceled: ctxCanceled}
+		doneCh <- workerResult{idx: idx, out: out, err: execErr, admCause: admCause}
 	}(idx, adm, view)
 	return false, nil
 }
 
-// runAdmitted executes one admitted call under adm, sampling adm.Context().Err()
-// before releasing adm (and before any worker-side waveCancel) so the
-// coordinator can distinguish an originally failing call from a sibling canceled
-// by waveCancel or opCtx.
-func (b *Batch) runAdmitted(adm *sessiongate.Admission, view session.ToolInvocationView) (Outcome, bool, error) {
+// runAdmitted executes one admitted call under adm, sampling
+// context.Cause(adm.Context()) before releasing adm (and before any worker-side
+// waveCancel) so the coordinator can distinguish an originally failing call
+// from a sibling canceled by waveCancel, opCtx, gate shutdown, or lost
+// ownership.
+func (b *Batch) runAdmitted(adm *sessiongate.Admission, view session.ToolInvocationView) (Outcome, error, error) {
 	defer adm.Release()
 	out, err := b.exec.Execute(adm.Context(), ExecuteInput{Invocation: view, Limits: b.limits})
-	return out, adm.Context().Err() != nil, err
+	return out, context.Cause(adm.Context()), err
 }
 
 // handleWorkerResult commits or records one finished worker's outcome.
@@ -871,6 +876,21 @@ func (b *Batch) handleWorkerResult(opCtx context.Context, wr workerResult) (paus
 		b.beginCaptureFailed()
 		return false, nil
 	}
+	if errors.Is(wr.err, ErrWorkAbandoned) {
+		// Stop with the usual precedence but commit nothing: the call stays
+		// callOutcomeReady (UnsettledInvoked) for the caller's closeout.
+		switch ctxErr, cause := b.opCtxState(opCtx); {
+		case ctxErr != nil:
+			b.beginStop(ctxErr, cause, false)
+		case wr.admCause != nil && b.siblingFailure() != nil:
+			b.beginStop(b.siblingFailure(), nil, false)
+		case wr.admCause != nil:
+			b.beginStop(wr.admCause, nil, false)
+		default:
+			b.beginStop(wr.err, nil, false)
+		}
+		return false, nil
+	}
 	if wr.err != nil {
 		if ctxErr, cause := b.opCtxState(opCtx); ctxErr != nil {
 			reason, _ := cancelDispositionReasons(cause)
@@ -878,7 +898,7 @@ func (b *Batch) handleWorkerResult(opCtx context.Context, wr workerResult) (paus
 			return b.commitDisposition(wr.idx, indeterminate(reason))
 		}
 		primary := wr.err
-		if wr.ctxCanceled {
+		if wr.admCause != nil {
 			// Sibling failure ended the Admission context without caller
 			// cancellation: attribute the batch's primary error to the failing
 			// sibling while keeping ToolIndeterminateOther (reserving

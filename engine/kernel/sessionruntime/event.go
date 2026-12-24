@@ -37,6 +37,16 @@ const (
 	// EventCommitStatus reports ephemeral automatic storage-commit retry status
 	// (see CommitStatusEvent and SubscribeOptions).
 	EventCommitStatus
+	// EventWorkAbandoned reports that a model invocation or tool execution
+	// ignored cancellation past Config.SettlementTimeout or Shutdown's drain and
+	// was abandoned (see WorkAbandonedEvent). It is structural: never coalesced
+	// or pruned, and delivered in causal FIFO order before the
+	// EventProvisionalDiscarded, closeout EventCommitted, and EventRunEnded it
+	// precedes, whenever abandonment occurs while the subscription is open. A
+	// late exit of the abandoned call is never reported to subscribers, and
+	// abandonment that races with or follows Shutdown teardown is reliably
+	// reported only through Config.Observer, not Subscribe.
+	EventWorkAbandoned
 )
 
 // String returns a stable lowercase label, or EventKind(n) for unknown values.
@@ -60,6 +70,8 @@ func (k EventKind) String() string {
 		return "run-ended"
 	case EventCommitStatus:
 		return "commit-status"
+	case EventWorkAbandoned:
+		return "work-abandoned"
 	}
 	return "EventKind(" + strconv.Itoa(int(k)) + ")"
 }
@@ -119,15 +131,19 @@ type Event struct {
 	RunEnded *RunEndedEvent
 	// CommitStatus is set for EventCommitStatus.
 	CommitStatus *CommitStatusEvent
+	// WorkAbandoned is set for EventWorkAbandoned.
+	WorkAbandoned *WorkAbandonedEvent
 }
 
 // Summary returns one bounded diagnostic line: the kind label, structural
 // metadata (sequences, counts, stages, classes, or modelexec.Progress.Summary),
 // and non-zero scoped IDs (omitting run when request already carries its
-// prefix), or "payload=missing" when Kind's payload is nil. Records, delta
-// text, tool arguments/outputs, and other payloads are omitted, and errors are
-// reduced to err=true. Diagnostic-only, not a wire or parseable format; Event
-// intentionally has no String method so fmt never renders payloads implicitly.
+// prefix), or "payload=missing" when Kind's payload is nil. EventWorkAbandoned
+// also includes its deterministic Config.Clock-domain elapsed time
+// (elapsed=<dur>). Records, delta text, tool arguments/outputs, and other
+// payloads are omitted, and errors are reduced to err=true. Diagnostic-only,
+// not a wire or parseable format; Event intentionally has no String method so
+// fmt never renders payloads implicitly.
 func (e Event) Summary() string {
 	var w summaryfmt.Writer
 	w.Write(e.Kind.String())
@@ -176,6 +192,8 @@ func (e Event) Summary() string {
 		summarizeRunEndedEvent(&w, e.RunEnded)
 	case EventCommitStatus:
 		summarizeCommitStatusEvent(&w, e.CommitStatus)
+	case EventWorkAbandoned:
+		summarizeWorkAbandonedEvent(&w, e.WorkAbandoned)
 	}
 	return w.String()
 }
@@ -291,6 +309,17 @@ type RunEndedEvent struct {
 	Err error
 }
 
+// WorkAbandonedEvent reports that already-admitted external work ignored
+// cancellation past Config.SettlementTimeout or Shutdown's drain (see
+// AbandonedWork.Reason) and the runtime stopped waiting for it; see
+// AbandonedWork for the details and the exclusivity consequences.
+type WorkAbandonedEvent struct {
+	// Run is the run handle whose work was abandoned.
+	Run *Run
+	// Work identifies and describes the abandoned call.
+	Work AbandonedWork
+}
+
 // --- Package-internal caller surface ---
 
 // clone copies e's payload and detaches its mutable fields, so subscribers
@@ -327,6 +356,9 @@ func (e Event) clone() Event {
 	case e.CommitStatus != nil:
 		c := e.CommitStatus.clone()
 		e.CommitStatus = &c
+	case e.WorkAbandoned != nil:
+		c := *e.WorkAbandoned
+		e.WorkAbandoned = &c
 	}
 	return e
 }
@@ -415,6 +447,27 @@ func writeRunRequest(w *summaryfmt.Writer, runID session.RunID, reqID session.Mo
 	}
 	if run := runID.String(); run != "" {
 		w.Field("run", run)
+	}
+}
+
+// summarizeWorkAbandonedEvent appends the most specific non-zero scoped ID
+// (call, else request, else run); each already carries its parents' prefixes.
+func summarizeWorkAbandonedEvent(w *summaryfmt.Writer, a *WorkAbandonedEvent) {
+	if a == nil {
+		w.Field("payload", "missing")
+		return
+	}
+	k := a.Work
+	w.Token("kind", k.Kind.String())
+	w.Token("reason", k.Reason.String())
+	w.Field("elapsed", k.Elapsed.String())
+	switch {
+	case k.CallID.String() != "":
+		w.Field("call", k.CallID.String())
+	case k.RequestID.String() != "":
+		w.Field("request", k.RequestID.String())
+	case k.RunID.String() != "":
+		w.Field("run", k.RunID.String())
 	}
 }
 
