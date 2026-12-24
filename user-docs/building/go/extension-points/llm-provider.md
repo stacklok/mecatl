@@ -93,6 +93,11 @@ Provider errors can implement these optional interfaces:
   visible output.
 - `ProviderErrorMetadataError` supplies bounded status, provider-code, and
   correlation metadata for diagnostics.
+- `ContentRejectionError` reports that the request content itself was rejected,
+  by the provider or by your adapter while encoding it, such as an unsupported
+  image, rather than credentials, the model, or context length. On a permanent
+  failure before any output, Mecatl then leaves the failed turn's media out of
+  later requests.
 
 Only classify a request as retryable when replaying it is safe. Keep response
 bodies, prompts, URLs, arbitrary headers, tokens, and credentials out of error
