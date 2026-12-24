@@ -488672,6 +488672,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798124363862,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "82875882+pcbeingused33@users.noreply.github.com",
+            "name": "Alex Castillo González",
+            "username": "pcbeingused33"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f970e7a3c2f88005171389d5e99c19dcd5cf875b",
+          "message": "fix(openaichat): read delta.reasoning when reasoning_content is absent (#3187)\n\nThe `openai-chat-completions` adapter now falls back to\n`delta.reasoning` when `delta.reasoning_content` is absent, null or\nempty, so thinking streamed by Ollama, vLLM and OpenRouter is shown and\ncounts as progress for the idle watchdog. Absent fields are skipped\nbefore any decode.",
+          "timestamp": "2026-12-24T15:47:53+01:00",
+          "tree_id": "469fda1aecfda6c38a57a942b931c5478008cc1f",
+          "url": "https://github.com/stacklok/mecatl/commit/f970e7a3c2f88005171389d5e99c19dcd5cf875b"
+        },
+        "date": 1798125237430,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -703752,6 +703786,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798125232228,
+  "lastUpdate": 1798125238481,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
