@@ -4601,7 +4601,7 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 	// own assembler and remains untouched.
 	if cfg.harnessInstructions == nil && cfg.Workspace != "" && projectIngestionAdmitted(cfg) {
 		instructionSource, _ := osfs.NewWorkspace(cfg.Workspace)
-		cfg.harnessInstructions = prompt.RootAssembler{Source: instructionSource, SourceID: harnessLocalSource, SourcePrefix: "."}
+		cfg.harnessInstructions = prompt.RootAssembler{Source: instructionSource, SourceID: harnessLocalSource, ExecPrefix: "."}
 		cfg.defaultInstructionMapping = instructionSource != nil && cfg.PlacementProvider == nil && !cfg.RemoteExecution && cfg.EnvironmentForkers[session.EnvKindLocal] == nil
 	}
 
@@ -4891,14 +4891,14 @@ func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSourc
 			// zero-child MultiAssembler assembles to (nil, nil) — an honest no-op.
 			return prompt.NewMultiAssembler()
 		}
-		return prompt.RootAssembler{Source: source, SourceID: harnessLocalSource, SourcePrefix: "."}
+		return prompt.RootAssembler{Source: source, SourceID: harnessLocalSource, ExecPrefix: "."}
 	}
 	var assemblers []prompt.InstructionAssembler
 	if !noRoot {
 		// RootAssembler (AGENTS.md/CLAUDE.md) is project-tier ingestion: omitted when
 		// project ingestion is not admitted (issue #359 redesign — the ingestion gate
 		// is projectIngestionAdmitted, trust AND the ingestion grant).
-		assemblers = append(assemblers, prompt.RootAssembler{Source: source, SourceID: harnessLocalSource, SourcePrefix: "."})
+		assemblers = append(assemblers, prompt.RootAssembler{Source: source, SourceID: harnessLocalSource, ExecPrefix: "."})
 	}
 	if rulesSrc != nil {
 		assemblers = append(assemblers, prompt.RulesAssembler{Src: rulesSrc})

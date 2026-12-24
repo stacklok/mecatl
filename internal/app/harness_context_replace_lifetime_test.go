@@ -56,7 +56,7 @@ func TestBuildReplacePolicyGlobalStableAcrossReadDiscovery(t *testing.T) {
 	global := &changingPolicyGlobal{}
 	cfg.HarnessInstructionSources = []HarnessSourceRegistration[prompt.InstructionAssembler]{
 		{ID: "project", Provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
-			return prompt.RootAssembler{Source: ws, SourceID: "project", SourcePrefix: "."}, nil, nil
+			return prompt.RootAssembler{Source: ws, SourceID: "project", ExecPrefix: "."}, nil, nil
 		}},
 		{ID: "global", Provenance: HarnessProvenancePolicy{Fixed: harnessDriverTier}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
 			return global, nil, nil
@@ -84,7 +84,7 @@ func TestReplacePolicyGlobalLivesForOneRun(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		t.Run(fmt.Sprintf("empty=%v", empty), func(t *testing.T) {
 			global := &changingPolicyGlobal{empty: empty}
-			project := fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "repo", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
+			project := fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "repo", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
 			independent := fixedInstructionAssembler{id: "global", inner: global, provenance: HarnessProvenancePolicy{Fixed: harnessDriverTier}, projectAdmitted: true}
 			policy := policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{project, independent}}
 			run := prompt.BindRun(policy)
@@ -96,7 +96,7 @@ func TestReplacePolicyGlobalLivesForOneRun(t *testing.T) {
 			if empty && len(first) != 0 || !empty && !strings.Contains(fmt.Sprint(first), "global-1") {
 				t.Fatalf("initial guidance: %v", first)
 			}
-			next, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"nested"}, state, 65536)
+			next, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestReplacePolicySeedsPersistedWinnerAfterRestart(t *testing.T) {
 		}
 	}
 	root := func(id string, ws *memfs.Workspace) prompt.InstructionAssembler {
-		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
+		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
 	}
 	policy := policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{root("a", a), root("b", b)}}
 
@@ -138,7 +138,7 @@ func TestReplacePolicySeedsPersistedWinnerAfterRestart(t *testing.T) {
 	if _, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	delivered, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"nested"}, state, 65536)
+	delivered, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
 	if err != nil || len(delivered) != 1 || delivered[0].Instruction == nil || delivered[0].Instruction.SourceID != "b" {
 		t.Fatalf("run 1 delivery = %v err=%v", delivered, err)
 	}
@@ -154,8 +154,8 @@ func TestReplacePolicySeedsPersistedWinnerAfterRestart(t *testing.T) {
 	if !ok || sourceID != "b" {
 		t.Fatalf("persisted b admission = %q %v", sourceID, ok)
 	}
-	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: sourceID, Directory: meta.Directory, File: meta.File, Bytes: meta.Bytes, Examined: true})
-	next, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []string{"other"}, state, 65536)
+	state.Scopes = append(state.Scopes, session.InstructionScope{SourceID: sourceID, Directory: meta.Directory, File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true})
+	next, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"other"}, state, 65536)
 	if err != nil || !strings.Contains(fmt.Sprint(next), "b-other") || strings.Contains(fmt.Sprint(next), "a-other") {
 		t.Fatalf("restarted replace winner not seeded from persisted guidance: %v err=%v", next, err)
 	}
@@ -179,7 +179,7 @@ func TestReplacePolicyColdRestartWinnerThroughEngine(t *testing.T) {
 		}
 	}
 	root := func(id string, ws *memfs.Workspace) prompt.InstructionAssembler {
-		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
+		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
 	}
 	policy := policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{root("a", a), root("b", b)}}
 	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/exec", Revision: "test"}
@@ -237,14 +237,14 @@ func TestReplacePolicyGlobalBodyStableAcrossNewDirectory(t *testing.T) {
 	global := &changingPolicyGlobal{}
 	policy := prompt.BindRun(policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{
 		fixedInstructionAssembler{id: "global", inner: global, provenance: HarnessProvenancePolicy{Fixed: harnessDriverTier}},
-		fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "repo", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
+		fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "repo", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
 	}})
 	state := &session.InstructionSnapshot{}
 	first, _, err := prompt.AssembleWithManifest(t.Context(), policy, state, 65536)
 	if err != nil || !strings.Contains(fmt.Sprint(first), "global-1") {
 		t.Fatalf("first=%v err=%v", first, err)
 	}
-	second, _, err := prompt.DiscoverScopesWithManifest(t.Context(), policy, []string{"nested"}, state, 65536)
+	second, _, err := prompt.DiscoverScopesWithManifest(t.Context(), policy, []session.ExecPath{"nested"}, state, 65536)
 	if err != nil || len(second) != 0 || global.reads != 1 {
 		t.Fatalf("global winner changed: second=%v reads=%d err=%v", second, global.reads, err)
 	}

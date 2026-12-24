@@ -17,8 +17,9 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 )
 
-// assertAppendOnly is the strict prefix-stability contract: the system prompt and
-// tool definitions are identical and curr's messages extend prev's byte-for-byte.
+// assertAppendOnly is the strict prefix-stability contract: the system prompt
+// and tool definitions are identical and curr's messages extend prev's
+// byte-for-byte.
 func assertAppendOnly(t *testing.T, label string, prev, curr port.LLMRequest) {
 	t.Helper()
 	if curr.System != prev.System {
@@ -45,7 +46,8 @@ func assertAppendOnlySeq(t *testing.T, label string, requests []port.LLMRequest)
 }
 
 // prefixRecorder captures every request across the engines of one test. The
-// observer runs on the run goroutine; drain's channel close orders it before reads.
+// observer runs on the run goroutine; drain's channel close orders it before
+// reads.
 type prefixRecorder struct{ requests []port.LLMRequest }
 
 func (r *prefixRecorder) llm(turns ...mockllm.Turn) *mockllm.Provider {
@@ -144,7 +146,7 @@ func prefixStabilityFiles() map[string]string {
 // cold restarts, and post-compaction turns.
 func TestRequestPrefixIsAppendOnly(t *testing.T) {
 	instructions := func(ws *memfs.Workspace) prompt.RootAssembler {
-		return prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+		return prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	}
 	rootTag := instructionOpenTag("AGENTS.md", ".")
 	engineTag := instructionOpenTag("engine/AGENTS.md", "engine")
@@ -205,12 +207,14 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 			t.Fatalf("Edit in a loaded scope appended more than its call and result: %+v", r1[2].Messages[len(r1[1].Messages):])
 		}
 
-		// Mutate the already-delivered nested file on disk; delivered bytes must not change.
+		// Mutate the already-delivered nested file on disk; delivered bytes
+		// must not change.
 		if err := ws.Write(t.Context(), "engine/AGENTS.md", []byte("MUTATED ON DISK")); err != nil {
 			t.Fatal(err)
 		}
 
-		// Run 2 (Reopen, live snapshot): engine/ is already loaded; engine/sub/ is new.
+		// Run 2 (Reopen, live snapshot): engine/ is already loaded;
+		// engine/sub/ is new.
 		reopen(t, sess)
 		from := len(rec.requests)
 		run2 := newRun(
@@ -262,20 +266,20 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 		if len(r3[1].Messages) != len(r3[0].Messages)+2 {
 			t.Fatalf("Read in a persisted scope re-delivered guidance after cold restart: %+v", r3[1].Messages[len(r3[0].Messages):])
 		}
-		// The persisted nested bytes still count: only 5 bytes of budget remain.
+		// Persisted nested bytes still count: only 5 bytes of budget remain.
 		last := r3[2].Messages[len(r3[2].Messages)-1]
 		wantDeep := deepTag + ` truncated="true">` + "\n" + prefixDeepRules[:5] + "\n</project-instructions>"
 		if last.Text != wantDeep {
 			t.Fatalf("deep scope not bounded by the remaining budget:\n got %q\nwant %q", last.Text, wantDeep)
 		}
-		var files []string
+		var files []session.ExecPath
 		for _, m := range persistedNestedInstructions(cold.Conversation.Messages) {
 			files = append(files, m.Instruction.File)
 			if m.Instruction.File == "engine/deep/AGENTS.md" && (m.Instruction.Bytes != 5 || !m.Instruction.Partial) {
 				t.Fatalf("deep scope meta = %+v", *m.Instruction)
 			}
 		}
-		if want := []string{"engine/AGENTS.md", "engine/sub/AGENTS.md", "engine/deep/AGENTS.md"}; !reflect.DeepEqual(files, want) {
+		if want := []session.ExecPath{"engine/AGENTS.md", "engine/sub/AGENTS.md", "engine/deep/AGENTS.md"}; !reflect.DeepEqual(files, want) {
 			t.Fatalf("persisted nested instructions = %v, want %v", files, want)
 		}
 		assertNoOrphanedToolCalls(t, cold.Conversation.Messages)
@@ -344,7 +348,7 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 			run1 := newEngine(agent.Deps{LLM: rec.llm(mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/foo.go"}`)), mockllm.TextTurn("done1")), Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: instructions(ws)})
 			requireEndTurn(t, "run 1", drain(run1.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "one"})))
 			reopen(t, sess)
-			// Bulk after the delivery so compaction drops the nested instruction.
+			// Bulk after the delivery so compaction drops nested guidance.
 			for i := 0; i < 30; i++ {
 				id := session.ToolCallID(fmt.Sprintf("big%d", i))
 				sess.Conversation.Append(session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall(id, "Read", json.RawMessage(`{"path":"engine/foo.go"}`))}))
@@ -360,7 +364,8 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 				Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: instructions(ws), Compactor: tc.compactor(),
 			}
 			if !tc.manual {
-				// Compact once at the first boundary only, so later turns are comparable.
+				// Compact once at the first boundary only, so later turns are
+				// comparable.
 				windowCalls := 0
 				deps.ContextWindow = func() int {
 					windowCalls++

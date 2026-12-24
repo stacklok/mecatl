@@ -82,7 +82,7 @@ func TestHarnessContext_ProjectInstructionsSessionRetention(t *testing.T) {
 			t.Fatal("source instruction persisted into conversation")
 		}
 	}
-	a := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{fixedInstructionAssembler{inner: prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}}}
+	a := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{fixedInstructionAssembler{inner: prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}}}
 	plain, _, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 				harnessSeed(t, ws, "CLAUDE.md", tc.claude)
 			}
 			harnessSeed(t, ws, "nested/AGENTS.md", "NOT-ROOT")
-			assembled, _, err := (prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+			assembled, _, err := (prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +138,7 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 	ws := memfs.NewWorkspace("/fault")
 	harnessSeed(t, ws, "CLAUDE.md", "must not hide fault")
 	source := &harnessInstructionReads{Workspace: ws, fault: fs.ErrPermission}
-	if _, _, err := (prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "."}).Assemble(t.Context(), nil, 65536); !errors.Is(err, fs.ErrPermission) {
+	if _, _, err := (prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}).Assemble(t.Context(), nil, 65536); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("real read fault became fallback: %v", err)
 	}
 	if messages, _, err := (prompt.RootAssembler{}).Assemble(t.Context(), nil, 65536); err != nil || len(messages) != 0 {

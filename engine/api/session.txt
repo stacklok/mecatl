@@ -390,6 +390,7 @@ type EnvironmentKind string
 type EnvironmentRef struct{Kind EnvironmentKind; ID string; Revision string}
 type Event struct{Type EventType; Seq int64; Turn int; Text string; Title *TitlePayload; ToolCall *ToolCall; ToolResult *ToolResult; Ask *PendingAsk; ModelRetry *ModelRetryPayload; RequestManifest *RequestManifestPayload; NetworkAttempt *NetworkAttemptPayload; Authorization *AuthorizationPayload; PlanContinuationFailure *PlanContinuationFailurePayload; Result *ResultPayload; TurnEnd *TurnEndPayload; Hook *HookPayload; Approval *ApprovalPayload; CompactionArchive *CompactionArchivePayload; UserPrompt *UserPromptPayload; Subagent *SubagentPayload; Team *TeamPayload; Parallel *ParallelPayload; RunID string; Actor *Principal; Schedule *SchedulePayload; Steer *SteerPayload}
 type EventType string
+type ExecPath string
 type ExecutionCapabilities struct{Files bool; Shell bool}
 type ExternalAuthorization struct{ID string; DisplayName string; Binding AuthorizationBinding; ExpiresAt time.Time}
 type ExternalBinding string
@@ -401,10 +402,10 @@ type GuardrailReviewPayload struct{ReviewID string; Job string; Assessment strin
 type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
-type InstructionMeta struct{SourceID string "json:\"source_id,omitempty\""; SourceKey string "json:\"source_key,omitempty\""; Directory string "json:\"directory,omitempty\""; Scope string "json:\"scope,omitempty\""; File string "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
+type InstructionMeta struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
 type InstructionNoticeKind string
-type InstructionScope struct{SourceID string; Directory string; File string; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
-type InstructionSnapshot struct{Directories []string; Scopes []InstructionScope; DiscoveryExhausted bool}
+type InstructionScope struct{SourceID string; Directory SourcePath; File SourcePath; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
+type InstructionSnapshot struct{Directories []ExecPath; Scopes []InstructionScope; DiscoveryExhausted bool}
 type Limits struct{MaxTurns int; MaxToolCalls int; MaxConsecutiveFailures int}
 type MediaKind string
 type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance; Instruction *InstructionMeta}
@@ -434,6 +435,7 @@ type Session struct{ID SessionID; State State; Mode PermissionMode; Conversation
 type SessionID string
 type SessionKind string
 type SessionRelationship struct{ScheduleName string "json:\"schedule_name,omitempty\""; OriginSessionID SessionID "json:\"origin_session_id,omitempty\""; OriginIncarnation IncarnationID "json:\"origin_incarnation,omitempty\""; ParentSessionID SessionID "json:\"parent_session_id,omitempty\""; ParentIncarnation IncarnationID "json:\"parent_incarnation,omitempty\""; CallID ToolCallID "json:\"call_id,omitempty\""; BranchIndex *int "json:\"branch_index,omitempty\""; TeamID string "json:\"team_id,omitempty\""; MemberName string "json:\"member_name,omitempty\""; DebugTargetID SessionID "json:\"debug_target_id,omitempty\""; DebugTargetIncarnation IncarnationID "json:\"debug_target_incarnation,omitempty\""}
+type SourcePath string
 type State string
 type SteerPayload struct{Text string; Parts []Content; MessageID string}
 type StopReason string

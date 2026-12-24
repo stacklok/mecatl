@@ -35,7 +35,7 @@ func TestUserPromptProvenanceRoundTripAndLegacyFailClosed(t *testing.T) {
 
 func TestInstructionMetaRoundTripsWithoutAliasing(t *testing.T) {
 	s := session.New("instruction", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "v1"}, session.Limits{}, time.Unix(0, 0))
-	scope := session.InstructionMeta{SourceID: "ws", SourceKey: "key", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 42, Partial: true, Provenance: "project"}
+	scope := session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 42, Partial: true, Provenance: "project"}
 	notice := session.InstructionMeta{SourceID: "ws", Directory: "big", Omitted: true, NoticeKind: session.InstructionNoticeContentBudget, Provenance: "project"}
 	if err := s.RecordUserPrompt("no instruction", nil); err != nil {
 		t.Fatal(err)

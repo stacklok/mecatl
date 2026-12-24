@@ -22,7 +22,7 @@ func TestMidRunNestedDeliveryBumpsReviewPrincipalRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}})
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}})
 	sess := session.New("review", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
 	env := testEnvironment(ws, nil)
@@ -58,7 +58,7 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 	if err := parent.RecordHarnessInstruction("NESTED-RULES", session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}); err != nil {
 		t.Fatal(err)
 	}
-	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []string{"engine"}, Scopes: []session.InstructionScope{
+	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []session.ExecPath{"engine"}, Scopes: []session.InstructionScope{
 		{SourceID: "ws", Directory: ".", Examined: true, Bytes: 10},
 		{SourceID: "ws", Directory: "engine", Examined: true, Bytes: 12},
 	}})
@@ -69,14 +69,14 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 		instructions prompt.InstructionAssembler
 		env          tool.Environment
 		keep         bool
-		directories  []string
-		scopes       []string
+		directories  []session.ExecPath
+		scopes       []session.SourcePath
 	}{
-		{"mapped", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, local, true, []string{"engine"}, []string{".", "engine"}},
-		{"unmapped", prompt.RootAssembler{Source: ws, SourceID: "child-only", SourcePrefix: "."}, local, false, nil, []string{"."}},
-		{"unscoped", fixedInstructions{}, local, false, []string{"."}, []string{"."}},
+		{"mapped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, local, true, []session.ExecPath{"engine"}, []session.SourcePath{".", "engine"}},
+		{"unmapped", prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}, local, false, nil, []session.SourcePath{"."}},
+		{"unscoped", fixedInstructions{}, local, false, []session.ExecPath{"."}, []session.SourcePath{"."}},
 		{"instruction-less", nil, local, false, nil, nil},
-		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, noFS, false, []string{"."}, []string{"."}},
+		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, false, []session.ExecPath{"."}, []session.SourcePath{"."}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: tc.instructions})
@@ -93,7 +93,7 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 			if len(snapshot.Directories) != len(tc.directories) || (len(tc.directories) > 0 && snapshot.Directories[0] != tc.directories[0]) {
 				t.Fatalf("fork snapshot directories = %v, want %v", snapshot.Directories, tc.directories)
 			}
-			var scopes []string
+			var scopes []session.SourcePath
 			for _, scope := range snapshot.Scopes {
 				scopes = append(scopes, scope.Directory)
 			}
@@ -110,26 +110,26 @@ func TestForkChildStrippingClearsDeeperVisitedDirectories(t *testing.T) {
 	if err := parent.RecordHarnessInstruction("ENGINE-RULES", session.InstructionMeta{SourceID: "ws", Directory: "engine", Scope: "engine", File: "engine/AGENTS.md", Bytes: 12}); err != nil {
 		t.Fatal(err)
 	}
-	// Reading engine/sub/deep/file.txt delivered engine/AGENTS.md, so the visited
-	// directory sits below the delivered scope.
-	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []string{".", "engine/sub/deep"}, Scopes: []session.InstructionScope{
+	// Reading engine/sub/deep/file.txt delivered engine/AGENTS.md, so the
+	// visited directory sits below the delivered scope.
+	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{Directories: []session.ExecPath{".", "engine/sub/deep"}, Scopes: []session.InstructionScope{
 		{SourceID: "ws", Directory: ".", Examined: true},
 		{SourceID: "ws", Directory: "engine", Examined: true, Bytes: 12},
 	}})
-	child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "child-only", SourcePrefix: "."}})
+	child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}})
 	_, snapshot := forkChildInstructions(child, testEnvironment(ws, nil), parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
-	if !slices.Equal(snapshot.Directories, []string{"."}) {
+	if !slices.Equal(snapshot.Directories, []session.ExecPath{"."}) {
 		t.Fatalf("fork snapshot directories = %v, want [.]", snapshot.Directories)
 	}
 }
 
 func TestReviewPrincipalFollowsPersistedInstructionProvenance(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}})
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}})
 	sess := session.New("review", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	record := func(text, dir, sourceID, provenance string) {
 		t.Helper()
-		if err := sess.RecordHarnessInstruction(text, session.InstructionMeta{SourceID: sourceID, Directory: dir, Scope: dir, File: dir + "/AGENTS.md", Bytes: len(text), Provenance: provenance}); err != nil {
+		if err := sess.RecordHarnessInstruction(text, session.InstructionMeta{SourceID: sourceID, Directory: session.SourcePath(dir), Scope: session.ExecPath(dir), File: session.ExecPath(dir + "/AGENTS.md"), Bytes: len(text), Provenance: provenance}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -146,8 +146,8 @@ func TestReviewPrincipalFollowsPersistedInstructionProvenance(t *testing.T) {
 	env := testEnvironment(ws, nil)
 	e.initRunInstructions(t.Context(), r, sess, env)
 	e.buildRequest(t.Context(), r, sess, env)
-	// Recorded after run-start revocation so only the review-principal admission
-	// check can reject it.
+	// Recorded after run-start revocation so only the review-principal
+	// admission check can reject it.
 	record("UNADMITTED-RULES", "other", "gone", prompt.InstructionProvenanceProject)
 	e.establishReviewPrincipal(r, sess)
 	facts, _, _ := r.reviewRoot.principalSnapshotWithRevision()
@@ -184,7 +184,7 @@ func TestReviewPrincipalFollowsPersistedInstructionProvenance(t *testing.T) {
 
 func TestBuildRequestRevokesUnadmittedInstructions(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "current", SourcePrefix: "."}})
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "current", ExecPrefix: "."}})
 	sess := session.New("build", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
 		t.Fatal(err)
@@ -225,13 +225,61 @@ func TestDeliveredInstructionMetaManifestProvenanceIsAuthoritative(t *testing.T)
 	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{row}, 0); got.NoticeKind != session.InstructionNoticeUnavailable {
 		t.Fatalf("classified notice meta = %+v, want NoticeKind %q", got, session.InstructionNoticeUnavailable)
 	}
+	// Fallback synthesis preserves SourcePath vs ExecPath bases when
+	// ExecPrefix != ".".
+	scopedRow := prompt.InstructionManifest{
+		Kind:        prompt.InstructionKind,
+		Provenance:  prompt.InstructionProvenanceProject,
+		SourceID:    "ws",
+		Directory:   "engine",
+		File:        "website/engine/AGENTS.md",
+		HasGuidance: true,
+	}
+	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{scopedRow}, 0); got.Directory != "website/engine" || got.Scope != "engine" || got.File != "engine/AGENTS.md" {
+		t.Fatalf("synthesized meta = %+v, want Directory=website/engine Scope=engine File=engine/AGENTS.md", got)
+	}
+}
+
+func TestSeedPersistedInstructionScopesDerivesSourceRelativeFile(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	r := &Run{
+		targetedInstructions: true,
+		instructionAssembly:  prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "website"},
+	}
+	msg := session.NewUserMessage("guidance")
+	msg.UserPromptProvenance = session.UserPromptProvenanceHarness
+	msg.Instruction = &session.InstructionMeta{
+		SourceID:  "ws",
+		Directory: "website/engine",
+		Scope:     "engine",
+		File:      "engine/AGENTS.md",
+		Bytes:     8,
+	}
+	noFile := session.NewUserMessage("empty")
+	noFile.UserPromptProvenance = session.UserPromptProvenanceHarness
+	noFile.Instruction = &session.InstructionMeta{
+		SourceID:  "ws",
+		Directory: "website/empty",
+		Scope:     "empty",
+	}
+	snapshot := &session.InstructionSnapshot{}
+	used := r.seedPersistedInstructionScopes([]session.Message{msg, noFile}, snapshot)
+	if used != 8 || len(snapshot.Scopes) != 2 {
+		t.Fatalf("used=%d scopes=%+v", used, snapshot.Scopes)
+	}
+	if snapshot.Scopes[0].Directory != "website/engine" || snapshot.Scopes[0].File != "website/engine/AGENTS.md" {
+		t.Fatalf("seeded scope[0] = %+v, want source-relative file", snapshot.Scopes[0])
+	}
+	if snapshot.Scopes[1].Directory != "website/empty" || snapshot.Scopes[1].File != "" {
+		t.Fatalf("seeded scope[1] = %+v, want empty file", snapshot.Scopes[1])
+	}
 }
 
 func TestInstructionNoticeDeliveredKeysOnTypedKind(t *testing.T) {
 	existing := instructionNoticeMessage("first wording", session.InstructionNoticeContentBudget)
 	existing.Instruction.SourceID, existing.Instruction.Directory = "ws", "engine"
 	messages := []session.Message{session.NewUserMessage("task"), existing}
-	probe := func(kind session.InstructionNoticeKind, sourceID, dir string) bool {
+	probe := func(kind session.InstructionNoticeKind, sourceID string, dir session.SourcePath) bool {
 		return instructionNoticeDelivered(messages, session.InstructionMeta{SourceID: sourceID, Directory: dir, NoticeKind: kind})
 	}
 	if !probe(session.InstructionNoticeContentBudget, "ws", "engine") {

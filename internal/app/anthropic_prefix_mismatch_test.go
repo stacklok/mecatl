@@ -134,7 +134,7 @@ func TestAnthropicRunSurvivesNestedInstructions(t *testing.T) {
 			engine := agent.NewEngine(agent.Deps{
 				LLM: entry.provider, Model: "claude-opus-5-6", Catalog: catalog,
 				Policy:       permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
-				Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."},
+				Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
 			})
 			ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
 			sess := session.New("prefix", session.ModeDefault, ref, session.Limits{}, time.Unix(0, 0))

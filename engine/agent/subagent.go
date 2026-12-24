@@ -4512,7 +4512,10 @@ func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps,
 	instructions := child.deps.Instructions
 	noFS := env.Ref().Kind == session.EnvKindNoFS
 	scoped := !noFS && engineprompt.HasScopedDiscovery(instructions)
-	type scopeKey struct{ sourceID, directory string }
+	type scopeKey struct {
+		sourceID  string
+		directory session.SourcePath
+	}
 	var dropped map[scopeKey]bool
 	history, droppedAny := session.StripProjectInstructions(history, func(meta session.InstructionMeta) bool {
 		ok := false
@@ -4535,13 +4538,13 @@ func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps,
 	if !scoped {
 		// Only the source assembler knows which source-relative ancestors
 		// correspond to starting guidance in an unmapped child.
-		snapshot.Directories = []string{"."}
+		snapshot.Directories = []session.ExecPath{"."}
 	} else if droppedAny {
 		// Allow a scoped child with a different source to rediscover guidance
-		// stripped from the parent source. A visited directory may sit below the
-		// stripped scope's directory, so keep only the root.
+		// stripped from the parent source. A visited directory may sit below
+		// the stripped scope's directory, so keep only the root.
 		if slices.Contains(snapshot.Directories, ".") {
-			snapshot.Directories = []string{"."}
+			snapshot.Directories = []session.ExecPath{"."}
 		} else {
 			snapshot.Directories = nil
 		}

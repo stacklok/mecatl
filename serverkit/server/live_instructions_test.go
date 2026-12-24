@@ -31,7 +31,7 @@ func TestLiveInstructionsSurviveStoreReloadButNotServiceRestart(t *testing.T) {
 				requests = append(requests, m.Text)
 			}
 		})}, mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"))
-		eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}, Compactor: serviceCompactCompactor{out: []session.Message{session.NewUserMessage("short")}, summary: "summary"}, TokenCounter: serviceCompactCounter{}})
+		eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}, Compactor: serviceCompactCompactor{out: []session.Message{session.NewUserMessage("short")}, summary: "summary"}, TokenCounter: serviceCompactCounter{}})
 		svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 		if err != nil {
 			t.Fatal(err)

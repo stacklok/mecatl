@@ -314,9 +314,9 @@ var errAssembleFailed = errors.New("assemble boom")
 // TestNestedInstructionSurvivesAutoCompaction drives maybeCompact through
 // Engine.Run: a nested instruction delivered earlier (live session, or a cold
 // restart whose in-memory discovery snapshot is empty) sits in the span the
-// compaction drops. It must be carried forward after the summary, the root
-// AGENTS.md must stay only in the ephemeral turn-0 fragments, and a later Read in
-// the same directory must not re-deliver the scope.
+// compaction drops. It must be carried forward after the summary, root
+// AGENTS.md must stay only in the ephemeral turn-0 fragments, and a later Read
+// in the same directory must not re-deliver the scope.
 func TestNestedInstructionSurvivesAutoCompaction(t *testing.T) {
 	for _, cold := range []bool{false, true} {
 		name := "warm"
@@ -328,7 +328,7 @@ func TestNestedInstructionSurvivesAutoCompaction(t *testing.T) {
 			if err := ws.Write(t.Context(), "engine/other.txt", []byte("other")); err != nil {
 				t.Fatal(err)
 			}
-			instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}
+			instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 			first := newEngine(agent.Deps{
 				LLM:     mockllm.New(mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/file.txt"}`)), mockllm.TextTurn("done")),
 				Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: instructions,

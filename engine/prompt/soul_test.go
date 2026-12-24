@@ -103,7 +103,7 @@ func TestMultiAssemblerSoulBeforeMemory(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	multi := prompt.NewMultiAssembler(
-		prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."},
+		prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
 		prompt.SoulAssembler{Src: fakeSoulSource{body: "persona-body"}},
 		prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: []tool.MemoryEntry{{Key: "pref/x", Description: "a pref"}}}},
 	)

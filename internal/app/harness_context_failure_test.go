@@ -209,7 +209,7 @@ func TestHarnessContext_ConfiguredChainFailureSemantics(t *testing.T) {
 				if shared {
 					cfg.PlacementProvider = harnessVirtualPlacement(source)
 				}
-				first := prompt.InstructionAssembler(prompt.RootAssembler{Source: &harnessInstructionReads{Workspace: source, fault: fs.ErrPermission}, SourceID: "fault", SourcePrefix: "."})
+				first := prompt.InstructionAssembler(prompt.RootAssembler{Source: &harnessInstructionReads{Workspace: source, fault: fs.ErrPermission}, SourceID: "fault", ExecPrefix: "."})
 				firstTier := "project"
 				if soft {
 					first = prompt.RulesAssembler{Src: frozenHarnessRules{err: fs.ErrPermission}}
@@ -220,7 +220,7 @@ func TestHarnessContext_ConfiguredChainFailureSemantics(t *testing.T) {
 						return first, nil, nil
 					}},
 					{ID: "next", Provenance: HarnessProvenancePolicy{Fixed: "project"}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
-						return prompt.RootAssembler{Source: reader, SourceID: "next", SourcePrefix: "."}, nil, nil
+						return prompt.RootAssembler{Source: reader, SourceID: "next", ExecPrefix: "."}, nil, nil
 					}},
 				}
 				var requests []port.LLMRequest

@@ -56,8 +56,8 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 		name string
 		text string
 	}{
-		{"project-instructions (AGENTS.md)", render(prompt.RootAssembler{Source: agentsWS, SourceID: "agents", SourcePrefix: "."})},
-		{"project-instructions (CLAUDE.md)", render(prompt.RootAssembler{Source: claudeWS, SourceID: "claude", SourcePrefix: "."})},
+		{"project-instructions (AGENTS.md)", render(prompt.RootAssembler{Source: agentsWS, SourceID: "agents", ExecPrefix: "."})},
+		{"project-instructions (CLAUDE.md)", render(prompt.RootAssembler{Source: claudeWS, SourceID: "claude", ExecPrefix: "."})},
 		{"rules", render(prompt.RulesAssembler{Src: scriptedRules{rules: []prompt.Rule{{Name: "r1", Body: "body\n", Origin: prompt.RuleOriginProject}}}})},
 		{"soul", render(prompt.SoulAssembler{Src: scriptedSoul{body: "terse engineer"}})},
 		{"memory-index", render(prompt.MemoryIndexAssembler{Src: scriptedIndex{entries: entries}})},

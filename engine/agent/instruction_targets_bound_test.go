@@ -42,7 +42,7 @@ func TestSuccessfulReadsBoundPendingInstructionTargets(t *testing.T) {
 		mockllm.ToolCallTurn(calls...), mockllm.ToolCallTurn(session.NewToolCall("late", "Read", []byte(`{"path":"dir070/file"}`))), mockllm.TextTurn("done"))
 	catalog := tool.NewCatalog()
 	catalog.MustRegister(fstools.ReadTool{})
-	engine := NewEngine(Deps{LLM: llm, Catalog: catalog, Policy: allowAllInt(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, ProjectInstructionMaxBytes: 256})
+	engine := NewEngine(Deps{LLM: llm, Catalog: catalog, Policy: allowAllInt(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, ProjectInstructionMaxBytes: 256})
 	sess := session.New("bounded", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Now())
 	run := engine.Run(t.Context(), sess, testEnvironment(ws, nil), RunRequest{Text: "read"})
 	results := 0
@@ -89,7 +89,7 @@ func TestConcurrentTargetReservationsFitSnapshotBudget(t *testing.T) {
 	if err := ws.Write(t.Context(), "AGENTS.md", []byte("root")); err != nil {
 		t.Fatal(err)
 	}
-	engine := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, ProjectInstructionMaxBytes: 256})
+	engine := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, ProjectInstructionMaxBytes: 256})
 	sess := session.New("concurrent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Now())
 	run := &Run{diag: engine.deps.Diagnostics, events: make(chan session.Event, 256)}
 	engine.buildRequest(t.Context(), run, sess, testEnvironment(ws, nil))
@@ -125,8 +125,8 @@ func TestScopedTargetsSubmitOnlyPendingDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var batches [][]string
-	assembler := recordingTargetAssembler{root: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."}, batches: &batches}
+	var batches [][]session.ExecPath
+	assembler := recordingTargetAssembler{root: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, batches: &batches}
 	engine := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: assembler, ProjectInstructionMaxBytes: 1024})
 	sess := session.New("pending", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Now())
 	run := &Run{diag: engine.deps.Diagnostics, events: make(chan session.Event, 64)}
@@ -146,15 +146,15 @@ func TestScopedTargetsSubmitOnlyPendingDirs(t *testing.T) {
 
 type recordingTargetAssembler struct {
 	root    prompt.RootAssembler
-	batches *[][]string
+	batches *[][]session.ExecPath
 }
 
 func (recordingTargetAssembler) TargetScoped() bool { return true }
 func (a recordingTargetAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, limit int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return a.root.Assemble(ctx, state, limit)
 }
-func (a recordingTargetAssembler) DiscoverScopes(ctx context.Context, dirs []string, state *session.InstructionSnapshot, limit int) ([]session.Message, []prompt.InstructionManifest, error) {
-	*a.batches = append(*a.batches, append([]string(nil), dirs...))
+func (a recordingTargetAssembler) DiscoverScopes(ctx context.Context, dirs []session.ExecPath, state *session.InstructionSnapshot, limit int) ([]session.Message, []prompt.InstructionManifest, error) {
+	*a.batches = append(*a.batches, append([]session.ExecPath(nil), dirs...))
 	return a.root.DiscoverScopes(ctx, dirs, state, limit)
 }
 

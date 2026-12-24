@@ -88,8 +88,9 @@ type Message struct {
 	// UserPromptProvenance is explicit positive/non-principal provenance for a
 	// user-role message. Unknown is deliberately not treated as principal authority.
 	UserPromptProvenance UserPromptProvenance
-	// Instruction marks a harness-provenance user message as a delivered project
-	// instruction (or mid-run instruction notice); nil for every other message.
+	// Instruction marks a harness-provenance user message as a delivered
+	// project instruction (or mid-run instruction notice); nil for every other
+	// message.
 	Instruction *InstructionMeta
 }
 
@@ -309,8 +310,8 @@ func StripProviderState(messages []Message) []Message {
 	return out
 }
 
-// isProjectInstructionMessage reports whether m is a persisted harness-delivered
-// project-instruction message (or mid-run instruction notice).
+// isProjectInstructionMessage reports whether m is a persisted
+// harness-delivered project-instruction message (or mid-run notice).
 func isProjectInstructionMessage(m Message) bool {
 	return m.Role == RoleUser && m.UserPromptProvenance == UserPromptProvenanceHarness && m.Instruction != nil
 }
@@ -318,29 +319,43 @@ func isProjectInstructionMessage(m Message) bool {
 // StripProjectInstructions returns messages without the persisted harness
 // project-instruction messages that keep rejects (a nil keep drops them all);
 // every other message is kept. When nothing is dropped it returns messages
-// untouched and false. Otherwise it returns a fresh slice with provider state
-// stripped (StripProviderState) and true: removing a prefix message invalidates
-// provider replay and thinking-block bindings. The input is never mutated.
+// untouched and false. Otherwise it returns a fresh slice with Reasoning and
+// ReasoningItemID cleared on messages at or after the first dropped position
+// (leaving earlier turns intact for prompt-cache reuse and preserving
+// ProviderPhase and ToolCall.ItemID) and true. The input is never mutated.
 func StripProjectInstructions(messages []Message, keep func(InstructionMeta) bool) ([]Message, bool) {
 	var filtered []Message
-	dropped := false
+	firstDrop := -1
 	for i, m := range messages {
 		if isProjectInstructionMessage(m) && (keep == nil || !keep(*m.Instruction)) {
-			if !dropped {
+			if firstDrop < 0 {
+				firstDrop = i
 				filtered = make([]Message, i, len(messages)-1)
 				copy(filtered, messages[:i])
-				dropped = true
 			}
 			continue
 		}
-		if dropped {
+		if firstDrop >= 0 {
 			filtered = append(filtered, m)
 		}
 	}
-	if !dropped {
+	if firstDrop < 0 {
 		return messages, false
 	}
-	return StripProviderState(filtered), true
+	for i := range filtered {
+		filtered[i].Instruction = filtered[i].Instruction.Clone()
+		if len(filtered[i].ToolCalls) > 0 {
+			filtered[i].ToolCalls = slices.Clone(filtered[i].ToolCalls)
+		}
+		if len(filtered[i].Parts) > 0 {
+			filtered[i].Parts = slices.Clone(filtered[i].Parts)
+		}
+		if i >= firstDrop {
+			filtered[i].Reasoning = ""
+			filtered[i].ReasoningItemID = ""
+		}
+	}
+	return filtered, true
 }
 
 // Turn records one model call together with the tools it triggered. It is a

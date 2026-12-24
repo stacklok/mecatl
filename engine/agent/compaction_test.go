@@ -1544,7 +1544,7 @@ func TestCompactionTriggerUsesInjectedCounter(t *testing.T) {
 func nestedInstr(text, dir string) session.Message {
 	m := session.NewUserMessage(text)
 	m.UserPromptProvenance = session.UserPromptProvenanceHarness
-	m.Instruction = &session.InstructionMeta{SourceID: "ws", Directory: dir, Scope: dir, File: dir + "/AGENTS.md", Bytes: len(text)}
+	m.Instruction = &session.InstructionMeta{SourceID: "ws", Directory: session.SourcePath(dir), Scope: session.ExecPath(dir), File: session.ExecPath(dir + "/AGENTS.md"), Bytes: len(text)}
 	return m
 }
 
@@ -1578,8 +1578,8 @@ func countNotices(msgs []session.Message) int {
 
 // nestedCompactionConv builds a history whose dropped span holds nested
 // instructions: a superseded and a latest "web" delivery, an "engine" delivery
-// (superseded by a later one), a notice, big tool pairs, and a "tail" scope that
-// is delivered once early and once again inside the verbatim tail.
+// (superseded by a later one), a notice, big tool pairs, and a "tail" scope
+// that is delivered once early and once again inside the verbatim tail.
 func nestedCompactionConv() *session.Conversation {
 	conv := &session.Conversation{}
 	conv.Append(session.NewSystemMessage("system rules"))
@@ -1642,8 +1642,8 @@ func TestHeuristicCompactorCarriesDroppedNestedInstructions(t *testing.T) {
 	if err := session.ValidateToolPairing(out); err != nil {
 		t.Fatal(err)
 	}
-	// [system, goal, paths summary, carried..., tail...]: the superseded web/engine
-	// deliveries and the notice are gone, the "tail" scope is not duplicated.
+	// [system, goal, paths summary, carried..., tail...]: superseded web/engine
+	// deliveries and the notice are gone; the "tail" scope is not duplicated.
 	if out[0].Role != session.RoleSystem || out[1].Text != "ACTUAL TASK" || !strings.HasPrefix(out[2].Text, session.CompactionSummaryMarker) {
 		t.Fatalf("unexpected head: %+v", out[:3])
 	}
@@ -1676,10 +1676,10 @@ func TestCascadeCompactorCarriesDroppedNestedInstructionsTier1(t *testing.T) {
 	if err := session.ValidateToolPairing(out); err != nil {
 		t.Fatal(err)
 	}
-	// Snip drops WEB-OLD, OLD-ENGINE, WEB-RULES, the notice, and the first pair. The
-	// latest web delivery is carried right after the paths summary; the engine and
-	// tail scopes are already kept (NEW-ENGINE/TAIL-OLD in the middle, TAIL-NEW in
-	// the tail), so they are not duplicated.
+	// Snip drops WEB-OLD, OLD-ENGINE, WEB-RULES, the notice, and the first
+	// pair. The latest web delivery is carried right after the paths summary;
+	// the engine and tail scopes are already kept (NEW-ENGINE/TAIL-OLD in the
+	// middle, TAIL-NEW in the tail), so they are not duplicated.
 	if !strings.HasPrefix(out[2].Text, session.CompactionSummaryMarker) {
 		t.Fatalf("out[2] is not the paths summary: %+v", out[2])
 	}
@@ -1718,8 +1718,9 @@ func TestCascadeCompactorCarriesDroppedNestedInstructionsTier4(t *testing.T) {
 	}
 }
 
-// nestedTokenCounter charges a heavy fixed cost per nested instruction message so
-// a test can tell whether the cascade's budget check counts carried-forward ones.
+// nestedTokenCounter charges a heavy fixed cost per nested instruction message
+// so a test can tell whether the cascade's budget check counts carried-forward
+// ones.
 type nestedTokenCounter struct{}
 
 func (nestedTokenCounter) Count(text string) int { return len(text) }
@@ -1733,9 +1734,9 @@ func (nestedTokenCounter) CountMessages(msgs []session.Message) int {
 	return total
 }
 
-// TestCascadeFitsCountsCarriedNestedInstructions: without the carried message the
-// snipped history fits the budget at tier 1; counting it (1000) exceeds the budget,
-// so the cascade must escalate to the tier-4 LLM summary.
+// TestCascadeFitsCountsCarriedNestedInstructions: without the carried message
+// the snipped history fits the budget at tier 1; counting it (1000) exceeds
+// the budget, so the cascade must escalate to the tier-4 LLM summary.
 func TestCascadeFitsCountsCarriedNestedInstructions(t *testing.T) {
 	conv := &session.Conversation{}
 	conv.Append(session.NewSystemMessage("system rules"))
@@ -1768,9 +1769,9 @@ func TestCascadeFitsCountsCarriedNestedInstructions(t *testing.T) {
 }
 
 // TestCompactionAnchorsIgnoreNestedInstructions: a delivered nested instruction
-// (harness provenance + InstructionMeta) must never steal the preserved goal pin,
-// while an ordinary scheduled-delivery harness prompt (no InstructionMeta) still
-// anchors it.
+// (harness provenance + InstructionMeta) must never steal the preserved goal
+// pin, while an ordinary scheduled-delivery harness prompt (no
+// InstructionMeta) still anchors it.
 func TestCompactionAnchorsIgnoreNestedInstructions(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1801,7 +1802,7 @@ func TestCompactionAnchorsIgnoreNestedInstructions(t *testing.T) {
 				t.Fatalf("Compact: %v", err)
 			}
 			// The scheduled prompt is the pinned goal (right after the system
-			// message); the nested instruction follows the paths summary instead.
+			// message); the nested instruction follows the paths summary.
 			if out[0].Role != session.RoleSystem || out[1].Text != scheduled.Text {
 				t.Fatalf("scheduled-delivery prompt did not anchor the head: %+v", out[:2])
 			}

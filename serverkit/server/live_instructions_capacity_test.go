@@ -66,7 +66,7 @@ func TestUnguidedRunsReleaseLiveInstructionReservations(t *testing.T) {
 			requests = append(requests, m.Text)
 		}
 	})}, mockllm.TextTurn("one"), mockllm.TextTurn("two"), mockllm.TextTurn("three"), mockllm.TextTurn("four"))
-	eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
+	eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}})
 	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestUnguidedParkedApprovalRetainsLiveInstructionReservation(t *testing.T) {
 			cat := tool.NewCatalog()
 			var executed atomic.Int64
 			cat.MustRegister(&writeAskTool{ran: &executed})
-			eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
+			eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}})
 			svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 			if err != nil {
 				t.Fatal(err)
@@ -206,7 +206,7 @@ func TestIdleLoadsDoNotConsumeLiveInstructionCapacity(t *testing.T) {
 	if err := ws.Write(ctx, "AGENTS.md", []byte("guided")); err != nil {
 		t.Fatal(err)
 	}
-	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
+	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("ok")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}})
 	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestLiveInstructionsRetainedAcrossParkedApproval(t *testing.T) {
 	var executed atomic.Int64
 	cat.MustRegister(&writeAskTool{ran: &executed})
 	store := memstore.New()
-	eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
+	eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: cat, Policy: permpolicy.NewPolicy(nil, permstore.New()), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}})
 	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)
@@ -286,7 +286,7 @@ func TestLiveInstructionCapacityAndCloseRefusal(t *testing.T) {
 	if err := ws.Write(ctx, "AGENTS.md", []byte("guidance")); err != nil {
 		t.Fatal(err)
 	}
-	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("one"), mockllm.TextTurn("two")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}})
+	eng := agent.NewEngine(agent.Deps{LLM: mockllm.New(mockllm.TextTurn("one"), mockllm.TextTurn("two")), Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}})
 	svc, err := newPlacementTestService(server.Config{Engine: eng, Store: memstore.New(), MaxSessionEngines: 1, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 	if err != nil {
 		t.Fatal(err)

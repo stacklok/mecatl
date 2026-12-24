@@ -593,8 +593,9 @@ func framingHeaderSurfaces(trimmed string) framingSurface {
 		// renderTeamResult's first line — the InspectMember handle, same class and same
 		// one-line fix as "branch id:".
 		strings.HasPrefix(trimmed, "team id:"),
-		// Project-instruction block framing (engine/prompt): a forged opening tag
-		// fabricates a trusted AGENTS.md block, and a forged closing tag ends a real one.
+		// Project-instruction block framing (engine/prompt): a forged opening
+		// tag fabricates a trusted AGENTS.md block, and a forged closing tag
+		// ends a real one.
 		strings.HasPrefix(trimmed, "<project-instructions"),
 		strings.HasPrefix(trimmed, "</project-instructions"):
 		return surfaceAll

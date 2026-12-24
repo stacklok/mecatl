@@ -164,7 +164,7 @@ func TestHarnessResolverBindingDoesNotHoldGlobalLock(t *testing.T) {
 
 // assembleAndDiscover runs one run's turn-0 assembly followed by scoped
 // discovery of directories, returning the combined delivered guidance.
-func assembleAndDiscover(ctx context.Context, a prompt.InstructionAssembler, directories []string, state *session.InstructionSnapshot) ([]session.Message, []prompt.InstructionManifest, error) {
+func assembleAndDiscover(ctx context.Context, a prompt.InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot) ([]session.Message, []prompt.InstructionManifest, error) {
 	a = prompt.BindRun(a)
 	messages, rows, err := prompt.AssembleWithManifest(ctx, a, state, 65536)
 	if err != nil {
@@ -183,15 +183,15 @@ func TestHarnessInstructionBindingIdentitySeparatesSources(t *testing.T) {
 	}
 	entry := &commandBindingEntry{id: "one-session"}
 	selected := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{
-		fixedInstructionAssembler{id: "one", inner: prompt.RootAssembler{Source: one, SourceID: "shared", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
-		fixedInstructionAssembler{id: "two", inner: prompt.RootAssembler{Source: two, SourceID: "shared", SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
+		fixedInstructionAssembler{id: "one", inner: prompt.RootAssembler{Source: one, SourceID: "shared", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
+		fixedInstructionAssembler{id: "two", inner: prompt.RootAssembler{Source: two, SourceID: "shared", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true},
 	}}
 	bound, _ := bindInstructionRoots(selected, entry)
 	messages, rows, err := bound.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(messages) != 2 || len(rows) != 2 || rows[0].SourceID == rows[1].SourceID {
 		t.Fatalf("two selected bindings must not share cached source scope: messages=%v rows=%v err=%v", messages, rows, err)
 	}
-	invalid, _ := bindInstructionRoots(prompt.RootAssembler{Source: one, SourcePrefix: "."}, entry)
+	invalid, _ := bindInstructionRoots(prompt.RootAssembler{Source: one, ExecPrefix: "."}, entry)
 	if _, _, err := invalid.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536); err == nil {
 		t.Fatal("binding minted a source ID for an unidentified source")
 	}
@@ -200,7 +200,7 @@ func TestHarnessInstructionBindingIdentitySeparatesSources(t *testing.T) {
 func TestForkCorrespondenceRejectsCustomReadersAndChangedBindings(t *testing.T) {
 	one, two := memfs.NewWorkspace("/same"), memfs.NewWorkspace("/same")
 	root := func(source tool.WorkspaceReader, id string, trusted bool) prompt.InstructionAssembler {
-		return fixedInstructionAssembler{id: "repository", inner: prompt.RootAssembler{Source: source, SourceID: id, SourcePrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true, repositoryBinding: trusted}
+		return fixedInstructionAssembler{id: "repository", inner: prompt.RootAssembler{Source: source, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true, repositoryBinding: trusted}
 	}
 	if correspondingInstructionRoots(root(one, "repository", false), root(two, "repository", false), nil, false) {
 		t.Fatal("custom sources with identical display roots inherited each other's snapshots")
@@ -237,7 +237,7 @@ func TestHarnessGenerationRevisionDropsCachedInstructions(t *testing.T) {
 			t.Fatal(borrowErr)
 		}
 		defer release()
-		g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "selected", SourcePrefix: "."}}
+		g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "selected", ExecPrefix: "."}}
 		messages, _, assembleErr := g.Assemble(t.Context(), state, 65536)
 		if assembleErr != nil || len(messages) != 1 {
 			t.Fatalf("messages=%v err=%v", messages, assembleErr)
@@ -256,9 +256,9 @@ func TestHarnessGenerationRevisionDropsCachedInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	childState := *state
-	childState.Directories = append([]string(nil), state.Directories...)
+	childState.Directories = append([]session.ExecPath(nil), state.Directories...)
 	childState.Scopes = append([]session.InstructionScope(nil), state.Scopes...)
-	selected := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: other, SourceID: "replacement", SourcePrefix: "."}}
+	selected := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: other, SourceID: "replacement", ExecPrefix: "."}}
 	messages, _, err := selected.Assemble(t.Context(), &childState, 65536)
 	release()
 	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, "other guidance") || strings.Contains(fmt.Sprint(messages), "old guidance") || len(childState.Scopes) != 1 {
@@ -348,7 +348,7 @@ func TestChildUnmappedSourceDoesNotProjectScopedGuidance(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	messages, rows, err := assembleAndDiscover(t.Context(), childUnmappedInstructions{source: prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "."}}, []string{"website/nested"}, &session.InstructionSnapshot{})
+	messages, rows, err := assembleAndDiscover(t.Context(), childUnmappedInstructions{source: prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}}, []session.ExecPath{"website/nested"}, &session.InstructionSnapshot{})
 	if err != nil || len(messages) != 2 || len(rows) != len(messages) || !strings.Contains(messages[0].Text, "START") || !strings.Contains(messages[1].Text, "mapping unavailable") || strings.Contains(fmt.Sprint(messages), "CORRECT") || strings.Contains(fmt.Sprint(messages), "POISON") {
 		t.Fatalf("unmapped child guidance=%v rows=%v err=%v", messages, rows, err)
 	}
@@ -374,12 +374,12 @@ func TestChildGenerationRetainsParentExecutionMapping(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "website"}, executionRoot: "/repo/website"}
-	parent, _, err := assembleAndDiscover(t.Context(), g, []string{"nested"}, &session.InstructionSnapshot{})
+	g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "website"}, executionRoot: "/repo/website"}
+	parent, _, err := assembleAndDiscover(t.Context(), g, []session.ExecPath{"nested"}, &session.InstructionSnapshot{})
 	if err != nil || len(parent) != 3 || !strings.Contains(parent[2].Text, "correct") {
 		t.Fatalf("parent scoped guidance=%v err=%v", parent, err)
 	}
-	shared, sharedRows, err := assembleAndDiscover(t.Context(), childGenerationInstructions{generationInstructions: g}, []string{"nested"}, &session.InstructionSnapshot{})
+	shared, sharedRows, err := assembleAndDiscover(t.Context(), childGenerationInstructions{generationInstructions: g}, []session.ExecPath{"nested"}, &session.InstructionSnapshot{})
 	if err != nil || len(shared) != 3 || len(sharedRows) != len(shared) || !strings.Contains(shared[2].Text, "correct") || strings.Contains(fmt.Sprint(shared), "poison") {
 		t.Fatalf("shared-root child lost supported nested scope: messages=%v rows=%v err=%v", shared, sharedRows, err)
 	}
@@ -388,7 +388,7 @@ func TestChildGenerationRetainsParentExecutionMapping(t *testing.T) {
 			t.Fatalf("shared-root child manifest: %v", sharedRows)
 		}
 	}
-	child, rows, err := assembleAndDiscover(t.Context(), childUnmappedInstructions{source: g.source}, []string{"nested"}, &session.InstructionSnapshot{})
+	child, rows, err := assembleAndDiscover(t.Context(), childUnmappedInstructions{source: g.source}, []session.ExecPath{"nested"}, &session.InstructionSnapshot{})
 	if err != nil || len(child) != 3 || len(rows) != len(child) {
 		t.Fatalf("child=%v rows=%v err=%v", child, rows, err)
 	}
@@ -463,9 +463,9 @@ func TestChildGitForkPreservesParentSubfolderMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "source", SourcePrefix: "website"}, executionRoot: parentRoot}
+	g := generationInstructions{harnessGeneration: binding.(*resolvedCommandBinding).generation, source: prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "website"}, executionRoot: parentRoot}
 	deps := childEngineDepsForProvider(Config{UseMock: true, Model: "mock", harnessInstructions: g}, "task", mockllm.New(), testProviderModel("mock"), fixedDefaultWindow, tool.NewCatalog(), prompt.Config{}, nil)
-	messages, rows, err := assembleAndDiscover(t.Context(), deps.Instructions, []string{"nested"}, &session.InstructionSnapshot{})
+	messages, rows, err := assembleAndDiscover(t.Context(), deps.Instructions, []session.ExecPath{"nested"}, &session.InstructionSnapshot{})
 	if err != nil || len(rows) != len(messages) {
 		t.Fatalf("messages=%v rows=%v err=%v", messages, rows, err)
 	}
