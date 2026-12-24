@@ -408,13 +408,11 @@ requires explicit nonempty `resourceGovernance` budgets when enabled; the above
 example budgets 1,000 2Gi workspaces with provider headroom. Size these quotas for
 your own workloads and cluster capacity. In a shared namespace, set
 `resourceGovernance.enabled: false` to skip the chart's quota and LimitRange and
-own those limits yourself. Each template ID has its own retained allocation ConfigMap (name
-`mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>`); the ledger for that ID
-and the combined rendered templates ConfigMap each have a Kubernetes 1 MiB data
-limit. The 1,000-workspace example is a budgeting example, not a measured
-throughput guarantee. A large declared quota cannot override either byte limit.
-Retain each ID's reservation ledger; missing or inconsistent capacity authority
-requires trusted-state recovery, never a reset or copied reservations.
+own those limits yourself. The provider reserves each environment's capacity
+with a Lease named `mecatl-exec-<ID>-slot-<n>`, owned by that environment. The
+combined rendered templates ConfigMap has a Kubernetes 1 MiB data limit. The
+1,000-workspace example is a budgeting example, not a measured throughput
+guarantee. A large declared quota cannot override that byte limit.
 
 ### Set withdrawal intervals
 
@@ -783,6 +781,16 @@ to apply configuration; retain the immutable recipe unless explicit pruning is
 safe. A deprecated or revoked revision with an allocation still requires its
 classes. There is no runtime fallback or per-allocation startup isolation.
 
+### Provider startup fails on capacity migration
+
+If the provider Pod enters `CrashLoopBackOff` and its log reports
+`capacity migration`, the provider could not move a retained
+`mecatl-exec-alloc-*` ConfigMap from an earlier release onto slot Leases. The
+provider deletes each ledger after migrating it and rejects one whose
+`slots.json` is not a JSON array of unique allocation names. Recover the ledger
+from trusted state and the provider migrates it on its next restart; never reset
+it to an empty array.
+
 ### mecak8s or an environment reports a version mismatch
 
 If `mecak8s` fails to start with `execution provider does not serve the executor
@@ -809,11 +817,18 @@ ownership mismatches remain fail-closed and are never repaired by creating a
 replacement.
 
 If allocation is refused before a CR appears, check the ID's pooled
-`maxEnvironments` usage and its retained reservation ledger. Increase the quota
-only within reviewed namespace and cluster budgets, or retire and explicitly
-delete storage for environments you no longer need. A full 1 MiB ledger needs
-space reclaimed through that lifecycle; raising the quota cannot enlarge it.
-Do not delete ledger entries or unrelated workspaces to clear a capacity error.
+`maxEnvironments` usage against its slot Leases:
+
+```sh
+kubectl --namespace <NAMESPACE> get leases \
+  -l execution.mecatl.dev/slot-template=<ID>
+```
+
+Increase the quota only within reviewed namespace and cluster budgets, or retire
+and explicitly delete storage for environments you no longer need. A slot without
+an owner reference belongs to a reservation in progress; the provider adopts or
+removes it within a few minutes. Do not delete owned slots or unrelated
+workspaces to clear a capacity error.
 
 For an mTLS failure, check certificate validity, client URI SAN, EKUs, serving
 DNS identity, and both trust bundles without printing credentials. If provider

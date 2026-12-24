@@ -26,6 +26,13 @@ func TestChartRetainsCRDAndScopesSecretAPI(t *testing.T) {
 	if strings.Count(string(rbac), "secrets") != 1 || !strings.Contains(string(rbac), secretRule) {
 		t.Fatal("provider Secret access must be exactly create, get, and delete")
 	}
+	leaseRule := "- apiGroups: [\"coordination.k8s.io\"]\n  resources: [\"leases\"]\n" +
+		"  verbs: [\"get\", \"list\", \"create\", \"update\", \"delete\"]\n"
+	ledgerRule := "(sha256sum $id | trunc 32) | quote }}\n  {{- end }}\n" +
+		"  verbs: [\"get\", \"delete\"]\n"
+	if !strings.Contains(string(rbac), leaseRule) || !strings.Contains(string(rbac), ledgerRule) {
+		t.Fatal("provider must own slot Leases and only read and delete legacy ledgers")
+	}
 	for _, required := range []string{"kind: ClusterRole", `resources: ["runtimeclasses"]`, `resources: ["storageclasses"]`, "resourceNames:", `verbs: ["get"]`} {
 		if !strings.Contains(string(rbac), required) {
 			t.Fatalf("profile preflight RBAC missing %q", required)

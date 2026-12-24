@@ -41,11 +41,8 @@ func newRetireFixture(t *testing.T, profiles *Profiles, ready bool) *retireFixtu
 		ExecutionEnvironmentGVR: "ExecutionEnvironmentList",
 	}
 	f := &retireFixture{
-		dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds),
-		kube: kubefake.NewSimpleClientset(&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: profileAllocationConfigMap("go"), Namespace: "ns"},
-			Data:       map[string]string{profileAllocationKey("go"): "[]"},
-		}),
+		dynamic:  dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds),
+		kube:     kubefake.NewSimpleClientset(),
 		profiles: profiles,
 		diag:     &recordedDiagnostics{},
 	}

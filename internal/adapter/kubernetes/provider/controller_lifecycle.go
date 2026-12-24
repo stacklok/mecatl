@@ -258,7 +258,8 @@ func (r *Reconciler) reconcileRetainedDelete(ctx context.Context, env *unstructu
 	if current.GetUID() != env.GetUID() || !found || text(currentOp, "id") != text(op, "id") || text(currentOp, "type") != text(op, "type") || text(currentOp, "phase") != "ReleasingSlot" || !runtimeObservationMatches(current, env) {
 		return lifecycleConflict()
 	}
-	if err := releaseProfileSlot(ctx, r.kube, r.namespace, textNested(current.Object, "spec", "templateID"), current.GetName()); err != nil {
+	templateID := textNested(current.Object, "spec", "templateID")
+	if err := r.slots().release(ctx, templateID, current.GetName()); err != nil {
 		return err
 	}
 	current.SetFinalizers(withoutString(current.GetFinalizers(), environmentFinalizer))

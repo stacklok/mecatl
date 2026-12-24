@@ -383,9 +383,9 @@ as a hostile-workload isolation guarantee. CPU, memory, ephemeral storage, and
 `templates.<ID>.maxEnvironments`, an adjustable admission policy pooled across
 retained revisions; the namespace quota is the final global bound.
 Lowering an ID quota below current usage blocks new reservations without
-interrupting existing allocations. Each ID's retained ConfigMap is the CAS
-capacity authority, including pending reservations. Its data must fit within
-1 MiB; the combined catalog/history ConfigMap has its own 1 MiB limit. The
+interrupting existing allocations. The provider reserves each allocation,
+including a pending one, with a slot Lease owned by its environment. The
+combined catalog/history ConfigMap has a 1 MiB limit. The
 public catalog accepts at most 64 selectable revisions, while retained-only
 history is limited by storage bytes.
 
@@ -398,8 +398,9 @@ without substituting a different runtime or changing a retained recipe.
 ### Upgrade state
 
 Preserve the current security manifest across upgrades and same-release
-reinstalls, and never publish an older generation. A missing capacity ledger with
-retained allocations is not a new installation: do not bootstrap it. See the
+reinstalls, and never publish an older generation. A release with retained
+allocations but missing templates or security manifest is not a new installation:
+do not bootstrap it. See the
 [provider lifecycle procedure](/operating/mecak8s/execution-provider-lifecycle.md#upgrade-uninstall-and-reinstall-the-execution-provider)
 for ownership checks, retained network protection, and quiesced CRD/provider
 upgrade order. Verify that retained environments use schema version 3 before
