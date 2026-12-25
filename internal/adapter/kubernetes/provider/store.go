@@ -6,17 +6,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	clientset "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -163,7 +160,7 @@ func (s *Store) ensurePending(
 	}
 	limit := s.profiles.capacity(profile)
 	if s.kube != nil {
-		if err := s.reserveProfileSlot(ctx, profile, name, limit); err != nil {
+		if err := s.slots().reserve(ctx, profile, name, limit); err != nil {
 			return Allocation{}, err
 		}
 	}
@@ -182,7 +179,7 @@ func (s *Store) ensurePending(
 		if s.kube != nil && definitiveCreateRejection(err) {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			if releaseErr := releaseProfileSlot(cleanupCtx, s.kube, s.namespace, profile, name); releaseErr != nil {
+			if releaseErr := s.slots().release(cleanupCtx, profile, name); releaseErr != nil {
 				return Allocation{}, errors.Join(fmt.Errorf("create execution environment: %w", err), fmt.Errorf("release profile allocation: %w", releaseErr))
 			}
 		}
@@ -192,11 +189,15 @@ func (s *Store) ensurePending(
 		if s.kube != nil && textNested(created.Object, "spec", "templateID") != profile {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			if releaseErr := releaseProfileSlot(cleanupCtx, s.kube, s.namespace, profile, name); releaseErr != nil {
+			if releaseErr := s.slots().release(cleanupCtx, profile, name); releaseErr != nil {
 				return Allocation{}, fmt.Errorf("release losing profile allocation: %w", releaseErr)
 			}
 		}
 		return Allocation{}, err
+	}
+	if s.kube != nil {
+		// A failed adoption stays pending until the slot sweep adopts it.
+		_ = s.slots().adopt(ctx, created)
 	}
 	if err := s.profiles.admittedCapabilitiesMatch(created, admitted); err != nil {
 		return Allocation{}, err
@@ -215,123 +216,8 @@ func definitiveCreateRejection(err error) bool {
 	return apierrors.IsInvalid(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsBadRequest(err) || apierrors.IsMethodNotSupported(err) || apierrors.IsRequestEntityTooLargeError(err)
 }
 
-func profileAllocationConfigMap(profile string) string {
-	keySum := sha256.Sum256([]byte(profile))
-	return "mecatl-exec-alloc-" + hex.EncodeToString(keySum[:16])
-}
-
-func profileAllocationKey(_ string) string { return "slots.json" }
-
-func decodeProfileSlots(raw string) ([]string, error) {
-	var slots []string
-	invalid := &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority is invalid"}
-	if err := kubernetes.DecodeStrict([]byte(raw), &slots); err != nil || slots == nil {
-		return nil, invalid
-	}
-	seen := make(map[string]bool, len(slots))
-	for _, slot := range slots {
-		if len(validation.IsDNS1123Subdomain(slot)) != 0 || seen[slot] {
-			return nil, invalid
-		}
-		seen[slot] = true
-	}
-	return slots, nil
-}
-
-func (s *Store) reserveProfileSlot(ctx context.Context, profile, allocationID string, limit int) error { //nolint:gocyclo // Durable capacity CAS and CR reconciliation are intentionally one transaction loop.
-	cms := s.kube.CoreV1().ConfigMaps(s.namespace)
-	key := profileAllocationKey(profile)
-	for range 8 {
-		cm, err := cms.Get(ctx, profileAllocationConfigMap(profile), metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority is missing; restore retained ConfigMap before retrying"}
-		}
-		if err != nil {
-			return fmt.Errorf("read profile allocation authority: %w", err)
-		}
-		slots, err := decodeProfileSlots(cm.Data[key])
-		if err != nil {
-			return err
-		}
-		if slices.Contains(slots, allocationID) {
-			return nil
-		}
-		all, err := s.resources.List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return fmt.Errorf("list profile allocations: %w", err)
-		}
-		occupied := make(map[string]bool, len(slots)+len(all.Items))
-		for _, slot := range slots {
-			occupied[slot] = true
-		}
-		for i := range all.Items {
-			item := &all.Items[i]
-			deallocating := conditionTrue(item, "Retired") && conditionTrue(item, "ExecutorTerminated") && textNested(item.Object, "status", "lifecycleOperation", "type") == "DeleteRetiredEnvironment" && textNested(item.Object, "status", "lifecycleOperation", "phase") == "ReleasingSlot"
-			if textNested(item.Object, "spec", "templateID") == profile && !deallocating && !occupied[item.GetName()] {
-				slots = append(slots, item.GetName())
-				occupied[item.GetName()] = true
-			}
-		}
-		if len(slots) >= limit {
-			return &kubernetes.Error{Code: kubernetes.CodeResourceExhausted, Message: "profile environment limit reached"}
-		}
-		slots = append(slots, allocationID)
-		slices.Sort(slots)
-		raw, err := json.Marshal(slots)
-		if err != nil {
-			return err
-		}
-		if cm.Data == nil {
-			cm.Data = map[string]string{}
-		}
-		cm.Data[key] = string(raw)
-		if len(raw) > 1<<20 {
-			return &kubernetes.Error{Code: kubernetes.CodeResourceExhausted, Message: "template ID allocation ConfigMap exceeds Kubernetes 1 MiB data limit; retire environments before reserving more"}
-		}
-		_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
-		if err == nil {
-			return nil
-		}
-		if !apierrors.IsConflict(err) {
-			return fmt.Errorf("reserve profile allocation: %w", err)
-		}
-	}
-	return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority changed concurrently", Retryable: true}
-}
-
-func releaseProfileSlot(ctx context.Context, kube clientset.Interface, namespace, profile, allocationID string) error {
-	cms := kube.CoreV1().ConfigMaps(namespace)
-	key := profileAllocationKey(profile)
-	for range 8 {
-		cm, err := cms.Get(ctx, profileAllocationConfigMap(profile), metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "profile allocation authority is missing; restore retained ConfigMap before retrying"}
-		}
-		if err != nil {
-			return err
-		}
-		slots, err := decodeProfileSlots(cm.Data[key])
-		if err != nil {
-			return err
-		}
-		index := slices.Index(slots, allocationID)
-		if index < 0 {
-			return nil
-		}
-		slots = append(slots[:index], slots[index+1:]...)
-		raw, err := json.Marshal(slots)
-		if err != nil {
-			return err
-		}
-		cm.Data[key] = string(raw)
-		if _, err = cms.Update(ctx, cm, metav1.UpdateOptions{}); err == nil {
-			return nil
-		}
-		if !apierrors.IsConflict(err) {
-			return err
-		}
-	}
-	return errors.New("profile allocation authority changed concurrently")
+func (s *Store) slots() capacitySlots {
+	return capacitySlots{kube: s.kube, environments: s.resources, namespace: s.namespace}
 }
 
 func (s *Store) initializeStatus(ctx context.Context, env *unstructured.Unstructured, client, owner, binding, profile, templateRevision, fp, operationID string) error {

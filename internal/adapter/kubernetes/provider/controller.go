@@ -85,6 +85,10 @@ func (r *Reconciler) Initialize(ctx context.Context) error {
 			r.initErr = err
 			return
 		}
+		if err := r.migrateSlotLedgers(ctx); err != nil {
+			r.initErr = err
+			return
+		}
 		factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, r.namespace, nil)
 		environments := factory.ForResource(ExecutionEnvironmentGVR).Informer()
 		r.upgrades.environments = environments.GetStore()
@@ -111,6 +115,7 @@ func (r *Reconciler) Initialize(ctx context.Context) error {
 			return
 		}
 		go wait.UntilWithContext(ctx, r.worker, time.Second)
+		go wait.UntilWithContext(ctx, r.sweepSlots, slotSweepInterval)
 		r.ready.Store(true)
 	})
 	return r.initErr
@@ -148,6 +153,29 @@ func (r *Reconciler) preflightProfiles(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (r *Reconciler) slots() capacitySlots {
+	return capacitySlots{
+		kube:         r.kube,
+		environments: r.dynamic.Resource(ExecutionEnvironmentGVR).Namespace(r.namespace),
+		namespace:    r.namespace,
+	}
+}
+
+func (r *Reconciler) migrateSlotLedgers(ctx context.Context) error {
+	for _, profile := range r.profiles.templateIDs() {
+		if err := r.slots().migrate(ctx, profile); err != nil {
+			return fmt.Errorf("capacity migration: %w", err)
+		}
+	}
+	return nil
+}
+
+func (r *Reconciler) sweepSlots(ctx context.Context) {
+	if err := r.slots().sweep(ctx, r.now()); err != nil {
+		r.diagnostics.Log(ctx, port.LevelWarn, "capacity slot sweep failed", "error", err)
+	}
 }
 
 // Ready reports whether startup fencing, profile preflight, and informer synchronization completed.
