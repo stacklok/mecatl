@@ -48,7 +48,7 @@ func TestProvisioningWorkerConvergesWithoutAnotherEvent(t *testing.T) {
 			r.queue.ShutDown()
 			r.queue = workqueue.NewTypedRateLimitingQueue(workqueue.NewTypedItemExponentialFailureRateLimiter[string](10*time.Millisecond, 10*time.Millisecond))
 			done := make(chan struct{})
-			go func() { r.worker(ctx); close(done) }()
+			go func() { r.work(newLeaderTerm(ctx)); close(done) }()
 			t.Cleanup(func() { r.queue.ShutDown(); <-done })
 			start := time.Now()
 			r.queue.Add(env.GetName())

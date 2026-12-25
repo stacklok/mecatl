@@ -139,6 +139,7 @@ func admitLifecycle(
 		"expectedPVCUID": q.ExpectedPVCUID,
 		"createdAt":      now.Format(time.RFC3339Nano),
 	}
+	unstructured.RemoveNestedField(o.Object, "status", replacementRequest)
 	setConditionObject(o, "Ready", false, "Quiescing", readyMessage)
 	return unstructured.SetNestedMap(o.Object, operation, "status", "lifecycleOperation")
 }

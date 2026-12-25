@@ -122,6 +122,14 @@ func TestExecutionEnvironmentSchemaAdmission(t *testing.T) {
 		{"legacy-operation-lease", func(o map[string]any) {
 			o["status"].(map[string]any)["activeOperation"] = legacyOperationLease()
 		}, true},
+		{"replacement-request", func(o map[string]any) {
+			o["status"].(map[string]any)[replacementRequest] = replacementRequestStatus()
+		}, true},
+		{"replacement-request-without-pod", func(o map[string]any) {
+			request := replacementRequestStatus()
+			request["podUID"] = ""
+			o["status"].(map[string]any)[replacementRequest] = request
+		}, false},
 		{"server-certificate-pin", func(o map[string]any) {
 			o["status"].(map[string]any)["serverCertificate"] = serverCertificateStatus("pod-uid")
 		}, true},
@@ -175,6 +183,7 @@ func TestExecutionEnvironmentCRDPreservesControllerStatus(t *testing.T) {
 		"lifecycleOperation": map[string]any{"id": "life", "type": "ReplaceExecutor", "phase": "Quiescing", "expectedEpoch": int64(3), "expectedPodUID": "pod-uid", "expectedPVCUID": "pvc-uid", "createdAt": "2026-09-17T00:00:00Z"},
 		"terminationProof":   map[string]any{"operationID": "life", "podUID": "pod-uid", "pvcUID": "pvc-uid", "epoch": int64(3), "podPhase": "Failed", "observedAt": "2026-09-17T00:00:00Z"},
 		"serverCertificate":  serverCertificateStatus("pod-uid"),
+		"replacementRequest": replacementRequestStatus(),
 		"conditions":         []any{map[string]any{"type": "Ready", "status": "True", "reason": "Reconciled", "message": "ready", "observedGeneration": int64(9), "lastTransitionTime": "2026-09-17T00:00:00Z"}},
 	}}
 	obj["spec"].(map[string]any)["admittedCapabilities"] = []any{"filesystem", "foreground-command"}
@@ -193,12 +202,17 @@ func TestExecutionEnvironmentCRDPreservesControllerStatus(t *testing.T) {
 		{"status", "lifecycleOperation"},
 		{"status", "terminationProof"},
 		{"status", "serverCertificate", "podUID"},
+		{"status", replacementRequest, "podUID"},
 		{"status", "conditions"},
 	} {
 		if _, found, err := unstructured.NestedFieldNoCopy(obj, path...); err != nil || !found {
 			t.Fatalf("CRD pruning removed controller field %v (found=%t err=%v)", path, found, err)
 		}
 	}
+}
+
+func replacementRequestStatus() map[string]any {
+	return map[string]any{"podUID": "pod-uid", "requestedAt": "2026-09-17T00:00:00Z"}
 }
 
 func legacyOperationLease() map[string]any {
