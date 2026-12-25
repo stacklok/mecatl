@@ -537,13 +537,11 @@ func TestRequestNoOrphanedToolUseAfterInterrupt(t *testing.T) {
 
 // --- Conversation cache breakpoints ---------------------------------------
 
-// turn0Fragment builds a RoleUser message that matches prompt.IsInjectedTurn0Fragment
-// via the SAME "Project instructions (" marker prefix builder.go's
-// instructionFiles renders for AGENTS.md — IsInjectedTurn0Fragment matches on
-// that broader prefix (not the exact header string), so this stays robust to a
-// reword of the marker's trailing text.
+// turn0Fragment builds a RoleUser message that matches
+// prompt.IsInjectedTurn0Fragment via the canonical <project-instructions ...>
+// block framing rendered by RootAssembler.
 func turn0Fragment(body string) session.Message {
-	return session.NewUserMessage("Project instructions (AGENTS.md):\n" + body)
+	return session.NewUserMessage(prompt.ProjectInstructionTagPrefix + `path="AGENTS.md" scope=".">` + "\n" + body + "\n</project-instructions>")
 }
 
 // cacheProvider builds a Provider for the conversation-cache test suite, always
