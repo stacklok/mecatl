@@ -252,13 +252,34 @@ func TestShellToolForegroundTimeoutTrailerSurvivesHugeOutput(t *testing.T) {
 }
 
 func TestShellToolForegroundOutputCap(t *testing.T) {
-	r := &fakeShellRunner{res: tool.CommandResult{Stdout: strings.Repeat("y", shellToolMaxOutputBytes+100)}}
-	res, _ := NewShellTool().Execute(context.Background(), shellCall("c1", "x", 0, false), shellEnvRunner(r))
-	if !strings.HasSuffix(res.Content, shellToolTruncationMarker) {
-		t.Fatal("truncation marker missing")
-	}
-	if len(res.Content) > shellToolMaxOutputBytes+len(shellToolTruncationMarker) {
-		t.Fatalf("len = %d exceeds cap+marker", len(res.Content))
+	const exitLine = "\n[exit code: 3]"
+	fits := strings.Repeat("y", shellToolMaxOutputBytes-len(exitLine))
+	for _, tc := range []struct {
+		name   string
+		result tool.CommandResult
+		want   string // expected suffix; the whole content unless trimmed
+		trim   bool
+	}{
+		{"long stdout, failed", tool.CommandResult{Stdout: strings.Repeat("y", shellToolMaxOutputBytes+100), ExitCode: 3}, shellToolTruncationMarker + exitLine, true},
+		{"long stderr, failed", tool.CommandResult{Stderr: strings.Repeat("y", shellToolMaxOutputBytes+100), ExitCode: 3}, shellToolTruncationMarker + exitLine, true},
+		{"long stdout, succeeded", tool.CommandResult{Stdout: strings.Repeat("y", shellToolMaxOutputBytes+100)}, shellToolTruncationMarker + "\n[exit code: 0]", true},
+		{"one byte over the cap", tool.CommandResult{Stdout: fits + "y", ExitCode: 3}, shellToolTruncationMarker + exitLine, true},
+		{"exactly at the cap", tool.CommandResult{Stdout: fits, ExitCode: 3}, fits + exitLine, false},
+		{"no output", tool.CommandResult{ExitCode: 3}, "[exit code: 3]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &fakeShellRunner{res: tc.result}
+			res, _ := NewShellTool().Execute(context.Background(), shellCall("c1", "x", 0, false), shellEnvRunner(r))
+			if want := tc.result.ExitCode != 0; res.IsError != want {
+				t.Errorf("IsError = %v, want %v", res.IsError, want)
+			}
+			if !strings.HasSuffix(res.Content, tc.want) || (!tc.trim && res.Content != tc.want) {
+				t.Errorf("content tail = %q, want suffix %q", res.Content[max(0, len(res.Content)-80):], tc.want[max(0, len(tc.want)-80):])
+			}
+			if len(res.Content) > shellToolMaxOutputBytes {
+				t.Errorf("len = %d exceeds the %d cap", len(res.Content), shellToolMaxOutputBytes)
+			}
+		})
 	}
 }
 
