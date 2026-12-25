@@ -104,8 +104,7 @@ func TestExecutorAppliesAndValidatesProfileScheduling(t *testing.T) {
 	profiles.revisions["go"] = map[string]resolvedProfile{revision: profile}
 	profiles.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
 	profiles.defaultRevision["go"] = revision
-	env.Object["spec"].(map[string]any)["templateRevision"] = revision
-	env.Object["spec"].(map[string]any)["templateDigest"] = profile.Digest
+	setTestRecipe(env, profile.Spec)
 	k := kubefake.NewSimpleClientset()
 	r := NewReconciler(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env), k, "ns", profiles)
 	for range 2 {
@@ -218,8 +217,7 @@ func TestExecutorPullIdentity(t *testing.T) {
 	profiles.revisions["go"] = map[string]resolvedProfile{revision: profile}
 	profiles.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
 	profiles.defaultRevision["go"] = revision
-	env.Object["spec"].(map[string]any)["templateRevision"] = revision
-	env.Object["spec"].(map[string]any)["templateDigest"] = profile.Digest
+	setTestRecipe(env, profile.Spec)
 	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	k := kubefake.NewSimpleClientset()
 	r := NewReconciler(d, k, "ns", profiles)
@@ -676,9 +674,7 @@ func TestProfilePreflightSkipsUnusedHistoricalClass(t *testing.T) {
 		t.Fatalf("unused history prevented startup: %v", err)
 	}
 	env := testEnvironment()
-	if err := unstructured.SetNestedField(env.Object, "historical", "spec", "templateRevision"); err != nil {
-		t.Fatal(err)
-	}
+	setTestRecipe(env, historical.Spec)
 	client = dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	if err := NewReconciler(client, profileResourceClient(), "ns", registry).preflightProfiles(t.Context()); err == nil || !strings.Contains(err.Error(), `RuntimeClass "retired-runtime" unavailable`) {
 		t.Fatalf("allocated history missing runtime class: %v", err)
@@ -686,7 +682,7 @@ func TestProfilePreflightSkipsUnusedHistoricalClass(t *testing.T) {
 }
 
 func TestProfilePreflightDeduplicatesClassesAfterValidatingEveryAllocation(t *testing.T) {
-	for _, failure := range []string{"", "runtimeclasses", "storageclasses", "templateDigest", "templateRevision"} {
+	for _, failure := range []string{"", "runtimeclasses", "storageclasses", "templateDigest"} {
 		t.Run("failure="+failure, func(t *testing.T) {
 			registry := testProfiles()
 			historical := registry.byName["go"]
@@ -699,11 +695,9 @@ func TestProfilePreflightDeduplicatesClassesAfterValidatingEveryAllocation(t *te
 				env := testEnvironment()
 				env.SetName(fmt.Sprintf("exec-%04d", i))
 				if i >= 500 {
-					if err := unstructured.SetNestedField(env.Object, "historical", "spec", "templateRevision"); err != nil {
-						t.Fatal(err)
-					}
+					setTestRecipe(env, historical.Spec)
 				}
-				if i == len(objects)-1 && strings.HasPrefix(failure, "template") {
+				if i == len(objects)-1 && failure == "templateDigest" {
 					if err := unstructured.SetNestedField(env.Object, "invalid", "spec", failure); err != nil {
 						t.Fatal(err)
 					}
@@ -723,8 +717,11 @@ func TestProfilePreflightDeduplicatesClassesAfterValidatingEveryAllocation(t *te
 			}
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
 			err := NewReconciler(client, kube, "ns", registry).preflightProfiles(t.Context())
-			want := map[string]string{"runtimeclasses": `RuntimeClass "retired-runtime" unavailable`, "storageclasses": `StorageClass "retired-storage" unavailable`, "templateDigest": `retained allocation "exec-0999" has no matching template definition`, "templateRevision": `retained allocation "exec-0999" has no matching template definition`}[failure]
-			if failure == "" && err != nil || failure != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			want := map[string]string{
+				"runtimeclasses": `RuntimeClass "retired-runtime" unavailable`,
+				"storageclasses": `StorageClass "retired-storage" unavailable`,
+			}[failure]
+			if (want == "") != (err == nil) || want != "" && !strings.Contains(err.Error(), want) {
 				t.Fatalf("preflight = %v, want %q", err, want)
 			}
 			gets := map[string]int{}
@@ -735,14 +732,11 @@ func TestProfilePreflightDeduplicatesClassesAfterValidatingEveryAllocation(t *te
 				}
 				gets[get.GetResource().Resource+"/"+get.GetName()]++
 			}
-			if failure == "" {
+			if failure == "" || failure == "templateDigest" {
 				wantGets := map[string]int{"runtimeclasses/sandboxed": 1, "runtimeclasses/retired-runtime": 1, "storageclasses/standard": 1, "storageclasses/retired-storage": 1}
 				if !reflect.DeepEqual(gets, wantGets) {
 					t.Fatalf("class GETs = %v, want %v", gets, wantGets)
 				}
-			}
-			if strings.HasPrefix(failure, "template") && len(gets) != 0 {
-				t.Fatalf("classes queried before validating all allocations: %v", gets)
 			}
 		})
 	}
@@ -892,14 +886,14 @@ func testEnvironment() *unstructured.Unstructured {
 				"namespace": "ns",
 				"uid":       string(types.UID("uid")),
 			},
-			"spec": map[string]any{
+			"spec": withTestRecipe(map[string]any{
 				"schemaVersion":    int64(3),
 				"templateID":       "go",
 				"templateRevision": revision,
 				"templateDigest":   registry.byName["go"].Digest,
 				"revision":         "rev",
 				"desired":          "Active",
-			},
+			}, registry.byName["go"].Spec),
 			"status": map[string]any{
 				"schemaVersion": int64(3),
 				"epoch":         int64(1),

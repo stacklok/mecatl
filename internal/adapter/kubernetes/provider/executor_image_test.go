@@ -223,8 +223,7 @@ func TestTemplatesWithDifferentImagesShareTheExecutorImage(t *testing.T) {
 	second.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
 	second.retention["go"] = map[string]WorkspaceRetention{revision: WorkspaceRetain}
 	secondEnv := testEnvironment()
-	spec := secondEnv.Object["spec"].(map[string]any)
-	spec["templateRevision"], spec["templateDigest"] = revision, profile.Digest
+	setTestRecipe(secondEnv, profile.Spec)
 
 	a := reconciledExecutorPod(t, first, testEnvironment())
 	b := reconciledExecutorPod(t, second, secondEnv)

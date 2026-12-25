@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -137,7 +136,7 @@ func LoadTemplates(path string) (*Profiles, error) {
 				return nil, fmt.Errorf("execution template %q: %w", id, err)
 			}
 			p.retention[id][revision] = retention
-			resolved.Spec, resolved.Digest = definition.Execution, "sha256:"+strings.TrimPrefix(want, "v1-")
+			resolved.Spec, resolved.Digest = definition.Execution, templateDigest(want)
 			resolved.Spec.Capabilities = canonicalCapabilities(definition.Execution.Capabilities)
 			p.revisions[id][revision] = resolved
 			p.eligibility[id][revision] = TemplatePolicy{Deprecated: definition.Deprecated, Revoked: definition.Revoked}
@@ -219,39 +218,6 @@ func (p *Profiles) getRevision(id, revision string) (resolvedProfile, bool) {
 func (p *Profiles) selectRevision(id, revision string) (resolvedProfile, bool) {
 	v, ok := p.getRevision(id, revision)
 	return v, ok && p.eligibility[id][revision] == (TemplatePolicy{})
-}
-
-func (p *Profiles) retainedRevision(id, revision string) (resolvedProfile, bool) {
-	v, ok := p.getRevision(id, revision)
-	return v, ok && !p.eligibility[id][revision].Revoked
-}
-
-func (p *Profiles) forEnvironment(env *unstructured.Unstructured) (resolvedProfile, bool) {
-	id := textNested(env.Object, "spec", "templateID")
-	revision := textNested(env.Object, "spec", "templateRevision")
-	v, ok := p.retainedRevision(id, revision)
-	return v, ok && v.Digest == textNested(env.Object, "spec", "templateDigest")
-}
-
-func (p *Profiles) isRevoked(env *unstructured.Unstructured) bool {
-	_, ok := p.forEnvironment(env)
-	return !ok
-}
-
-// retainsWorkspace fails safe: a missing, revoked, or digest-mismatched
-// revision retains the workspace for administrator handling.
-func (p *Profiles) retainsWorkspace(env *unstructured.Unstructured) bool {
-	if _, ok := p.forEnvironment(env); !ok {
-		return true
-	}
-	id := textNested(env.Object, "spec", "templateID")
-	return p.retention[id][textNested(env.Object, "spec", "templateRevision")] != WorkspaceDelete
-}
-
-// declaresWorkspaceDelete reads the revision policy even when it is revoked.
-func (p *Profiles) declaresWorkspaceDelete(env *unstructured.Unstructured) bool {
-	id := textNested(env.Object, "spec", "templateID")
-	return p.retention[id][textNested(env.Object, "spec", "templateRevision")] == WorkspaceDelete
 }
 
 func (p *Profiles) capacity(id string) int {

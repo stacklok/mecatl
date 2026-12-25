@@ -21,16 +21,14 @@ func lifecycleEnvironment(now time.Time) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment",
 		"metadata": map[string]any{"name": "env", "namespace": "ns"},
-		"spec": map[string]any{
-			"schemaVersion":    int64(3),
-			"revision":         "rev",
-			"ownerHash":        "owner",
-			"clientHash":       hashText("client"),
-			"templateID":       "go",
-			"templateRevision": testProfiles().defaultRevision["go"],
-			"templateDigest":   testProfiles().byName["go"].Digest,
-			"desired":          "Active",
-		},
+		"spec": withTestRecipe(map[string]any{
+			"schemaVersion": int64(3),
+			"revision":      "rev",
+			"ownerHash":     "owner",
+			"clientHash":    hashText("client"),
+			"templateID":    "go",
+			"desired":       "Active",
+		}, testProfiles().byName["go"].Spec),
 		"status": map[string]any{
 			"schemaVersion":   int64(3),
 			"epoch":           int64(1),

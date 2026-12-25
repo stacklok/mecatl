@@ -103,12 +103,9 @@ func (s *Store) ExecutorRoute(
 	if err := s.requireAdmitted(o, capability); err != nil {
 		return ExecutorRoute{}, err
 	}
-	profile, ok := s.profiles.forEnvironment(o)
-	if !ok {
-		return ExecutorRoute{}, &kubernetes.Error{
-			Code:    kubernetes.CodeNotReady,
-			Message: templateRevokedMessage,
-		}
+	profile, err := s.profiles.usableRecipe(o)
+	if err != nil {
+		return ExecutorRoute{}, err
 	}
 	pin, err := ExecutorPinFromEnvironment(o)
 	if err != nil {
