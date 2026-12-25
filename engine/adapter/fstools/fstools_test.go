@@ -922,6 +922,41 @@ func TestShellTimeoutTrailerSurvivesTruncation(t *testing.T) {
 	}
 }
 
+// TestShellExitCodeSurvivesTruncation is the completed-command counterpart of
+// TestShellTimeoutTrailerSurvivesTruncation: the exit line is appended after the
+// output, so trimming the joined string would drop it.
+func TestShellExitCodeSurvivesTruncation(t *testing.T) {
+	const exitLine = "\n[exit code: 2]"
+	fits := strings.Repeat("x", MaxOutputBytes-len(exitLine))
+	for _, tc := range []struct {
+		name   string
+		result tool.CommandResult
+		want   string // expected suffix; the whole content unless trimmed
+		trim   bool
+	}{
+		{"long stdout, failed", tool.CommandResult{Stdout: strings.Repeat("x", MaxOutputBytes+5000) + "\n", ExitCode: 2}, TruncationMarker + exitLine, true},
+		{"long stderr, failed", tool.CommandResult{Stderr: strings.Repeat("x", MaxOutputBytes+5000), ExitCode: 2}, TruncationMarker + exitLine, true},
+		{"long stdout, succeeded", tool.CommandResult{Stdout: strings.Repeat("x", MaxOutputBytes+5000)}, TruncationMarker + "\n[exit code: 0]", true},
+		{"one byte over the cap", tool.CommandResult{Stdout: fits + "x", ExitCode: 2}, TruncationMarker + exitLine, true},
+		{"exactly at the cap", tool.CommandResult{Stdout: fits, ExitCode: 2}, fits + exitLine, false},
+		{"no output", tool.CommandResult{ExitCode: 2}, "[exit code: 2]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := &recordingRunner{result: tc.result}
+			res := execWithRunner(t, NewShellTool(), call(t, "Shell", map[string]any{"command": "make"}), memfs.NewWorkspace("/"), rr)
+			if want := tc.result.ExitCode != 0; res.IsError != want {
+				t.Errorf("IsError = %v, want %v", res.IsError, want)
+			}
+			if !strings.HasSuffix(res.Content, tc.want) || (!tc.trim && res.Content != tc.want) {
+				t.Errorf("content tail = %q, want it to end in %q", tail(res.Content, 80), tail(tc.want, 80))
+			}
+			if len(res.Content) > MaxOutputBytes {
+				t.Errorf("output is %d bytes, over the cap %d", len(res.Content), MaxOutputBytes)
+			}
+		})
+	}
+}
+
 // TestShellTimeoutStderrSurvives covers the motivating case — a build failure whose
 // partial output landed on STDERR, not stdout.
 func TestShellTimeoutStderrSurvives(t *testing.T) {

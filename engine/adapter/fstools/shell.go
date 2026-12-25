@@ -190,7 +190,7 @@ func (ShellTool) Execute(ctx context.Context, in session.ToolCall, env tool.Envi
 		return session.NewToolError(in.ID, shellErrorMessage(body, err, args.TimeoutMS)), nil
 	}
 
-	out := truncateBytes(shellCombinedOutput(res, true))
+	out := shellResultMessage(res)
 	if res.ExitCode != 0 {
 		return session.NewToolError(in.ID, out), nil
 	}
@@ -244,6 +244,18 @@ func shellCombinedOutput(res tool.CommandResult, includeExit bool) string {
 		fmt.Fprintf(&b, "[exit code: %d]", res.ExitCode)
 	}
 	return b.String()
+}
+
+// shellResultMessage renders a completed command's output within the output cap.
+// Like the shellErrorMessage trailer, the "[exit code: N]" line ALWAYS survives:
+// the output is trimmed first, reserving room for the line.
+func shellResultMessage(res tool.CommandResult) string {
+	out := shellCombinedOutput(res, true)
+	if len(out) <= MaxOutputBytes {
+		return out
+	}
+	suffix := fmt.Sprintf("\n[exit code: %d]", res.ExitCode)
+	return truncate(shellCombinedOutput(res, false), MaxOutputBytes-len(suffix)-len(TruncationMarker)) + suffix
 }
 
 // shellErrorMessage composes the model-facing message for a runner error, keeping
