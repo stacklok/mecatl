@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
@@ -721,7 +722,7 @@ func assistantBlocks(m session.Message) []sdk.ContentBlockParamUnion {
 		out = append(out, sdk.NewTextBlock(m.Text))
 	}
 	for _, call := range m.ToolCalls {
-		out = append(out, sdk.NewToolUseBlock(string(call.ID), call.Args, call.Name))
+		out = append(out, sdk.NewToolUseBlock(string(call.ID), replayArgs(call.Args), call.Name))
 	}
 	if len(out) == 0 {
 		// A degenerate empty assistant turn (reachable via the no-progress-nudge
@@ -732,4 +733,16 @@ func assistantBlocks(m session.Message) []sdk.ContentBlockParamUnion {
 		out = append(out, sdk.NewTextBlock(emptyMessagePlaceholder))
 	}
 	return out
+}
+
+// replayArgs returns args as a tool_use input, which must be a JSON object. A
+// stream cut off mid-call (max_tokens) records partial JSON, which the SDK cannot
+// encode, so replaying it as is would fail every later request in the session.
+// Such a call is replayed with an empty object; its tool_result still carries the
+// error the tool reported.
+func replayArgs(args json.RawMessage) json.RawMessage {
+	if trimmed := bytes.TrimSpace(args); len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return json.RawMessage("{}")
+	}
+	return args
 }

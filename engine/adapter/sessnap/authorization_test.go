@@ -17,6 +17,11 @@ var (
 
 func authorizingSnapshotSession(t *testing.T) *session.Session {
 	t.Helper()
+	return authorizingSnapshotSessionDeferring(t, deferredArgs)
+}
+
+func authorizingSnapshotSessionDeferring(t *testing.T, deferred json.RawMessage) *session.Session {
+	t.Helper()
 	s := session.New("authorizing", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(1_700_000_000, 0))
 	if err := s.BeginTurn(); err != nil {
 		t.Fatal(err)
@@ -24,7 +29,7 @@ func authorizingSnapshotSession(t *testing.T) *session.Session {
 	calls := []session.ToolCall{
 		session.NewToolCall("done", "Read", json.RawMessage(`{"path":"done"}`)),
 		session.NewToolCall("parked", "external_create", json.RawMessage(`{"title":"model review"}`)),
-		session.NewToolCall("later", "external_list", append(json.RawMessage(nil), deferredArgs...)),
+		session.NewToolCall("later", "external_list", append(json.RawMessage(nil), deferred...)),
 	}
 	calls[1].ItemID = "provider-item-parked"
 	calls[2].ItemID = "provider-item-later"
@@ -79,6 +84,24 @@ func TestAuthorizingSnapshotRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(claimed.Call.Args, effectiveCallArgs) || !bytes.Equal(claimed.Deferred[0].Args, deferredArgs) {
 		t.Fatalf("claimed effective args changed: call=%q deferred=%q", claimed.Call.Args, claimed.Deferred[0].Args)
+	}
+}
+
+// TestAuthorizingSnapshotUnparsableDeferredArgs: restore compares the deferred
+// calls with the recorded ones, so unparsable arguments must be stored the same
+// way in both places.
+func TestAuthorizingSnapshotUnparsableDeferredArgs(t *testing.T) {
+	s := authorizingSnapshotSessionDeferring(t, json.RawMessage(`{"after":"cu`))
+	got, err := sessnap.Unmarshal(mustMarshal(t, s))
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	pending, ok := got.PendingAuthorization()
+	if !ok || len(pending.Deferred) != 1 {
+		t.Fatalf("PendingAuthorization = %+v, %v", pending, ok)
+	}
+	if want := `"{\"after\":\"cu"`; string(pending.Deferred[0].Args) != want {
+		t.Errorf("deferred args = %s, want %s", pending.Deferred[0].Args, want)
 	}
 }
 
