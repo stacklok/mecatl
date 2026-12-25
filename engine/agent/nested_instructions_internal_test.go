@@ -263,8 +263,12 @@ func TestDeliveredInstructionMetaManifestProvenanceIsAuthoritative(t *testing.T)
 		File:        "website/engine/AGENTS.md",
 		HasGuidance: true,
 	}
-	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{scopedRow}, 0); got.Directory != "website/engine" || got.Scope != "engine" || got.File != "engine/AGENTS.md" {
-		t.Fatalf("synthesized meta = %+v, want Directory=website/engine Scope=engine File=engine/AGENTS.md", got)
+	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{scopedRow}, 0); got.Directory != "website/engine" || got.Scope != "engine" || got.File != "engine/AGENTS.md" || got.Bytes != len(bare.Text) {
+		t.Fatalf("synthesized meta = %+v, want Directory=website/engine Scope=engine File=engine/AGENTS.md Bytes=%d", got, len(bare.Text))
+	}
+	scopedRow.Omitted = true
+	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{scopedRow}, 0); got.Bytes != 0 {
+		t.Fatalf("omitted synthesized meta Bytes = %d, want 0", got.Bytes)
 	}
 }
 
@@ -289,12 +293,12 @@ func TestSeedPersistedInstructionScopesDerivesSourceRelativeFile(t *testing.T) {
 		InstructionKey: emptyKey,
 	}
 	snapshot := &session.InstructionSnapshot{}
-	used := r.seedPersistedInstructionScopes([]session.Message{msg, noFile}, snapshot)
-	if used != 8 || len(snapshot.Entries) != 2 {
-		t.Fatalf("used=%d entries=%+v", used, snapshot.Entries)
+	r.seedPersistedInstructionScopes([]session.Message{msg, noFile}, snapshot)
+	if len(snapshot.Entries) != 2 {
+		t.Fatalf("entries=%+v", snapshot.Entries)
 	}
-	if got, ok := snapshot.Entries[engineKey]; !ok || got.File != "website/engine/AGENTS.md" {
-		t.Fatalf("seeded engine entry = %+v (ok=%v), want source-relative file", got, ok)
+	if got, ok := snapshot.Entries[engineKey]; !ok || got.File != "website/engine/AGENTS.md" || got.Bytes != 8 {
+		t.Fatalf("seeded engine entry = %+v (ok=%v), want source-relative file and Bytes=8", got, ok)
 	}
 	if got, ok := snapshot.Entries[emptyKey]; !ok || got.File != "" {
 		t.Fatalf("seeded empty entry = %+v (ok=%v), want empty file", got, ok)
@@ -361,26 +365,98 @@ func TestInstructionWarningsRouteByNoticeKindNotText(t *testing.T) {
 	}
 }
 
-func TestBoundProjectFragmentsLimitedByNoticeKindNotText(t *testing.T) {
-	limited := func(text string, kind session.InstructionNoticeKind) bool {
+func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
+	runCheck := func(text string, row prompt.InstructionManifest) (warned, contentLimited bool) {
 		diag := newInternalCapturingDiag()
-		r := &Run{diag: diag, fragments: []session.Message{session.NewUserMessage(text)}, fragmentManifest: []prompt.InstructionManifest{
-			{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws", NoticeKind: kind},
-		}}
-		boundProjectFragments(t.Context(), r, 1000)
+		r := &Run{
+			diag:             diag,
+			fragments:        []session.Message{session.NewUserMessage(text)},
+			fragmentManifest: []prompt.InstructionManifest{row},
+		}
+		contentLimited = warnLimitedProjectFragments(t.Context(), r)
 		for _, rec := range diag.snapshot() {
 			if rec.level == port.LevelWarn {
-				return true
+				warned = true
 			}
 		}
-		return false
+		return warned, contentLimited
 	}
 	for _, kind := range []session.InstructionNoticeKind{session.InstructionNoticeContentBudget, session.InstructionNoticeMetadataBudget} {
-		if !limited("arbitrary text", kind) {
-			t.Fatalf("kind %q with arbitrary text did not mark the fragments limited", kind)
+		warned, contentLimited := runCheck("arbitrary text", prompt.InstructionManifest{
+			Kind:       prompt.InstructionKind,
+			Provenance: prompt.InstructionProvenanceProject,
+			SourceID:   "ws",
+			NoticeKind: kind,
+		})
+		if !warned || contentLimited {
+			t.Fatalf("notice kind %q: warned=%v contentLimited=%v, want true/false", kind, warned, contentLimited)
 		}
 	}
-	if limited("Some project instruction files were omitted because the content budget was reached.", "") {
-		t.Fatal("canonical English text with no NoticeKind marked the fragments limited")
+	for _, tc := range []struct {
+		name             string
+		partial, omitted bool
+	}{
+		{"partial", true, false},
+		{"omitted", false, true},
+	} {
+		warned, contentLimited := runCheck("guidance", prompt.InstructionManifest{
+			Kind:        prompt.InstructionKind,
+			Provenance:  prompt.InstructionProvenanceProject,
+			SourceID:    "ws",
+			HasGuidance: true,
+			Partial:     tc.partial,
+			Omitted:     tc.omitted,
+		})
+		if !warned || !contentLimited {
+			t.Fatalf("%s guidance row: warned=%v contentLimited=%v, want true/true", tc.name, warned, contentLimited)
+		}
+	}
+	if warned, contentLimited := runCheck(
+		"Some project instruction files were omitted because the content budget was reached.",
+		prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws"},
+	); warned || contentLimited {
+		t.Fatalf("canonical English text with no NoticeKind: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
+	}
+	if warned, contentLimited := runCheck(
+		"soul",
+		prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true, Partial: true},
+	); warned || contentLimited {
+		t.Fatalf("non-project partial row: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
+	}
+}
+
+type countingInstructionAdmitter struct {
+	prompt.RootAssembler
+	calls map[string]int
+}
+
+func (c *countingInstructionAdmitter) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+	c.calls[meta.SourceID]++
+	return c.RootAssembler.AdmitPersistedInstruction(meta)
+}
+
+func TestInstructionSourceFilterMemoizesAndAdmitsGlobalNotices(t *testing.T) {
+	ws := memfs.NewWorkspace("/ws")
+	admitter := &countingInstructionAdmitter{
+		RootAssembler: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
+		calls:         map[string]int{},
+	}
+	if fn := instructionSourceFilter(admitter, false); fn != nil {
+		t.Fatal("inactive scoped discovery returned non-nil filter")
+	}
+	keep := instructionSourceFilter(admitter, true)
+	if keep == nil {
+		t.Fatal("active scoped discovery returned nil filter")
+	}
+	for range 2 {
+		if !keep("") {
+			t.Fatal("global notice (empty sourceID) rejected under active scoped discovery")
+		}
+		if !keep("ws") || keep("other") {
+			t.Fatal("unexpected source admission result")
+		}
+	}
+	if admitter.calls["ws"] != 1 || admitter.calls["other"] != 1 || admitter.calls[""] != 0 {
+		t.Fatalf("admitter calls = %v, want ws=1 other=1 empty=0", admitter.calls)
 	}
 }

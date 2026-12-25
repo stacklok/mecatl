@@ -26,7 +26,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/learning"
@@ -859,21 +858,16 @@ type Run struct {
 	// instructionsBound, targetedInstructions: initRunInstructions ran, and
 	// whether nested scoped discovery (and persisted-instruction admission) is
 	// active.
-	instructionsBound    bool
-	targetedInstructions bool
-	// projectInstructionBytesUsed is the ProjectInstructionMaxBytes content
-	// already spent this run (turn-0 project bodies, seeded persisted scopes,
-	// and mid-run deliveries); mid-run bodies are bounded against the
-	// remainder.
-	projectInstructionBytesUsed int
-	warnedInstructionOmission   bool
-	warnedInstructionMetadata   bool
-	warnedInstructionError      bool
-	warnedInstructionUnmapped   bool
-	warnedInstructionReplace    bool
-	operatorProfile             []tool.MemoryEntry
-	operatorProfileLoaded       bool
-	operatorProfileWarned       bool
+	instructionsBound         bool
+	targetedInstructions      bool
+	warnedInstructionOmission bool
+	warnedInstructionMetadata bool
+	warnedInstructionError    bool
+	warnedInstructionUnmapped bool
+	warnedInstructionReplace  bool
+	operatorProfile           []tool.MemoryEntry
+	operatorProfileLoaded     bool
+	operatorProfileWarned     bool
 	// reviewRoot is the delegation-root contextual trajectory and reviewer binding.
 	// Child runs inherit the same pointer through private RunRequest fields; no
 	// conversation content crosses that seam.
@@ -3153,6 +3147,33 @@ func (r *Run) admitInstruction(meta session.InstructionMeta) bool {
 	return prompt.AdmitPersistedInstruction(r.instructionAssembly, meta)
 }
 
+// instructionSourceFilter returns a memoized source-admission predicate for
+// persisted project instructions, or nil (fail-closed) when scoped discovery
+// is inactive.
+func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bool) func(string) bool {
+	if !scoped {
+		return nil
+	}
+	var cache map[string]bool
+	return func(sourceID string) bool {
+		if keep, ok := cache[sourceID]; ok {
+			return keep
+		}
+		if cache == nil {
+			cache = make(map[string]bool)
+		}
+		meta := session.InstructionMeta{
+			InstructionKey: session.InstructionKey{SourceID: sourceID},
+		}
+		if sourceID == "" {
+			meta.NoticeKind = session.InstructionNoticeOther
+		}
+		keep := prompt.AdmitPersistedInstruction(instructions, meta)
+		cache[sourceID] = keep
+		return keep
+	}
+}
+
 // initRunInstructions runs once per run, at every run entry and again (as a
 // no-op) from buildRequest, before any model call or tool execution. It binds
 // the run's instruction state — the per-run assembler instance, whether nested
@@ -3171,18 +3192,7 @@ func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.
 	if r.targetedInstructions {
 		r.instructionScopes = &instructionScopes{limit: e.deps.ProjectInstructionMaxBytes}
 	}
-	var keepSource func(string) bool
-	if r.targetedInstructions {
-		keepSource = func(sourceID string) bool {
-			meta := session.InstructionMeta{
-				InstructionKey: session.InstructionKey{SourceID: sourceID},
-			}
-			if sourceID == "" {
-				meta.NoticeKind = session.InstructionNoticeOther
-			}
-			return r.admitInstruction(meta)
-		}
-	}
+	keepSource := instructionSourceFilter(r.instructionAssembly, r.targetedInstructions)
 	changed, err := sess.RevokeProjectInstructions(keepSource)
 	if err != nil {
 		r.diag.Log(ctx, port.LevelWarn, "persisted project instructions could not be revoked", "error", err)
@@ -3245,7 +3255,7 @@ func (e *Engine) ensureTurn0Instructions(ctx context.Context, r *Run, sess *sess
 		limit := e.deps.ProjectInstructionMaxBytes
 		snapshot := sess.InstructionSnapshot()
 		discovered, manifest, aerr := prompt.AssembleWithManifest(ctx, r.instructionAssembly, &snapshot, limit)
-		seeded := r.seedPersistedInstructionScopes(sess.Conversation.Messages, &snapshot)
+		r.seedPersistedInstructionScopes(sess.Conversation.Messages, &snapshot)
 		sess.ReplaceInstructionSnapshot(snapshot)
 		if scopes := r.instructionScopes; scopes != nil {
 			scopes.mu.Lock()
@@ -3258,8 +3268,7 @@ func (e *Engine) ensureTurn0Instructions(ctx context.Context, r *Run, sess *sess
 			r.fragments = append(r.fragments, session.NewUserMessage(instructionErrorWarning))
 			r.fragmentManifest = append(r.fragmentManifest, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeUnavailable})
 		}
-		limited := boundProjectFragments(ctx, r, limit)
-		r.projectInstructionBytesUsed += seeded
+		limited := warnLimitedProjectFragments(ctx, r)
 		e.warnInstructionAssembly(r, session.InstructionSnapshot{}, snapshot, aerr != nil, limited, r.fragments, r.fragmentManifest)
 	})
 }
@@ -3267,13 +3276,11 @@ func (e *Engine) ensureTurn0Instructions(ctx context.Context, r *Run, sess *sess
 // seedPersistedInstructionScopes restores admitted delivered nested entries
 // from persisted InstructionMeta into snapshot (a cold restart has none live).
 // An entry the snapshot already holds is not seeded again: the live snapshot
-// wins. It returns the content bytes the admitted persisted deliveries occupy.
-func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapshot *session.InstructionSnapshot) int {
+// wins.
+func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapshot *session.InstructionSnapshot) {
 	if !r.targetedInstructions {
-		return 0
+		return
 	}
-	var counted map[session.InstructionKey]bool
-	used := 0
 	for _, m := range messages {
 		if !isPersistedNestedInstruction(m) {
 			continue
@@ -3282,13 +3289,6 @@ func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapsho
 			continue
 		}
 		key := m.Instruction.InstructionKey
-		if counted == nil {
-			counted = make(map[session.InstructionKey]bool)
-		}
-		if !counted[key] {
-			counted[key] = true
-			used += m.Instruction.Bytes
-		}
 		if _, exists := snapshot.Entries[key]; exists {
 			continue
 		}
@@ -3307,7 +3307,6 @@ func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapsho
 			Examined: true,
 		}
 	}
-	return used
 }
 
 // instructionDiscoveryNotice is the model-visible mid-run discovery failure
@@ -3357,7 +3356,7 @@ func (e *Engine) flushPendingInstructions(ctx context.Context, r *Run, sess *ses
 			manifest = append(manifest, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeUnavailable})
 		}
 	}
-	limited, recorded, nested := e.recordPendingInstructions(ctx, r, sess, discovered, manifest, limit)
+	limited, recorded, nested := e.recordPendingInstructions(ctx, r, sess, discovered, manifest)
 	if recorded {
 		e.save(ctx, r, sess)
 	}
@@ -3370,25 +3369,22 @@ func (e *Engine) flushPendingInstructions(ctx context.Context, r *Run, sess *ses
 	e.warnInstructionAssembly(r, prior, snapshot, err != nil, limited, discovered, manifest)
 }
 
-func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *session.Session, discovered []session.Message, manifest []prompt.InstructionManifest, limit int) (limited, recorded, nested bool) {
+func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *session.Session, discovered []session.Message, manifest []prompt.InstructionManifest) (limited, recorded, nested bool) {
 	for i, msg := range discovered {
 		meta := deliveredInstructionMeta(msg, manifest, i)
-		text := msg.Text
 		if meta.IsNotice() {
 			if instructionNoticeDelivered(sess.Conversation.Messages, meta) {
 				continue
 			}
 		} else {
-			var truncated bool
-			text, truncated = boundPendingInstruction(r, text, &meta, limit)
-			limited = limited || truncated
+			limited = limited || meta.Partial || meta.Omitted
 		}
-		if rerr := sess.RecordHarnessInstruction(text, meta); rerr != nil {
+		if rerr := sess.RecordHarnessInstruction(msg.Text, meta); rerr != nil {
 			r.diag.Log(ctx, port.LevelWarn, "project instruction delivery could not be recorded", "error", rerr)
 			break
 		}
 		recorded = true
-		e.emitUserPrompt(r, sess.Counters.Turns, text, nil, session.UserPromptProvenanceHarness, &meta)
+		e.emitUserPrompt(r, sess.Counters.Turns, msg.Text, nil, session.UserPromptProvenanceHarness, &meta)
 		if meta.IsNotice() {
 			continue
 		}
@@ -3404,20 +3400,6 @@ func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *se
 		})
 	}
 	return limited, recorded, nested
-}
-
-func boundPendingInstruction(r *Run, text string, meta *session.InstructionMeta, limit int) (string, bool) {
-	bounded, n, truncated := boundProjectText(text, limit-r.projectInstructionBytesUsed)
-	if truncated {
-		meta.Bytes, meta.Partial, meta.Omitted = n, true, n == 0
-		r.projectInstructionBytesUsed = limit
-		return bounded, true
-	}
-	if meta.Bytes == 0 {
-		meta.Bytes = n
-	}
-	r.projectInstructionBytesUsed += meta.Bytes
-	return bounded, false
 }
 
 // instructionNoticeMessage builds a source-less mid-run instruction notice.
@@ -3457,6 +3439,8 @@ func deliveredInstructionMeta(msg session.Message, manifest []prompt.Instruction
 	}
 	if !row.HasGuidance {
 		meta.NoticeKind = cmp.Or(row.NoticeKind, session.InstructionNoticeOther)
+	} else if !meta.Omitted {
+		meta.Bytes = len(msg.Text)
 	}
 	return meta
 }
@@ -3473,94 +3457,29 @@ func instructionNoticeDelivered(messages []session.Message, meta session.Instruc
 	return false
 }
 
-// boundProjectFragments bounds the turn-0 project-instruction bodies to limit
-// in order and records the content spent in r.projectInstructionBytesUsed. It
-// reports whether it truncated anything.
-func boundProjectFragments(ctx context.Context, r *Run, limit int) bool {
-	used, limited, capped := 0, false, false
+// warnLimitedProjectFragments logs a diagnostic warning when any turn-0
+// project-instruction manifest row reports truncation, omission, or a budget
+// notice, and reports whether any guidance row was partial or omitted.
+func warnLimitedProjectFragments(ctx context.Context, r *Run) bool {
+	diagLimited, contentLimited := false, false
 	for i, row := range r.fragmentManifest {
 		if i >= len(r.fragments) || row.Provenance != prompt.InstructionProvenanceProject {
 			continue
 		}
-		if !row.HasGuidance && (row.NoticeKind == session.InstructionNoticeContentBudget || row.NoticeKind == session.InstructionNoticeMetadataBudget) {
-			limited = true
-		}
 		if !row.HasGuidance {
+			if row.NoticeKind == session.InstructionNoticeContentBudget || row.NoticeKind == session.InstructionNoticeMetadataBudget {
+				diagLimited = true
+			}
 			continue
 		}
-		text, n, truncated := boundProjectText(r.fragments[i].Text, limit-used)
-		r.fragments[i].Text = text
-		if truncated {
-			capped, limited = true, true
-			used = limit
-		} else {
-			used += n
-		}
 		if row.Partial || row.Omitted {
-			limited = true
+			diagLimited, contentLimited = true, true
 		}
 	}
-	r.projectInstructionBytesUsed = used
-	if limited {
+	if diagLimited {
 		r.diag.Log(ctx, port.LevelWarn, "automatic project instruction guidance truncated or omitted")
 	}
-	return capped
-}
-
-const (
-	projectInstructionCloseTag = "</project-instructions>"
-	truncatedGuidanceMarker    = "[TRUNCATED: remaining guidance omitted]"
-)
-
-// boundProjectText bounds one project-instruction message body to remaining
-// bytes, repairing UTF-8, and returns the text, the body bytes kept, and
-// whether it truncated. It understands <project-instructions> blocks (marking
-// truncation with attributes) and unframed text.
-func boundProjectText(text string, remaining int) (string, int, bool) {
-	remaining = max(remaining, 0)
-	if strings.HasPrefix(text, prompt.ProjectInstructionTagPrefix) {
-		if openTag, rest, ok := strings.Cut(text, "\n"); ok && strings.HasSuffix(openTag, ">") {
-			body, truncated := boundInstructionBody(strings.TrimSuffix(strings.TrimSuffix(rest, projectInstructionCloseTag), "\n"), remaining)
-			if truncated {
-				openTag = withInstructionAttr(openTag, ` truncated="true"`)
-				if body == "" {
-					return withInstructionAttr(openTag, ` omitted="true"`) + projectInstructionCloseTag, 0, true
-				}
-			}
-			return openTag + "\n" + body + "\n" + projectInstructionCloseTag, len(body), truncated
-		}
-		if !strings.Contains(text, "\n") {
-			return text, 0, false // an empty (omitted) block carries no body
-		}
-	}
-	body, truncated := boundInstructionBody(text, remaining)
-	n := len(body)
-	if truncated {
-		body += "\n" + truncatedGuidanceMarker
-	}
-	return body, n, truncated
-}
-
-func boundInstructionBody(body string, remaining int) (string, bool) {
-	body = strings.ToValidUTF8(body, "")
-	if len(body) <= remaining {
-		return body, false
-	}
-	body = body[:remaining]
-	for !utf8.ValidString(body) {
-		body = body[:len(body)-1]
-	}
-	return body, true
-}
-
-// withInstructionAttr adds attr to a <project-instructions ...> opening tag
-// once. Attribute values are quoted with '<' and '>' escaped, so the final '>'
-// ends the tag.
-func withInstructionAttr(openTag, attr string) string {
-	if strings.Contains(openTag, attr) {
-		return openTag
-	}
-	return strings.TrimSuffix(openTag, ">") + attr + ">"
+	return contentLimited
 }
 
 const (
