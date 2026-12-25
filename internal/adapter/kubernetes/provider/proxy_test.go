@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -58,13 +57,12 @@ type proxyFixture struct {
 	pin     ExecutorPin
 	connect *recordingConnector
 
-	handler      *Handler
-	ticks        chan time.Time
-	swept        chan struct{}
-	kube         *kubefake.Clientset
-	security     *SecurityManager
-	manifestPath string
-	manifest     securityManifest
+	handler  *Handler
+	ticks    chan time.Time
+	swept    chan struct{}
+	kube     *kubefake.Clientset
+	security *SecurityManager
+	manifest securityManifest
 }
 
 type recordingConnector struct {
@@ -181,10 +179,9 @@ func newProxyFixture(t *testing.T, opts proxyOptions) *proxyFixture {
 			ExecutionTemplates: []string{"go"},
 		}},
 	}
-	manifestPath := filepath.Join(dir, "manifest.json")
-	writeManifest(t, manifestPath, manifest)
 	kube := kubefake.NewSimpleClientset()
-	manager := NewSecurityManager(manifestPath, dir, "ns", "authority", kube)
+	writeManifest(t, kube, dir, manifest)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 	if err := manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -255,13 +252,12 @@ func newProxyFixture(t *testing.T, opts proxyOptions) *proxyFixture {
 		pin:     pin,
 		connect: connector,
 
-		handler:      handler,
-		ticks:        ticks,
-		swept:        swept,
-		kube:         kube,
-		security:     manager,
-		manifestPath: manifestPath,
-		manifest:     manifest,
+		handler:  handler,
+		ticks:    ticks,
+		swept:    swept,
+		kube:     kube,
+		security: manager,
+		manifest: manifest,
 	}
 }
 
@@ -901,7 +897,7 @@ func TestLimiterRefusalsOfExecutorCallsAreNotForwarded(t *testing.T) {
 			MayAttestOwner:     true,
 			ExecutionTemplates: []string{"go"},
 		}}
-		writeManifest(t, f.manifestPath, removed)
+		writeManifest(t, f.kube, f.security.keyDirectory, removed)
 		if err := f.security.Reload(t.Context()); err != nil {
 			t.Fatal(err)
 		}

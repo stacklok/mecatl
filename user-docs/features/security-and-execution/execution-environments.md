@@ -397,9 +397,9 @@ without substituting a different runtime or changing a retained recipe.
 
 ### Upgrade state
 
-Preserve the authority ConfigMap and current manifest across upgrades and
-same-release reinstalls. A missing ledger with retained allocations is not a new
-installation: do not bootstrap it at generation 1. See the
+Preserve the current security manifest across upgrades and same-release
+reinstalls, and never publish an older generation. A missing capacity ledger with
+retained allocations is not a new installation: do not bootstrap it. See the
 [provider lifecycle procedure](/operating/mecak8s/execution-provider-lifecycle.md#upgrade-uninstall-and-reinstall-the-execution-provider)
 for ownership checks, retained network protection, and quiesced CRD/provider
 upgrade order. Verify that retained environments use schema version 3 before

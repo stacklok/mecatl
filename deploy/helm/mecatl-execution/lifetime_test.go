@@ -84,7 +84,6 @@ func TestChartPolicyIncreasePreservesRecipesAndLedgers(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] = map[string]any{"state.json": `{"generation":1}`}
 	ledger := "ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"
 	retained[ledger]["data"] = map[string]any{"slots.json": `["exec-existing"]`}
 	updated, err := renderLifetime(t, retained, "--set", "templates.go.maxEnvironments=1000")
@@ -144,7 +143,6 @@ func TestChartTemplateRevisionLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] = map[string]any{"state.json": `{"generation":1}`}
 	retained["ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"]["data"] = map[string]any{"slots.json": `["alloc"]`}
 	spec.Image = "example.invalid/workload@sha256:" + strings.Repeat("b", 64)
 	newRevision := revisionOf(spec)
@@ -206,7 +204,6 @@ func TestChartTemplateRevisionLifetime(t *testing.T) {
 	if _, err := renderLifetimeWithFile(t, retained, retainedFile); err == nil || !strings.Contains(err.Error(), "selectable revisions but no default") {
 		t.Fatalf("unselected eligible revision accepted: %v", err)
 	}
-	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] = map[string]any{"state.json": `{"generation":1}`}
 	retained["ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"]["data"] = map[string]any{"slots.json": `["alloc"]`}
 	addPolicy := []string{"--set-json", `networkPolicy.workloadProfiles.python={"egress":[{"cidr":"10.10.0.0/16","ports":[{"port":443}]}]}`}
 	base, err := os.ReadFile(initial)
@@ -294,7 +291,6 @@ func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = object
 		}
 	}
-	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] = map[string]any{"state.json": `{"generation":1}`}
 	retained["ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"]["data"] = map[string]any{"slots.json": "[]"}
 	retained["Deployment/test-mecatl-execution"] = map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "test-mecatl-execution", "namespace": "ns", "generation": int64(2), "labels": map[string]any{"app.kubernetes.io/managed-by": "Helm"}, "annotations": map[string]any{"meta.helm.sh/release-name": "test", "meta.helm.sh/release-namespace": "ns"}}, "spec": map[string]any{"replicas": int64(0)}, "status": map[string]any{"observedGeneration": int64(2), "replicas": int64(0)}}
 	updated := make(map[string]any, len(revisions))
@@ -458,7 +454,9 @@ func TestChartPrunesUnusedRevisionWhileWorkspacesSurvive(t *testing.T) {
 			delete(m, "ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf")
 		}},
 		{"missing templates", "trusted retained lifetime.json history", func(m map[string]map[string]any) { delete(m, "ConfigMap/test-mecatl-execution-templates") }},
-		{"missing authority", "bootstrap is forbidden", func(m map[string]map[string]any) { delete(m, "ConfigMap/test-mecatl-execution-security-authority") }},
+		{"missing security manifest", "bootstrap is forbidden", func(m map[string]map[string]any) {
+			delete(m, "ConfigMap/test-mecatl-execution-security-manifest")
+		}},
 		{"missing executor account", "ServiceAccount", func(m map[string]map[string]any) { delete(m, "ServiceAccount/test-mecatl-execution-executor") }},
 		{"missing retained network policy", "existing workload NetworkPolicies", func(m map[string]map[string]any) {
 			delete(m, "NetworkPolicy/test-mecatl-execution-workload-default-deny")
@@ -633,16 +631,15 @@ func TestChartRetainedLifetime(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	if len(retained) != 12 {
+	if len(retained) != 11 {
 		t.Fatalf(
-			"retained resources=%d, want nine ConfigMaps, two workload policies, "+
+			"retained resources=%d, want eight ConfigMaps, two workload policies, "+
 				"and executor ServiceAccount",
 			len(retained),
 		)
 	}
-	authority := "ConfigMap/test-mecatl-execution-security-authority"
+	authority := "ConfigMap/test-mecatl-execution-security-manifest"
 	capacity := "ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"
-	retained[authority]["data"] = map[string]any{"state.json": `{"generation":7,"digest":"synthetic"}`}
 	retained[capacity]["data"] = map[string]any{"slots.json": `["allocation-uid"]`}
 	retained["ExecutionEnvironment/exec-test"] = map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "exec-test", "namespace": "ns"}}
 	for _, upgrade := range []bool{false, true} {
@@ -698,9 +695,12 @@ func TestChartRetainedLifetime(t *testing.T) {
 		{name: "missing lifetime configuration", mutate: func(m map[string]map[string]any) {
 			delete(m["ConfigMap/test-mecatl-execution-templates"]["data"].(map[string]any), "lifetime.json")
 		}, want: "missing lifetime.json history"},
-		{name: "missing authority", mutate: func(m map[string]map[string]any) { delete(m, authority) }, want: "bootstrap is forbidden"},
-		{name: "empty authority", mutate: func(m map[string]map[string]any) { m[authority]["data"] = map[string]any{} }, want: "bootstrap is forbidden"},
-		{name: "missing state", mutate: func(m map[string]map[string]any) { m[authority]["data"] = map[string]any{"other": "value"} }, want: "state.json"},
+		{name: "missing security manifest", mutate: func(m map[string]map[string]any) {
+			delete(m, authority)
+		}, want: "bootstrap is forbidden"},
+		{name: "empty security manifest", mutate: func(m map[string]map[string]any) {
+			m[authority]["data"] = map[string]any{}
+		}, want: "bootstrap is forbidden"},
 		{name: "missing capacity", mutate: func(m map[string]map[string]any) { delete(m, capacity) }, want: "bootstrap is forbidden"},
 		{name: "missing executor ServiceAccount", mutate: func(m map[string]map[string]any) {
 			delete(m, "ServiceAccount/test-mecatl-execution-executor")
@@ -950,10 +950,14 @@ func TestChartSecuritySources(t *testing.T) {
 		}
 	}
 	if len(projected) != 3 {
-		t.Fatalf("manifest and two TLS Secrets: %v", projected)
+		t.Fatalf("two TLS Secrets and the manifest: %v", projected)
+	}
+	manifestSource := projected[2].(map[string]any)["configMap"].(map[string]any)
+	if manifestSource["name"] != "test-mecatl-execution-security-manifest" {
+		t.Fatalf("manifest projection: %v", manifestSource)
 	}
 	for i, name := range []string{"server-tls", "client-roots"} {
-		secret := projected[i+1].(map[string]any)["secret"].(map[string]any)
+		secret := projected[i].(map[string]any)["secret"].(map[string]any)
 		if secret["name"] != name {
 			t.Fatalf("TLS projection: %v", secret)
 		}
@@ -985,7 +989,6 @@ func TestChartSecuritySources(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] = map[string]any{"state.json": `{"generation":1,"digest":"synthetic"}`}
 	retained["ConfigMap/mecatl-exec-alloc-4cd0e21a9a0795a14ec9aa5f0e7d1abf"]["data"] = map[string]any{"slots.json": `["allocation-uid"]`}
 	retained["ExecutionEnvironment/exec-test"] = map[string]any{"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment", "metadata": map[string]any{"name": "exec-test", "namespace": "ns"}}
 	rotated := strings.Replace(manifest, `"generation":1`, `"generation":2`, 1)

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -126,10 +124,9 @@ func TestDurableRunAuthorizationOverMTLS(t *testing.T) {
 			ca, cert, key, clientCert := rpcSecurityPKI(t, time.Now(), clientID)
 			writeRotationMaterial(t, dir, map[string][]byte{"server.crt": cert, "server.key": key, "clients.pem": ca})
 			manifest := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "server.crt", PrivateKeyFile: "server.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: clientID, MayAttestOwner: true, ExecutionTemplates: []string{"go"}}}}
-			path := filepath.Join(dir, "manifest.json")
-			writeManifest(t, path, manifest)
 			kube := kubefake.NewSimpleClientset()
-			manager := NewSecurityManager(path, dir, "ns", "authority", kube)
+			writeManifest(t, kube, dir, manifest)
+			manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 			if err := manager.Reload(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -137,19 +134,14 @@ func TestDurableRunAuthorizationOverMTLS(t *testing.T) {
 			case "template removed":
 				manifest.Generation++
 				manifest.Clients[0].ExecutionTemplates = nil
-				writeManifest(t, path, manifest)
+				writeManifest(t, kube, dir, manifest)
 				if err := manager.Reload(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 			case "superseded":
-				cm, err := kube.CoreV1().ConfigMaps("ns").Get(t.Context(), "authority", metav1.GetOptions{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				cm.Data[securityStateDataKey] = `{"generation":2,"digest":"revoked"}`
-				if _, err := kube.CoreV1().ConfigMaps("ns").Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
-					t.Fatal(err)
-				}
+				manifest.Generation++
+				manifest.Clients[0].MayAttestOwner = false
+				writeManifest(t, kube, dir, manifest)
 			}
 			dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 			files := memfs.NewFileSystem(proxyRoot)
