@@ -43,8 +43,8 @@ type Config struct {
 	// goroutine, so hosts that must quarantine a workspace after a stuck serial
 	// tool act on Observer. The run's error then matches ErrSettlementTimeout.
 	SettlementTimeout time.Duration
-	// Observer optionally receives non-droppable notifications about abandoned
-	// work. The zero value is a no-op.
+	// Observer optionally receives non-droppable host-level runtime
+	// notifications. The zero value is a no-op.
 	Observer Observer
 	// Invoker is optional except for StartRun. Panics are not recovered. On
 	// cancellation, ctx.Err() is context.Canceled; inspect context.Cause(ctx)

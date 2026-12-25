@@ -13,34 +13,6 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/toolexec"
 )
 
-// Observer receives host-level notifications about abandoned external work
-// (see Config.SettlementTimeout). The zero value is a no-op, and nil callbacks
-// are skipped.
-//
-// Callbacks fire even with zero subscribers. OnWorkAbandoned also fires when
-// abandonment is triggered by a Shutdown drain (including involuntary lease
-// loss, where resourcegroup passes an already-canceled drainCtx so even
-// cooperative calls still unwinding at lease loss may emit
-// AbandonShutdownDrain followed by OnAbandonedWorkExited) or occurs after
-// subscriptions close, and both callbacks may fire after Shutdown has returned
-// sessiongate.ErrUnresolvedWork.
-//
-// Callbacks are never invoked under SessionRuntime locks and may run
-// concurrently on different goroutines, notably late-exiting abandoned calls.
-// Panics are not recovered. OnWorkAbandoned runs synchronously before the
-// call's sessiongate.Admission is released, so callbacks must be fast and
-// non-blocking: they must not wait for OnAbandonedWorkExited or call blocking
-// SessionRuntime methods such as Shutdown or Run.Wait. For one AbandonedWork,
-// OnWorkAbandoned happens before OnAbandonedWorkExited.
-type Observer struct {
-	// OnWorkAbandoned is called once when the runtime stops waiting for work.
-	// Elapsed is the post-cancellation wait until abandonment.
-	OnWorkAbandoned func(AbandonedWork)
-	// OnAbandonedWorkExited is called when an abandoned call finally returns.
-	// Elapsed is the total post-cancellation duration until that return.
-	OnAbandonedWorkExited func(AbandonedWork)
-}
-
 // AbandonedWorkKind discriminates AbandonedWork. It is a closed in-memory
 // vocabulary.
 type AbandonedWorkKind int
@@ -148,7 +120,7 @@ type settlementInvoker struct {
 // was counted and observed.
 func (s *settlementInvoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	reqID, _ := modelexec.RequestIDFromContext(ctx)
-	out, abandoned, err := settle(ctx, s.r, s.run, reqID, session.RequestedCallID{}, AbandonedWorkModel,
+	out, abandoned, err := settle(ctx, s.r, settlementTarget{run: s.run, reqID: reqID, kind: AbandonedWorkModel},
 		func(c *settlementCall) (modelexec.Outcome, error) {
 			fenced := emit
 			if emit != nil {
@@ -188,12 +160,20 @@ func (s *settlementToolExecutor) Prepare(ctx context.Context, in toolexec.Prepar
 // Execute runs the inner Execute under settle; all per-call state is local, so
 // concurrent parallel-read calls are independent.
 func (s *settlementToolExecutor) Execute(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
-	out, abandoned, err := settle(ctx, s.r, s.run, s.reqID, in.Invocation.CallID(), AbandonedWorkTool,
+	out, abandoned, err := settle(ctx, s.r, settlementTarget{run: s.run, reqID: s.reqID, callID: in.Invocation.CallID(), kind: AbandonedWorkTool},
 		func(*settlementCall) (toolexec.Outcome, error) { return s.inner.Execute(ctx, in) })
 	if abandoned {
 		return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
 	}
 	return out, err
+}
+
+// settlementTarget identifies the run and external call wrapped by settle.
+type settlementTarget struct {
+	run    *Run
+	reqID  session.ModelRequestID
+	callID session.RequestedCallID
+	kind   AbandonedWorkKind
 }
 
 // settlementCall is one wrapped call's fence and abandonment handoff.
@@ -225,7 +205,7 @@ type settlementCall struct {
 // abandons the call: it records and publishes the abandonment, calls
 // Observer.OnWorkAbandoned, and reports abandoned. The child later records its
 // exit and calls Observer.OnAbandonedWorkExited.
-func settle[T any](ctx context.Context, r *SessionRuntime, run *Run, reqID session.ModelRequestID, callID session.RequestedCallID, kind AbandonedWorkKind, call func(*settlementCall) (T, error)) (out T, abandoned bool, err error) {
+func settle[T any](ctx context.Context, r *SessionRuntime, target settlementTarget, call func(*settlementCall) (T, error)) (out T, abandoned bool, err error) {
 	c := &settlementCall{done: make(chan struct{}), registered: make(chan struct{})}
 	var res T
 	var resErr error
@@ -239,6 +219,7 @@ func settle[T any](ctx context.Context, r *SessionRuntime, run *Run, reqID sessi
 		return res, false, resErr
 	case <-ctx.Done():
 	}
+	// Prefer a completed call over a simultaneous cancellation.
 	select {
 	case <-c.done:
 		return res, false, resErr
@@ -268,7 +249,7 @@ func settle[T any](ctx context.Context, r *SessionRuntime, run *Run, reqID sessi
 	func() {
 		// Closing in a defer keeps a panicking Observer from wedging exit.
 		defer close(c.registered)
-		c.work = r.recordAbandonment(run, reqID, callID, kind, reason, elapsed)
+		c.work = r.recordAbandonment(target, reason, elapsed)
 		if f := r.cfg.Observer.OnWorkAbandoned; f != nil {
 			f(c.work)
 		}
@@ -322,25 +303,25 @@ func (c *settlementCall) exit(r *SessionRuntime) {
 
 // recordAbandonment counts live abandoned work, records timeout state on run
 // for closeout, and publishes EventWorkAbandoned to open subscriptions.
-func (r *SessionRuntime) recordAbandonment(run *Run, reqID session.ModelRequestID, callID session.RequestedCallID, kind AbandonedWorkKind, reason AbandonReason, elapsed time.Duration) AbandonedWork {
+func (r *SessionRuntime) recordAbandonment(target settlementTarget, reason AbandonReason, elapsed time.Duration) AbandonedWork {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	work := AbandonedWork{
-		SessionID: r.sessionID, RunID: run.acceptedRunID, RequestID: reqID, CallID: callID,
-		Kind: kind, Reason: reason, Elapsed: elapsed,
+		SessionID: r.sessionID, RunID: target.run.acceptedRunID, RequestID: target.reqID, CallID: target.callID,
+		Kind: target.kind, Reason: reason, Elapsed: elapsed,
 	}
 	r.abandonedCount++
 	if reason == AbandonSettlementTimeout {
-		if kind == AbandonedWorkModel {
-			run.abandonedModel = true
+		if target.kind == AbandonedWorkModel {
+			target.run.abandonedModel = true
 		} else {
-			if run.abandonedCalls == nil {
-				run.abandonedCalls = map[session.RequestedCallID]struct{}{}
+			if target.run.abandonedCalls == nil {
+				target.run.abandonedCalls = map[session.RequestedCallID]struct{}{}
 			}
-			run.abandonedCalls[callID] = struct{}{}
+			target.run.abandonedCalls[target.callID] = struct{}{}
 		}
 	}
-	r.publishLocked(Event{Kind: EventWorkAbandoned, WorkAbandoned: &WorkAbandonedEvent{Run: run, Work: work}}, pruneNone, session.ModelRequestID{})
+	r.publishLocked(Event{Kind: EventWorkAbandoned, WorkAbandoned: &WorkAbandonedEvent{Run: target.run, Work: work}}, pruneNone, session.ModelRequestID{})
 	return work
 }
 
