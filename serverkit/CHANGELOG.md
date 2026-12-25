@@ -10,6 +10,13 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ### Fixed
 
+- **A prompt no longer discards a restored approval.** Every prompt entry
+  (`StartRun`, `StartRunContent`, `StartInteractiveRunContent`) now refuses,
+  with `ErrFailedPrecondition`, a session stored awaiting an approval that has
+  no live run, as it already did while the run was live. Before, a prompt sent
+  after a restart failed the session, and the pending approval could not be
+  resolved. Not breaking.
+
 - **Shutdown keeps a parked run's handoff without a lease.** `GracefulDrain`
   and `Close` now stop the engine's cancellation save for a run whose awaiting
   snapshot is already persisted, also when no `SessionLease` is configured.

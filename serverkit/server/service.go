@@ -6724,6 +6724,13 @@ func (s *Service) startRunContentLocked(
 	if _, pending := sess.FailedStepRetryPending(); pending {
 		return nil, fmt.Errorf("%w: session %q has a pending failed-step retry", ErrFailedPrecondition, id)
 	}
+	// A restored session parked on an approval has no registered run, so the
+	// active-run gate above does not see it. Refuse the prompt as for a live
+	// parked run: launching would record it after the pending tool call, fail the
+	// run, and lose the approval. ApproveRun is the entry that resumes it.
+	if sess.State == session.StateAwaiting {
+		return nil, fmt.Errorf("%w: session %q is awaiting an approval; resolve it before sending a new prompt", ErrFailedPrecondition, id)
+	}
 	// Open the identity broker session, converting the request's access token,
 	// before the funnel below can save anything: a refused token is answered
 	// with a retryable 401 only while the request has changed nothing. The open

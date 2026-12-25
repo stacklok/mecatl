@@ -487,3 +487,60 @@ func TestConcurrentApproveAfterRestartExecutesOnce(t *testing.T) {
 		t.Fatalf("resumed session final state = %q, want completed", final.State)
 	}
 }
+
+// TestPromptAfterRestartPreservesPendingApproval pins that an ordinary prompt to a
+// session restored in StateAwaiting is refused as it is while the parked run is
+// live: the snapshot keeps its pending ask and history, and the approval still
+// resumes the run.
+func TestPromptAfterRestartPreservesPendingApproval(t *testing.T) {
+	ctx := context.Background()
+	store := memstore.New()
+	var ran1 atomic.Int64
+	svc1 := newAskingService(t, store, permstore.New(), &ran1,
+		mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("w1", "Write", json.RawMessage(`{"path":"a.go"}`)))), false)
+	sess, err := svc1.CreateSession(ctx, session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	askID := driveServiceToAwaiting(t, svc1, sess.ID)
+	before, err := store.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load before prompt: %v", err)
+	}
+	messages := len(before.Conversation.Messages)
+
+	var ran2 atomic.Int64
+	svc2 := newAskingService(t, store, permstore.New(), &ran2, mockllm.New(mockllm.TextTurn("done")), true)
+	run, err := svc2.StartRun(ctx, sess.ID, "hello?")
+	if run != nil {
+		for range run.Events() { //nolint:revive // drain so the store holds the run's outcome
+		}
+		svc2.FinishRun(sess.ID, run)
+	}
+	if !errors.Is(err, server.ErrFailedPrecondition) {
+		t.Errorf("StartRun on a restored awaiting session: err = %v, want ErrFailedPrecondition", err)
+	}
+
+	after, err := store.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load after prompt: %v", err)
+	}
+	pending, ok := after.PendingAsk()
+	if after.State != session.StateAwaiting || !ok || pending.AskID != askID {
+		t.Fatalf("prompt consumed the pending approval: state=%s pending=%+v present=%t", after.State, pending, ok)
+	}
+	if got := len(after.Conversation.Messages); got != messages {
+		t.Fatalf("refused prompt changed the history: %d messages, want %d", got, messages)
+	}
+
+	resumed, err := svc2.ApproveRun(ctx, sess.ID, askID, session.VerdictAllowOnce, "")
+	if err != nil || resumed == nil {
+		t.Fatalf("ApproveRun after refused prompt = run %v, err %v", resumed, err)
+	}
+	for range resumed.Events() { //nolint:revive // drain to the terminal event
+	}
+	svc2.FinishRun(sess.ID, resumed)
+	if ran2.Load() != 1 {
+		t.Fatalf("pending Write executed %d time(s), want exactly 1", ran2.Load())
+	}
+}
