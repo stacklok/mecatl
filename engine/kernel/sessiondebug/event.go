@@ -25,8 +25,8 @@ import (
 //   - every other kind, a zero Event, a missing payload and an unknown Kind
 //     render as their header line alone.
 //
-// Only EventWorkAbandoned carries elapsed time (elapsed=<dur>, measured on the
-// runtime's deterministic Clock); the text carries no wall-clock time.
+// The text carries no wall-clock time (EventWorkAbandoned includes
+// deterministic Clock-domain elapsed=<dur>).
 func (r Renderer) Event(ev sessionruntime.Event) string {
 	switch ev.Kind {
 	case sessionruntime.EventCommitted:

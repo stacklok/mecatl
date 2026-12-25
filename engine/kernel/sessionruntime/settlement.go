@@ -45,10 +45,10 @@ const (
 	// cancellation. The run's error matches ErrSettlementTimeout.
 	AbandonSettlementTimeout AbandonReason = iota
 	// AbandonShutdownDrain means Shutdown's drain context expired before
-	// Config.SettlementTimeout; ErrSettlementTimeout is not joined. On
-	// involuntary lease loss, resourcegroup invokes Shutdown with an
-	// already-canceled drain context as an emergency stop, so in-flight calls
-	// that have not already exited abandon immediately with this reason.
+	// Config.SettlementTimeout (ErrSettlementTimeout is not joined). On
+	// involuntary lease loss, resourcegroup calls Shutdown with an
+	// already-canceled drain context, so still-unwinding calls abandon
+	// immediately with this reason.
 	AbandonShutdownDrain
 )
 
@@ -65,9 +65,11 @@ func (r AbandonReason) String() string {
 }
 
 // AbandonedWork describes one Invoker.Invoke or ToolExecutor.Execute call the
-// runtime stopped waiting for. The abandoned goroutine may still be running
-// and, for a serial tool, still mutating the workspace; Config.SettlementTimeout
-// describes the resulting loss of mutate-serial exclusivity.
+// runtime stopped waiting for. Its sessiongate.Admission is released while the
+// goroutine may still be running, allowing closeout, Reload, and successor
+// StartRun calls to proceed. For a stuck serial tool this waives cross-run
+// mutate-serial exclusivity; hosts that must quarantine a workspace act on
+// Config.Observer.
 type AbandonedWork struct {
 	// SessionID is the Session the work belongs to.
 	SessionID sessionid.SessionID
@@ -90,19 +92,16 @@ type AbandonedWork struct {
 
 // --- Package-internal caller surface ---
 
-// newSettlementInvoker wraps run's Invoker so that, once the admission context
-// is canceled, the call is abandoned after Config.SettlementTimeout (or when
-// Shutdown's drain ends) instead of holding the admission indefinitely.
-// Progress emitted after abandonment is dropped.
+// newSettlementInvoker wraps inner so canceled Invoke calls are abandoned
+// after Config.SettlementTimeout or Shutdown's drain; post-abandonment
+// progress is dropped.
 func newSettlementInvoker(r *SessionRuntime, run *Run, inner modelexec.Invoker) modelexec.Invoker {
 	return &settlementInvoker{r: r, run: run, inner: inner}
 }
 
-// newSettlementToolExecutor wraps inner's Execute with the same bounded
-// post-cancellation settlement as newSettlementInvoker; an abandoned call
-// returns toolexec.ErrWorkAbandoned. reqID is the batch's accepted request.
-// Classify and Prepare pass through unbounded. Safe for concurrent Execute
-// calls.
+// newSettlementToolExecutor wraps inner.Execute with bounded post-cancellation
+// settlement, returning toolexec.ErrWorkAbandoned on abandonment. Safe for
+// concurrent Execute calls.
 func newSettlementToolExecutor(r *SessionRuntime, run *Run, reqID session.ModelRequestID, inner toolexec.Executor) toolexec.Executor {
 	return &settlementToolExecutor{r: r, run: run, reqID: reqID, inner: inner}
 }
@@ -199,12 +198,8 @@ type settlementCall struct {
 	work     AbandonedWork
 }
 
-// settle runs call on a child goroutine that receives only ctx. While ctx is
-// live it waits without any timer. After ctx ends it waits up to
-// Config.SettlementTimeout on Clock, or until Shutdown's drain ends, then
-// abandons the call: it records and publishes the abandonment, calls
-// Observer.OnWorkAbandoned, and reports abandoned. The child later records its
-// exit and calls Observer.OnAbandonedWorkExited.
+// settle runs call on a child goroutine and, once ctx ends, abandons it after
+// Config.SettlementTimeout or Shutdown's drain.
 func settle[T any](ctx context.Context, r *SessionRuntime, target settlementTarget, call func(*settlementCall) (T, error)) (out T, abandoned bool, err error) {
 	c := &settlementCall{done: make(chan struct{}), registered: make(chan struct{})}
 	var res T
@@ -280,9 +275,7 @@ func (c *settlementCall) waitGrace(r *SessionRuntime) error {
 	return err
 }
 
-// exit runs on the child goroutine after the inner call returns. For an
-// abandoned call it waits for the abandonment handoff, then records the late
-// exit and notifies Observer.OnAbandonedWorkExited.
+// exit completes the child goroutine and reports late exit for abandoned calls.
 func (c *settlementCall) exit(r *SessionRuntime) {
 	c.fenceMu.Lock()
 	c.finished = true

@@ -30,18 +30,11 @@ type Config struct {
 	// CommitRetry optionally configures automatic retry on uncertain storage
 	// commits; the zero policy disables automatic retry (see CommitRetryPolicy).
 	CommitRetry CommitRetryPolicy
-	// SettlementTimeout bounds, on Clock, only the grace period the runtime
-	// waits for an already-admitted Invoker.Invoke or ToolExecutor.Execute call
-	// to return after its admission context is canceled. It does not bound
-	// normal uncanceled execution, Classify, Prepare, or storage commits.
-	// Required (> 0).
-	//
-	// When the grace period expires, the call is abandoned: its
-	// sessiongate.Admission is released and closeout, Reload, and successor
-	// StartRun calls proceed while the wedged goroutine may still be running.
-	// This waives cross-run mutate-serial exclusivity with respect to that
-	// goroutine, so hosts that must quarantine a workspace after a stuck serial
-	// tool act on Observer. The run's error then matches ErrSettlementTimeout.
+	// SettlementTimeout bounds, on Clock, the post-cancellation grace period
+	// for an already-admitted Invoker.Invoke or ToolExecutor.Execute call (not
+	// uncanceled execution, Classify, Prepare, or commits). Required (> 0).
+	// On expiry, the call is abandoned (see AbandonedWork,
+	// ErrSettlementTimeout, and Observer).
 	SettlementTimeout time.Duration
 	// Observer optionally receives non-droppable host-level runtime
 	// notifications. The zero value is a no-op.

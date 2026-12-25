@@ -325,12 +325,10 @@ func (run *Run) Status() RunStatus {
 // detached result and error: an error matching session.ErrAcceptanceUnknown
 // for a pause (see RetryCommit), or the run's final result and primary error
 // once done (context.Canceled after Cancel, or an error also matching
-// resourcegroup.ErrGroupShuttingDown after Shutdown; see StartRun). A final
-// error also matches ErrSettlementTimeout when a canceled model or tool call
-// was abandoned after Config.SettlementTimeout. A paused or done run returns
-// at once. Any number of callers may wait, repeatedly. If ctx ends first it
-// returns a zero result and ctx.Err() without affecting the run. A nil or zero
-// receiver or nil ctx returns resourcegroup.ErrInvalid.
+// resourcegroup.ErrGroupShuttingDown after Shutdown; see StartRun). A paused
+// or done run returns at once. Any number of callers may wait, repeatedly. If
+// ctx ends first it returns a zero result and ctx.Err() without affecting the
+// run. A nil or zero receiver or nil ctx returns resourcegroup.ErrInvalid.
 func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 	if !run.valid() || ctx == nil {
 		return RunResult{}, resourcegroup.ErrInvalid

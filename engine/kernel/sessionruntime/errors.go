@@ -15,11 +15,8 @@ var (
 	// could not queue a structural event within SubscribeOptions.Buffer. The
 	// subscription has been dropped; resubscribe to resynchronize.
 	ErrSubscriberLagged = errors.New("session runtime subscriber lagged")
-	// ErrSettlementTimeout is joined onto Run.Wait's error and
-	// RunEndedEvent.Err when Config.SettlementTimeout expires while the runtime
-	// waits for an already-admitted Invoker.Invoke or ToolExecutor.Execute call
-	// to return after cancellation, so the call was abandoned. It is not joined
-	// when Shutdown's drain context expires first (AbandonShutdownDrain), which
-	// instead surfaces as sessiongate.ErrUnresolvedWork from Shutdown.
+	// ErrSettlementTimeout is joined onto a run's final error (Run.Wait and
+	// RunEndedEvent.Err) when Config.SettlementTimeout expires and abandons an
+	// admitted call. Not joined on AbandonShutdownDrain.
 	ErrSettlementTimeout = errors.New("session runtime settlement timeout")
 )

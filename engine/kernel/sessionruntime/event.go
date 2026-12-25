@@ -37,15 +37,9 @@ const (
 	// EventCommitStatus reports ephemeral automatic storage-commit retry status
 	// (see CommitStatusEvent and SubscribeOptions).
 	EventCommitStatus
-	// EventWorkAbandoned reports that a model invocation or tool execution
-	// ignored cancellation past Config.SettlementTimeout or Shutdown's drain and
-	// was abandoned (see WorkAbandonedEvent). It is structural: never coalesced
-	// or pruned, and delivered in causal FIFO order before the
-	// EventProvisionalDiscarded, closeout EventCommitted, and EventRunEnded it
-	// precedes, whenever abandonment occurs while the subscription is open. A
-	// late exit of the abandoned call is never reported to subscribers, and
-	// abandonment that races with or follows Shutdown teardown is reliably
-	// reported only through Config.Observer, not Subscribe.
+	// EventWorkAbandoned reports canceled external work abandoned past
+	// Config.SettlementTimeout or Shutdown's drain (see WorkAbandonedEvent;
+	// late exits and post-Shutdown abandonments report via Config.Observer).
 	EventWorkAbandoned
 )
 
@@ -136,11 +130,10 @@ type Event struct {
 }
 
 // Summary returns one bounded diagnostic line: the kind label, structural
-// metadata (sequences, counts, stages, classes, or modelexec.Progress.Summary),
-// and non-zero scoped IDs (omitting run when request already carries its
-// prefix), or "payload=missing" when Kind's payload is nil. EventWorkAbandoned
-// also includes its deterministic Config.Clock-domain elapsed time
-// (elapsed=<dur>). Records, delta text, tool arguments/outputs, and other
+// metadata (sequences, counts, durations, stages, classes, or
+// modelexec.Progress.Summary), and non-zero scoped IDs (omitting run when
+// request already carries its prefix), or "payload=missing" when Kind's
+// payload is nil. Records, delta text, tool arguments/outputs, and other
 // payloads are omitted, and errors are reduced to err=true. Diagnostic-only,
 // not a wire or parseable format; Event intentionally has no String method so
 // fmt never renders payloads implicitly.
@@ -309,10 +302,8 @@ type RunEndedEvent struct {
 	Err error
 }
 
-// WorkAbandonedEvent reports that already-admitted external work ignored
-// cancellation past Config.SettlementTimeout or Shutdown's drain (see
-// AbandonedWork.Reason) and the runtime stopped waiting for it; see
-// AbandonedWork for the details and the exclusivity consequences.
+// WorkAbandonedEvent reports canceled external work the runtime stopped
+// waiting for (see AbandonedWork).
 type WorkAbandonedEvent struct {
 	// Run is the run handle whose work was abandoned.
 	Run *Run

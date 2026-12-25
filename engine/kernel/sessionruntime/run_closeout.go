@@ -53,9 +53,8 @@ func (r *SessionRuntime) closeRunCancelled(run *Run, invoked, uninvoked []sessio
 }
 
 // closeRun commits the run's ending, settling disjoint response-ordered invoked
-// and uninvoked calls via unsettledToolDisposition, with static settlement
-// timeout diagnostics on abandoned calls and the ending. Pre-append limit
-// rejection falls back to the same closeout without diagnostics, then to the
+// and uninvoked calls via unsettledToolDisposition. On pre-append limit
+// rejection it retries without settlement diagnostics, then falls back to the
 // minimal reserved-room bulk RunEndedLimit closeout.
 func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
@@ -103,10 +102,9 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 	return r.afterCloseout(run, res, err)
 }
 
-// closeRunBulk commits a bulk ending (any reason except RunEndedCompleted)
-// with the static settlement timeout explanation, if any. Pre-append limit
-// rejection retries without the explanation, then non-reserved reasons fall
-// back to the minimal bulk RunEndedLimit ending.
+// closeRunBulk commits a bulk ending (any reason except RunEndedCompleted).
+// Pre-append limit rejection drops any settlement explanation, then
+// non-reserved reasons fall back to minimal bulk RunEndedLimit.
 func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
 	explanation, _ := r.settlementAbandonment(run)

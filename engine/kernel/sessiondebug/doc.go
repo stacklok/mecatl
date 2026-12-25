@@ -13,11 +13,10 @@
 // schemas and media bytes are never rendered.
 //
 // Output is pure and deterministic: it carries no wall-clock timestamps, so
-// callers prefix their own; only EventWorkAbandoned carries elapsed time
-// (elapsed=<dur>, measured on the runtime's deterministic Clock). Every text
-// payload is rendered as a Go-quoted literal (and valid single-line printable
-// JSON arguments as compact JSON), so payload text can never forge additional
-// lines or fields. Session occurrence IDs omit the repeating "<session>:"
-// prefix within transcripts, and headers omit redundant summaries (such as
-// untruncated byte counts or tool-name lists) when the full payloads follow.
+// callers prefix their own. Every text payload is rendered as a Go-quoted
+// literal (and valid single-line printable JSON arguments as compact JSON), so
+// payload text can never forge additional lines or fields. Session occurrence
+// IDs omit the repeating "<session>:" prefix within transcripts, and headers
+// omit redundant summaries (such as untruncated byte counts or tool-name lists)
+// when the full payloads follow.
 package sessiondebug

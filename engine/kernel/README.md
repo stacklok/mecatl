@@ -77,15 +77,12 @@ multi-turn `model → tool → model` runs (executing response tool phases via
 and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
 `Subscribe` event streams with atomic snapshot and bounded in-RAM
 `ProvisionalInvocation` handoff plus unread progress coalescing and lag handling,
-ephemeral `EventCommitStatus` retry status, bounded post-cancellation
-settlement that abandons model and tool calls ignoring cancellation after
-`Config.SettlementTimeout` (reported via `EventWorkAbandoned` and
-`Config.Observer`), explicit `Reload`, explicit `CloseInterruptedRun` closeout
-of foreign active runs present in accepted history (preserving passive
-`Load`/`Reload`), and ordered `Shutdown` that drains an interrupted run's
-closeout and any admitted tool workers before closing subscriptions and the
-gate, then waits for abandoned calls to exit (returning
-`sessiongate.ErrUnresolvedWork` if its context ends first).
+ephemeral `EventCommitStatus` retry status, bounded post-cancellation settlement
+(`Config.SettlementTimeout`, `EventWorkAbandoned`, `Config.Observer`), explicit
+`Reload`, explicit `CloseInterruptedRun` closeout of foreign active runs present
+in accepted history (preserving passive `Load`/`Reload`), and ordered `Shutdown`
+that drains an interrupted run's closeout and admitted workers before closing
+subscriptions and the gate, then waits for abandoned calls to exit.
 The [two-kind example](sessionruntime/example_test.go) demonstrates coexisting
 resource kinds in one Group without registration.
 
