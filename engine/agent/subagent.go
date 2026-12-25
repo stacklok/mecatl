@@ -4512,27 +4512,7 @@ func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps,
 	instructions := child.deps.Instructions
 	noFS := env.Ref().Kind == session.EnvKindNoFS
 	scoped := !noFS && engineprompt.HasScopedDiscovery(instructions)
-	var keepSource func(string) bool
-	if scoped {
-		var cache map[string]bool
-		keepSource = func(sourceID string) bool {
-			if keep, ok := cache[sourceID]; ok {
-				return keep
-			}
-			if cache == nil {
-				cache = map[string]bool{}
-			}
-			meta := session.InstructionMeta{
-				InstructionKey: session.InstructionKey{SourceID: sourceID},
-			}
-			if sourceID == "" {
-				meta.NoticeKind = session.InstructionNoticeOther
-			}
-			keep := engineprompt.AdmitPersistedInstruction(instructions, meta)
-			cache[sourceID] = keep
-			return keep
-		}
-	}
+	keepSource := instructionSourceFilter(instructions, scoped)
 	history, droppedAny := session.StripProjectInstructions(history, keepSource)
 	var snapshot session.InstructionSnapshot
 	if caps.forkSession == nil || instructions == nil {

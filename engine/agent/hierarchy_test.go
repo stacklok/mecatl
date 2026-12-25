@@ -437,19 +437,26 @@ func assertAfterLastToolResult(t *testing.T, req port.LLMRequest, text string) {
 	}
 }
 
-func TestHierarchyUnframedProjectBoundPreservesOtherContext(t *testing.T) {
+func TestHierarchyProjectBoundPreservesOtherContext(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	project := strings.Repeat("p", 40000) + "\n\n" + strings.Repeat("q", 40000)
-	assembler := prompt.NewMultiAssembler(projectInstructionFixture{text: project}, projectInstructionFixture{text: "global context", provenance: prompt.InstructionProvenanceSoul})
+	if err := ws.Write(t.Context(), "AGENTS.md", []byte(project)); err != nil {
+		t.Fatal(err)
+	}
+	assembler := prompt.NewMultiAssembler(
+		prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
+		projectInstructionFixture{text: "global context", provenance: prompt.InstructionProvenanceSoul},
+	)
 	var request port.LLMRequest
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { request = r })}, mockllm.TextTurn("done"))
 	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t), Instructions: assembler})
 	_ = drain(engine.Run(t.Context(), newSession(t, session.Limits{}), agent.EnvForWS(ws, nil), agent.RunRequest{Text: "context"}))
-	if len(request.Messages) < 3 || len(request.Messages[0].Text) > 65536+len("\n[TRUNCATED: remaining guidance omitted]") || !strings.Contains(request.Messages[0].Text, "[TRUNCATED:") || request.Messages[1].Text != "global context" {
-		t.Fatalf("unframed project guidance not bounded independently: %v", request.Messages)
+	if len(request.Messages) < 3 {
+		t.Fatalf("messages=%v", request.Messages)
 	}
-	if strings.Contains(request.System.VolatileSuffix, "nested scopes discovered") {
-		t.Fatalf("custom assembler incorrectly promised nested guidance: %q", request.System.VolatileSuffix)
+	header, body, ok := strings.Cut(strings.TrimSuffix(request.Messages[0].Text, "\n</project-instructions>"), "\n")
+	if !ok || !strings.Contains(header, `truncated="true"`) || len(body) > 65536 || !utf8.ValidString(request.Messages[0].Text) || request.Messages[1].Text != "global context" {
+		t.Fatalf("project guidance not bounded independently of non-project context: %v", request.Messages)
 	}
 }
 
@@ -466,27 +473,38 @@ func (p projectInstructionFixture) Assemble(_ context.Context, _ *session.Instru
 }
 
 func TestHierarchyOddRemainingBudgetAndMalformedUTF8(t *testing.T) {
-	ws := memfs.NewWorkspace("/ws")
-	first := strings.Repeat("x", 65536-1)
-	second := "é" + string([]byte{0xff}) + "€"
-	instructions := prompt.NewMultiAssembler(projectInstructionFixture{text: first}, projectInstructionFixture{text: second})
+	one, two := memfs.NewWorkspace("/ws"), memfs.NewWorkspace("/ws")
+	if err := one.Write(t.Context(), "AGENTS.md", []byte(strings.Repeat("x", 65536-1))); err != nil {
+		t.Fatal(err)
+	}
+	if err := two.Write(t.Context(), "AGENTS.md", []byte("é"+string([]byte{0xff})+"€")); err != nil {
+		t.Fatal(err)
+	}
+	instructions := prompt.NewMultiAssembler(
+		prompt.RootAssembler{Source: one, SourceID: "one", ExecPrefix: "."},
+		prompt.RootAssembler{Source: two, SourceID: "two", ExecPrefix: "."},
+	)
 	var req port.LLMRequest
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { req = r })}, mockllm.TextTurn("done"))
 	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t), Instructions: instructions})
-	_ = drain(engine.Run(t.Context(), newSession(t, session.Limits{}), agent.EnvForWS(ws, nil), agent.RunRequest{Text: "context"}))
-	if len(req.Messages) < 2 || !utf8.ValidString(req.Messages[0].Text) || !utf8.ValidString(req.Messages[1].Text) || !strings.HasPrefix(req.Messages[1].Text, "\n[TRUNCATED:") || strings.Contains(req.Messages[1].Text, "é") || strings.Contains(req.Messages[1].Text, "€") {
+	_ = drain(engine.Run(t.Context(), newSession(t, session.Limits{}), agent.EnvForWS(one, nil), agent.RunRequest{Text: "context"}))
+	wantOmitted := `<project-instructions path="AGENTS.md" scope="." truncated="true" omitted="true"></project-instructions>`
+	if len(req.Messages) < 2 || !utf8.ValidString(req.Messages[0].Text) || !utf8.ValidString(req.Messages[1].Text) || req.Messages[1].Text != wantOmitted {
 		t.Fatalf("odd byte boundary or malformed UTF-8 leaked: %v", req.Messages)
 	}
 }
 
 func TestHierarchyInvalidUTF8IsRepairedWithoutTruncation(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	instructions := projectInstructionFixture{text: "valid-before" + string([]byte{0xff}) + "valid-after"}
+	if err := ws.Write(t.Context(), "AGENTS.md", []byte("valid-before"+string([]byte{0xff})+"valid-after")); err != nil {
+		t.Fatal(err)
+	}
+	instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	var req port.LLMRequest
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { req = r })}, mockllm.TextTurn("done"))
 	engine := newEngine(agent.Deps{LLM: llm, Catalog: catalogWith(t), Instructions: instructions})
 	_ = drain(engine.Run(t.Context(), newSession(t, session.Limits{}), agent.EnvForWS(ws, nil), agent.RunRequest{Text: "context"}))
-	if len(req.Messages) == 0 || !utf8.ValidString(req.Messages[0].Text) || !strings.Contains(req.Messages[0].Text, "valid-beforevalid-after") || strings.Contains(req.Messages[0].Text, "[TRUNCATED:") {
+	if len(req.Messages) == 0 || !utf8.ValidString(req.Messages[0].Text) || !strings.Contains(req.Messages[0].Text, "valid-beforevalid-after") || strings.Contains(req.Messages[0].Text, `truncated="true"`) {
 		t.Fatalf("invalid UTF-8 repair depended on truncation: %v", req.Messages)
 	}
 }

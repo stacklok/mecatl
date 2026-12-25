@@ -52,7 +52,9 @@ const (
 
 // InstructionAssembler resolves the ordered ephemeral turn-0 messages from
 // admitted sources. Its output is rendered once per run and never changes
-// mid-run.
+// mid-run. Implementations must emit valid UTF-8 and enforce maxContentBytes
+// (defaulting when <= 0) across project-instruction content, reporting any
+// truncation or omission in InstructionManifest and state.
 type InstructionAssembler interface {
 	Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
 }
@@ -60,7 +62,10 @@ type InstructionAssembler interface {
 // ScopedInstructionDiscoverer is implemented by an assembler whose
 // contribution grows as the run touches nested target directories.
 // DiscoverScopes returns only the scopes and notices newly discovered by this
-// call, for append-only delivery.
+// call, for append-only delivery. Implementations must emit valid UTF-8 and
+// enforce maxContentBytes (defaulting when <= 0) across state and newly
+// discovered project-instruction content, reporting truncation or omission in
+// InstructionMeta, InstructionManifest, and state.
 type ScopedInstructionDiscoverer interface {
 	// TargetScoped reports whether later target directories can add guidance.
 	TargetScoped() bool
