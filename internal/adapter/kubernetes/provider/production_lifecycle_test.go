@@ -61,7 +61,7 @@ func lifecycleAdminEnvironment(schema int64, refs []any) *unstructured.Unstructu
 			"clientHash":    hashText("client"),
 			"templateID":    "go",
 			"desired":       "Active",
-		}, testProfiles().byName["go"].Spec),
+		}, testProfiles().current().byName["go"].Spec),
 		"status": map[string]any{"schemaVersion": schema, "epoch": int64(4), "grantGeneration": int64(1), "fenceState": fenceHealthy, "references": refs,
 			"pvc": map[string]any{"name": "workspace", "uid": "pvc-uid"}, "pod": map[string]any{"name": "executor", "uid": "pod-uid"},
 			"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
@@ -280,9 +280,9 @@ func TestAdmittedRetireAndDeleteIgnoreLaterProfileDrift(t *testing.T) {
 			}
 			drifted := testProfiles()
 			if mode == "removed" {
-				delete(drifted.revisions, "go")
+				delete(drifted.current().revisions, "go")
 			} else {
-				drifted.eligibility["go"][drifted.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+				revokeDefault(drifted)
 			}
 			r := NewReconciler(dynamicClient, kube, "ns", drifted)
 			t.Cleanup(r.queue.ShutDown)
@@ -356,7 +356,7 @@ func TestProfileDriftBlocksEveryReplacementMutation(t *testing.T) {
 				kube := kubefake.NewSimpleClientset(objects...)
 				profiles := testProfiles()
 				if mode == "revoked" {
-					profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+					revokeDefault(profiles)
 				}
 				r := NewReconciler(dynamicClient, kube, "ns", profiles)
 				t.Cleanup(r.queue.ShutDown)

@@ -219,7 +219,12 @@ func TestKindExecutionQualification(t *testing.T) {
 		"stale-revision":     `{"execution":{"template":{"id":"go","revision":"v1-` + strings.Repeat("0", 64) + `"}},"mode":"default"}`,
 	} {
 		status, _ := request(t, ctx, http.MethodPost, "http://"+agentForward.addr+"/v1/sessions", alice, []byte(payload))
-		if status == http.StatusCreated || status/100 != 4 {
+		want := status/100 == 4
+		if name == "stale-revision" {
+			// A revision missing from the catalog is refused as retryable.
+			want = status == http.StatusServiceUnavailable
+		}
+		if !want {
 			t.Fatalf("%s unsafe create status=%d", name, status)
 		}
 	}

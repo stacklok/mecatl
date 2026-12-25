@@ -420,7 +420,12 @@ func TestScopedAdminWithOwnerAttestationCannotUseAnotherCreatorsDataPlane(t *tes
 	if err != nil || !reflect.DeepEqual(before.Object, after.Object) {
 		t.Fatal("creator-bound denials changed foreign environment")
 	}
-	own, err := f.client.EnsureTemplate(t.Context(), &executionv1.EnsureTemplateRequest{BindingId: "own", Template: &executionv1.TemplateSelector{Id: "go", Revision: testProfiles().defaultRevision["go"]}, Owner: owner, OperationId: "own-create"})
+	own, err := f.client.EnsureTemplate(t.Context(), &executionv1.EnsureTemplateRequest{
+		BindingId:   "own",
+		Template:    defaultTemplateSelector(),
+		Owner:       owner,
+		OperationId: "own-create",
+	})
 	if err != nil || own.GetEnvironment().GetId() == "env" {
 		t.Fatalf("explicit owner attestation did not permit own allocation: %v", err)
 	}
@@ -439,7 +444,12 @@ func TestScopedAdminDoesNotGrantAttestationOrDataPlane(t *testing.T) {
 	// A scoped administrator without owner-attestation authority cannot cross creator ownership.
 	calls := map[string]func() error{
 		"ensure attestation": func() error {
-			_, err := f.client.EnsureTemplate(t.Context(), &executionv1.EnsureTemplateRequest{BindingId: "new", Template: &executionv1.TemplateSelector{Id: "go", Revision: testProfiles().defaultRevision["go"]}, Owner: owner, OperationId: "ensure"})
+			_, err := f.client.EnsureTemplate(t.Context(), &executionv1.EnsureTemplateRequest{
+				BindingId:   "new",
+				Template:    defaultTemplateSelector(),
+				Owner:       owner,
+				OperationId: "ensure",
+			})
 			return err
 		},
 		"attach": func() error {
@@ -496,4 +506,8 @@ func TestScopedAdminDoesNotGrantAttestationOrDataPlane(t *testing.T) {
 	if !reflect.DeepEqual(before.Object, after.Object) {
 		t.Fatal("denied data-plane calls changed environment")
 	}
+}
+
+func defaultTemplateSelector() *executionv1.TemplateSelector {
+	return &executionv1.TemplateSelector{Id: "go", Revision: testProfiles().DefaultRevision("go")}
 }

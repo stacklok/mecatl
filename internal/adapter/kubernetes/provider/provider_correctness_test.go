@@ -35,7 +35,7 @@ func TestRevokedFencedEnvironmentStopsExecutor(t *testing.T) {
 			if flagged {
 				_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
 			} else {
-				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+				revokeDefault(profiles)
 			}
 			pod := terminalExecutor()
 			pod.Status = corev1.PodStatus{Phase: corev1.PodRunning}
@@ -97,7 +97,7 @@ func TestRevokedFencedEnvironmentWithTerminalPodCanRecoverAndRetire(t *testing.T
 			if flagged {
 				_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
 			} else {
-				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+				revokeDefault(profiles)
 			}
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 			pod := terminalExecutor()
@@ -195,7 +195,7 @@ func TestMissingRevokedExecutorCannotProveTermination(t *testing.T) {
 	env := lifecycleAdminEnvironment(3, []any{})
 	_ = unstructured.SetNestedField(env.Object, "FenceUnknown", "status", "fenceState")
 	profiles := testProfiles()
-	profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	revokeDefault(profiles)
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	kube := kubefake.NewSimpleClientset(retainedPVC())
 	r := NewReconciler(client, kube, "ns", profiles)
@@ -221,7 +221,7 @@ func TestPendingEnsureAfterDeprecationAndRevocation(t *testing.T) {
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	store := NewStore(client, "ns", profiles)
-	revision := profiles.defaultRevision["go"]
+	revision := profiles.DefaultRevision("go")
 	first, err := store.EnsurePendingOwnedRevision(
 		t.Context(),
 		"client",
@@ -237,7 +237,7 @@ func TestPendingEnsureAfterDeprecationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profiles.eligibility["go"][revision] = TemplatePolicy{Deprecated: true}
+	profiles.current().eligibility["go"][revision] = TemplatePolicy{Deprecated: true}
 	again, err := store.EnsurePendingOwnedRevision(
 		t.Context(),
 		"client",
@@ -271,7 +271,7 @@ func TestPendingEnsureAfterDeprecationAndRevocation(t *testing.T) {
 	if !codeIs(err, kubernetes.CodeNotFound) {
 		t.Fatalf("new allocation after deprecation: %v", err)
 	}
-	profiles.eligibility["go"][revision] = TemplatePolicy{Revoked: true}
+	profiles.current().eligibility["go"][revision] = TemplatePolicy{Revoked: true}
 	_, err = store.EnsurePendingOwnedRevision(
 		t.Context(),
 		"client",
@@ -310,10 +310,10 @@ func TestForeignPrivateRequestsDoNotDiscloseRunOrTemplateState(t *testing.T) {
 					unstructured.RemoveNestedField(env.Object, "status", "activeRun")
 				}
 				if state == "revoked" {
-					profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+					revokeDefault(profiles)
 				}
 				if state == "missing-definition" {
-					delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+					delete(profiles.current().revisions["go"], profiles.DefaultRevision("go"))
 				}
 				objects := []runtime.Object{env}
 				if state == "absent" {
@@ -364,11 +364,11 @@ func TestMatchingOwnerSeesActualRunAndTemplateState(t *testing.T) {
 			case "idle":
 				unstructured.RemoveNestedField(env.Object, "status", "activeRun")
 			case "revoked":
-				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+				revokeDefault(profiles)
 			case "revoked-flag":
 				_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
 			case "missing-definition":
-				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+				delete(profiles.current().revisions["go"], profiles.DefaultRevision("go"))
 			}
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 			h := NewHandler(
@@ -391,13 +391,13 @@ func codeIs(err error, code kubernetes.ErrorCode) bool {
 func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
 	profiles := testProfiles()
-	revision := profiles.defaultRevision["go"]
-	otherProfile := profiles.revisions["go"][revision]
+	revision := profiles.DefaultRevision("go")
+	otherProfile := profiles.current().revisions["go"][revision]
 	otherProfile.Spec.Image = "example@sha256:" + strings.Repeat("c", 64)
 	other := fixtureRevision(t, otherProfile.Spec)
 	otherProfile.Digest = templateDigest(other)
-	profiles.revisions["go"][other] = otherProfile
-	profiles.eligibility["go"][other] = TemplatePolicy{}
+	profiles.current().revisions["go"][other] = otherProfile
+	profiles.current().eligibility["go"][other] = TemplatePolicy{}
 	env := &unstructured.Unstructured{
 		Object: map[string]any{
 			"apiVersion": "execution.mecatl.dev/v1alpha1",
@@ -415,7 +415,7 @@ func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 				"requestFingerprint": "old-fp",
 				"templateID":         "go",
 				"desired":            "Active",
-			}, profiles.revisions["go"][revision].Spec),
+			}, profiles.current().revisions["go"][revision].Spec),
 		},
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
@@ -461,10 +461,10 @@ func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 func TestCompetingPendingEnsureCannotInitializeWinnersReference(t *testing.T) {
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
 	profiles := testProfiles()
-	revision := profiles.defaultRevision["go"]
+	revision := profiles.DefaultRevision("go")
 	other := "v1-other-revision"
-	profiles.revisions["go"][other] = profiles.revisions["go"][revision]
-	profiles.eligibility["go"][other] = TemplatePolicy{}
+	profiles.current().revisions["go"][other] = profiles.current().revisions["go"][revision]
+	profiles.current().eligibility["go"][other] = TemplatePolicy{}
 	env := &unstructured.Unstructured{
 		Object: map[string]any{
 			"apiVersion": "execution.mecatl.dev/v1alpha1",
@@ -482,7 +482,7 @@ func TestCompetingPendingEnsureCannotInitializeWinnersReference(t *testing.T) {
 				"requestFingerprint": "winner-fp",
 				"templateID":         "go",
 				"desired":            "Active",
-			}, profiles.revisions["go"][revision].Spec),
+			}, profiles.current().revisions["go"][revision].Spec),
 		},
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)

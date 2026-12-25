@@ -267,7 +267,7 @@ func TestReconcilerReplacesIdleOutdatedExecutorsUnderACap(t *testing.T) {
 }
 
 func TestHeldRejectedUpgradesDoNotConsumeTheCap(t *testing.T) {
-	rejected := testProfiles().byName["go"].Spec
+	rejected := testProfiles().current().byName["go"].Spec
 	rejected.MaxFileBytes = 64 << 20
 	for name, tc := range map[string]struct {
 		mutate func(*unstructured.Unstructured)
@@ -379,8 +379,8 @@ func TestUnsafeOutdatedEnvironmentsAreNotReplaced(t *testing.T) {
 	for name, tc := range map[string]unsafeCase{
 		"revoked": {
 			mutate: func(f *upgradeFixture, _ *unstructured.Unstructured) {
-				revision := f.r.profiles.defaultRevision["go"]
-				f.r.profiles.eligibility["go"][revision] = TemplatePolicy{Revoked: true}
+				revision := f.r.profiles.DefaultRevision("go")
+				f.r.profiles.current().eligibility["go"][revision] = TemplatePolicy{Revoked: true}
 			},
 			refusal: templateRevokedMessage,
 		},

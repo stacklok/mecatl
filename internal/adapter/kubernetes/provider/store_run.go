@@ -74,7 +74,7 @@ func (s *Store) RecheckAuthority(
 	if err != nil {
 		return err
 	}
-	// Replicas started with the revised template file report revocation here.
+	// Another replica may have recorded a revocation this snapshot lacks.
 	if conditionFalseFor(o, "Ready", "InvalidTemplate") {
 		return &kubernetes.Error{
 			Code:    kubernetes.CodeNotReady,

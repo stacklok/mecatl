@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -48,22 +49,47 @@ type ProfileSpec struct {
 	Capabilities []string `yaml:"capabilities,omitempty" json:"capabilities"`
 }
 
-// Profiles is a validated immutable profile registry.
+// Profiles pairs the live template catalog with per-replica executor settings.
 type Profiles struct {
-	byName          map[string]resolvedProfile
-	defaultRevision map[string]string
-	// revisions contains every operator-retained execution definition, including
-	// definitions no longer eligible for new bindings.
-	revisions              map[string]map[string]resolvedProfile
-	eligibility            map[string]map[string]TemplatePolicy
-	retention              map[string]map[string]WorkspaceRetention
-	capacityLimit          map[string]int
-	catalog                map[string]map[string]TemplateDisplay
-	history                map[string]map[string]ProfileSpec
+	catalog                atomic.Pointer[templateCatalog]
 	executorServiceAccount string
 	executorTrust          ExecutorTrust
 	executorKeepalive      kubernetes.ExecutorKeepalive
 	executorImage          string
+}
+
+// templateCatalog is one immutable snapshot of the operator's catalog ConfigMap.
+type templateCatalog struct {
+	byName          map[string]resolvedProfile
+	defaultRevision map[string]string
+	// revisions contains every operator-retained execution definition, including
+	// definitions no longer eligible for new bindings.
+	revisions     map[string]map[string]resolvedProfile
+	eligibility   map[string]map[string]TemplatePolicy
+	retention     map[string]map[string]WorkspaceRetention
+	capacityLimit map[string]int
+	display       map[string]map[string]TemplateDisplay
+	history       map[string]map[string]ProfileSpec
+	source        map[string]string
+}
+
+var emptyCatalog = &templateCatalog{}
+
+func newProfiles(c *templateCatalog) *Profiles {
+	p := &Profiles{}
+	p.catalog.Store(c)
+	return p
+}
+
+// current returns the snapshot every read in one decision must share.
+func (p *Profiles) current() *templateCatalog {
+	if p == nil {
+		return emptyCatalog
+	}
+	if c := p.catalog.Load(); c != nil {
+		return c
+	}
+	return emptyCatalog
 }
 
 // WithExecutorServiceAccount sets the chart-owned identity for Pod construction and validation.
@@ -309,29 +335,24 @@ func positiveQuantity(profile, field, value string) (resource.Quantity, error) {
 
 //nolint:unparam // Production callers use the sole configured legacy profile; tests cover other names.
 func (p *Profiles) get(name string) (resolvedProfile, bool) {
-	if p == nil {
-		return resolvedProfile{}, false
-	}
-	v, ok := p.byName[name]
+	v, ok := p.current().byName[name]
 	return v, ok
 }
 
 func (p *Profiles) clusterResources() (runtimeClasses, storageClasses []string) {
-	if p == nil {
-		return nil, nil
-	}
-	runtimes := make(map[string]struct{}, len(p.byName))
-	storage := make(map[string]struct{}, len(p.byName))
-	for id, revisions := range p.revisions {
+	c := p.current()
+	runtimes := make(map[string]struct{}, len(c.byName))
+	storage := make(map[string]struct{}, len(c.byName))
+	for id, revisions := range c.revisions {
 		for revision, template := range revisions {
-			if p.eligibility[id][revision] != (TemplatePolicy{}) {
+			if c.eligibility[id][revision] != (TemplatePolicy{}) {
 				continue
 			}
 			runtimes[template.Spec.RuntimeClassName] = struct{}{}
 			storage[template.Spec.StorageClass] = struct{}{}
 		}
 	}
-	for _, profile := range p.byName {
+	for _, profile := range c.byName {
 		runtimes[profile.Spec.RuntimeClassName] = struct{}{}
 		storage[profile.Spec.StorageClass] = struct{}{}
 	}

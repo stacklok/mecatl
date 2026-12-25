@@ -210,18 +210,18 @@ func TestExecutorDriftCheckCoversTheExecutorImage(t *testing.T) {
 func TestTemplatesWithDifferentImagesShareTheExecutorImage(t *testing.T) {
 	first := testProfiles()
 	second := testProfiles()
-	profile := second.byName["go"]
+	profile := second.current().byName["go"]
 	profile.Spec.Image = "example@sha256:" + strings.Repeat("c", 64)
 	revision, err := CanonicalTemplateRevision(profile.Spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	profile.Digest = "sha256:" + strings.TrimPrefix(revision, "v1-")
-	second.byName["go"] = profile
-	second.defaultRevision["go"] = revision
-	second.revisions["go"] = map[string]resolvedProfile{revision: profile}
-	second.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
-	second.retention["go"] = map[string]WorkspaceRetention{revision: WorkspaceRetain}
+	second.current().byName["go"] = profile
+	second.current().defaultRevision["go"] = revision
+	second.current().revisions["go"] = map[string]resolvedProfile{revision: profile}
+	second.current().eligibility["go"] = map[string]TemplatePolicy{revision: {}}
+	second.current().retention["go"] = map[string]WorkspaceRetention{revision: WorkspaceRetain}
 	secondEnv := testEnvironment()
 	setTestRecipe(secondEnv, profile.Spec)
 

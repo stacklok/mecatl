@@ -156,3 +156,43 @@ func TestChartExecutorImageChangesNoTemplateRevision(t *testing.T) {
 		t.Fatalf("provider args = %q", args)
 	}
 }
+
+func TestProviderWatchesTheTemplatesConfigMapThroughTheAPI(t *testing.T) {
+	objects, err := renderLifetime(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, _ := unstructured.NestedMap(
+		objects["Deployment/test-mecatl-execution"],
+		"spec",
+		"template",
+		"spec",
+	)
+	container := spec["containers"].([]any)[0].(map[string]any)
+	args, _, _ := unstructured.NestedStringSlice(container, "args")
+	if !slices.Contains(args, "--templates-configmap=test-mecatl-execution-templates") {
+		t.Fatalf("provider args: %v", args)
+	}
+	for _, m := range container["volumeMounts"].([]any) {
+		if m.(map[string]any)["subPath"] != nil {
+			t.Fatalf("provider keeps a subPath mount: %v", m)
+		}
+	}
+	for _, v := range spec["volumes"].([]any) {
+		if v.(map[string]any)["configMap"] != nil {
+			t.Fatalf("provider still mounts a ConfigMap: %v", v)
+		}
+	}
+	rules, _, _ := unstructured.NestedSlice(objects["Role/test-mecatl-execution"], "rules")
+	for _, r := range rules {
+		names, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "resourceNames")
+		verbs, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "verbs")
+		if slices.Contains(names, "test-mecatl-execution-templates") {
+			if len(names) != 1 || !slices.Equal(verbs, []string{"get", "list", "watch"}) {
+				t.Fatalf("templates ConfigMap RBAC is not read-only: %v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("provider cannot watch the templates ConfigMap")
+}

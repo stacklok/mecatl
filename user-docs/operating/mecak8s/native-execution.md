@@ -318,7 +318,9 @@ The provider checks RuntimeClasses and StorageClasses used by selectable
 revisions and by **any existing allocation**, including allocations of deprecated
 or revoked revisions. It skips ineligible retained definitions with no
 allocations. These are global startup checks: one missing required class blocks
-the provider, not just that revision's allocations. RuntimeClasses must have no
+the provider, not just that revision's allocations. After a template change,
+the provider still loads the new catalog and logs `execution template catalog
+names unavailable cluster classes` when one is missing. RuntimeClasses must have no
 scheduling selectors or tolerations; only an operator template may define
 executor scheduling. The chart grants cluster-scoped `get` only for names in
 pinned revisions, with no cluster-wide list or watch access.
@@ -417,6 +419,16 @@ with a Lease named `mecatl-exec-<ID>-slot-<n>`, owned by that environment. The
 combined rendered templates ConfigMap has a Kubernetes 1 MiB data limit. The
 1,000-workspace example is a budgeting example, not a measured throughput
 guarantee. A large declared quota cannot override that byte limit.
+
+The provider reads the templates ConfigMap through the Kubernetes API and
+watches it, so a template change applied with `helm upgrade` reaches every
+running replica within seconds, without a restart. Until a replica loads a new
+revision, creating a session for that revision on it fails with the retryable
+`503 placement_unavailable`. Existing environments keep running from the recipe
+recorded on them, so a replica never treats a revision missing from its catalog
+as revoked. If the ConfigMap holds a catalog the provider can't load, each
+replica keeps its last valid catalog and logs
+`execution template catalog rejected`.
 
 ### Set withdrawal intervals
 
