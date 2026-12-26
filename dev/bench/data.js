@@ -490104,6 +490104,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798321614891,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8e58e5a59efedbe8b90bbd8147c20af210df0a9c",
+          "message": "docs: use HEAD~N instead of origin/main in DCO rebase snippet (#3460)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-26T21:39:32Z",
+          "tree_id": "0bd2aec351ce05be30e2ed25a95db3cfa072269f",
+          "url": "https://github.com/stacklok/mecatl/commit/8e58e5a59efedbe8b90bbd8147c20af210df0a9c"
+        },
+        "date": 1798322460287,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -705796,6 +705830,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798322454000,
+  "lastUpdate": 1798322461179,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
