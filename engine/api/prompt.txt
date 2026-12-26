@@ -3,12 +3,12 @@
     ifacemethod func (CommandPostExpansionSource).CommandBodyWithPost(ctx context.Context, name string) (body string, post string, found bool, err error)
     ifacemethod func (CommandSource).CommandBody(ctx context.Context, name string) (body string, found bool, err error)
     ifacemethod func (CommandSource).ListCommands(ctx context.Context) ([]Command, error)
-    ifacemethod func (InstructionAdmitter).AdmitPersistedInstruction(meta session.InstructionMeta) bool
     ifacemethod func (InstructionAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     ifacemethod func (MemoryIndexSource).Index(ctx context.Context) ([]tool.MemoryEntry, error)
     ifacemethod func (OperatorProfileSource).List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)
     ifacemethod func (RulesSource).ListRules(ctx context.Context) ([]Rule, error)
     ifacemethod func (RunInstructionBinder).BindRun() InstructionAssembler
+    ifacemethod func (ScopedInstructionDiscoverer).AdmitPersistedInstruction(meta session.InstructionMeta) bool
     ifacemethod func (ScopedInstructionDiscoverer).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     ifacemethod func (ScopedInstructionDiscoverer).TargetScoped() bool
     ifacemethod func (SoulSource).Load(ctx context.Context) (string, error)
@@ -78,7 +78,6 @@ type CommandSource interface{CommandBody(ctx context.Context, name string) (body
 type Config struct{Role string; Tone string; Safety string; CommitCoauthor *bool; Tools []tool.ToolSpec; Env Env; OperatorProfile OperatorProfileConfig; ProjectInstructionHierarchy bool; PlanApprovalUnavailable bool}
 type DirCommandExpander struct{}
 type Env struct{Cwd string; OS string; Model string; Date string; Mode string; Shell string; GitStatus string}
-type InstructionAdmitter interface{AdmitPersistedInstruction(meta session.InstructionMeta) bool}
 type InstructionAssembler interface{Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)}
 type InstructionManifest struct{Kind string; Provenance string; SourceID string; Directory session.ExecPath; File session.SourcePath; Partial bool; Omitted bool; HasGuidance bool; NoticeKind session.InstructionNoticeKind}
 type Layered struct{StablePrefix string; VolatileSuffix string}
@@ -95,7 +94,7 @@ type RuleOrigin string
 type RulesAssembler struct{Src RulesSource; MaxBytes int; MaxCount int}
 type RulesSource interface{ListRules(ctx context.Context) ([]Rule, error)}
 type RunInstructionBinder interface{BindRun() InstructionAssembler}
-type ScopedInstructionDiscoverer interface{DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error); TargetScoped() bool}
+type ScopedInstructionDiscoverer interface{AdmitPersistedInstruction(meta session.InstructionMeta) bool; DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error); TargetScoped() bool}
 type SoulAssembler struct{Src SoulSource}
 type SoulSource interface{Load(ctx context.Context) (string, error)}
 type SourceExpander struct{}

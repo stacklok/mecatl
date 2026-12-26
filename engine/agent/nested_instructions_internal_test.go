@@ -38,8 +38,8 @@ func TestMidRunNestedDeliveryBumpsReviewPrincipalRevision(t *testing.T) {
 	r.noteInstructionTargets(ws.Root(), session.NewToolCall("read", "Read", []byte(`{"path":"engine/file.txt"}`)))
 	e.flushPendingInstructions(t.Context(), r, sess)
 	facts, _, after := r.reviewRoot.principalSnapshotWithRevision()
-	if after != before+1 || len(facts) != 2 || facts[1].Kind != "admitted_project_instruction" || facts[1].Ref != "instruction-1" || !facts[1].PositiveVerdict {
-		t.Fatalf("revision %d -> %d facts=%+v", before, after, facts)
+	if after != before+1 || len(facts) != 2 || facts[1].Kind != "admitted_project_instruction" || facts[1].Ref != "instruction-1" || facts[1].PositiveVerdict {
+		t.Fatalf("revision %d -> %d facts=%+v (want mid-run delivery visible with PositiveVerdict=false)", before, after, facts)
 	}
 	if len(r.fragments) != 1 {
 		t.Fatalf("mid-run delivery mutated turn-0 fragments: %v", r.fragments)
@@ -47,6 +47,26 @@ func TestMidRunNestedDeliveryBumpsReviewPrincipalRevision(t *testing.T) {
 	e.flushPendingInstructions(t.Context(), r, sess) // clean: no work, no bump
 	if _, _, clean := r.reviewRoot.principalSnapshotWithRevision(); clean != after {
 		t.Fatalf("clean flush bumped revision %d -> %d", after, clean)
+	}
+
+	// Next run: the previously persisted nested instruction was already present
+	// at run start, so it now receives PositiveVerdict=true while a newly
+	// discovered nested instruction in the new run stays advisory (false), even
+	// when no prior review established the review root before the mid-run write.
+	if err := ws.Write(t.Context(), "sub/AGENTS.md", []byte("SUB-RULES")); err != nil {
+		t.Fatal(err)
+	}
+	r2 := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
+	e.initRunInstructions(t.Context(), r2, sess, env)
+	e.buildRequest(t.Context(), r2, sess, env)
+	r2.noteInstructionTargets(ws.Root(), session.NewToolCall("write", "Write", []byte(`{"path":"sub/AGENTS.md","content":"SUB-RULES"}`)))
+	e.flushPendingInstructions(t.Context(), r2, sess)
+	facts2, _, _ := r2.reviewRoot.principalSnapshotWithRevision()
+	if len(facts2) != 3 {
+		t.Fatalf("run 2 facts = %+v, want 3 (root + pre-run engine + mid-run sub)", facts2)
+	}
+	if !facts2[0].PositiveVerdict || !facts2[1].PositiveVerdict || facts2[2].PositiveVerdict {
+		t.Fatalf("run 2 PositiveVerdict = [%v %v %v], want [true true false]", facts2[0].PositiveVerdict, facts2[1].PositiveVerdict, facts2[2].PositiveVerdict)
 	}
 }
 

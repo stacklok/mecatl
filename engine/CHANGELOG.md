@@ -26,9 +26,9 @@ API snapshots live in [`engine/api/`](./api/).
   `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
   Added (minor).
 - **Scoped instruction discovery and admission**: adds
-  `prompt.ScopedInstructionDiscoverer`, `prompt.RunInstructionBinder`,
-  `prompt.InstructionAdmitter` (`AdmitPersistedInstruction(session.InstructionMeta) bool`),
-  `prompt.HasScopedDiscovery`, `prompt.BindRun`,
+  `prompt.ScopedInstructionDiscoverer` (including
+  `AdmitPersistedInstruction(session.InstructionMeta) bool`),
+  `prompt.RunInstructionBinder`, `prompt.HasScopedDiscovery`, `prompt.BindRun`,
   `prompt.DiscoverScopesWithManifest`, `prompt.AdmitPersistedInstruction`,
   `prompt.RootAssembler.DiscoverScopes`,
   `prompt.RootAssembler.AdmitPersistedInstruction`,

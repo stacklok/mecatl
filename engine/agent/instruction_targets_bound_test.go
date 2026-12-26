@@ -145,6 +145,9 @@ func (a recordingTargetAssembler) DiscoverScopes(ctx context.Context, dirs []ses
 	*a.batches = append(*a.batches, append([]session.ExecPath(nil), dirs...))
 	return a.root.DiscoverScopes(ctx, dirs, state, limit)
 }
+func (a recordingTargetAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+	return a.root.AdmitPersistedInstruction(meta)
+}
 
 type countedTargetWorkspace struct {
 	*memfs.Workspace

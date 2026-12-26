@@ -543,6 +543,10 @@ func (a *failingRefreshInstructions) DiscoverScopes(context.Context, []session.E
 	return nil, nil, errors.New("PRIVATE-SOURCE-FAILURE")
 }
 
+func (*failingRefreshInstructions) AdmitPersistedInstruction(session.InstructionMeta) bool {
+	return false
+}
+
 func (a *failingRefreshInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	a.calls++
 	if a.calls > 1 {

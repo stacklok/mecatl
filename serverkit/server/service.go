@@ -3387,7 +3387,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 	var carrySnap []session.Message
 	var carried carriedAuthority
 	if opts.sourceSessionID != "" {
-		snap, srcOwner, sourceCarried, err := s.validateCarryover(ctx, opts.sourceSessionID, sel.ProviderID)
+		snap, srcOwner, sourceCarried, err := s.validateCarryover(ctx, opts.sourceSessionID, sel.ProviderID, placement.Ref)
 		if err != nil {
 			return nil, err
 		}
@@ -5860,7 +5860,7 @@ func (s *Service) LoadSession(ctx context.Context, id session.SessionID) (*sessi
 // default). The model is intentionally NOT compared: a model mismatch within a
 // provider is the point of the /models picker switch, so a same-provider
 // model change is permitted; a cross-provider model change strips and replays.
-func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID, newProviderID string) ([]session.Message, *session.Principal, carriedAuthority, error) {
+func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID, newProviderID string, targetEnv session.EnvironmentRef) ([]session.Message, *session.Principal, carriedAuthority, error) {
 	src, err := s.loadAndReopen(ctx, srcID)
 	if err != nil {
 		return nil, nil, carriedAuthority{}, err
@@ -5876,7 +5876,7 @@ func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID
 	srcOwner := src.Owner
 	srcAuthority, srcAuthorityBound := src.BoundAuthority()
 	brokerKeys, brokerKeysPresent := src.WorkspaceEnrollmentBrokerKeys()
-	return s.providerCarryoverSnapshot(src, newProviderID), srcOwner, carriedAuthority{
+	return s.providerCarryoverSnapshot(src, newProviderID, targetEnv), srcOwner, carriedAuthority{
 		authority:         srcAuthority,
 		bound:             srcAuthorityBound,
 		brokerKeys:        brokerKeys,
@@ -5884,7 +5884,7 @@ func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID
 	}, nil
 }
 
-func (s *Service) providerCarryoverSnapshot(src *session.Session, newProviderID string) []session.Message {
+func (s *Service) providerCarryoverSnapshot(src *session.Session, newProviderID string, targetEnv session.EnvironmentRef) []session.Message {
 	defaultProv := s.cfg.DefaultResolvedModel.ProviderID
 	srcProv := src.ProviderID
 	if srcProv == "" {
@@ -5895,6 +5895,12 @@ func (s *Service) providerCarryoverSnapshot(src *session.Session, newProviderID 
 		newProv = defaultProv
 	}
 	snap := session.ForkSnapshot(src.Conversation)
+	// Cross-environment carryover drops persisted project instructions so the
+	// target workspace discovers its own nested guidance instead of inheriting
+	// the source workspace's scopes under a matching binding SourceID.
+	if src.EnvironmentRef != targetEnv {
+		snap, _ = session.StripProjectInstructions(snap, nil)
+	}
 	if srcProv == newProv {
 		return snap
 	}
