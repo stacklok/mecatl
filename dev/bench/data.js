@@ -489746,6 +489746,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798320768938,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd657fdf2bf5c0af23a378013287a76528b6e249",
+          "message": "docs: add DCO policy to CONTRIBUTING.md and PR template (#3459)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-26T21:20:31Z",
+          "tree_id": "5c4ced0b66f2cd65091d1d9f70a6d76612a4beb7",
+          "url": "https://github.com/stacklok/mecatl/commit/bd657fdf2bf5c0af23a378013287a76528b6e249"
+        },
+        "date": 1798321614891,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -705285,6 +705319,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798321609617,
+  "lastUpdate": 1798321615935,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
