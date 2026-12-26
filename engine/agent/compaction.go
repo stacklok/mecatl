@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -133,9 +135,12 @@ func (h HeuristicCompactor) Compact(_ context.Context, conv *session.Conversatio
 		out = append(out, goal)
 	}
 
-	// Synthesise the summary message listing touched paths.
+	// Synthesise the summary message listing touched paths, then re-deliver any
+	// nested project-instruction message the cut dropped so guidance survives.
 	summary := buildSummary(paths)
+	carried := carryForwardNestedInstructions(msgs, out, tail)
 	out = append(out, session.NewUserMessage(summary))
+	out = append(out, carried...)
 
 	// Preserve the tail verbatim, but truncate any oversized tool-result bodies
 	// so old file dumps do not dominate the kept window.
@@ -151,6 +156,49 @@ func (h HeuristicCompactor) Compact(_ context.Context, conv *session.Conversatio
 	}
 
 	return out, summary, session.AuxiliaryUsage{}, nil
+}
+
+// carryForwardNestedInstructions returns the persisted nested
+// project-instruction messages of original whose InstructionKey is absent from
+// every kept slice, so compaction does not silently drop delivered guidance
+// (the root fragments are ephemeral and never in history). Notices are not
+// carried. Per InstructionKey the LATEST delivery wins; results keep the order
+// of those winning deliveries, with a cloned InstructionMeta so they never
+// alias the original history. It returns nil when nothing was dropped.
+func carryForwardNestedInstructions(original []session.Message, keptSlices ...[]session.Message) []session.Message {
+	kept := map[session.InstructionKey]bool{}
+	for _, slice := range keptSlices {
+		for _, m := range slice {
+			if isPersistedNestedInstruction(m) {
+				kept[m.Instruction.InstructionKey] = true
+			}
+		}
+	}
+	var lastIdx map[session.InstructionKey]int
+	for i, m := range original {
+		if !isPersistedNestedInstruction(m) {
+			continue
+		}
+		key := m.Instruction.InstructionKey
+		if kept[key] {
+			continue
+		}
+		if lastIdx == nil {
+			lastIdx = map[session.InstructionKey]int{}
+		}
+		lastIdx[key] = i
+	}
+	if len(lastIdx) == 0 {
+		return nil
+	}
+	idxs := slices.Sorted(maps.Values(lastIdx))
+	out := make([]session.Message, 0, len(idxs))
+	for _, i := range idxs {
+		m := original[i]
+		m.Instruction = m.Instruction.Clone()
+		out = append(out, m)
+	}
+	return out
 }
 
 // snapCutToTurnBoundary clamps cut to [0,len(msgs)] and then advances it past any
@@ -238,14 +286,15 @@ func snapCutToRecentUserTurn(msgs []session.Message, cut int, floor int) int {
 //     the markers live there as session.CompactionSummaryMarker /
 //     session.Tier4SummaryMarker) — this arm is LOAD-BEARING: a re-compaction must
 //     not anchor the pin/back-snap on a PRIOR summary;
-//   - turn-0 context fragments (project instructions / soul / memory index / user
-//     model), recognised by prompt.IsInjectedTurn0Fragment. These fragments are
-//     EPHEMERAL — prepended to the request per-run, never persisted
-//     into Conversation.Messages — so they normally do not appear here at all. This
-//     arm is therefore DEFENSE-IN-DEPTH: it keeps the predicate correct for any
-//     legacy/persisted history that still carries injected fragments (e.g. a
-//     session snapshotted before the ephemeral cutover) so the pin never anchors on
-//     a stray fragment instead of the user's real goal.
+//   - turn-0 context fragments (project instructions / soul / memory index /
+//     user model), recognised by prompt.IsInjectedTurn0Fragment, which matches
+//     the CURRENT rendered fragment forms (e.g. "<project-instructions "), not
+//     any older pre-ephemeral text. These fragments are EPHEMERAL — prepended
+//     to the request per-run, never persisted into Conversation.Messages — so
+//     they normally do not appear here at all. This arm is therefore
+//     DEFENSE-IN-DEPTH: it keeps the predicate correct if a persisted history
+//     ever carries a currently-rendered fragment, so the pin never anchors on
+//     it instead of the user's real goal.
 //
 // Without the synthesised-summary skip the pin would anchor on the FIRST RoleUser
 // message — which on a re-compaction could be a prior summary, or in legacy
@@ -255,12 +304,13 @@ func snapCutToRecentUserTurn(msgs []session.Message, cut int, floor int) int {
 // a positional "first N" cannot work; the anchor must be
 // content-identified.
 func isGenuineUserTurn(m session.Message) bool {
-	// Widens session.IsGenuineUserPrompt with the prompt.IsInjectedTurn0Fragment
-	// arm (defense-in-depth for legacy persisted fragments; turn-0 fragments are
-	// ephemeral so they don't appear in persisted history today, but
-	// this arm keeps the predicate sound if that ever changes). The two predicates
-	// MUST agree on every persisted message — session.IsGenuineUserPrompt is the
-	// subset the title's read-time consumers (DeriveTitle, eventsource.Fold) use.
+	// Widens session.IsGenuineUserPrompt with prompt.IsInjectedTurn0Fragment
+	// (defense-in-depth for currently-rendered fragments; turn-0 fragments are
+	// ephemeral so they don't appear in persisted history today, but this arm
+	// keeps the predicate sound if that ever changes). The two predicates MUST
+	// agree on every persisted message — session.IsGenuineUserPrompt is the
+	// subset the title's read-time consumers (DeriveTitle, eventsource.Fold)
+	// use.
 	return session.IsGenuineUserPrompt(m) && !prompt.IsInjectedTurn0Fragment(m.Text)
 }
 

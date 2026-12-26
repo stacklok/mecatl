@@ -609,6 +609,7 @@ func (f *folder) consumeHistoryEvent(ev session.Event) {
 		if msg.UserPromptProvenance == session.UserPromptProvenanceUnknown && ev.UserPrompt.Synthetic {
 			msg.UserPromptProvenance = session.UserPromptProvenanceHarness
 		}
+		msg.Instruction = ev.UserPrompt.Instruction.Clone()
 		f.messages = append(f.messages, msg)
 		if f.firstGenuineText == "" && session.IsGenuineUserPrompt(msg) && strings.TrimSpace(msg.Text) != "" {
 			f.firstGenuineText = msg.Text

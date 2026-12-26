@@ -1,5 +1,6 @@
     method func (*Conversation).Append(m Message)
     method func (*Conversation).Len() int
+    method func (*InstructionMeta).Clone() *InstructionMeta
     method func (*Principal).Clone() *Principal
     method func (*Principal).IdentityWellFramed() bool
     method func (*Principal).SameIdentity(other *Principal) bool
@@ -38,6 +39,7 @@
     method func (*Session).RecordAssistant(m Message) error
     method func (*Session).RecordAuxiliaryUsage(usage AuxiliaryUsage)
     method func (*Session).RecordFailureMetadata(metadata RetryMetadata) error
+    method func (*Session).RecordHarnessInstruction(text string, meta InstructionMeta) error
     method func (*Session).RecordHarnessPrompt(text string) error
     method func (*Session).RecordLastError(cause string) error
     method func (*Session).RecordLatestContextOccupancy(occupancy ContextOccupancy)
@@ -66,6 +68,7 @@
     method func (*Session).RestoreTokenUsage(usage map[UsageKind]TokenUsage)
     method func (*Session).RestoreWorkspaceEnrollmentBrokerKeys(keys []string, present bool) error
     method func (*Session).ResumeWith() (PendingAsk, error)
+    method func (*Session).RevokeProjectInstructions(keepSource func(sourceID string) bool) (bool, error)
     method func (*Session).RunID() string
     method func (*Session).RunOwner() *Principal
     method func (*Session).SeedHistory(messages []Message) error
@@ -94,6 +97,8 @@
     method func (EnvironmentRef).Valid() bool
     method func (GrantType).Valid() bool
     method func (IncarnationID).Valid() bool
+    method func (InstructionEntry).ContentBytes() int
+    method func (InstructionMeta).IsNotice() bool
     method func (InstructionSnapshot).MetadataBytes() int
     method func (Limits).WithDefaults(d Limits) Limits
     method func (PendingAuthorization).Clone() PendingAuthorization
@@ -184,6 +189,12 @@ const HookAdvisory HookDecision = "advisory"
 const HookBlocked HookDecision = "blocked"
 const HookInfo HookDecision = "info"
 const HookModified HookDecision = "modified"
+const InstructionNoticeContentBudget InstructionNoticeKind = "content_budget"
+const InstructionNoticeMetadataBudget InstructionNoticeKind = "metadata_budget"
+const InstructionNoticeOther InstructionNoticeKind = "other"
+const InstructionNoticeReplacementIncomplete InstructionNoticeKind = "replacement_incomplete"
+const InstructionNoticeUnavailable InstructionNoticeKind = "unavailable"
+const InstructionNoticeUnmapped InstructionNoticeKind = "unmapped"
 const MaxMediaBytes untyped int = 10485760
 const MaxPromptMediaBytes untyped int = 20971520
 const MaxPromptMediaParts untyped int = 16
@@ -342,6 +353,7 @@ func PrincipalFromClaims(claims map[string]any) *Principal
 func PrincipalFromContext(ctx context.Context) *Principal
 func PrincipalScopeHash(p *Principal) [32]byte
 func RepairToolResult(r ToolResult) ToolResult
+func StripProjectInstructions(messages []Message, keepSource func(sourceID string) bool) ([]Message, bool)
 func StripProviderState(messages []Message) []Message
 func ToValidUTF8(s string) string
 func ToolBlockText(b Content) string
@@ -378,6 +390,7 @@ type EnvironmentKind string
 type EnvironmentRef struct{Kind EnvironmentKind; ID string; Revision string}
 type Event struct{Type EventType; Seq int64; Turn int; Text string; Title *TitlePayload; ToolCall *ToolCall; ToolResult *ToolResult; Ask *PendingAsk; ModelRetry *ModelRetryPayload; RequestManifest *RequestManifestPayload; NetworkAttempt *NetworkAttemptPayload; Authorization *AuthorizationPayload; PlanContinuationFailure *PlanContinuationFailurePayload; Result *ResultPayload; TurnEnd *TurnEndPayload; Hook *HookPayload; Approval *ApprovalPayload; CompactionArchive *CompactionArchivePayload; UserPrompt *UserPromptPayload; Subagent *SubagentPayload; Team *TeamPayload; Parallel *ParallelPayload; RunID string; Actor *Principal; Schedule *SchedulePayload; Steer *SteerPayload}
 type EventType string
+type ExecPath string
 type ExecutionCapabilities struct{Files bool; Shell bool}
 type ExternalAuthorization struct{ID string; DisplayName string; Binding AuthorizationBinding; ExpiresAt time.Time}
 type ExternalBinding string
@@ -389,11 +402,14 @@ type GuardrailReviewPayload struct{ReviewID string; Job string; Assessment strin
 type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
-type InstructionScope struct{SourceID string; Directory string; File string; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool}
-type InstructionSnapshot struct{Directories []string; Scopes []InstructionScope; DiscoveryExhausted bool}
+type InstructionEntry struct{File SourcePath; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
+type InstructionKey struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""}
+type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
+type InstructionNoticeKind string
+type InstructionSnapshot struct{VisitedScopes map[ExecPath]struct{}; Entries map[InstructionKey]InstructionEntry; DiscoveryExhausted bool}
 type Limits struct{MaxTurns int; MaxToolCalls int; MaxConsecutiveFailures int}
 type MediaKind string
-type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance}
+type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance; Instruction *InstructionMeta}
 type ModelRetryPayload struct{Disposition RetryDisposition; Progress StreamProgress}
 type NetworkAttemptPayload struct{SessionID SessionID "json:\"session_id\""; RunSerial int64 "json:\"run_serial\""; Turn int "json:\"turn\""; Attempt int "json:\"attempt\""; MaxAttempts int "json:\"max_attempts\""; ElapsedMs int64 "json:\"elapsed_ms\""; RetryDisposition string "json:\"retry_disposition\""; StreamProgress string "json:\"stream_progress\""; Decision string "json:\"decision\""; SuppressionReason string "json:\"suppression_reason,omitempty\""; BackoffMs int64 "json:\"backoff_ms\""; FailureClass string "json:\"failure_class\""; HTTPStatus int "json:\"http_status,omitempty\""; InBandStatus int "json:\"in_band_status,omitempty\""; CorrelationKind string "json:\"correlation_kind,omitempty\""; CorrelationDigest string "json:\"correlation_digest,omitempty\""}
 type ParallelEventKind string
@@ -420,6 +436,7 @@ type Session struct{ID SessionID; State State; Mode PermissionMode; Conversation
 type SessionID string
 type SessionKind string
 type SessionRelationship struct{ScheduleName string "json:\"schedule_name,omitempty\""; OriginSessionID SessionID "json:\"origin_session_id,omitempty\""; OriginIncarnation IncarnationID "json:\"origin_incarnation,omitempty\""; ParentSessionID SessionID "json:\"parent_session_id,omitempty\""; ParentIncarnation IncarnationID "json:\"parent_incarnation,omitempty\""; CallID ToolCallID "json:\"call_id,omitempty\""; BranchIndex *int "json:\"branch_index,omitempty\""; TeamID string "json:\"team_id,omitempty\""; MemberName string "json:\"member_name,omitempty\""; DebugTargetID SessionID "json:\"debug_target_id,omitempty\""; DebugTargetIncarnation IncarnationID "json:\"debug_target_incarnation,omitempty\""}
+type SourcePath string
 type State string
 type SteerPayload struct{Text string; Parts []Content; MessageID string}
 type StopReason string
@@ -443,7 +460,7 @@ type Turn struct{Index int; Assistant Message; Results []ToolResult; Usage Usage
 type TurnEndPayload struct{Usage Usage; Estimated bool; DurationMs int64; TTFTMs int64; InterTokenMeanMs int64; InterTokenMaxMs int64}
 type Usage struct{InputTokens int; OutputTokens int; CacheReadTokens int; CacheWriteTokens int; ReasoningTokens int}
 type UsageKind string
-type UserPromptPayload struct{Text string; Parts []Content; Synthetic bool; Provenance UserPromptProvenance}
+type UserPromptPayload struct{Text string; Parts []Content; Synthetic bool; Provenance UserPromptProvenance; Instruction *InstructionMeta}
 type UserPromptProvenance string
 type WorkspaceEnrollmentID string
 var ErrIllegalTransition error

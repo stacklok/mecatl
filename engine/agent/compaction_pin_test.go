@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/stacklok/mecatl/engine/adapter/fstools"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/engine/adapter/sessnap"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
@@ -30,7 +33,7 @@ func renderTurn0Fragments(t *testing.T) []session.Message {
 			Key: "pref/runner", Value: "gotestsum", Description: "preferred test runner",
 		}}}},
 	)
-	msgs, _, err := asm.Assemble(context.Background(), nil, nil, 65536)
+	msgs, _, err := asm.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("assemble turn-0 fragments: %v", err)
 	}
@@ -151,7 +154,7 @@ func TestCascadeCompactorPinsGenuineGoalPastInjectedFragments(t *testing.T) {
 // fragment leads the message slice; assembly fires once per run (the per-run cache).
 func TestTurn0FragmentsEphemeralAcrossReopen(t *testing.T) {
 	ctx := context.Background()
-	const fragText = "Project instructions (AGENTS.md):\n\nthe house style"
+	const fragText = "<project-instructions path=\"AGENTS.md\" scope=\".\">\nthe house style\n</project-instructions>"
 	asm := &countingAssembler{msg: fragText}
 
 	var (
@@ -225,11 +228,9 @@ type countingAssembler struct {
 	msg    string
 }
 
-func (*countingAssembler) TargetScoped() bool { return false }
-
-func (a *countingAssembler) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a *countingAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	a.called++
-	return []session.Message{session.NewUserMessage(a.msg)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceCustom}}, nil
+	return []session.Message{session.NewUserMessage(a.msg)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom}}, nil
 }
 
 func countInjected(sess *session.Session) int {
@@ -246,9 +247,7 @@ func countInjected(sess *session.Session) int {
 // buildRequest's once-per-run fragment assembly.
 type erroringAssembler struct{ err error }
 
-func (erroringAssembler) TargetScoped() bool { return false }
-
-func (a erroringAssembler) Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a erroringAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return nil, nil, a.err
 }
 
@@ -311,3 +310,107 @@ func TestTurn0FragmentAssembleErrorIsFailSoft(t *testing.T) {
 }
 
 var errAssembleFailed = errors.New("assemble boom")
+
+// TestNestedInstructionSurvivesAutoCompaction drives maybeCompact through
+// Engine.Run: a nested instruction delivered earlier (live session, or a cold
+// restart whose in-memory discovery snapshot is empty) sits in the span the
+// compaction drops. It must be carried forward after the summary, root
+// AGENTS.md must stay only in the ephemeral turn-0 fragments, and a later Read
+// in the same directory must not re-deliver the scope.
+func TestNestedInstructionSurvivesAutoCompaction(t *testing.T) {
+	for _, cold := range []bool{false, true} {
+		name := "warm"
+		if cold {
+			name = "cold restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			ws := nestedInstructionWorkspace(t)
+			if err := ws.Write(t.Context(), "engine/other.txt", []byte("other")); err != nil {
+				t.Fatal(err)
+			}
+			instructions := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
+			first := newEngine(agent.Deps{
+				LLM:     mockllm.New(mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/file.txt"}`)), mockllm.TextTurn("done")),
+				Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: instructions,
+			})
+			sess := newSession(t, session.Limits{})
+			drain(first.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "read engine"}))
+			if len(persistedNestedInstructions(sess.Conversation.Messages)) != 1 {
+				t.Fatalf("nested instruction not delivered: %+v", sess.Conversation.Messages)
+			}
+			if cold {
+				snap, err := sessnap.Of(sess)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if sess, err = snap.Restore(); err != nil {
+					t.Fatal(err)
+				}
+				if len(sess.InstructionSnapshot().Entries) != 0 {
+					t.Fatal("discovery snapshot unexpectedly persisted")
+				}
+			}
+			if err := sess.Reopen(); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 30; i++ {
+				id := session.ToolCallID(fmt.Sprintf("big%d", i))
+				sess.Conversation.Append(session.NewAssistantMessage("", "", []session.ToolCall{
+					session.NewToolCall(id, "Read", json.RawMessage(`{"path":"engine/other.txt"}`)),
+				}))
+				sess.Conversation.Append(session.NewToolMessage(session.NewToolResult(id, strings.Repeat("data ", 120))))
+			}
+			sess.Conversation.Append(session.NewAssistantMessage("ok", "", nil))
+
+			var requests []port.LLMRequest
+			second := newEngine(agent.Deps{
+				LLM: mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { requests = append(requests, r) })},
+					mockllm.ToolCallTurn(toolCall("r2", "Read", `{"path":"engine/other.txt"}`)), mockllm.TextTurn("done")),
+				Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: instructions,
+				Compactor: agent.HeuristicCompactor{KeepLastTurns: 3}, ContextWindow: func() int { return 400 }, CompactionRatio: 0.8,
+			})
+			events := drain(second.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "continue"}))
+			if lastResult(t, events).Stop != session.StopEndTurn || len(requests) < 2 {
+				t.Fatalf("events=%v requests=%d", typesOf(events), len(requests))
+			}
+
+			var archived bool
+			for _, ev := range events {
+				if ev.Type == session.EvCompactionArchive {
+					for _, m := range ev.CompactionArchive.Replaced {
+						archived = archived || (m.Instruction != nil && strings.Contains(m.Text, "ENGINE-RULES"))
+					}
+				}
+			}
+			if !containsType(events, session.EvCompaction) || !archived {
+				t.Fatalf("compaction did not run over the nested instruction (archived=%v): %v", archived, typesOf(events))
+			}
+			for i, req := range requests {
+				if countRequestText(req, "ENGINE-RULES") != 1 || countRequestText(req, "ROOT-RULES") != 1 || !strings.Contains(req.Messages[0].Text, "ROOT-RULES") {
+					t.Fatalf("request %d: nested/root guidance not present exactly once (root in the turn-0 fragment): %v", i, req.Messages)
+				}
+			}
+			msgs := sess.Conversation.Messages
+			if got := persistedNestedInstructions(msgs); len(got) != 1 || !strings.Contains(got[0].Text, "ENGINE-RULES") {
+				t.Fatalf("persisted nested instructions = %+v", got)
+			}
+			for _, m := range msgs {
+				if strings.Contains(m.Text, "ROOT-RULES") {
+					t.Fatalf("root AGENTS.md leaked into the persisted conversation: %+v", m)
+				}
+			}
+			at := -1
+			for i, m := range msgs {
+				if m.Instruction != nil {
+					at = i
+				}
+			}
+			if at < 1 || !strings.HasPrefix(msgs[at-1].Text, session.CompactionSummaryMarker) {
+				t.Fatalf("nested instruction not carried right after the summary: idx=%d %+v", at, msgs)
+			}
+			if err := session.ValidateToolPairing(msgs); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

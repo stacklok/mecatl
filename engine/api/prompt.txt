@@ -3,11 +3,14 @@
     ifacemethod func (CommandPostExpansionSource).CommandBodyWithPost(ctx context.Context, name string) (body string, post string, found bool, err error)
     ifacemethod func (CommandSource).CommandBody(ctx context.Context, name string) (body string, found bool, err error)
     ifacemethod func (CommandSource).ListCommands(ctx context.Context) ([]Command, error)
-    ifacemethod func (InstructionAssembler).Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []InstructionManifest, error)
-    ifacemethod func (InstructionAssembler).TargetScoped() bool
+    ifacemethod func (InstructionAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     ifacemethod func (MemoryIndexSource).Index(ctx context.Context) ([]tool.MemoryEntry, error)
     ifacemethod func (OperatorProfileSource).List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)
     ifacemethod func (RulesSource).ListRules(ctx context.Context) ([]Rule, error)
+    ifacemethod func (RunInstructionBinder).BindRun() InstructionAssembler
+    ifacemethod func (ScopedInstructionDiscoverer).AdmitPersistedInstruction(meta session.InstructionMeta) bool
+    ifacemethod func (ScopedInstructionDiscoverer).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+    ifacemethod func (ScopedInstructionDiscoverer).TargetScoped() bool
     ifacemethod func (SoulSource).Load(ctx context.Context) (string, error)
     ifacemethod func (UserModelSource).Index(ctx context.Context) ([]tool.MemoryEntry, error)
     method func (*DirCommandExpander).Expand(ctx context.Context, input string) (string, bool, error)
@@ -17,24 +20,25 @@
     method func (*SourceExpander).Expand(ctx context.Context, input string) (string, bool, error)
     method func (*SourceExpander).List(ctx context.Context) ([]Command, error)
     method func (Layered).Render() string
-    method func (MemoryIndexAssembler).Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
-    method func (MemoryIndexAssembler).TargetScoped() bool
-    method func (MultiAssembler).Assemble(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+    method func (MemoryIndexAssembler).Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
+    method func (MultiAssembler).AdmitPersistedInstruction(meta session.InstructionMeta) bool
+    method func (MultiAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+    method func (MultiAssembler).BindRun() InstructionAssembler
+    method func (MultiAssembler).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     method func (MultiAssembler).TargetScoped() bool
     method func (NoopExpander).Expand(_ context.Context, input string) (string, bool, error)
     method func (NoopExpander).List(_ context.Context) ([]Command, error)
-    method func (RootAssembler).Assemble(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+    method func (RootAssembler).AdmitPersistedInstruction(meta session.InstructionMeta) bool
+    method func (RootAssembler).Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+    method func (RootAssembler).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
     method func (RootAssembler).TargetScoped() bool
-    method func (RulesAssembler).Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
-    method func (RulesAssembler).TargetScoped() bool
-    method func (SoulAssembler).Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
-    method func (SoulAssembler).TargetScoped() bool
-    method func (UserModelAssembler).Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
-    method func (UserModelAssembler).TargetScoped() bool
+    method func (RulesAssembler).Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
+    method func (SoulAssembler).Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
+    method func (UserModelAssembler).Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error)
 const DefaultOperatorProfileMaxBytes untyped int = 8192
 const DefaultOperatorProfileMaxEntries untyped int = 32
 const DefaultOperatorProfileMaxRunes untyped int = 4096
-const InstructionKindTurn0 untyped string = "instruction"
+const InstructionKind untyped string = "instruction"
 const InstructionProvenanceCustom untyped string = "custom"
 const InstructionProvenanceMemory untyped string = "memory"
 const InstructionProvenanceProject untyped string = "project"
@@ -44,15 +48,20 @@ const InstructionProvenanceUnknown untyped string = "unknown"
 const InstructionProvenanceUserModel untyped string = "user_model"
 const MaxCommandDescriptionRunes untyped int = 80
 const MaxRuleBytes untyped int = 20480
+const ProjectInstructionTagPrefix untyped string = "<project-instructions "
 const RuleOriginDriver RuleOrigin = "driver"
 const RuleOriginProject RuleOrigin = "project"
 const RuleOriginUser RuleOrigin = "user"
-func AssembleWithManifest(ctx context.Context, a InstructionAssembler, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionMeta) bool
+func AssembleWithManifest(ctx context.Context, a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+func BindRun(a InstructionAssembler) InstructionAssembler
 func Build(cfg Config) Layered
 func DefaultRole() string
 func DefaultTone() string
-func DiscoverInstructions(ctx context.Context, source tool.WorkspaceReader, directory string) ([]session.Message, []InstructionManifest, error)
+func DiscoverInstructions(ctx context.Context, source tool.WorkspaceReader, directory session.SourcePath) ([]session.Message, []InstructionManifest, error)
+func DiscoverScopesWithManifest(ctx context.Context, a InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
 func EnvBlock(env Env) string
+func HasScopedDiscovery(a InstructionAssembler) bool
 func IsInjectedTurn0Fragment(text string) bool
 func NewDirCommandExpander(source tool.Workspace, dirs ...string) *DirCommandExpander
 func NewMultiAssembler(assemblers ...InstructionAssembler) MultiAssembler
@@ -69,8 +78,8 @@ type CommandSource interface{CommandBody(ctx context.Context, name string) (body
 type Config struct{Role string; Tone string; Safety string; CommitCoauthor *bool; Tools []tool.ToolSpec; Env Env; OperatorProfile OperatorProfileConfig; ProjectInstructionHierarchy bool; PlanApprovalUnavailable bool}
 type DirCommandExpander struct{}
 type Env struct{Cwd string; OS string; Model string; Date string; Mode string; Shell string; GitStatus string}
-type InstructionAssembler interface{Assemble(context.Context, []string, *session.InstructionSnapshot, int) ([]session.Message, []InstructionManifest, error); TargetScoped() bool}
-type InstructionManifest struct{Kind string; Provenance string; SourceID string; Directory string; File string; Partial bool; Omitted bool; HasGuidance bool}
+type InstructionAssembler interface{Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)}
+type InstructionManifest struct{Kind string; Provenance string; SourceID string; Directory session.ExecPath; File session.SourcePath; Partial bool; Omitted bool; HasGuidance bool; NoticeKind session.InstructionNoticeKind}
 type Layered struct{StablePrefix string; VolatileSuffix string}
 type MemoryIndexAssembler struct{Src MemoryIndexSource; MaxEntries int; MaxBytes int}
 type MemoryIndexSource interface{Index(ctx context.Context) ([]tool.MemoryEntry, error)}
@@ -79,11 +88,13 @@ type MultiExpander struct{}
 type NoopExpander struct{}
 type OperatorProfileConfig struct{Entries []tool.MemoryEntry; MaxEntries int; MaxBytes int; MaxRunes int}
 type OperatorProfileSource interface{List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)}
-type RootAssembler struct{Source tool.WorkspaceReader; SourceID string; SourcePrefix string}
+type RootAssembler struct{Source tool.WorkspaceReader; SourceID string; ExecPrefix session.SourcePath}
 type Rule struct{Name string; Body string; Paths []string; Origin RuleOrigin}
 type RuleOrigin string
 type RulesAssembler struct{Src RulesSource; MaxBytes int; MaxCount int}
 type RulesSource interface{ListRules(ctx context.Context) ([]Rule, error)}
+type RunInstructionBinder interface{BindRun() InstructionAssembler}
+type ScopedInstructionDiscoverer interface{AdmitPersistedInstruction(meta session.InstructionMeta) bool; DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error); TargetScoped() bool}
 type SoulAssembler struct{Src SoulSource}
 type SoulSource interface{Load(ctx context.Context) (string, error)}
 type SourceExpander struct{}

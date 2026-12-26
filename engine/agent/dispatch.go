@@ -624,6 +624,9 @@ func (e *Engine) driveFromAwaiting(ctx context.Context, r *Run, sess *session.Se
 	// Step 0: the run-open signal, exactly like drive's Step 0a, so telemetry
 	// adapters open a span/counter for the resumed run.
 	e.emit(r, session.Event{Type: session.EvSessionInit})
+	// Revocation runs before the pending call is located: it may drop messages.
+	e.initRunInstructions(ctx, r, sess, env)
+	noteOpenTurnInstructionTargets(r, sess, env)
 
 	// Step 1: guard. The session MUST be awaiting and the pending ask MUST match the
 	// askID we were asked to resume; a mismatch ends the run as StopError (never a

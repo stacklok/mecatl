@@ -44,11 +44,8 @@ type RulesAssembler struct {
 // Compile-time assertion that RulesAssembler satisfies the interface.
 var _ InstructionAssembler = RulesAssembler{}
 
-// TargetScoped reports that rules do not depend on a selected workspace target.
-func (RulesAssembler) TargetScoped() bool { return false }
-
 // Assemble renders the discovered rules into one user-role message.
-func (a RulesAssembler) Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
+func (a RulesAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
 	messages := a.assembleRules(ctx)
 	return messages, manifestFor(messages, InstructionProvenanceRules), nil
 }

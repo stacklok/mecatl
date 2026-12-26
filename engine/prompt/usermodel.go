@@ -61,11 +61,8 @@ type UserModelAssembler struct {
 // Compile-time assertion that UserModelAssembler satisfies the interface.
 var _ InstructionAssembler = UserModelAssembler{}
 
-// TargetScoped reports that the user model does not depend on a selected workspace target.
-func (UserModelAssembler) TargetScoped() bool { return false }
-
 // Assemble renders the capped user-model into one user-role message.
-func (a UserModelAssembler) Assemble(ctx context.Context, _ []string, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
+func (a UserModelAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
 	messages := a.assembleUserModel(ctx)
 	return messages, manifestFor(messages, InstructionProvenanceUserModel), nil
 }

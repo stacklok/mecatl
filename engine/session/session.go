@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -720,7 +721,23 @@ func (s *Session) RecordHarnessPrompt(text string) error {
 	return s.recordUserPromptWithParts(text, nil, nil, UserPromptProvenanceHarness)
 }
 
+// RecordHarnessInstruction records a harness-delivered project-instruction
+// message (or mid-run instruction notice) carrying structured metadata. It
+// shares RecordUserPrompt's state guard.
+func (s *Session) RecordHarnessInstruction(text string, meta InstructionMeta) error {
+	message := NewUserMessage(text)
+	message.UserPromptProvenance = UserPromptProvenanceHarness
+	message.Instruction = &meta
+	return s.recordUserMessage(nil, message)
+}
+
 func (s *Session) recordUserPromptWithParts(text string, parts []Content, instructions []Message, provenance UserPromptProvenance) error {
+	message := NewUserMessageWithParts(text, parts)
+	message.UserPromptProvenance = provenance
+	return s.recordUserMessage(instructions, message)
+}
+
+func (s *Session) recordUserMessage(instructions []Message, message Message) error {
 	if err := s.rejectWhileWorkspaceEnrollmentPending("RecordUserPrompt"); err != nil {
 		return err
 	}
@@ -730,8 +747,6 @@ func (s *Session) recordUserPromptWithParts(text string, parts []Content, instru
 	for _, m := range instructions {
 		s.Conversation.Append(m)
 	}
-	message := NewUserMessageWithParts(text, parts)
-	message.UserPromptProvenance = provenance
 	s.Conversation.Append(message)
 	return nil
 }
@@ -756,6 +771,46 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 	}
 	s.Conversation.Messages = messages
 	return nil
+}
+
+// RevokeProjectInstructions drops the persisted harness project-instruction
+// messages whose source keepSource rejects (see StripProjectInstructions),
+// clearing Reasoning and ReasoningItemID at or after the first dropped message
+// while preserving earlier turns and ProviderPhase/ToolCall.ItemID, prunes
+// entries of rejected sources from the live instruction snapshot so revoked
+// guidance, unavailable probes, and examined-empty directories cannot linger or
+// consume content budget, and resets VisitedScopes to the root so they cannot
+// block rediscovery. keepSource is memoized per unique sourceID across both
+// conversation messages and snapshot entries. It is the run-start revocation
+// seam, so unlike ReplaceHistory it is legal from idle, running, and awaiting:
+// removing standalone user-role instruction messages never alters
+// tool-call/result pairing, so a parked dangling call stays exactly as parked.
+// It is rejected from terminal and authorizing states, and while a workspace
+// enrollment is pending, but only when there is something to drop.
+func (s *Session) RevokeProjectInstructions(keepSource func(sourceID string) bool) (bool, error) {
+	memoKeep := memoizeKeepSource(keepSource)
+	stripped, changed := stripProjectInstructions(s.Conversation.Messages, memoKeep)
+	if !changed {
+		return false, nil
+	}
+	if err := s.rejectWhileWorkspaceEnrollmentPending("RevokeProjectInstructions"); err != nil {
+		return false, err
+	}
+	if s.State.IsTerminal() || s.State == StateAuthorizing {
+		return false, fmt.Errorf("%w: RevokeProjectInstructions from %q", ErrIllegalTransition, s.State)
+	}
+	s.Conversation.Messages = stripped
+	maps.DeleteFunc(s.instructionSnapshot.Entries, func(key InstructionKey, _ InstructionEntry) bool {
+		return key.SourceID == "" || !memoKeep(key.SourceID)
+	})
+	// A visited scope may sit below a revoked directory, so exact matching
+	// cannot find every entry that blocks rediscovery; keep only root.
+	if _, ok := s.instructionSnapshot.VisitedScopes["."]; ok {
+		s.instructionSnapshot.VisitedScopes = map[ExecPath]struct{}{".": {}}
+	} else {
+		s.instructionSnapshot.VisitedScopes = nil
+	}
+	return true, nil
 }
 
 // ReplaceHistoryAtBoundary atomically replaces conversation history while no

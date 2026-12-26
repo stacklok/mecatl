@@ -303,7 +303,7 @@ func (e *Engine) commitSteer(ctx context.Context, r *Run, sess *session.Session,
 	if err != nil {
 		return fmt.Errorf("agent: record steer: %w", err)
 	}
-	e.emitUserPrompt(r, sess.Counters.Turns, content.text, content.parts, provenance)
+	e.emitUserPrompt(r, sess.Counters.Turns, content.text, content.parts, provenance, nil)
 	if r.reviewRoot != nil && e.deps.Role == "" {
 		r.reviewRoot.refreshTasks(sess.Conversation.Messages)
 	}

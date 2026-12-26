@@ -8,15 +8,15 @@ import (
 
 func TestInstructionWarningAggregationPerRun(t *testing.T) {
 	prior := session.InstructionSnapshot{}
-	snapshot := session.InstructionSnapshot{Scopes: []session.InstructionScope{
-		{SourceID: "source", Directory: "one", File: "AGENTS.md", Partial: true},
-		{SourceID: "source", Directory: "two", File: "AGENTS.md", Omitted: true},
-		{SourceID: "source", Directory: "three", File: "AGENTS.md", Unavailable: true},
-		{SourceID: "source", Directory: "four", File: "AGENTS.md", Unavailable: true},
+	snapshot := session.InstructionSnapshot{Entries: map[session.InstructionKey]session.InstructionEntry{
+		{SourceID: "source", Directory: "one", Scope: "one"}:     {File: "AGENTS.md", Partial: true},
+		{SourceID: "source", Directory: "two", Scope: "two"}:     {File: "AGENTS.md", Omitted: true},
+		{SourceID: "source", Directory: "three", Scope: "three"}: {File: "AGENTS.md", Unavailable: true},
+		{SourceID: "source", Directory: "four", Scope: "four"}:   {File: "AGENTS.md", Unavailable: true},
 	}}
 	warnings := func(r *Run) []string {
 		e := &Engine{}
-		e.warnInstructionAssembly(r, prior, snapshot, false, false)
+		e.warnInstructionAssembly(r, prior, snapshot, false, false, nil, nil)
 		var got []string
 		for len(r.events) > 0 {
 			got = append(got, (<-r.events).Text)
@@ -47,6 +47,7 @@ func TestChildInstructionWarningProjectionAllowlist(t *testing.T) {
 		{"forged phase", session.Event{Type: session.EvHook, Text: "private data", Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookAdvisory}}, false},
 		{"tool attribution", session.Event{Type: session.EvHook, Text: instructionScopeWarning, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookAdvisory, Tool: "Shell"}}, false},
 		{"wrong decision", session.Event{Type: session.EvHook, Text: instructionScopeWarning, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookInfo}}, false},
+		{"load notice", session.Event{Type: session.EvHook, Text: `Injecting project instructions: "engine/AGENTS.md"`, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookInfo}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var forwarded []session.Event

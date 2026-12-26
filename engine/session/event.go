@@ -550,6 +550,9 @@ type UserPromptPayload struct {
 	// Provenance carries explicit authority provenance. Its zero value is legacy
 	// unknown and must never be upgraded to principal from message text.
 	Provenance UserPromptProvenance
+	// Instruction mirrors Message.Instruction: set only on a harness-delivered
+	// project-instruction message or mid-run instruction notice.
+	Instruction *InstructionMeta
 }
 
 // ModelRetryPayload is the structured durable marker that a failed-step retry

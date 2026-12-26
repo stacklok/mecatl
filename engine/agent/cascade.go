@@ -191,8 +191,8 @@ func (c CascadeCompactor) compact(ctx context.Context, conv *session.Conversatio
 		notes = append(notes, fmt.Sprintf("snip: dropped %d old turns", before-len(middle)))
 	}
 
-	if c.fits(counter, head, middle, tail, paths) {
-		return c.finish(conv, head, middle, tail, paths, notes)
+	if c.fits(counter, msgs, head, middle, tail, paths) {
+		return c.finish(conv, head, middle, tail, paths, notes, false)
 	}
 
 	// Tier 2: strip — truncate large tool-result bodies in the middle.
@@ -212,8 +212,8 @@ func (c CascadeCompactor) compact(ctx context.Context, conv *session.Conversatio
 		notes = append(notes, fmt.Sprintf("strip: truncated %d large tool outputs", stripped))
 	}
 
-	if c.fits(counter, head, middle, tail, paths) {
-		return c.finish(conv, head, middle, tail, paths, notes)
+	if c.fits(counter, msgs, head, middle, tail, paths) {
+		return c.finish(conv, head, middle, tail, paths, notes, false)
 	}
 
 	// Tier 3: collapse — replace large tool-read bodies with a path+size pointer,
@@ -234,8 +234,8 @@ func (c CascadeCompactor) compact(ctx context.Context, conv *session.Conversatio
 		notes = append(notes, fmt.Sprintf("collapse: replaced %d file bodies with pointers", collapsed))
 	}
 
-	if c.LLM == nil || c.fits(counter, head, middle, tail, paths) {
-		return c.finish(conv, head, middle, tail, paths, notes)
+	if c.LLM == nil || c.fits(counter, msgs, head, middle, tail, paths) {
+		return c.finish(conv, head, middle, tail, paths, notes, false)
 	}
 
 	// Tier 4: summarize — ask the LLM to summarise the (already stripped/collapsed)
@@ -250,7 +250,7 @@ func (c CascadeCompactor) compact(ctx context.Context, conv *session.Conversatio
 	}
 	middle = []session.Message{session.NewUserMessage(summary)}
 	notes = append(notes, "summarize: replaced oldest segment with an LLM summary")
-	out, note, _, err := c.finish(conv, head, middle, tail, paths, notes)
+	out, note, _, err := c.finish(conv, head, middle, tail, paths, notes, true)
 	return out, note, usage, err
 }
 
@@ -260,8 +260,8 @@ func (c CascadeCompactor) compact(ctx context.Context, conv *session.Conversatio
 // emits a history that orphans a tool result or dangles a tool call. On a pairing
 // failure it aborts to the ORIGINAL history with ErrCompactionWouldOrphan — the
 // loop keeps the uncompacted history rather than bricking the session.
-func (c CascadeCompactor) finish(conv *session.Conversation, head, middle, tail []session.Message, paths []string, notes []string) ([]session.Message, string, session.AuxiliaryUsage, error) {
-	out := c.assemble(head, middle, tail, paths)
+func (c CascadeCompactor) finish(conv *session.Conversation, head, middle, tail []session.Message, paths []string, notes []string, summarized bool) ([]session.Message, string, session.AuxiliaryUsage, error) {
+	out := c.assemble(conv.Messages, head, middle, tail, paths, summarized)
 	if err := session.ValidateToolPairing(out); err != nil {
 		return conv.Messages, "", session.AuxiliaryUsage{}, fmt.Errorf("%w: %v", ErrCompactionWouldOrphan, err)
 	}
@@ -288,21 +288,31 @@ func (c CascadeCompactor) summaryMaxTokens() int {
 // budget means "no target": fits reports false, so every deterministic tier runs
 // once (the offline default), and true only after the last deterministic tier so
 // the cascade always terminates without an LLM.
-func (c CascadeCompactor) fits(counter TokenCounter, head, middle, tail []session.Message, paths []string) bool {
+func (c CascadeCompactor) fits(counter TokenCounter, original, head, middle, tail []session.Message, paths []string) bool {
 	if c.BudgetTokens <= 0 {
 		return false
 	}
-	combined := c.assemble(head, middle, tail, paths)
+	combined := c.assemble(original, head, middle, tail, paths, false)
 	return counter.CountMessages(combined) <= c.BudgetTokens
 }
 
 // assemble stitches the preserved head, the synthesised paths summary, the
-// compacted middle, and the preserved tail into the final history.
-func (CascadeCompactor) assemble(head, middle, tail []session.Message, paths []string) []session.Message {
-	out := make([]session.Message, 0, len(head)+len(middle)+len(tail)+1)
+// compacted middle, and the preserved tail into the final history. Nested
+// instruction messages dropped from original are carried forward right after
+// the paths summary; when summarized, the middle is the tier-4 LLM summary and
+// they follow it instead, so the summary stays adjacent to the paths summary.
+func (CascadeCompactor) assemble(original, head, middle, tail []session.Message, paths []string, summarized bool) []session.Message {
+	carried := carryForwardNestedInstructions(original, head, middle, tail)
+	out := make([]session.Message, 0, len(head)+len(middle)+len(tail)+len(carried)+1)
 	out = append(out, head...)
 	out = append(out, session.NewUserMessage(buildSummary(paths)))
-	out = append(out, middle...)
+	if summarized {
+		out = append(out, middle...)
+		out = append(out, carried...)
+	} else {
+		out = append(out, carried...)
+		out = append(out, middle...)
+	}
 	out = append(out, tail...)
 	return out
 }

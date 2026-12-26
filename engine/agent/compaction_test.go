@@ -1538,3 +1538,281 @@ func TestCompactionTriggerUsesInjectedCounter(t *testing.T) {
 		t.Fatalf("compaction triggered when counter reported under threshold")
 	}
 }
+
+// nestedInstr builds a persisted nested project-instruction message the way
+// Session.RecordHarnessInstruction does (harness provenance + InstructionMeta).
+func nestedInstr(text, dir string) session.Message {
+	m := session.NewUserMessage(text)
+	m.UserPromptProvenance = session.UserPromptProvenanceHarness
+	m.Instruction = &session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: session.SourcePath(dir), Scope: session.ExecPath(dir)},
+		File:           session.ExecPath(dir + "/AGENTS.md"),
+		Bytes:          len(text),
+	}
+	return m
+}
+
+// nestedNotice builds a mid-run instruction notice (never carried forward).
+func nestedNotice(text string) session.Message {
+	m := session.NewUserMessage(text)
+	m.UserPromptProvenance = session.UserPromptProvenanceHarness
+	m.Instruction = &session.InstructionMeta{NoticeKind: session.InstructionNoticeUnavailable}
+	return m
+}
+
+func nestedTexts(msgs []session.Message) []string {
+	var out []string
+	for _, m := range msgs {
+		if m.Instruction != nil && !m.Instruction.IsNotice() {
+			out = append(out, m.Text)
+		}
+	}
+	return out
+}
+
+func countNotices(msgs []session.Message) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Instruction != nil && m.Instruction.IsNotice() {
+			n++
+		}
+	}
+	return n
+}
+
+// nestedCompactionConv builds a history whose dropped span holds nested
+// instructions: a superseded and a latest "web" delivery, an "engine" delivery
+// (superseded by a later one), a notice, big tool pairs, and a "tail" scope
+// that is delivered once early and once again inside the verbatim tail.
+func nestedCompactionConv() *session.Conversation {
+	conv := &session.Conversation{}
+	conv.Append(session.NewSystemMessage("system rules"))
+	conv.Append(session.NewUserMessage("ACTUAL TASK"))
+	conv.Append(nestedInstr("WEB-OLD", "web"))
+	conv.Append(nestedInstr("OLD-ENGINE", "engine"))
+	conv.Append(nestedInstr("WEB-RULES", "web"))
+	conv.Append(nestedNotice("Project instructions: additional guidance unavailable"))
+	for i := 0; i < 4; i++ {
+		id := session.ToolCallID(string(rune('a' + i)))
+		conv.Append(session.NewAssistantMessage("", "", []session.ToolCall{
+			session.NewToolCall(id, "Read", json.RawMessage(`{"path":"f.go"}`)),
+		}))
+		conv.Append(session.NewToolMessage(session.NewToolResult(id, strings.Repeat("X", 4000))))
+	}
+	conv.Append(nestedInstr("NEW-ENGINE", "engine"))
+	conv.Append(nestedInstr("TAIL-OLD", "tail"))
+	for i := 0; i < 8; i++ {
+		if i == 4 {
+			conv.Append(nestedInstr("TAIL-NEW", "tail"))
+		}
+		conv.Append(session.NewUserMessage("more chatter about the task"))
+	}
+	return conv
+}
+
+// assertCarriedNested checks got (the carried messages, in order) are verbatim,
+// harness-provenance copies of the originals in conv with non-aliased metadata.
+func assertCarriedNested(t *testing.T, conv *session.Conversation, got []session.Message, texts ...string) {
+	t.Helper()
+	if len(got) != len(texts) {
+		t.Fatalf("carried %d messages, want %v: %+v", len(got), texts, got)
+	}
+	for i, text := range texts {
+		var orig session.Message
+		for _, m := range conv.Messages {
+			if m.Text == text {
+				orig = m
+			}
+		}
+		g := got[i]
+		if g.Text != text || g.Role != session.RoleUser || g.UserPromptProvenance != session.UserPromptProvenanceHarness {
+			t.Fatalf("carried[%d] = %+v, want verbatim harness message %q", i, g, text)
+		}
+		if g.Instruction == nil || *g.Instruction != *orig.Instruction {
+			t.Fatalf("carried[%d] meta = %+v, want %+v", i, g.Instruction, orig.Instruction)
+		}
+		if g.Instruction == orig.Instruction {
+			t.Fatalf("carried[%d] aliases the original InstructionMeta", i)
+		}
+	}
+}
+
+func TestHeuristicCompactorCarriesDroppedNestedInstructions(t *testing.T) {
+	conv := nestedCompactionConv()
+	out, _, _, err := agent.HeuristicCompactor{}.Compact(context.Background(), conv)
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if err := session.ValidateToolPairing(out); err != nil {
+		t.Fatal(err)
+	}
+	// [system, goal, paths summary, carried..., tail...]: superseded web/engine
+	// deliveries and the notice are gone; the "tail" scope is not duplicated.
+	if out[0].Role != session.RoleSystem || out[1].Text != "ACTUAL TASK" || !strings.HasPrefix(out[2].Text, session.CompactionSummaryMarker) {
+		t.Fatalf("unexpected head: %+v", out[:3])
+	}
+	assertCarriedNested(t, conv, out[3:5], "WEB-RULES", "NEW-ENGINE")
+	if got := nestedTexts(out); !reflect.DeepEqual(got, []string{"WEB-RULES", "NEW-ENGINE", "TAIL-NEW"}) {
+		t.Fatalf("nested instructions after compaction = %v", got)
+	}
+	if n := countNotices(out); n != 0 {
+		t.Fatalf("notices carried forward: %d", n)
+	}
+}
+
+func TestHeuristicCompactorNoNestedInstructionsNoCarry(t *testing.T) {
+	conv := overBudgetConversation()
+	out, _, _, err := agent.HeuristicCompactor{}.Compact(context.Background(), conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nestedTexts(out); len(got) != 0 {
+		t.Fatalf("carried %v from a history with no nested instructions", got)
+	}
+}
+
+func TestCascadeCompactorCarriesDroppedNestedInstructionsTier1(t *testing.T) {
+	conv := nestedCompactionConv()
+	out, _, _, err := agent.CascadeCompactor{}.Compact(context.Background(), conv)
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if err := session.ValidateToolPairing(out); err != nil {
+		t.Fatal(err)
+	}
+	// Snip drops WEB-OLD, OLD-ENGINE, WEB-RULES, the notice, and the first
+	// pair. The latest web delivery is carried right after the paths summary;
+	// the engine and tail scopes are already kept (NEW-ENGINE/TAIL-OLD in the
+	// middle, TAIL-NEW in the tail), so they are not duplicated.
+	if !strings.HasPrefix(out[2].Text, session.CompactionSummaryMarker) {
+		t.Fatalf("out[2] is not the paths summary: %+v", out[2])
+	}
+	assertCarriedNested(t, conv, out[3:4], "WEB-RULES")
+	if got := nestedTexts(out); !reflect.DeepEqual(got, []string{"WEB-RULES", "NEW-ENGINE", "TAIL-OLD", "TAIL-NEW"}) {
+		t.Fatalf("nested instructions after compaction = %v", got)
+	}
+	if n := countNotices(out); n != 0 {
+		t.Fatalf("dropped notice carried forward: %d", n)
+	}
+}
+
+func TestCascadeCompactorCarriesDroppedNestedInstructionsTier4(t *testing.T) {
+	conv := nestedCompactionConv()
+	llm := mockllm.New(mockllm.TextTurn("PLAN: fix bugs."))
+	out, summary, _, err := agent.CascadeCompactor{BudgetTokens: 1, LLM: llm, Model: "m"}.Compact(context.Background(), conv)
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if !strings.Contains(summary, "summarize:") {
+		t.Fatalf("tier 4 did not run: %s", summary)
+	}
+	if err := session.ValidateToolPairing(out); err != nil {
+		t.Fatal(err)
+	}
+	// [system, goal, paths summary, LLM summary, carried..., tail...]
+	if !strings.HasPrefix(out[2].Text, session.CompactionSummaryMarker) || !strings.Contains(out[3].Text, "PLAN: fix bugs") {
+		t.Fatalf("unexpected summaries: %+v %+v", out[2], out[3])
+	}
+	assertCarriedNested(t, conv, out[4:6], "WEB-RULES", "NEW-ENGINE")
+	if got := nestedTexts(out); !reflect.DeepEqual(got, []string{"WEB-RULES", "NEW-ENGINE", "TAIL-NEW"}) {
+		t.Fatalf("nested instructions after compaction = %v", got)
+	}
+	if n := countNotices(out); n != 0 {
+		t.Fatalf("notices carried forward: %d", n)
+	}
+}
+
+// nestedTokenCounter charges a heavy fixed cost per nested instruction message
+// so a test can tell whether the cascade's budget check counts carried-forward
+// ones.
+type nestedTokenCounter struct{}
+
+func (nestedTokenCounter) Count(text string) int { return len(text) }
+func (nestedTokenCounter) CountMessages(msgs []session.Message) int {
+	total := len(msgs)
+	for _, m := range msgs {
+		if m.Instruction != nil {
+			total += 1000
+		}
+	}
+	return total
+}
+
+// TestCascadeFitsCountsCarriedNestedInstructions: without the carried message
+// the snipped history fits the budget at tier 1; counting it (1000) exceeds
+// the budget, so the cascade must escalate to the tier-4 LLM summary.
+func TestCascadeFitsCountsCarriedNestedInstructions(t *testing.T) {
+	conv := &session.Conversation{}
+	conv.Append(session.NewSystemMessage("system rules"))
+	conv.Append(session.NewUserMessage("ACTUAL TASK"))
+	conv.Append(nestedInstr("WEB-RULES", "web"))
+	for i := 0; i < 2; i++ {
+		id := session.ToolCallID(string(rune('a' + i)))
+		conv.Append(session.NewAssistantMessage("", "", []session.ToolCall{
+			session.NewToolCall(id, "Read", json.RawMessage(`{"path":"f.go"}`)),
+		}))
+		conv.Append(session.NewToolMessage(session.NewToolResult(id, "body")))
+	}
+	for i := 0; i < 8; i++ {
+		conv.Append(session.NewUserMessage("chatter"))
+	}
+	llm := mockllm.New(mockllm.TextTurn("PLAN: fix bugs."))
+	out, _, _, err := agent.CascadeCompactor{Counter: nestedTokenCounter{}, BudgetTokens: 500, LLM: llm, Model: "m"}.Compact(context.Background(), conv)
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	if llm.Calls() != 1 {
+		t.Fatalf("LLM calls = %d, want 1: the carried nested instruction was not counted by fits", llm.Calls())
+	}
+	if got := nestedTexts(out); !reflect.DeepEqual(got, []string{"WEB-RULES"}) {
+		t.Fatalf("nested instructions after compaction = %v", got)
+	}
+	if err := session.ValidateToolPairing(out); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCompactionAnchorsIgnoreNestedInstructions: a delivered nested instruction
+// (harness provenance + InstructionMeta) must never steal the preserved goal
+// pin, while an ordinary scheduled-delivery harness prompt (no
+// InstructionMeta) still anchors it.
+func TestCompactionAnchorsIgnoreNestedInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		compactor agent.Compactor
+	}{
+		{"heuristic", agent.HeuristicCompactor{}},
+		{"cascade", agent.CascadeCompactor{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheduled := session.NewUserMessage("Scheduled run: summarise overnight failures")
+			scheduled.UserPromptProvenance = session.UserPromptProvenanceHarness
+			conv := &session.Conversation{}
+			conv.Append(session.NewSystemMessage("system rules"))
+			conv.Append(nestedInstr("WEB-RULES", "web")) // precedes the real goal
+			conv.Append(scheduled)
+			for i := 0; i < 6; i++ {
+				id := session.ToolCallID(string(rune('a' + i)))
+				conv.Append(session.NewAssistantMessage("", "", []session.ToolCall{
+					session.NewToolCall(id, "Read", json.RawMessage(`{"path":"f.go"}`)),
+				}))
+				conv.Append(session.NewToolMessage(session.NewToolResult(id, strings.Repeat("X", 2000))))
+			}
+			for i := 0; i < 8; i++ {
+				conv.Append(session.NewUserMessage("follow-up"))
+			}
+			out, _, _, err := tc.compactor.Compact(context.Background(), conv)
+			if err != nil {
+				t.Fatalf("Compact: %v", err)
+			}
+			// The scheduled prompt is the pinned goal (right after the system
+			// message); the nested instruction follows the paths summary.
+			if out[0].Role != session.RoleSystem || out[1].Text != scheduled.Text {
+				t.Fatalf("scheduled-delivery prompt did not anchor the head: %+v", out[:2])
+			}
+			if !strings.HasPrefix(out[2].Text, session.CompactionSummaryMarker) || out[3].Text != "WEB-RULES" {
+				t.Fatalf("nested instruction not carried after the summary: %+v", out[2:4])
+			}
+		})
+	}
+}

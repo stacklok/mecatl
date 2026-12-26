@@ -20,7 +20,7 @@ func TestRootAssemblerMatchesDiscoverInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := (prompt.RootAssembler{Source: ws, SourceID: "proj", SourcePrefix: "."}).Assemble(t.Context(), []string{"."}, &session.InstructionSnapshot{}, 65536)
+	got, _, err := (prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(got) != len(want) {
 		t.Fatalf("got=%v want=%v err=%v", got, want, err)
 	}
@@ -38,7 +38,7 @@ func TestRootAssemblerReservesFullSelectedPath(t *testing.T) {
 	}
 	const sourceID, prefix, target = "source@revision-42", "prefix/sub", "child"
 	dirs := []string{".", "prefix", "prefix/sub", "prefix/sub/child"}
-	limit := len(target) + 1
+	limit := len(".") + 1 + len(target) + 1 // turn 0 records ".", then the target
 	for _, dir := range dirs {
 		file := ""
 		if dir == "prefix/sub/child" {
@@ -46,20 +46,20 @@ func TestRootAssemblerReservesFullSelectedPath(t *testing.T) {
 		}
 		limit += len(sourceID) + len(dir) + len(file) + 1
 	}
-	a := prompt.RootAssembler{Source: ws, SourceID: sourceID, SourcePrefix: prefix}
+	a := prompt.RootAssembler{Source: ws, SourceID: sourceID, ExecPrefix: prefix}
 	state := &session.InstructionSnapshot{}
-	messages, rows, err := a.Assemble(t.Context(), []string{target}, state, limit)
+	messages, rows, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
 	if err != nil || state.MetadataBytes() != limit || state.DiscoveryExhausted || len(rows) != 1 || rows[0].File != "prefix/sub/child/CLAUDE.md" || !strings.Contains(messages[0].Text, "child guidance") {
-		t.Fatalf("exact cap: metadata=%d limit=%d scopes=%v rows=%v err=%v", state.MetadataBytes(), limit, state.Scopes, rows, err)
+		t.Fatalf("exact cap: metadata=%d limit=%d entries=%v rows=%v err=%v", state.MetadataBytes(), limit, state.Entries, rows, err)
 	}
 	before := ws.reads
 	short := &session.InstructionSnapshot{}
-	_, _, err = a.Assemble(t.Context(), []string{target}, short, limit-1)
-	if err != nil || !short.DiscoveryExhausted || short.MetadataBytes() > limit-1 || ws.reads-before > 2*(len(short.Scopes)) {
-		t.Fatalf("short cap: metadata=%d scopes=%v reads=%d err=%v", short.MetadataBytes(), short.Scopes, ws.reads-before, err)
+	_, _, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, short, limit-1)
+	if err != nil || !short.DiscoveryExhausted || short.MetadataBytes() > limit-1 || ws.reads-before > 2*(len(short.Entries)) {
+		t.Fatalf("short cap: metadata=%d entries=%v reads=%d err=%v", short.MetadataBytes(), short.Entries, ws.reads-before, err)
 	}
-	for _, scope := range short.Scopes {
-		if scope.Directory == "prefix/sub/child" {
+	for key := range short.Entries {
+		if key.Directory == "prefix/sub/child" {
 			t.Fatal("probed a scope without reserving its full selected path")
 		}
 	}
@@ -67,16 +67,16 @@ func TestRootAssemblerReservesFullSelectedPath(t *testing.T) {
 
 func TestRootAssemblerDeepTargetIsBudgetBoundedAndCancelable(t *testing.T) {
 	ws := &countedHierarchyWorkspace{Workspace: memfs.NewWorkspace("/deep")}
-	target := strings.TrimSuffix(strings.Repeat("x/", 30000), "/")
-	a := prompt.RootAssembler{Source: ws, SourceID: "deep@1", SourcePrefix: "prefix"}
+	target := session.ExecPath(strings.TrimSuffix(strings.Repeat("x/", 30000), "/"))
+	a := prompt.RootAssembler{Source: ws, SourceID: "deep@1", ExecPrefix: "prefix"}
 	const limit = 61000
 	state := &session.InstructionSnapshot{}
-	_, _, err := a.Assemble(t.Context(), []string{target}, state, limit)
-	if err != nil || !state.DiscoveryExhausted || state.MetadataBytes() > limit || len(state.Scopes) > 200 || ws.reads > 2*len(state.Scopes) {
-		t.Fatalf("deep target: metadata=%d scopes=%d reads=%d err=%v", state.MetadataBytes(), len(state.Scopes), ws.reads, err)
+	_, _, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
+	if err != nil || !state.DiscoveryExhausted || state.MetadataBytes() > limit || len(state.Entries) > 200 || ws.reads > 2*len(state.Entries) {
+		t.Fatalf("deep target: metadata=%d entries=%d reads=%d err=%v", state.MetadataBytes(), len(state.Entries), ws.reads, err)
 	}
 	if allocs := testing.AllocsPerRun(1, func() {
-		_, _, assembleErr := a.Assemble(t.Context(), []string{target}, &session.InstructionSnapshot{}, limit)
+		_, _, assembleErr := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)
 		if assembleErr != nil {
 			panic(assembleErr)
 		}
@@ -86,7 +86,7 @@ func TestRootAssemblerDeepTargetIsBudgetBoundedAndCancelable(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	before := ws.reads
-	_, _, err = a.Assemble(ctx, []string{target}, &session.InstructionSnapshot{}, limit)
+	_, _, err = assembleAndDiscover(ctx, a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)
 	if err != context.Canceled || ws.reads != before {
 		t.Fatalf("canceled deep target: reads=%d err=%v", ws.reads-before, err)
 	}
@@ -99,15 +99,15 @@ func TestRootAssemblerHonorsHigherConfiguredContentLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := &session.InstructionSnapshot{}
-	messages, rows, err := (prompt.RootAssembler{Source: ws, SourceID: "large", SourcePrefix: "."}).Assemble(t.Context(), nil, state, 90000)
-	if err != nil || len(messages) != 1 || len(rows) != 1 || rows[0].Partial || rows[0].Omitted || !strings.HasSuffix(messages[0].Text, body) || state.MetadataBytes() > 90000 {
+	messages, rows, err := (prompt.RootAssembler{Source: ws, SourceID: "large", ExecPrefix: "."}).Assemble(t.Context(), state, 90000)
+	if err != nil || len(messages) != 1 || len(rows) != 1 || rows[0].Partial || rows[0].Omitted || !strings.HasSuffix(messages[0].Text, "\n"+body+"\n</project-instructions>") || state.MetadataBytes() > 90000 {
 		t.Fatalf("higher content limit not honored: metadata=%d rows=%v err=%v", state.MetadataBytes(), rows, err)
 	}
 }
 
 func TestRootAssemblerEmptyWorkspace(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
-	got, _, err := (prompt.RootAssembler{Source: ws, SourceID: "proj", SourcePrefix: "."}).Assemble(t.Context(), nil, &session.InstructionSnapshot{}, 65536)
+	got, _, err := (prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got=%v err=%v", got, err)
 	}
@@ -118,12 +118,12 @@ func TestAssembleWithManifestPreservesMessagesAndReportsBuiltInProvenance(t *tes
 	if err := ws.Write(context.Background(), "AGENTS.md", []byte("byte-stable instructions")); err != nil {
 		t.Fatal(err)
 	}
-	a := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "proj", SourcePrefix: "."})
-	want, _, err := a.Assemble(t.Context(), []string{"."}, &session.InstructionSnapshot{}, 65536)
+	a := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."})
+	want, _, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, manifest, err := prompt.AssembleWithManifest(t.Context(), a, []string{"."}, &session.InstructionSnapshot{}, 65536)
+	got, manifest, err := prompt.AssembleWithManifest(t.Context(), a, &session.InstructionSnapshot{}, 65536)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got=%v want=%v err=%v", got, want, err)
 	}

@@ -333,7 +333,7 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	created.ExecutionTemplateID, created.ExecutionTemplateRevision = source.ExecutionTemplateID, source.ExecutionTemplateRevision
 	created.EnvironmentRef = binding.Ref
 	if copyHistory {
-		if err := created.SeedHistory(s.providerCarryoverSnapshot(source, selector.ProviderID)); err != nil {
+		if err := created.SeedHistory(s.providerCarryoverSnapshot(source, selector.ProviderID, created.EnvironmentRef)); err != nil {
 			return "", saved, fmt.Errorf("server: seed fork history: %w", err)
 		}
 		if req.Title == "" {
@@ -360,7 +360,7 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	var inheritedSource session.SessionID
 	if copyHistory && source.EnvironmentRef == created.EnvironmentRef {
 		snap := source.InstructionSnapshot()
-		if len(snap.Scopes) > 0 || len(snap.Directories) > 0 || snap.DiscoveryExhausted {
+		if len(snap.Entries) > 0 || len(snap.VisitedScopes) > 0 || snap.DiscoveryExhausted {
 			s.mu.Lock()
 			if s.draining.Load() {
 				s.mu.Unlock()
