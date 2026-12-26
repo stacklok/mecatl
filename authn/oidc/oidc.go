@@ -260,6 +260,7 @@ func authnConfig(cfg Config) authn.Config {
 		InsecureAllowHTTP:  cfg.InsecureAllowPrivateIssuer,
 		AllowPrivateIP:     cfg.InsecureAllowPrivateIssuer,
 		CACertPath:         cfg.TrustedCAFile,
+		Redirects:          authn.RedirectsNone,
 	}
 }
 
