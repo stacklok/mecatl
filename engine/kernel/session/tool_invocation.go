@@ -49,29 +49,14 @@ func (v ToolInvocationView) Prerequisites() RequestedCallIDList {
 
 // --- Package-internal caller surface ---
 
-// newToolInvocationRecord materializes a complete privately owned fact after
-// bounded validation. The caller has checked destination and zero DTO identities.
-// Failure returns nil and does not mutate caller storage.
+// newToolInvocationRecord encodes an owned fact under explicit limits.
+// The caller has checked destination and zero DTO identities; failure returns
+// nil and does not mutate caller storage.
 func newToolInvocationRecord(v ToolInvocation, call RequestedCallID, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	checkToolInvocationSize(v, &b)
-	if b.err != nil {
-		return nil, b.err
-	}
 	v.RunID, v.RequestID, v.CallID = call.requestID.runID.ordinal, call.requestID.requestOrdinal, call.ordinal
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
 		return nil, err
 	}
 	return decodeMaterialized(format.Record{Kind: sessionformat.KindToolInvocation, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
-// --- File-private helpers ---
-
-// checkToolInvocationSize bounds immediate authoring storage. The generated
-// codec checks structured arguments with the complete payload's shared budget
-// before allocating encoded bytes or detaching any mutable descendants.
-func checkToolInvocationSize(v ToolInvocation, b *valueBudget) {
-	b.text(v.Name)
-	b.collection(len(v.Prerequisites))
 }

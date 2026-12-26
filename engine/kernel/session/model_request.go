@@ -76,16 +76,11 @@ func (v ModelRequestView) RetryOf() (ModelRequestID, bool) {
 
 // --- Package-internal caller surface ---
 
-// newModelRequestRecord sizes before filling the local copy and encoding.
+// newModelRequestRecord populates the local copy and encodes an owned record under explicit limits.
 // Destination and zero authoring fields have been checked by the caller.
 func newModelRequestRecord(v ModelRequest, id ModelRequestID, limits codec.Limits) (*materializedRecord, error) {
 	if err := id.Validate(); err != nil {
 		return nil, codec.ErrInvalidData
-	}
-	b := newValueBudget(limits)
-	checkModelRequestSize(v, &b)
-	if b.err != nil {
-		return nil, b.err
 	}
 	v.RunID, v.ID = id.runID.ordinal, id.requestOrdinal
 	payload, err := codec.Encode(v, limits)
@@ -97,12 +92,4 @@ func newModelRequestRecord(v ModelRequest, id ModelRequestID, limits codec.Limit
 
 func requestID(scope sessionid.SessionID, run, ordinal uint64) ModelRequestID {
 	return ModelRequestID{runID: RunID{sessionID: scope, ordinal: run}, requestOrdinal: ordinal}
-}
-
-// --- File-private helpers ---
-
-func checkModelRequestSize(v ModelRequest, b *valueBudget) {
-	b.text(v.Recipe.Algorithm)
-	b.bytes(len(v.Recipe.Parameters))
-	b.bytes(len(v.Recipe.Check))
 }

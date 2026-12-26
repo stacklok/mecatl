@@ -11,27 +11,3 @@ type ContentPart = sessionformat.ContentPart
 //
 //dtogen:include
 type ContentPartView struct{ value *sessionformat.ContentPart }
-
-// --- Package-internal caller surface ---
-
-func checkContentPartSize(v ContentPart, b *valueBudget) {
-	if v.Text != nil {
-		b.pointer()
-		b.text(*v.Text)
-	}
-	if v.Media != nil {
-		b.pointer()
-		checkMediaSize(*v.Media, b)
-	}
-}
-
-// checkPartsSize bounds collections and nested data before validation or encoding.
-func checkPartsSize(v []ContentPart, b *valueBudget) {
-	b.collection(len(v))
-	if b.err != nil {
-		return
-	}
-	for _, p := range v {
-		checkContentPartSize(p, b)
-	}
-}

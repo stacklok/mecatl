@@ -24,9 +24,9 @@ func TestModelRequestCanonicalPayloadFailurePrecedence(t *testing.T) {
 		edit func(*RunID, *ModelRequest)
 		want error
 	}{
-		{"inactive before sizing", func(r *RunID, v *ModelRequest) { *r = RunID{}; v.Recipe.Check = oversized }, ErrTransition},
+		{"inactive before limits", func(r *RunID, v *ModelRequest) { *r = RunID{}; v.Recipe.Check = oversized }, ErrTransition},
 		{"wrong run before validation", func(r *RunID, v *ModelRequest) { r.ordinal++; v.Recipe = ConstructionRecipe{} }, ErrTransition},
-		{"sizing before invalid recipe", func(_ *RunID, v *ModelRequest) { v.Recipe.Algorithm = ""; v.Recipe.Check = oversized }, codec.ErrLimitExceeded},
+		{"limits before invalid recipe", func(_ *RunID, v *ModelRequest) { v.Recipe.Algorithm = ""; v.Recipe.Check = oversized }, codec.ErrLimitExceeded},
 		{"invalid recipe", func(_ *RunID, v *ModelRequest) { v.Recipe.Check = nil }, codec.ErrInvalidData},
 		{"invalid source", func(_ *RunID, v *ModelRequest) { v.Source = &SourceHead{} }, codec.ErrInvalidData},
 	} {

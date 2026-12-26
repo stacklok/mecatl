@@ -548,19 +548,21 @@ func TestUsageRejectsForwardSameBatchCorrelation(t *testing.T) {
 	}
 }
 
-func TestUsageSizeBeforeAllocation(t *testing.T) {
+func TestUsageBudgetBeforeEncoding(t *testing.T) {
 	s, _ := internalFixture(t)
+	const oversizeBytes = 64 << 10
+	const oversizeBuckets = 4096
 	for _, v := range []sessionformat.Usage{
-		{ID: 1, Definition: &UsageDefinition{Purpose: strings.Repeat("p", s.policy.PayloadLimits.MaxStringBytes+1)}, Report: UsageReport{State: UsageReportActive}},
-		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: make([]UsageBucket, s.policy.PayloadLimits.MaxArrayElements+1)}},
-		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: new(strings.Repeat("m", s.policy.PayloadLimits.MaxStringBytes+1))}}}},
-		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{}, {SelectedRoute: new(strings.Repeat("r", s.policy.PayloadLimits.MaxStringBytes+1))}}}},
+		{ID: 1, Definition: &UsageDefinition{Purpose: strings.Repeat("p", oversizeBytes)}, Report: UsageReport{State: UsageReportActive}},
+		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: make([]UsageBucket, oversizeBuckets)}},
+		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: new(strings.Repeat("m", oversizeBytes))}}}},
+		{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{}, {SelectedRoute: new(strings.Repeat("r", oversizeBytes))}}}},
 	} {
 		if r, err := newUsageRecord(v, s.policy.PayloadLimits); r != nil || !errors.Is(err, codec.ErrLimitExceeded) {
-			t.Fatalf("sizing: %v", err)
+			t.Fatalf("bounded rejection: %v", err)
 		}
-		if n := testing.AllocsPerRun(20, func() { _, _ = newUsageRecord(v, s.policy.PayloadLimits) }); n != 0 {
-			t.Fatalf("rejected accounting allocated %g", n)
+		if got := allocatedRejectionBytes(func() { _, _ = newUsageRecord(v, s.policy.PayloadLimits) }); got > maxRejectionAllocBytes {
+			t.Fatalf("rejected accounting allocated %d bytes/op", got)
 		}
 	}
 }

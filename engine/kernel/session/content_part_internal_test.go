@@ -70,7 +70,7 @@ func TestContentTextRecordOwnership(t *testing.T) {
 	}
 }
 
-func TestContentTextBudgetBeforeConversion(t *testing.T) {
+func TestContentTextBudgetBeforeEncoding(t *testing.T) {
 	s, limits := internalFixture(t)
 	id := UserInputID{runID: RunID{sessionID: s.Snapshot().SessionID(), ordinal: 1}, ordinal: 1}
 	input := UserInput{ID: id.ordinal, Parts: make([]ContentPart, 8)}
@@ -80,29 +80,39 @@ func TestContentTextBudgetBeforeConversion(t *testing.T) {
 	if _, err := newUserInputRecord(input, id, limits); err != nil {
 		t.Fatalf("positive control: %v", err)
 	}
+	large := UserInput{ID: id.ordinal, Parts: make([]ContentPart, 4096)}
+	for i := range large.Parts {
+		large.Parts[i].Text = new("")
+	}
 	for _, axis := range []string{"nodes", "bytes"} {
 		t.Run(axis, func(t *testing.T) {
-			bounded := limits
-			if axis == "nodes" {
-				bounded.MaxNodes = len(input.Parts)
-			} else {
-				bounded.MaxBytes = 9 * len(input.Parts)
-			}
-			var record *materializedRecord
-			var err error
-			if n := testing.AllocsPerRun(10, func() {
-				record, err = newUserInputRecord(input, id, bounded)
-			}); n != 0 {
-				t.Fatalf("text-pointer rejection allocated %g times", n)
-			}
-			if !errors.Is(err, codec.ErrLimitExceeded) || record != nil {
-				t.Fatalf("bounded failure: %#v, %v", record, err)
-			}
-			// Bypassing preflight still rejects in bounded codec traversal.
-			if n := testing.AllocsPerRun(10, func() {
-				_, err = codec.Encode(input, bounded)
-			}); n == 0 || !errors.Is(err, codec.ErrLimitExceeded) {
-				t.Fatalf("late-rejection control: %g allocations, %v", n, err)
+			for _, tc := range []struct {
+				name  string
+				value UserInput
+			}{
+				{"small", input},
+				{"large", large},
+			} {
+				bounded := limits
+				if len(tc.value.Parts) > bounded.MaxArrayElements {
+					bounded.MaxArrayElements = len(tc.value.Parts)
+					bounded.MaxCollectionElements = 2 * len(tc.value.Parts)
+				}
+				if axis == "nodes" {
+					bounded.MaxNodes = len(tc.value.Parts)
+				} else {
+					bounded.MaxBytes = 9 * len(tc.value.Parts)
+				}
+				var record *materializedRecord
+				var err error
+				if got := allocatedRejectionBytes(func() {
+					record, err = newUserInputRecord(tc.value, id, bounded)
+				}); got > maxRejectionAllocBytes {
+					t.Fatalf("%s text-pointer rejection allocated %d bytes/op", tc.name, got)
+				}
+				if !errors.Is(err, codec.ErrLimitExceeded) || record != nil {
+					t.Fatalf("%s bounded failure: %#v, %v", tc.name, record, err)
+				}
 			}
 		})
 	}
