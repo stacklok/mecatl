@@ -10,7 +10,8 @@ import (
 // tier in /effort sends a pointer to "" to SetModel, which is how the server is
 // told to clear the effort; an absent effort would keep the old one.
 func TestEffortDefaultTierSendsEmptyEffortPointer(t *testing.T) {
-	m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{})
+	m := newModelsModel(t, sampleModels(), &fakeStore{}, inPlaceCaps(), client.ModelSelection{ReasoningEffort: "high"})
+	m.resolvedSessionModel.ReasoningEffort = "high"
 	conv := m.deps.Session.(*fakeConv)
 	conv.setModelResolved = client.ResolvedModel{ProviderID: "openai", ModelID: "gpt-5"}
 
