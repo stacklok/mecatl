@@ -179,6 +179,9 @@ func renderTranscript(msgs []session.Message, maxBytes int) string {
 		var role string
 		switch m.Role {
 		case session.RoleUser:
+			if m.UserPromptProvenance == session.UserPromptProvenanceHarness || !isGenuineUserTurn(m) {
+				continue
+			}
 			role = "operator"
 		case session.RoleAssistant:
 			role = "agent"

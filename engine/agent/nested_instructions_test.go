@@ -525,8 +525,8 @@ func TestActionReviewSeesNestedInstructionsDeliveredMidRun(t *testing.T) {
 		t.Fatal("nested guidance reached the reviewer before delivery")
 	}
 	fact, ok := reviewFactsMention(reviewer.requests[1], "ENGINE-RULES")
-	if !ok || fact.Kind != "admitted_project_instruction" || !fact.PositiveVerdict {
-		t.Fatalf("second review lacks mid-run nested guidance: %+v", reviewer.requests[1].PrincipalFacts)
+	if !ok || fact.Kind != "admitted_project_instruction" || fact.PositiveVerdict {
+		t.Fatalf("second review mid-run nested guidance = %+v (ok=%v), want admitted_project_instruction with PositiveVerdict=false; facts=%+v", fact, ok, reviewer.requests[1].PrincipalFacts)
 	}
 	for _, req := range reviewer.requests {
 		if _, leaked := reviewFactsMention(req, "GONE-RULES"); leaked {

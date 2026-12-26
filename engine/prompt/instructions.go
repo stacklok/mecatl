@@ -70,18 +70,15 @@ type ScopedInstructionDiscoverer interface {
 	// TargetScoped reports whether later target directories can add guidance.
 	TargetScoped() bool
 	DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+	// AdmitPersistedInstruction decides whether persisted instruction metadata
+	// still belongs to one of the discoverer's current sources.
+	AdmitPersistedInstruction(meta session.InstructionMeta) bool
 }
 
 // RunInstructionBinder is implemented by an assembler that keeps per-run
 // state; BindRun returns the instance one run uses for all of its calls.
 type RunInstructionBinder interface {
 	BindRun() InstructionAssembler
-}
-
-// InstructionAdmitter decides whether persisted instruction metadata still
-// belongs to one of the assembler's current sources.
-type InstructionAdmitter interface {
-	AdmitPersistedInstruction(meta session.InstructionMeta) bool
 }
 
 // AssembleWithManifest nil-safely delegates to the canonical assembler method.
@@ -121,16 +118,14 @@ func DiscoverScopesWithManifest(ctx context.Context, a InstructionAssembler, dir
 // metadata. The source-less global budget notice is kept whenever scoped
 // discovery is active.
 func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionMeta) bool {
-	if !HasScopedDiscovery(a) {
+	d, ok := a.(ScopedInstructionDiscoverer)
+	if !ok || !d.TargetScoped() {
 		return false
 	}
 	if meta.IsNotice() && meta.SourceID == "" {
 		return true
 	}
-	if admitter, ok := a.(InstructionAdmitter); ok {
-		return admitter.AdmitPersistedInstruction(meta)
-	}
-	return false
+	return d.AdmitPersistedInstruction(meta)
 }
 
 // globalNotice builds a source-less notice; persisted marks a mid-run

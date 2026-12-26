@@ -255,6 +255,7 @@ func (plainScoped) TargetScoped() bool { return true }
 func (plainScoped) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
 	return nil, nil, nil
 }
+func (plainScoped) AdmitPersistedInstruction(session.InstructionMeta) bool { return false }
 
 func TestAdmitPersistedInstructionFailsClosed(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
@@ -278,8 +279,8 @@ func TestAdmitPersistedInstructionFailsClosed(t *testing.T) {
 		{"empty source id", prompt.RootAssembler{Source: ws, ExecPrefix: "."}, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
 		{"empty meta source id", root, session.InstructionMeta{}, false},
 		{"global notice", root, global, true},
-		{"scoped without admitter", plainScoped{}, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
-		{"scoped without admitter global notice", plainScoped{}, global, true},
+		{"scoped rejecting source", plainScoped{}, session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}}, false},
+		{"scoped rejecting source global notice", plainScoped{}, global, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

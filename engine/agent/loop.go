@@ -855,6 +855,10 @@ type Run struct {
 	fragmentsOnce       sync.Once
 	instructionScopes   *instructionScopes
 	instructionAssembly prompt.InstructionAssembler
+	// midRunInstructions records InstructionKeys delivered during this run so
+	// action review treats them as advisory (PositiveVerdict: false) rather than
+	// allowing in-run writes to self-elevate guardrail trust.
+	midRunInstructions map[session.InstructionKey]struct{}
 	// instructionsBound, targetedInstructions: initRunInstructions ran, and
 	// whether nested scoped discovery (and persisted-instruction admission) is
 	// active.
@@ -3389,6 +3393,10 @@ func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *se
 			continue
 		}
 		nested = true
+		if r.midRunInstructions == nil {
+			r.midRunInstructions = make(map[session.InstructionKey]struct{})
+		}
+		r.midRunInstructions[meta.InstructionKey] = struct{}{}
 		displayPath := meta.File
 		if displayPath == "" {
 			displayPath = meta.Scope
