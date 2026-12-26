@@ -542037,6 +542037,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798125244017,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "792d382205fcd5c22510a333f10889765987e112",
+          "message": "feat(kernel): add bounded cancellation settlement and abandoned-work fencing (#3413) (#3441)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-25T19:54:14-08:00",
+          "tree_id": "688f54a36f3db034bc0da3493e1a411b865cf6f2",
+          "url": "https://github.com/stacklok/mecatl/commit/792d382205fcd5c22510a333f10889765987e112"
+        },
+        "date": 1798258089562,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13195,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12905,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -704297,6 +704336,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798258084339,
+  "lastUpdate": 1798258090757,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
