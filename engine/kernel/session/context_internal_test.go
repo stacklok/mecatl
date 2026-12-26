@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -13,18 +14,21 @@ import (
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
 
-func TestRichConstructorsBudgetBeforeConversion(t *testing.T) {
+func TestRichConstructorsBudgetBeforeEncoding(t *testing.T) {
 	s, limits := internalFixture(t)
 	scope := s.Snapshot().SessionID()
 	input := UserInputID{runID: RunID{sessionID: scope, ordinal: 1}, ordinal: 1}
-	// All values are allocated before measuring construction. Rejected collection
-	// lengths must not allocate DTO slices, or parse their deliberately invalid JSON.
-	parts := make([]ContentPart, limits.MaxArrayElements+1)
-	blocks := make([]InstructionBlock, limits.MaxArrayElements+1)
-	tools := make([]ToolDefinition, limits.MaxArrayElements+1)
-	items := make([]InputItem, limits.MaxArrayElements+1)
-	settings := make([]byte, limits.MaxByteStringBytes+1)
-	oversizeText := string(make([]byte, limits.MaxStringBytes+1))
+	// All oversized values (far above the fixed budget/error-wrapping ceiling) are
+	// allocated before measuring construction. Rejected payloads must not allocate
+	// an output buffer, copy oversized leaves/slices, or parse invalid JSON.
+	const oversizeElements = 4096
+	const oversizeBytes = 64 << 10
+	parts := make([]ContentPart, oversizeElements)
+	blocks := make([]InstructionBlock, oversizeElements)
+	tools := make([]ToolDefinition, oversizeElements)
+	items := make([]InputItem, oversizeElements)
+	settings := make([]byte, oversizeBytes)
+	oversizeText := string(make([]byte, oversizeBytes))
 	oversizeBinding := ModelBinding{Route: "r", API: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: &oversizeText}}
 	nestedInput := identifiedInput{ID: input, UserInput: UserInput{Parts: []ContentPart{{Text: new(oversizeText)}}}}
 	nestedMedia := identifiedInput{ID: input, UserInput: UserInput{Parts: []ContentPart{{Media: &Media{Kind: MediaKind(oversizeText)}}}}}
@@ -36,15 +40,21 @@ func TestRichConstructorsBudgetBeforeConversion(t *testing.T) {
 	nestedCatalog := ToolCatalog{Tools: []ToolDefinition{{Name: "tool", ArgumentSchema: settings}}}
 	nestedEffective := EffectiveInput{Inputs: []InputItem{{Inline: &AttributedInput{Parts: parts}}}}
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
-	oversizeResponse := ModelResponse{Items: make([]ResponseItem, limits.MaxArrayElements+1)}
+	oversizeResponse := ModelResponse{Items: make([]ResponseItem, oversizeElements)}
 	privateResponse := ModelResponse{Private: &OpaqueProviderData{Data: settings}}
 	evidenceResponse := ModelResponse{Evidence: &ObservedEvidence{Correlation: &oversizeText}}
 	usage := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: &oversizeText}}}}
-	manyBuckets := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: make([]UsageBucket, limits.MaxArrayElements+1)}}
+	manyBuckets := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: make([]UsageBucket, oversizeElements)}}
 	nestedResponse := ModelResponse{Items: []ResponseItem{{Content: &ResponseContent{Parts: parts}}}}
 	failure := InvocationFailure{Evidence: evidenceResponse.Evidence}
 	ending := RunEnded{Reason: RunEndedCaptureFailed, Capture: &CaptureFailureEvidence{RequestID: requestID.RunRelative(), Evidence: evidenceResponse.Evidence}}
 	request := identifiedRequest{ID: requestID, ModelRequest: ModelRequest{Recipe: ConstructionRecipe{Parameters: settings}}}
+	callID := RequestedCallID{requestID: requestID, ordinal: 1}
+	oversizeInvocation := ToolInvocation{Name: "tool", Prerequisites: make([]uint64, oversizeElements)}
+	oversizeDisposition := ToolDisposition{Returned: &ToolReturned{Status: ToolReturnSuccess, Output: ToolOutput{Capture: ToolCaptureComplete, Parts: []ToolOutputPart{{JSON: &settings}}}}}
+	if got := allocatedRejectionBytes(func() { _ = bytes.Clone(settings) }); got <= maxRejectionAllocBytes {
+		t.Fatalf("allocation measurement positive control: %d bytes/op", got)
+	}
 	for _, makeRecord := range []func() (*materializedRecord, error){
 		func() (*materializedRecord, error) {
 			return makeInputRecord(identifiedInput{ID: input, UserInput: UserInput{Parts: parts}}, limits)
@@ -85,12 +95,18 @@ func TestRichConstructorsBudgetBeforeConversion(t *testing.T) {
 		func() (*materializedRecord, error) { return newModelResponseRecord(nestedResponse, requestID, limits) },
 		func() (*materializedRecord, error) { return newInvocationFailureRecord(failure, requestID, limits) },
 		func() (*materializedRecord, error) { return newRunEndedRecord(ending, input.runID, limits) },
+		func() (*materializedRecord, error) {
+			return newToolInvocationRecord(oversizeInvocation, callID, limits)
+		},
+		func() (*materializedRecord, error) {
+			return newToolDispositionRecord(oversizeDisposition, callID, limits)
+		},
 	} {
 		if r, err := makeRecord(); !errors.Is(err, codec.ErrLimitExceeded) || r != nil {
 			t.Fatalf("bounded failure: %v", err)
 		}
-		if n := testing.AllocsPerRun(10, func() { _, _ = makeRecord() }); n != 0 {
-			t.Fatalf("rejected conversion allocated: %g", n)
+		if got := allocatedRejectionBytes(func() { _, _ = makeRecord() }); got > maxRejectionAllocBytes {
+			t.Fatalf("rejected construction allocated %d bytes/op", got)
 		}
 	}
 }

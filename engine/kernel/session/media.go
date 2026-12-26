@@ -37,19 +37,3 @@ type Media = sessionformat.Media
 //
 //dtogen:include
 type MediaView struct{ value *sessionformat.Media }
-
-// --- Package-internal caller surface ---
-
-func checkMediaSize(v Media, b *valueBudget) {
-	b.text(string(v.Kind))
-	b.text(string(v.Source))
-	b.bytes(len(v.InlineData))
-	b.text(v.RemoteURI)
-	b.text(v.ProviderName)
-	b.text(v.ProviderScope)
-	b.text(v.ProviderReferenceID)
-	b.text(v.MIMEType)
-	b.text(v.FormatHint)
-	b.text(v.Filename)
-	b.text(v.Title)
-}

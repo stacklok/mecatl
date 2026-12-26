@@ -31,16 +31,11 @@ func (v UserInputView) ID() UserInputID {
 
 // --- Package-internal caller surface ---
 
-// newUserInputRecord sizes before populating the local copy and bounded encoding.
+// newUserInputRecord populates the local copy and encodes an owned record under explicit limits.
 // The caller has validated destination and zero authoring fields; failure returns nil.
 func newUserInputRecord(v UserInput, id UserInputID, limits codec.Limits) (*materializedRecord, error) {
 	if err := id.Validate(); err != nil {
 		return nil, codec.ErrInvalidData
-	}
-	b := newValueBudget(limits)
-	checkPartsSize(v.Parts, &b)
-	if b.err != nil {
-		return nil, b.err
 	}
 	v.RunID, v.ID = id.runID.ordinal, id.ordinal
 	payload, err := codec.Encode(v, limits)

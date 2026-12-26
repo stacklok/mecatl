@@ -35,18 +35,6 @@ func (v UserInstructionsView) SessionID() sessionid.SessionID { return v.scope }
 // newUserInstructionsRecord owns a replacement under explicit limits.
 // Failure returns nil and admits nothing.
 func newUserInstructionsRecord(v UserInstructions, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	b.collection(len(v.Blocks))
-	if b.err == nil {
-		for _, block := range v.Blocks {
-			b.text(block.Key)
-			checkPartsSize(block.Parts, &b)
-			checkContentSourceSize(block.Source, &b)
-		}
-	}
-	if b.err != nil {
-		return nil, b.err
-	}
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
 		return nil, err

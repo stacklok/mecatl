@@ -50,19 +50,9 @@ func (v EffectiveInputView) Inputs() InputItemList {
 
 // --- Package-internal caller surface ---
 
-// newEffectiveInputRecord sizes before populating the local copy and encoding.
+// newEffectiveInputRecord populates the local copy and encodes an owned record under explicit limits.
 // Destination and zero authoring fields have been checked by the caller.
 func newEffectiveInputRecord(v EffectiveInput, run RunID, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	b.collection(len(v.Inputs))
-	if b.err == nil {
-		for _, in := range v.Inputs {
-			checkInputItemSize(in, &b)
-		}
-	}
-	if b.err != nil {
-		return nil, b.err
-	}
 	v.RunID = run.ordinal
 	payload, err := codec.Encode(v, limits)
 	if err != nil {

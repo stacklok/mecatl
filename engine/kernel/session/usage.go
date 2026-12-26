@@ -184,35 +184,8 @@ func (a *admissionContext) admitUsage(v sessionformat.Usage) error {
 
 // --- File-private helpers ---
 
-// newUsageRecord bounds caller storage before encoding and detaches all leaves.
+// newUsageRecord encodes an owned usage record under explicit limits and detaches all leaves.
 func newUsageRecord(v sessionformat.Usage, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	if v.Definition != nil {
-		b.pointer()
-		b.text(v.Definition.Purpose)
-	}
-	b.text(string(v.Report.State))
-	b.collection(len(v.Report.Buckets))
-	if b.err != nil {
-		return nil, b.err
-	}
-	for _, bucket := range v.Report.Buckets {
-		for _, label := range [...]*string{bucket.SelectedRoute, bucket.SelectedModel} {
-			if label != nil {
-				b.pointer()
-				b.text(*label)
-			}
-		}
-		c := bucket.Counters
-		for _, count := range [...]*int64{c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Reasoning} {
-			if count != nil {
-				b.pointer()
-			}
-		}
-	}
-	if b.err != nil {
-		return nil, b.err
-	}
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
 		return nil, err

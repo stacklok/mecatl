@@ -94,14 +94,9 @@ func (v RunEndedView) Capture() (CaptureFailureEvidenceView, bool) {
 
 // --- Package-internal caller surface ---
 
-// newRunEndedRecord sizes retained evidence before filling the local DTO copy.
+// newRunEndedRecord populates the local copy and encodes an owned record under explicit limits.
 // Destination and zero authoring fields have been checked by the caller.
 func newRunEndedRecord(v RunEnded, run RunID, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	checkRunEndedSize(v, &b)
-	if b.err != nil {
-		return nil, b.err
-	}
 	v.RunID = run.ordinal
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
@@ -118,18 +113,4 @@ func (r *materializedRecord) minimalEnding() bool {
 	return r != nil && r.value.Kind == sessionformat.KindRunEnded && r.ended.BulkToolCloseout &&
 		(r.ended.Reason == RunEndedLimit || r.ended.Reason == RunEndedCaptureFailed) &&
 		r.ended.Explanation == nil && r.ended.Capture == nil
-}
-
-// --- File-private helpers ---
-
-func checkRunEndedSize(v RunEnded, b *valueBudget) {
-	b.text(string(v.Reason))
-	if v.Explanation != nil {
-		b.pointer()
-		b.text(*v.Explanation)
-	}
-	if v.Capture != nil {
-		b.pointer()
-		checkEvidenceSize(v.Capture.Evidence, b)
-	}
 }

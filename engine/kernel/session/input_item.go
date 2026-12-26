@@ -24,15 +24,3 @@ func (v InputItemView) UserInputID() (UserInputID, bool) {
 	}
 	return UserInputID{runID: v.run, ordinal: *v.value.UserInputID}, true
 }
-
-// --- Package-internal caller surface ---
-
-func checkInputItemSize(v InputItem, b *valueBudget) {
-	if v.UserInputID != nil {
-		b.pointer()
-	}
-	if v.Inline != nil {
-		b.pointer()
-		checkAttributedInputSize(*v.Inline, b)
-	}
-}

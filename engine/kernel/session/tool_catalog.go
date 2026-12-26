@@ -29,18 +29,6 @@ func (v ToolCatalogView) SessionID() sessionid.SessionID { return v.scope }
 // newToolCatalogRecord encodes an owned replacement under explicit limits.
 // Failure returns nil. Construction proves no lifecycle admission.
 func newToolCatalogRecord(v ToolCatalog, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	b.collection(len(v.Tools))
-	if b.err == nil {
-		for _, tool := range v.Tools {
-			b.text(tool.Name)
-			b.text(tool.Description)
-			b.bytes(len(tool.ArgumentSchema))
-		}
-	}
-	if b.err != nil {
-		return nil, b.err
-	}
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
 		return nil, err

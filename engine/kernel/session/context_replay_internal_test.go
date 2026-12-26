@@ -81,29 +81,3 @@ func TestContextHardOnlyReplayDetachedOracle(t *testing.T) {
 		})
 	}
 }
-
-func TestValueBudgetMachineIntBoundaries(t *testing.T) {
-	maxInt := int(^uint(0) >> 1)
-	limits := codec.Limits{MaxBytes: maxInt, MaxNodes: maxInt, MaxCollectionElements: maxInt, MaxArrayElements: maxInt, MaxMapPairs: maxInt, MaxDepth: maxInt, MaxByteStringBytes: maxInt, MaxStringBytes: maxInt}
-	for _, pointers := range []bool{false, true} {
-		b := newValueBudget(limits)
-		b.collection(maxInt / 9)
-		b.bytes(maxInt % 9)
-		if b.err != nil {
-			t.Fatal("exact lower-bound estimate rejected", b.err)
-		}
-		if pointers {
-			b.pointer()
-		} else {
-			b.collection(1)
-		}
-		if !errors.Is(b.err, codec.ErrLimitExceeded) {
-			t.Fatal("overflowing estimate admitted")
-		}
-	}
-	b := newValueBudget(limits)
-	b.collection(maxInt)
-	if !errors.Is(b.err, codec.ErrLimitExceeded) || b.nodes != 0 || b.elements != 0 {
-		t.Fatal("extreme count was converted before rejection")
-	}
-}

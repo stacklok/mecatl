@@ -66,29 +66,13 @@ func (v InvocationFailureView) RequestID() ModelRequestID {
 
 // --- Package-internal caller surface ---
 
-// newInvocationFailureRecord owns one observed terminal invocation failure.
-// Sizing precedes bounded encoding. Failure returns nil; admission resolves membership.
+// newInvocationFailureRecord encodes an owned terminal invocation failure under explicit limits.
+// Failure returns nil; admission resolves membership.
 func newInvocationFailureRecord(v InvocationFailure, request ModelRequestID, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	checkInvocationFailureSize(v, &b)
-	if b.err != nil {
-		return nil, b.err
-	}
 	v.RunID, v.RequestID = request.runID.ordinal, request.requestOrdinal
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
 		return nil, err
 	}
 	return decodeMaterialized(format.Record{Kind: sessionformat.KindInvocationFailure, KindVersion: sessionformat.Version, Payload: payload}, limits)
-}
-
-// --- File-private helpers ---
-
-func checkInvocationFailureSize(v InvocationFailure, b *valueBudget) {
-	b.text(string(v.Class))
-	checkEvidenceSize(v.Evidence, b)
-	if v.Explanation != nil {
-		b.pointer()
-		b.text(*v.Explanation)
-	}
 }

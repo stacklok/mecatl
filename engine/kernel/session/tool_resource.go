@@ -11,16 +11,3 @@ type ToolResource = sessionformat.ToolResource
 //
 //dtogen:include
 type ToolResourceView struct{ value *sessionformat.ToolResource }
-
-// --- Package-internal caller surface ---
-
-// checkToolResourceSize bounds labels before URI parsing or materialization.
-func checkToolResourceSize(v ToolResource, b *valueBudget) {
-	b.text(v.URI)
-	for _, label := range []*string{v.Name, v.Title, v.MIMEType} {
-		if label != nil {
-			b.pointer()
-			b.text(*label)
-		}
-	}
-}

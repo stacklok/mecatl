@@ -30,29 +30,3 @@ type ObservedEvidence = sessionformat.ObservedEvidence
 type ObservedEvidenceView struct {
 	value *sessionformat.ObservedEvidence
 }
-
-// --- Package-internal caller surface ---
-
-func checkOpaqueSize(v *OpaqueProviderData, b *valueBudget) {
-	if v == nil {
-		return
-	}
-	b.pointer()
-	b.text(v.Producer)
-	b.text(v.Format)
-	b.bytes(len(v.Data))
-}
-func checkEvidenceSize(v *ObservedEvidence, b *valueBudget) {
-	if v == nil {
-		return
-	}
-	b.pointer()
-	if v.Detail != nil {
-		b.pointer()
-		b.text(*v.Detail)
-	}
-	if v.Correlation != nil {
-		b.pointer()
-		b.text(*v.Correlation)
-	}
-}

@@ -23,13 +23,3 @@ type ContentSourceView struct{ value *sessionformat.ContentSource }
 type WorkspaceFileSourceView struct {
 	value *sessionformat.WorkspaceFileSource
 }
-
-// --- Package-internal caller surface ---
-
-func checkContentSourceSize(v ContentSource, b *valueBudget) {
-	b.text(v.Description)
-	if v.WorkspaceFile != nil {
-		b.pointer()
-		b.text(v.WorkspaceFile.Path)
-	}
-}

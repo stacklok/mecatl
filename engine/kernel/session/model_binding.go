@@ -30,20 +30,6 @@ func (v ModelBindingView) SessionID() sessionid.SessionID { return v.scope }
 // newModelBindingRecord encodes an owned replacement under explicit limits.
 // Failure returns nil. Construction proves no lifecycle admission.
 func newModelBindingRecord(v ModelBinding, limits codec.Limits) (*materializedRecord, error) {
-	b := newValueBudget(limits)
-	b.text(v.Route)
-	b.text(v.API)
-	b.text(v.Model)
-	if v.Settings.ReasoningEffort != nil {
-		b.pointer()
-		b.text(*v.Settings.ReasoningEffort)
-	}
-	if v.Settings.MaxOutputTokens != nil {
-		b.pointer()
-	}
-	if b.err != nil {
-		return nil, b.err
-	}
 	payload, err := codec.Encode(v, limits)
 	if err != nil {
 		return nil, err

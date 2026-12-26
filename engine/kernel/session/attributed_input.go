@@ -28,12 +28,3 @@ type AttributedInput = sessionformat.AttributedInput
 type AttributedInputView struct {
 	value *sessionformat.AttributedInput
 }
-
-// --- Package-internal caller surface ---
-
-func checkAttributedInputSize(v AttributedInput, b *valueBudget) {
-	checkPartsSize(v.Parts, b)
-	b.text(string(v.Actor))
-	b.text(string(v.Purpose))
-	checkContentSourceSize(v.Source, b)
-}
