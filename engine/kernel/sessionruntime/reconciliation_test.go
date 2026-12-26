@@ -334,11 +334,13 @@ func TestDelayedAppendFencedAfterTakeover(t *testing.T) {
 	if !errors.Is(out.err, session.ErrAcceptanceUnknown) || out.res.Stage != sessionruntime.RunStageOutcomeCommit || !out.res.Invoked || inv.calls.Load() != 1 {
 		t.Fatalf("run = %+v, %v", out.res, out.err)
 	}
-	if err := run.RetryCommit(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		t.Fatalf("RetryCommit() after takeover = %v", err)
+	// Lease loss cancels ownership and concurrently shuts the runtime down, so
+	// RetryCommit and Cancel may observe either error.
+	if err := run.RetryCommit(); !errors.Is(err, context.Canceled) && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("RetryCommit() after takeover = %v; want context.Canceled or ErrGroupShuttingDown", err)
 	}
-	if err := run.Cancel(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-		t.Fatalf("Cancel() after takeover = %v", err)
+	if err := run.Cancel(); !errors.Is(err, context.Canceled) && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Cancel() after takeover = %v; want context.Canceled or ErrGroupShuttingDown", err)
 	}
 	if st := run.Status(); st.State != sessionruntime.RunStatePaused {
 		t.Fatalf("Status() after takeover = %+v", st)
