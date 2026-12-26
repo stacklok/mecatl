@@ -543228,6 +543228,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798321621094,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8e58e5a59efedbe8b90bbd8147c20af210df0a9c",
+          "message": "docs: use HEAD~N instead of origin/main in DCO rebase snippet (#3460)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-26T21:39:32Z",
+          "tree_id": "0bd2aec351ce05be30e2ed25a95db3cfa072269f",
+          "url": "https://github.com/stacklok/mecatl/commit/8e58e5a59efedbe8b90bbd8147c20af210df0a9c"
+        },
+        "date": 1798322467791,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13187,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -705830,6 +705869,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798322461179,
+  "lastUpdate": 1798322468957,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
