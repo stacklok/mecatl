@@ -1,6 +1,10 @@
 package session
 
-import "maps"
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
 
 // SourcePath is a clean slash-separated relative path in an instruction
 // source's own tree (for example ".", "website/engine", or
@@ -72,11 +76,14 @@ type InstructionMeta struct {
 	Omitted bool `json:"omitted,omitempty"`
 	// NoticeKind is non-empty when the message is a notice; see IsNotice.
 	NoticeKind InstructionNoticeKind `json:"notice_kind,omitempty"`
-	// Provenance is the instruction's origin, drawn from the closed vocabulary
-	// matching the prompt.InstructionProvenance* constants ("project", "rules",
-	// "soul", "memory", "user_model", "custom"). Empty or unrecognized values
-	// fail closed: consumers treat them as unknown and grant no trust.
+	// Provenance is the instruction's origin, drawn from the closed
+	// InstructionProvenance* vocabulary. Empty or unrecognized values fail
+	// closed: consumers treat them as unknown and grant no trust.
 	Provenance string `json:"provenance,omitempty"`
+	// DeliveredInRunID records the RunID during which a mid-run nested
+	// delivery or auto-compaction reload introduced this content, so resuming
+	// that same parked RunID does not treat it as run-start-reviewed guidance.
+	DeliveredInRunID string `json:"delivered_in_run_id,omitempty"`
 }
 
 // IsNotice reports whether m describes a notice rather than delivered guidance.
@@ -91,20 +98,122 @@ func (m *InstructionMeta) Clone() *InstructionMeta {
 	return &c
 }
 
-// InstructionEntry caches the result of examining one source directory for an
-// instruction file (AGENTS.md or CLAUDE.md). It holds either the retained text
-// read during this process lifetime, or only its accounted Bytes when seeded
-// from persisted InstructionMeta after a cold restart. Negative probes (no file
-// found) are cached with Examined true and empty File/Text so repeated touches
-// do not re-read disk.
+// The InstructionProvenance* constants are the closed vocabulary of
+// instruction origins. Consumers treat empty or unrecognized values as
+// InstructionProvenanceUnknown and fail closed.
+const (
+	InstructionProvenanceProject   = "project"
+	InstructionProvenanceSoul      = "soul"
+	InstructionProvenanceMemory    = "memory"
+	InstructionProvenanceRules     = "rules"
+	InstructionProvenanceUserModel = "user_model"
+	InstructionProvenanceCustom    = "custom"
+	InstructionProvenanceUnknown   = "unknown"
+)
+
+// NormalizeInstructionProvenance preserves p when it is empty, a member of the
+// InstructionProvenance* vocabulary, or one of the three harness tier labels
+// ("user", "explicit", "driver") a composition-owned assembler may relabel
+// non-project turn-0 guidance with; it returns InstructionProvenanceUnknown
+// otherwise. The harness tier labels grant no trust but are preserved so
+// restored fragments compare equal to freshly assembled ones. Empty is
+// preserved because it already means unknown to every consumer.
+func NormalizeInstructionProvenance(p string) string {
+	switch p {
+	case "", InstructionProvenanceProject, InstructionProvenanceSoul, InstructionProvenanceMemory,
+		InstructionProvenanceRules, InstructionProvenanceUserModel, InstructionProvenanceCustom,
+		InstructionProvenanceUnknown, "user", "explicit", "driver":
+		return p
+	}
+	return InstructionProvenanceUnknown
+}
+
+// InstructionTrustTier records which trust decision admitted a turn-0
+// instruction fragment, so a later run can revoke it when that decision flips.
+type InstructionTrustTier string
+
+const (
+	// InstructionTrustTierUnknown is the fail-closed zero value: a run that does
+	// not admit project ingestion drops it.
+	InstructionTrustTierUnknown InstructionTrustTier = ""
+	// InstructionTrustTierUser marks user- or operator-scoped guidance (user
+	// rules, user/driver soul, memory index, non-project harness tiers).
+	InstructionTrustTierUser InstructionTrustTier = "user"
+	// InstructionTrustTierProject marks workspace-authored, trust-gated guidance
+	// (AGENTS.md/CLAUDE.md, project-tier rules, project-tier SOUL.md).
+	InstructionTrustTierProject InstructionTrustTier = "project"
+)
+
+// NormalizeInstructionTrustTier returns t when it is a recognized non-zero tier
+// and InstructionTrustTierUnknown otherwise.
+func NormalizeInstructionTrustTier(t InstructionTrustTier) InstructionTrustTier {
+	switch t {
+	case InstructionTrustTierUser, InstructionTrustTierProject:
+		return t
+	}
+	return InstructionTrustTierUnknown
+}
+
+// InitialContextFragment is one frozen, provider-ready turn-0 instruction
+// message together with the provenance and trust tier that admitted it.
+type InitialContextFragment struct {
+	Text        string               `json:"text"`
+	Provenance  string               `json:"provenance,omitempty"`
+	TrustTier   InstructionTrustTier `json:"trust_tier,omitempty"`
+	HasGuidance bool                 `json:"has_guidance,omitempty"`
+	Meta        InstructionMeta      `json:"meta,omitzero"`
+}
+
+// InitialContext is the session's persisted turn-0 instruction prefix. It is
+// sent ahead of Conversation.Messages on every request but is never part of
+// the conversation itself. Frozen fragments are reused verbatim across runs,
+// reopen, and cold restart until revoked or invalidated.
+type InitialContext struct {
+	Fragments []InitialContextFragment `json:"fragments,omitempty"`
+	// ProjectAdmitted records whether project ingestion was admitted when the
+	// fragments were assembled.
+	ProjectAdmitted bool `json:"project_admitted,omitempty"`
+	// Frozen is true once the fragments were assembled without error; false
+	// means the next run must (re)assemble them.
+	Frozen bool `json:"frozen,omitempty"`
+}
+
+// Messages returns the fragments as user-role request messages, in order.
+func (c InitialContext) Messages() []Message {
+	if len(c.Fragments) == 0 {
+		return nil
+	}
+	out := make([]Message, len(c.Fragments))
+	for i, f := range c.Fragments {
+		out[i] = NewUserMessage(f.Text)
+	}
+	return out
+}
+
+// EqualContent reports whether c and other carry the same fragments by Text,
+// Provenance, and TrustTier: the fields that shape the request prefix or its
+// admission.
+func (c InitialContext) EqualContent(other InitialContext) bool {
+	return slices.EqualFunc(c.Fragments, other.Fragments, func(a, b InitialContextFragment) bool {
+		return a.Text == b.Text && a.Provenance == b.Provenance && a.TrustTier == b.TrustTier
+	})
+}
+
+// Clone returns a copy of c that shares no mutable state with it.
+func (c InitialContext) Clone() InitialContext {
+	c.Fragments = slices.Clone(c.Fragments)
+	return c
+}
+
+// InstructionEntry records the result of examining one source directory for an
+// instruction file (AGENTS.md or CLAUDE.md): its accounted Bytes, never its
+// text (turn-0 bodies live in InitialContext, nested ones in the conversation).
+// Negative probes (no file found) are cached with Examined true and empty File
+// so repeated touches do not re-read disk.
 type InstructionEntry struct {
 	// File is the source-relative path of the instruction file found in the
 	// directory (empty when none existed or the read failed).
 	File SourcePath
-	// Text holds the retained UTF-8 body for turn-0 rendering and
-	// same-process reuse; empty after a cold restart seeded from
-	// persisted metadata.
-	Text string
 	// Partial is true when the file body was truncated to fit the content
 	// budget.
 	Partial bool
@@ -115,36 +224,37 @@ type InstructionEntry struct {
 	// including negative probes that found no instruction file.
 	Examined bool
 	// Unavailable is true when reading the directory failed with an I/O or
-	// policy error.
+	// policy error. It is transient: never persisted, so it is retried.
 	Unavailable bool
-	// Bytes is the delivered body size counted toward the content budget
-	// when Text is not retained (such as after a cold restart).
+	// Bytes is the delivered body size counted toward the content budget.
 	Bytes int
 }
 
-// ContentBytes reports the entry's content-budget usage: the larger of the
-// retained Text length and the recorded Bytes.
+// ContentBytes reports the entry's content-budget usage, clamping an invalid
+// negative Bytes to zero.
 func (e InstructionEntry) ContentBytes() int {
-	return max(len(e.Text), e.Bytes)
+	return max(0, e.Bytes)
 }
 
-// InstructionSnapshot is the live session's ephemeral in-memory cache of
-// automatic instruction discovery. It is never written to the session store:
-// delivered nested instructions persist as harness user messages carrying
-// InstructionMeta in the conversation, from which a cold restart re-seeds
-// Entries (negative probes and VisitedScopes reset on reload).
+// InstructionSnapshot is the session's bounded instruction-discovery state.
+// It is persisted with the session (without Unavailable entries) so examined
+// scopes, negative probes, budget accounting, and the replace-mode winner
+// survive reopen and cold restart.
 type InstructionSnapshot struct {
 	// VisitedScopes records execution-relative directories whose ancestor
-	// chains have already been walked during this process lifetime,
-	// preventing redundant filesystem probes and target-queue churn.
+	// chains have already been walked, preventing redundant filesystem
+	// probes and target-queue churn.
 	VisitedScopes map[ExecPath]struct{}
-	// Entries caches each examined instruction directory keyed by its
-	// InstructionKey, holding retained turn-0 bodies, negative probes, read
-	// failures, and budget-accounted nested deliveries.
+	// Entries records each examined instruction directory keyed by its
+	// InstructionKey: budget-accounted turn-0 and nested deliveries,
+	// negative probes, and transient read failures.
 	Entries map[InstructionKey]InstructionEntry
 	// DiscoveryExhausted is true once metadata-budget accounting has
 	// stopped further scope discovery for this session.
 	DiscoveryExhausted bool
+	// ReplaceWinner is the session-sticky SourceID selected by
+	// replace-mode instruction-source policy; empty until one is chosen.
+	ReplaceWinner string
 }
 
 // MetadataBytes reports the snapshot's metadata-budget usage.
@@ -159,17 +269,100 @@ func (s InstructionSnapshot) MetadataBytes() int {
 	return used
 }
 
-func (s InstructionSnapshot) clone() InstructionSnapshot {
+// Clone returns a copy of s that shares no mutable state with it.
+func (s InstructionSnapshot) Clone() InstructionSnapshot {
 	s.VisitedScopes = maps.Clone(s.VisitedScopes)
 	s.Entries = maps.Clone(s.Entries)
 	return s
 }
 
+// Prune removes entries whose source is rejected by keepRoot (for Scope ".")
+// or keepNested (for nested scopes) or whose SourceID is empty, clears
+// ReplaceWinner when rejected by keepRoot, and resets VisitedScopes to root
+// when any nested entry is dropped. A nil keepRoot or keepNested rejects
+// everything it judges. changed reports whether s was modified.
+func (s *InstructionSnapshot) Prune(keepRoot, keepNested func(sourceID string) bool) (changed, nestedDropped bool) {
+	for key := range s.Entries {
+		var keep func(string) bool
+		if key.Scope == "." {
+			keep = keepRoot
+		} else {
+			keep = keepNested
+		}
+		if key.SourceID != "" && keep != nil && keep(key.SourceID) {
+			continue
+		}
+		delete(s.Entries, key)
+		changed = true
+		nestedDropped = nestedDropped || key.Scope != "."
+	}
+	if s.ReplaceWinner != "" && (keepRoot == nil || !keepRoot(s.ReplaceWinner)) {
+		s.ReplaceWinner = ""
+		changed = true
+	}
+	if nestedDropped {
+		resetNestedVisitedScopes(s)
+	}
+	return changed, nestedDropped
+}
+
 // InstructionSnapshot returns a detached view of the live discovery state.
-func (s *Session) InstructionSnapshot() InstructionSnapshot { return s.instructionSnapshot.clone() }
+func (s *Session) InstructionSnapshot() InstructionSnapshot { return s.instructionSnapshot.Clone() }
 
 // ReplaceInstructionSnapshot replaces live discovery state without aliasing its
 // caller.
 func (s *Session) ReplaceInstructionSnapshot(snapshot InstructionSnapshot) {
-	s.instructionSnapshot = snapshot.clone()
+	s.instructionSnapshot = snapshot.Clone()
+}
+
+// InitialContext returns a detached copy of the session's turn-0 prefix.
+func (s *Session) InitialContext() InitialContext { return s.initialContext.Clone() }
+
+// RestoreInitialContext installs a persisted turn-0 prefix verbatim. It is the
+// restore seam for snapshot adapters and enforces no lifecycle guard and no
+// reasoning invalidation: the restored conversation was recorded against it.
+func (s *Session) RestoreInitialContext(ic InitialContext) {
+	s.initialContext = ic.Clone()
+}
+
+// ReplaceInitialContext installs a newly assembled turn-0 prefix. It owns the
+// reasoning invariant: when the conversation is non-empty and the new prefix
+// differs in content (EqualContent), Reasoning and ReasoningItemID are cleared
+// on every message, since provider reasoning blobs are bound to the prefix they
+// were produced under; ProviderPhase and ToolCall.ItemID are preserved. It is
+// legal from idle, running, and awaiting, and rejected from terminal and
+// authorizing states and while a workspace enrollment is pending.
+func (s *Session) ReplaceInitialContext(ic InitialContext) error {
+	if err := s.rejectWhileWorkspaceEnrollmentPending("ReplaceInitialContext"); err != nil {
+		return err
+	}
+	if s.State.IsTerminal() || s.State == StateAuthorizing {
+		return fmt.Errorf("%w: ReplaceInitialContext from %q", ErrIllegalTransition, s.State)
+	}
+	if len(s.Conversation.Messages) > 0 && !s.initialContext.EqualContent(ic) {
+		s.Conversation.Messages = clearReasoningFrom(s.Conversation.Messages, 0)
+	}
+	s.initialContext = ic.Clone()
+	return nil
+}
+
+// InvalidateInitialContext marks the turn-0 prefix for re-assembly on the next
+// run (the manual-compaction seam) and drops root-scope (Scope ".") discovery
+// entries so the root is re-read. Fragments are retained so that run's
+// ReplaceInitialContext clears reasoning only if the content actually changed;
+// nested entries and ReplaceWinner are preserved. Like ReplaceHistoryAtBoundary
+// it is legal from idle and all terminal states, and rejected from running,
+// awaiting, and authorizing and while a workspace enrollment is pending.
+func (s *Session) InvalidateInitialContext() error {
+	if err := s.rejectWhileWorkspaceEnrollmentPending("InvalidateInitialContext"); err != nil {
+		return err
+	}
+	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
+		return fmt.Errorf("%w: InvalidateInitialContext from %q", ErrIllegalTransition, s.State)
+	}
+	s.initialContext.Frozen = false
+	maps.DeleteFunc(s.instructionSnapshot.Entries, func(key InstructionKey, _ InstructionEntry) bool {
+		return key.Scope == "."
+	})
+	return nil
 }

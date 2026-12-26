@@ -274,6 +274,22 @@ func estimateSnapshotBytes(snap sessnap.Snapshot) int64 {
 			size += int64(48 + len(part.Kind) + len(part.MIMEType) + len(part.URL) + encodedBytesLen(len(part.Data)))
 		}
 	}
+	if ic := snap.InitialContext; ic != nil {
+		size += 48
+		for _, f := range ic.Fragments {
+			size += int64(128 + len(f.Text) + len(f.Provenance) + len(f.TrustTier) + len(f.Meta.SourceID) +
+				len(f.Meta.Directory) + len(f.Meta.Scope) + len(f.Meta.File) + len(f.Meta.NoticeKind) + len(f.Meta.Provenance))
+		}
+	}
+	if state := snap.InstructionState; state != nil {
+		size += int64(64 + len(state.ReplaceWinner))
+		for _, scope := range state.VisitedScopes {
+			size += int64(4 + len(scope))
+		}
+		for _, entry := range state.Entries {
+			size += int64(96 + len(entry.SourceID) + len(entry.Directory) + len(entry.Scope) + len(entry.File))
+		}
+	}
 	return size
 }
 

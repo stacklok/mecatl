@@ -382,20 +382,35 @@ func stripProjectInstructions(messages []Message, memoKeep func(string) bool) ([
 	if firstDrop < 0 {
 		return messages, false
 	}
-	for i := range filtered {
-		filtered[i].Instruction = filtered[i].Instruction.Clone()
-		if len(filtered[i].ToolCalls) > 0 {
-			filtered[i].ToolCalls = slices.Clone(filtered[i].ToolCalls)
+	detachClearingReasoning(filtered, firstDrop)
+	return filtered, true
+}
+
+// clearReasoningFrom returns a detached copy of messages with Reasoning and
+// ReasoningItemID cleared at or after index from. The input is never mutated.
+func clearReasoningFrom(messages []Message, from int) []Message {
+	out := slices.Clone(messages)
+	detachClearingReasoning(out, from)
+	return out
+}
+
+// detachClearingReasoning gives every message in the caller-owned slice its own
+// Instruction, ToolCalls, and Parts, and clears Reasoning and ReasoningItemID at
+// or after index from, preserving ProviderPhase and ToolCall.ItemID.
+func detachClearingReasoning(messages []Message, from int) {
+	for i := range messages {
+		messages[i].Instruction = messages[i].Instruction.Clone()
+		if len(messages[i].ToolCalls) > 0 {
+			messages[i].ToolCalls = slices.Clone(messages[i].ToolCalls)
 		}
-		if len(filtered[i].Parts) > 0 {
-			filtered[i].Parts = slices.Clone(filtered[i].Parts)
+		if len(messages[i].Parts) > 0 {
+			messages[i].Parts = slices.Clone(messages[i].Parts)
 		}
-		if i >= firstDrop {
-			filtered[i].Reasoning = ""
-			filtered[i].ReasoningItemID = ""
+		if i >= from {
+			messages[i].Reasoning = ""
+			messages[i].ReasoningItemID = ""
 		}
 	}
-	return filtered, true
 }
 
 // Turn records one model call together with the tools it triggered. It is a

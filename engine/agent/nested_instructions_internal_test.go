@@ -102,13 +102,14 @@ func TestForkChildInstructionsFollowChildAdmission(t *testing.T) {
 	}{
 		{"mapped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, local, true, map[session.ExecPath]struct{}{"engine": {}}, []session.SourcePath{".", "engine"}},
 		{"unmapped", prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}, local, false, nil, nil},
-		{"unscoped", fixedInstructions{}, local, false, map[session.ExecPath]struct{}{".": {}}, []session.SourcePath{"."}},
+		{"unscoped", fixedInstructions{}, local, false, nil, nil},
 		{"instruction-less", nil, local, false, nil, nil},
-		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, false, map[session.ExecPath]struct{}{".": {}}, []session.SourcePath{"."}},
+		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, false, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: tc.instructions})
-			history, snapshot := forkChildInstructions(child, tc.env, parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
+			history, state := forkChildInstructions(t.Context(), child, tc.env, parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
+			snapshot := state.snapshot
 			nested := 0
 			for _, m := range history {
 				if m.Instruction != nil {
@@ -153,7 +154,8 @@ func TestForkChildStrippingClearsDeeperVisitedDirectories(t *testing.T) {
 		},
 	})
 	child := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "child-only", ExecPrefix: "."}})
-	_, snapshot := forkChildInstructions(child, testEnvironment(ws, nil), parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
+	_, state := forkChildInstructions(t.Context(), child, testEnvironment(ws, nil), parentCaps{forkSession: parent}, session.CloneMessages(parent.Conversation.Messages))
+	snapshot := state.snapshot
 	if !maps.Equal(snapshot.VisitedScopes, map[session.ExecPath]struct{}{".": {}}) {
 		t.Fatalf("fork snapshot VisitedScopes = %v, want [.]", snapshot.VisitedScopes)
 	}
@@ -247,51 +249,6 @@ func TestBuildRequestRevokesUnadmittedInstructions(t *testing.T) {
 	}
 }
 
-func TestDeliveredInstructionMetaManifestProvenanceIsAuthoritative(t *testing.T) {
-	spoofed := session.NewUserMessage("body")
-	spoofed.Instruction = &session.InstructionMeta{
-		InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine"},
-		Provenance:     prompt.InstructionProvenanceProject,
-	}
-	manifest := []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom, SourceID: "ws", HasGuidance: true}}
-	if got := deliveredInstructionMeta(spoofed, manifest, 0); got.Provenance != prompt.InstructionProvenanceCustom || got.SourceID != "ws" || got.Directory != "engine" {
-		t.Fatalf("meta = %+v, want manifest provenance %q over the message's", got, prompt.InstructionProvenanceCustom)
-	}
-	if spoofed.Instruction.Provenance != prompt.InstructionProvenanceProject {
-		t.Fatalf("deliveredInstructionMeta mutated the message metadata: %+v", spoofed.Instruction)
-	}
-	if got := deliveredInstructionMeta(spoofed, nil, 0); got.Provenance != prompt.InstructionProvenanceProject {
-		t.Fatalf("without a manifest row meta provenance = %q, want the message's", got.Provenance)
-	}
-
-	bare := session.NewUserMessage("notice")
-	row := prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws"}
-	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{row}, 0); got.NoticeKind != session.InstructionNoticeOther || got.Provenance != prompt.InstructionProvenanceProject {
-		t.Fatalf("unclassified notice meta = %+v, want NoticeKind %q", got, session.InstructionNoticeOther)
-	}
-	row.NoticeKind = session.InstructionNoticeUnavailable
-	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{row}, 0); got.NoticeKind != session.InstructionNoticeUnavailable {
-		t.Fatalf("classified notice meta = %+v, want NoticeKind %q", got, session.InstructionNoticeUnavailable)
-	}
-	// Fallback synthesis preserves SourcePath vs ExecPath bases when
-	// ExecPrefix != ".".
-	scopedRow := prompt.InstructionManifest{
-		Kind:        prompt.InstructionKind,
-		Provenance:  prompt.InstructionProvenanceProject,
-		SourceID:    "ws",
-		Directory:   "engine",
-		File:        "website/engine/AGENTS.md",
-		HasGuidance: true,
-	}
-	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{scopedRow}, 0); got.Directory != "website/engine" || got.Scope != "engine" || got.File != "engine/AGENTS.md" || got.Bytes != len(bare.Text) {
-		t.Fatalf("synthesized meta = %+v, want Directory=website/engine Scope=engine File=engine/AGENTS.md Bytes=%d", got, len(bare.Text))
-	}
-	scopedRow.Omitted = true
-	if got := deliveredInstructionMeta(bare, []prompt.InstructionManifest{scopedRow}, 0); got.Bytes != 0 {
-		t.Fatalf("omitted synthesized meta Bytes = %d, want 0", got.Bytes)
-	}
-}
-
 func TestSeedPersistedInstructionScopesDerivesSourceRelativeFile(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	r := &Run{
@@ -313,7 +270,7 @@ func TestSeedPersistedInstructionScopesDerivesSourceRelativeFile(t *testing.T) {
 		InstructionKey: emptyKey,
 	}
 	snapshot := &session.InstructionSnapshot{}
-	r.seedPersistedInstructionScopes([]session.Message{msg, noFile}, snapshot)
+	r.seedPersistedInstructionScopes([]session.Message{msg, noFile}, snapshot, prompt.DefaultProjectInstructionMaxBytes)
 	if len(snapshot.Entries) != 2 {
 		t.Fatalf("entries=%+v", snapshot.Entries)
 	}
@@ -326,7 +283,7 @@ func TestSeedPersistedInstructionScopesDerivesSourceRelativeFile(t *testing.T) {
 }
 
 func TestInstructionNoticeDeliveredKeysOnTypedKind(t *testing.T) {
-	existing := instructionNoticeMessage("first wording", session.InstructionNoticeContentBudget)
+	existing := instructionNotice("first wording", session.InstructionNoticeContentBudget).Message()
 	existing.Instruction.SourceID, existing.Instruction.Directory = "ws", "engine"
 	messages := []session.Message{session.NewUserMessage("task"), existing}
 	probe := func(kind session.InstructionNoticeKind, sourceID string, dir session.SourcePath) bool {
@@ -349,13 +306,12 @@ func TestInstructionNoticeDeliveredKeysOnTypedKind(t *testing.T) {
 func TestInstructionWarningsRouteByNoticeKindNotText(t *testing.T) {
 	const arbitrary = "arbitrary text"
 	const canonical = "Some project instruction files were omitted because the content budget was reached."
-	row := func(kind session.InstructionNoticeKind) []prompt.InstructionManifest {
-		return []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws", NoticeKind: kind}}
+	row := func(text string, kind session.InstructionNoticeKind) []session.InitialContextFragment {
+		return []session.InitialContextFragment{{Text: text, Provenance: prompt.InstructionProvenanceProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: kind}}}
 	}
 	warnings := func(text string, kind session.InstructionNoticeKind) []string {
 		r := &Run{events: make(chan session.Event, 8)}
-		messages := []session.Message{session.NewUserMessage(text)}
-		(&Engine{}).warnInstructionAssembly(r, session.InstructionSnapshot{}, session.InstructionSnapshot{}, false, false, messages, row(kind))
+		(&Engine{}).warnInstructionAssembly(r, session.InstructionSnapshot{}, session.InstructionSnapshot{}, false, false, row(text, kind))
 		var got []string
 		for len(r.events) > 0 {
 			got = append(got, (<-r.events).Text)
@@ -377,21 +333,21 @@ func TestInstructionWarningsRouteByNoticeKindNotText(t *testing.T) {
 	if got := warnings(canonical, ""); len(got) != 0 {
 		t.Fatalf("canonical English text with no NoticeKind warned: %q", got)
 	}
-	if !instructionOmissionWarning([]session.Message{session.NewUserMessage(arbitrary)}, row(session.InstructionNoticeContentBudget)) {
+	if !instructionOmissionWarning(row(arbitrary, session.InstructionNoticeContentBudget)) {
 		t.Fatal("ContentBudget notice with arbitrary text must be an omission warning")
 	}
-	if instructionOmissionWarning([]session.Message{session.NewUserMessage(canonical)}, row("")) {
+	if instructionOmissionWarning(row(canonical, "")) {
 		t.Fatal("canonical text without NoticeKind must not be an omission warning")
 	}
 }
 
 func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
-	runCheck := func(text string, row prompt.InstructionManifest) (warned, contentLimited bool) {
+	runCheck := func(text string, frag session.InitialContextFragment) (warned, contentLimited bool) {
 		diag := newInternalCapturingDiag()
+		frag.Text = text
 		r := &Run{
 			diag:             diag,
-			fragments:        []session.Message{session.NewUserMessage(text)},
-			fragmentManifest: []prompt.InstructionManifest{row},
+			initialFragments: []session.InitialContextFragment{frag},
 		}
 		contentLimited = warnLimitedProjectFragments(t.Context(), r)
 		for _, rec := range diag.snapshot() {
@@ -402,11 +358,9 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 		return warned, contentLimited
 	}
 	for _, kind := range []session.InstructionNoticeKind{session.InstructionNoticeContentBudget, session.InstructionNoticeMetadataBudget} {
-		warned, contentLimited := runCheck("arbitrary text", prompt.InstructionManifest{
-			Kind:       prompt.InstructionKind,
+		warned, contentLimited := runCheck("arbitrary text", session.InitialContextFragment{
 			Provenance: prompt.InstructionProvenanceProject,
-			SourceID:   "ws",
-			NoticeKind: kind,
+			Meta:       session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: kind},
 		})
 		if !warned || contentLimited {
 			t.Fatalf("notice kind %q: warned=%v contentLimited=%v, want true/false", kind, warned, contentLimited)
@@ -419,13 +373,10 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 		{"partial", true, false},
 		{"omitted", false, true},
 	} {
-		warned, contentLimited := runCheck("guidance", prompt.InstructionManifest{
-			Kind:        prompt.InstructionKind,
+		warned, contentLimited := runCheck("guidance", session.InitialContextFragment{
 			Provenance:  prompt.InstructionProvenanceProject,
-			SourceID:    "ws",
 			HasGuidance: true,
-			Partial:     tc.partial,
-			Omitted:     tc.omitted,
+			Meta:        session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}, Partial: tc.partial, Omitted: tc.omitted},
 		})
 		if !warned || !contentLimited {
 			t.Fatalf("%s guidance row: warned=%v contentLimited=%v, want true/true", tc.name, warned, contentLimited)
@@ -433,13 +384,13 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 	}
 	if warned, contentLimited := runCheck(
 		"Some project instruction files were omitted because the content budget was reached.",
-		prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, SourceID: "ws"},
+		session.InitialContextFragment{Provenance: prompt.InstructionProvenanceProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}}},
 	); warned || contentLimited {
 		t.Fatalf("canonical English text with no NoticeKind: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
 	}
 	if warned, contentLimited := runCheck(
 		"soul",
-		prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true, Partial: true},
+		session.InitialContextFragment{Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true, Meta: session.InstructionMeta{Partial: true}},
 	); warned || contentLimited {
 		t.Fatalf("non-project partial row: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
 	}

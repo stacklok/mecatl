@@ -61,30 +61,26 @@ type UserModelAssembler struct {
 // Compile-time assertion that UserModelAssembler satisfies the interface.
 var _ InstructionAssembler = UserModelAssembler{}
 
-// Assemble renders the capped user-model into one user-role message.
-func (a UserModelAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
-	messages := a.assembleUserModel(ctx)
-	return messages, manifestFor(messages, InstructionProvenanceUserModel), nil
-}
-
-func (a UserModelAssembler) assembleUserModel(ctx context.Context) []session.Message {
+// Assemble renders the capped user-model into one user-tier item under the
+// user-model fence; the project-instruction budget does not apply.
+func (a UserModelAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]InstructionItem, error) {
 	if a.Src == nil {
-		return nil
+		return nil, nil
 	}
 	entries, err := a.Src.Index(ctx)
 	if err != nil {
 		// Best-effort context: never fail a run on a user-model fault.
-		return nil
+		return nil, nil
 	}
 	if len(entries) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	text := renderUserModel(entries, a.maxEntries(), a.maxBytes())
 	if text == "" {
-		return nil
+		return nil, nil
 	}
-	return []session.Message{session.NewUserMessage(text)}
+	return []InstructionItem{{Provenance: InstructionProvenanceUserModel, TrustTier: session.InstructionTrustTierUser, Body: text, HasGuidance: true}}, nil
 }
 
 func (a UserModelAssembler) maxEntries() int {

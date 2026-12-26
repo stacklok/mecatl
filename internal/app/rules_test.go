@@ -152,8 +152,8 @@ func TestBuildInstructionAssemblerRulesOrdering(t *testing.T) {
 	soulSrc := staticSoulSource{soulBody: "SOUL-MARKER"}
 	rulesSrc := staticRulesSource{rules: []prompt.Rule{{Name: "testing", Body: "RULES-MARKER"}}}
 
-	asm := buildInstructionAssembler(memfs.NewWorkspace("/ws"), rulesSrc, soulSrc, nil, nil, false)
-	msgs, _, err := asm.Assemble(ctx, &session.InstructionSnapshot{}, 65536)
+	asm := buildInstructionAssembler(memfs.NewWorkspace("/ws"), rulesSrc, soulSrc, session.InstructionTrustTierUser, nil, nil, false)
+	msgs, err := prompt.Assemble(ctx, asm, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -170,8 +170,8 @@ func TestBuildInstructionAssemblerRulesOrdering(t *testing.T) {
 		t.Fatalf("second message must be the soul fragment; got:\n%s", msgs[1].Text)
 	}
 	// A nil rulesSrc must NOT include the rules header.
-	noRules := buildInstructionAssembler(memfs.NewWorkspace("/ws"), nil, soulSrc, nil, nil, false)
-	msgs2, _, err := noRules.Assemble(ctx, &session.InstructionSnapshot{}, 65536)
+	noRules := buildInstructionAssembler(memfs.NewWorkspace("/ws"), nil, soulSrc, session.InstructionTrustTierUser, nil, nil, false)
+	msgs2, err := prompt.Assemble(ctx, noRules, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestBuildInstructionAssemblerRulesOrdering(t *testing.T) {
 // all-nil inputs return a BARE RootAssembler (not a MultiAssembler carrying
 // typed-nil assemblers).
 func TestBuildInstructionAssemblerAllNilIsRootAssembler(t *testing.T) {
-	asm := buildInstructionAssembler(nil, nil, nil, nil, nil, false)
+	asm := buildInstructionAssembler(nil, nil, nil, session.InstructionTrustTierUser, nil, nil, false)
 	if _, ok := asm.(prompt.RootAssembler); !ok {
 		t.Fatalf("all-nil inputs returned %T, want prompt.RootAssembler (typed-nil guard)", asm)
 	}
@@ -207,7 +207,7 @@ func TestPerSessionAssemblerMatchesShared(t *testing.T) {
 	// This is EXACTLY what sessionEngineFactory captures: the composed assembler
 	// built ONCE at Build over the resolved rulesSrc. The factory threads it
 	// verbatim into every per-session engine's Deps.Instructions.
-	asm := buildInstructionAssembler(nil, rulesSrc, nil, nil, nil, false)
+	asm := buildInstructionAssembler(nil, rulesSrc, nil, session.InstructionTrustTierUser, nil, nil, false)
 
 	obs := &observedReq{}
 	prov := mockllm.NewWith(

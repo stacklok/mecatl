@@ -16,7 +16,7 @@ func TestInstructionWarningAggregationPerRun(t *testing.T) {
 	}}
 	warnings := func(r *Run) []string {
 		e := &Engine{}
-		e.warnInstructionAssembly(r, prior, snapshot, false, false, nil, nil)
+		e.warnInstructionAssembly(r, prior, snapshot, false, false, nil)
 		var got []string
 		for len(r.events) > 0 {
 			got = append(got, (<-r.events).Text)

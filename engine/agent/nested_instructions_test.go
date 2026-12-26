@@ -128,9 +128,13 @@ func TestNestedInstructionsSeededAfterColdRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.InstructionSnapshot().Entries) != 0 {
-		t.Fatal("discovery snapshot unexpectedly persisted")
+	if len(restored.InstructionSnapshot().Entries) == 0 {
+		t.Fatal("discovery snapshot not persisted")
 	}
+	// Emulate a legacy snapshot that carried no instruction state, so the
+	// delivered scope must be re-seeded from the conversation.
+	restored.ReplaceInstructionSnapshot(session.InstructionSnapshot{})
+	restored.RestoreInitialContext(session.InitialContext{})
 	if err := restored.Reopen(); err != nil {
 		t.Fatal(err)
 	}

@@ -458,14 +458,14 @@ func TestDiscoverInstructionsAgentsPresent(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
 	mustWrite(t, ws, "AGENTS.md", "Use tabs, not spaces.")
 
-	msgs, _, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(msgs) != 1 {
 		t.Fatalf("want 1 message, got %d", len(msgs))
 	}
-	m := msgs[0]
+	m := msgs[0].Message()
 	if m.Role != session.RoleUser {
 		t.Errorf("want RoleUser, got %q", m.Role)
 	}
@@ -479,7 +479,7 @@ func TestDiscoverInstructionsAgentsPresent(t *testing.T) {
 
 func TestDiscoverInstructionsNeitherPresent(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
-	msgs, _, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -495,7 +495,7 @@ func TestDiscoverInstructionsAgentsWinsOverClaude(t *testing.T) {
 	mustWrite(t, ws, "AGENTS.md", "AGENTS content")
 	mustWrite(t, ws, "CLAUDE.md", "CLAUDE content")
 
-	msgs, _, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -517,7 +517,7 @@ func TestDiscoverInstructionsClaudeFallback(t *testing.T) {
 	mustWrite(t, ws, "AGENTS.md", "   \n\t  ") // whitespace-only -> treated as absent
 	mustWrite(t, ws, "CLAUDE.md", "CLAUDE fallback content")
 
-	msgs, _, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

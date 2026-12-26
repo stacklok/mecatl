@@ -79,11 +79,11 @@ resolved model and window are authoritative.
 
 By default, compaction starts when the estimated complete model request reaches
 80% of the resolved window. The estimate includes the rendered system prompt,
-ephemeral project and memory instructions, conversation messages, typed tool
-results, and advertised tool schemas. Only persisted conversation history can be
-compacted. System instructions, ephemeral fragments, and tool definitions are
-fixed overhead, so a large fixed prompt can still leave little room after a
-pass. Choose the strategy with `--compaction`:
+persisted starting instructions and memory index, conversation messages, typed
+tool results, and advertised tool schemas. Only persisted conversation history
+can be compacted. System instructions, starting instruction fragments, and tool
+definitions are fixed overhead, so a large fixed prompt can still leave little
+room after a pass. Choose the strategy with `--compaction`:
 
 - `heuristic` (default) preserves the goal, recently touched paths, and recent
   messages while truncating large tool bodies;
@@ -111,7 +111,8 @@ Both compactors preserve a usable conversation:
 A successful compaction emits a compaction event and archives the pre-compaction
 conversation in the durable event log when one is configured. The archive lets
 operators reconstruct earlier context even though the active session history is
-shorter.
+shorter. Automatic compaction also refreshes starting instructions inline while
+keeping carried-forward nested instructions frozen.
 
 ## Compact manually in `mecatui`
 
@@ -119,6 +120,8 @@ When the server advertises manual compaction, enter `/compact` while the session
 is idle. The command runs one pass without waiting for the 80% trigger. It does
 not send a prompt or start a chat turn, and the TUI keeps your visible
 scrollback. A notice says whether model history changed or was already compact.
+Manual compaction also invalidates frozen starting instructions so the next turn
+reloads them from the session's current environment.
 
 The configured strategy still applies. A cascade pass that reaches its summary
 tier can make a model call and consume tokens. Active runs and pending approvals

@@ -16,16 +16,16 @@ func TestRootAssemblerMatchesDiscoverInstructions(t *testing.T) {
 	if err := ws.Write(t.Context(), "AGENTS.md", []byte("be terse")); err != nil {
 		t.Fatal(err)
 	}
-	want, _, err := prompt.DiscoverInstructions(t.Context(), ws, ".")
+	want, err := prompt.DiscoverInstructions(t.Context(), ws, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := (prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+	got, err := prompt.Assemble(t.Context(), prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(got) != len(want) {
 		t.Fatalf("got=%v want=%v err=%v", got, want, err)
 	}
 	for i := range want {
-		if got[i].Role != want[i].Role || got[i].Text != want[i].Text {
+		if got[i].Text != want[i].Text || got[i].Meta.File != want[i].Meta.File {
 			t.Fatalf("got=%v want=%v", got, want)
 		}
 	}
@@ -48,13 +48,13 @@ func TestRootAssemblerReservesFullSelectedPath(t *testing.T) {
 	}
 	a := prompt.RootAssembler{Source: ws, SourceID: sourceID, ExecPrefix: prefix}
 	state := &session.InstructionSnapshot{}
-	messages, rows, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
-	if err != nil || state.MetadataBytes() != limit || state.DiscoveryExhausted || len(rows) != 1 || rows[0].File != "prefix/sub/child/CLAUDE.md" || !strings.Contains(messages[0].Text, "child guidance") {
-		t.Fatalf("exact cap: metadata=%d limit=%d entries=%v rows=%v err=%v", state.MetadataBytes(), limit, state.Entries, rows, err)
+	messages, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
+	if err != nil || state.MetadataBytes() != limit || state.DiscoveryExhausted || len(messages) != 1 || messages[0].Meta.File != "child/CLAUDE.md" || !strings.Contains(messages[0].Text, "child guidance") {
+		t.Fatalf("exact cap: metadata=%d limit=%d entries=%v messages=%v err=%v", state.MetadataBytes(), limit, state.Entries, messages, err)
 	}
 	before := ws.reads
 	short := &session.InstructionSnapshot{}
-	_, _, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, short, limit-1)
+	_, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, short, limit-1)
 	if err != nil || !short.DiscoveryExhausted || short.MetadataBytes() > limit-1 || ws.reads-before > 2*(len(short.Entries)) {
 		t.Fatalf("short cap: metadata=%d entries=%v reads=%d err=%v", short.MetadataBytes(), short.Entries, ws.reads-before, err)
 	}
@@ -71,12 +71,12 @@ func TestRootAssemblerDeepTargetIsBudgetBoundedAndCancelable(t *testing.T) {
 	a := prompt.RootAssembler{Source: ws, SourceID: "deep@1", ExecPrefix: "prefix"}
 	const limit = 61000
 	state := &session.InstructionSnapshot{}
-	_, _, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
+	_, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, state, limit)
 	if err != nil || !state.DiscoveryExhausted || state.MetadataBytes() > limit || len(state.Entries) > 200 || ws.reads > 2*len(state.Entries) {
 		t.Fatalf("deep target: metadata=%d entries=%d reads=%d err=%v", state.MetadataBytes(), len(state.Entries), ws.reads, err)
 	}
 	if allocs := testing.AllocsPerRun(1, func() {
-		_, _, assembleErr := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)
+		_, assembleErr := assembleAndDiscover(t.Context(), a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)
 		if assembleErr != nil {
 			panic(assembleErr)
 		}
@@ -86,7 +86,7 @@ func TestRootAssemblerDeepTargetIsBudgetBoundedAndCancelable(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	before := ws.reads
-	_, _, err = assembleAndDiscover(ctx, a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)
+	_, err = assembleAndDiscover(ctx, a, []session.ExecPath{target}, &session.InstructionSnapshot{}, limit)
 	if err != context.Canceled || ws.reads != before {
 		t.Fatalf("canceled deep target: reads=%d err=%v", ws.reads-before, err)
 	}
@@ -99,35 +99,63 @@ func TestRootAssemblerHonorsHigherConfiguredContentLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := &session.InstructionSnapshot{}
-	messages, rows, err := (prompt.RootAssembler{Source: ws, SourceID: "large", ExecPrefix: "."}).Assemble(t.Context(), state, 90000)
-	if err != nil || len(messages) != 1 || len(rows) != 1 || rows[0].Partial || rows[0].Omitted || !strings.HasSuffix(messages[0].Text, "\n"+body+"\n</project-instructions>") || state.MetadataBytes() > 90000 {
-		t.Fatalf("higher content limit not honored: metadata=%d rows=%v err=%v", state.MetadataBytes(), rows, err)
+	messages, err := prompt.Assemble(t.Context(), prompt.RootAssembler{Source: ws, SourceID: "large", ExecPrefix: "."}, state, 90000)
+	if err != nil || len(messages) != 1 || messages[0].Meta.Partial || messages[0].Meta.Omitted || !strings.HasSuffix(messages[0].Text, "\n"+body+"\n</project-instructions>") || state.MetadataBytes() > 90000 {
+		t.Fatalf("higher content limit not honored: metadata=%d messages=%v err=%v", state.MetadataBytes(), messages, err)
 	}
 }
 
 func TestRootAssemblerEmptyWorkspace(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
-	got, _, err := (prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+	got, err := prompt.Assemble(t.Context(), prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got=%v err=%v", got, err)
 	}
 }
 
-func TestAssembleWithManifestPreservesMessagesAndReportsBuiltInProvenance(t *testing.T) {
+func TestAssembleItemsIsRawAndAssembleFinalizesOnce(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
 	if err := ws.Write(context.Background(), "AGENTS.md", []byte("byte-stable instructions")); err != nil {
 		t.Fatal(err)
 	}
 	a := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."})
-	want, _, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
-	if err != nil {
-		t.Fatal(err)
+	items, err := prompt.AssembleItems(t.Context(), a, &session.InstructionSnapshot{}, 0)
+	want := []prompt.InstructionItem{{
+		Provenance:  prompt.InstructionProvenanceProject,
+		TrustTier:   session.InstructionTrustTierProject,
+		Body:        "byte-stable instructions",
+		HasGuidance: true,
+		Meta: session.InstructionMeta{
+			InstructionKey: session.InstructionKey{SourceID: "proj", Directory: ".", Scope: "."},
+			File:           "AGENTS.md",
+			Bytes:          len("byte-stable instructions"),
+			Provenance:     prompt.InstructionProvenanceProject,
+		},
+	}}
+	if err != nil || !reflect.DeepEqual(items, want) {
+		t.Fatalf("raw items=%+v err=%v", items, err)
 	}
-	got, manifest, err := prompt.AssembleWithManifest(t.Context(), a, &session.InstructionSnapshot{}, 65536)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got=%v want=%v err=%v", got, want, err)
+	state := &session.InstructionSnapshot{}
+	got, err := prompt.Assemble(t.Context(), a, state, 0)
+	if err != nil || len(got) != 1 || strings.Count(got[0].Text, prompt.ProjectInstructionTagPrefix) != 1 ||
+		got[0].Text != "<project-instructions path=\"AGENTS.md\" scope=\".\">\nbyte-stable instructions\n</project-instructions>" ||
+		got[0].Meta != want[0].Meta || got[0].TrustTier != session.InstructionTrustTierProject || !got[0].HasGuidance {
+		t.Fatalf("rendered=%+v err=%v", got, err)
 	}
-	if len(manifest) != 1 || manifest[0].SourceID != "proj" || !manifest[0].HasGuidance {
-		t.Fatalf("manifest=%+v", manifest)
+	if entry := state.Entries[want[0].Meta.InstructionKey]; entry.Bytes != got[0].Meta.Bytes || entry.File != "AGENTS.md" {
+		t.Fatalf("entry=%+v", entry)
+	}
+	frag := got[0].InitialContextFragment()
+	if frag.Text != got[0].Text || frag.Meta != got[0].Meta || frag.TrustTier != got[0].TrustTier || frag.Provenance != got[0].Provenance || !frag.HasGuidance {
+		t.Fatalf("fragment=%+v", frag)
+	}
+	msg := got[0].Message()
+	if msg.Role != session.RoleUser || msg.Text != got[0].Text || msg.UserPromptProvenance != session.UserPromptProvenanceHarness || msg.Instruction == nil || *msg.Instruction != got[0].Meta {
+		t.Fatalf("message=%+v", msg)
+	}
+	// Repeated turn-0 assembly re-reads the root without double-counting it.
+	again, err := prompt.Assemble(t.Context(), a, state, 0)
+	if err != nil || !reflect.DeepEqual(again, got) {
+		t.Fatalf("again=%+v err=%v", again, err)
 	}
 }

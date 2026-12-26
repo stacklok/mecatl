@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
+	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 )
 
@@ -54,8 +55,8 @@ func TestBuildInstructionAssemblerNoRootOmitsAGENTS(t *testing.T) {
 		t.Fatalf("seed AGENTS.md: %v", err)
 	}
 
-	def := buildInstructionAssembler(ws, nil, nil, nil, nil, false)
-	msgs, _, err := def.Assemble(ctx, &session.InstructionSnapshot{}, 65536)
+	def := buildInstructionAssembler(ws, nil, nil, session.InstructionTrustTierUser, nil, nil, false)
+	msgs, err := prompt.Assemble(ctx, def, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatalf("default Assemble: %v", err)
 	}
@@ -63,11 +64,11 @@ func TestBuildInstructionAssemblerNoRootOmitsAGENTS(t *testing.T) {
 		t.Fatalf("default path must ingest AGENTS.md; got %d messages: %+v", len(msgs), msgs)
 	}
 
-	pinned := buildInstructionAssembler(ws, nil, nil, nil, nil, true)
+	pinned := buildInstructionAssembler(ws, nil, nil, session.InstructionTrustTierUser, nil, nil, true)
 	if pinned == nil {
 		t.Fatal("noRoot with no other assembler must return an honest no-op assembler, not nil")
 	}
-	pmsgs, _, err := pinned.Assemble(ctx, &session.InstructionSnapshot{}, 65536)
+	pmsgs, err := prompt.Assemble(ctx, pinned, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatalf("pinned Assemble: %v", err)
 	}

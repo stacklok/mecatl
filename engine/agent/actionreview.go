@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -330,25 +332,45 @@ type actionReview struct {
 
 const readToolName = "Read"
 
+// reviewInstructionDigest identifies admitted instruction content by its
+// provenance and the SHA-256 of its text.
+type reviewInstructionDigest struct {
+	provenance string
+	sum        [sha256.Size]byte
+}
+
+func newReviewInstructionDigest(provenance, text string) reviewInstructionDigest {
+	return reviewInstructionDigest{provenance: provenance, sum: sha256.Sum256([]byte(text))}
+}
+
+// positiveInstruction reports whether project or rules instruction text was
+// admitted at run start, the only content that earns PositiveVerdict.
+func (r *Run) positiveInstruction(provenance, text string) bool {
+	if provenance != prompt.InstructionProvenanceProject && provenance != prompt.InstructionProvenanceRules {
+		return false
+	}
+	_, ok := r.runStartPositiveDigests[newReviewInstructionDigest(provenance, text)]
+	return ok
+}
+
 // establishReviewPrincipal publishes the run's admitted instructions to the
 // review root: the turn-0 fragments followed by the admitted persisted nested
 // project instructions in sess. A root the run owns is refreshed (bumping the
-// principal revision only on change), so mid-run nested guidance is visible to
-// later reviews in the same run as advisory context (PositiveVerdict: false);
-// turn-0 and pre-run persisted nested instructions keep provenance-based
-// PositiveVerdict. A shared root keeps its first instructions.
+// principal revision only on change), so mid-run nested guidance and
+// compaction-reloaded turn-0 guidance are visible to later reviews in the same
+// run. PositiveVerdict is pinned to the project and rules content admitted at
+// run start (runStartPositiveDigests), for owned and shared roots alike, so
+// guidance written during the run stays advisory. A shared root keeps its
+// first instructions.
 func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 	if e.deps.Role != "" || r.reviewRoot == nil {
 		return
 	}
-	instructions := make([]ReviewPrincipalFact, 0, len(r.fragments))
-	for i, fragment := range r.fragments {
-		provenance := prompt.InstructionProvenanceUnknown
-		if i < len(r.fragmentManifest) {
-			provenance = r.fragmentManifest[i].Provenance
-		}
-		positive := provenance == prompt.InstructionProvenanceProject || provenance == prompt.InstructionProvenanceRules
-		instructions = append(instructions, ReviewPrincipalFact{Kind: "admitted_" + provenance + "_instruction", Ref: fmt.Sprintf("instruction-%d", i), Statement: fragment.Text, PositiveVerdict: positive})
+	instructions := make([]ReviewPrincipalFact, 0, len(r.initialFragments))
+	for i, frag := range r.initialFragments {
+		provenance := cmp.Or(session.NormalizeInstructionProvenance(frag.Provenance), prompt.InstructionProvenanceUnknown)
+		positive := !frag.Meta.IsNotice() && r.positiveInstruction(provenance, frag.Text)
+		instructions = append(instructions, ReviewPrincipalFact{Kind: "admitted_" + provenance + "_instruction", Ref: fmt.Sprintf("instruction-%d", i), Statement: frag.Text, PositiveVerdict: positive})
 	}
 	if sess != nil {
 		for _, m := range sess.Conversation.Messages {
@@ -367,7 +389,7 @@ func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 				provenance = p
 			}
 			_, midRun := r.midRunInstructions[m.Instruction.InstructionKey]
-			positive := !midRun && (provenance == prompt.InstructionProvenanceProject || provenance == prompt.InstructionProvenanceRules)
+			positive := !midRun && r.positiveInstruction(provenance, m.Text)
 			instructions = append(instructions, ReviewPrincipalFact{Kind: "admitted_" + provenance + "_instruction", Ref: fmt.Sprintf("instruction-%d", len(instructions)), Statement: m.Text, PositiveVerdict: positive})
 		}
 	}

@@ -107,6 +107,10 @@ func (e *Engine) CompactSession(ctx context.Context, sess *session.Session) (Man
 	if err := sess.ReplaceHistoryAtBoundary(candidate); err != nil {
 		return ManualCompactionResult{}, err
 	}
+	// The next run re-assembles the turn-0 prefix from current guidance.
+	if err := sess.InvalidateInitialContext(); err != nil {
+		return ManualCompactionResult{}, err
+	}
 	// Message elements are immutable, so the replaced backing slice remains a
 	// safe archive after the aggregate takes ownership of the candidate.
 	result.Archive = original

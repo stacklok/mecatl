@@ -36,7 +36,7 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 
 	render := func(a prompt.InstructionAssembler) string {
 		t.Helper()
-		msgs, _, err := a.Assemble(ctx, nil, 65536)
+		msgs, err := prompt.Assemble(ctx, a, nil, 0)
 		if err != nil {
 			t.Fatalf("Assemble: %v", err)
 		}

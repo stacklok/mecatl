@@ -14,49 +14,91 @@ API snapshots live in [`engine/api/`](./api/).
 
 - **Persisted nested project instructions**: adds `session.SourcePath`,
   `session.ExecPath`, `session.InstructionKey`, `session.InstructionMeta`
-  (embedding `InstructionKey`, with `NoticeKind`, `Provenance`, `IsNotice`, and
-  `Clone`), `session.InstructionNoticeKind` and its `InstructionNotice*`
-  constants, `prompt.ProjectInstructionTagPrefix`,
-  `prompt.InstructionManifest.NoticeKind`, `session.Message.Instruction`,
+  (embedding `InstructionKey`, with `NoticeKind`, `Provenance`,
+  `DeliveredInRunID`, `IsNotice`, and `Clone`),
+  `session.InstructionNoticeKind` and its `InstructionNotice*` constants,
+  `prompt.ProjectInstructionTagPrefix`, `session.Message.Instruction`,
   `session.UserPromptPayload.Instruction`, `session.InstructionEntry.Bytes`,
   `session.InstructionEntry.ContentBytes`,
   `session.Session.RecordHarnessInstruction`,
-  `session.Session.RevokeProjectInstructions` (taking a memoized
-  `keepSource func(sourceID string) bool`), and
+  `session.Session.RevokeProjectInstructions` (taking `keepNested` and
+  `keepInitial` predicates and returning `(changed, initialChanged, err)`), and
   `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
   Added (minor).
 - **Scoped instruction discovery and admission**: adds
   `prompt.ScopedInstructionDiscoverer` (including
   `AdmitPersistedInstruction(session.InstructionMeta) bool`),
   `prompt.RunInstructionBinder`, `prompt.HasScopedDiscovery`, `prompt.BindRun`,
-  `prompt.DiscoverScopesWithManifest`, `prompt.AdmitPersistedInstruction`,
-  `prompt.RootAssembler.DiscoverScopes`,
+  `prompt.AdmitInstructionSource`, `prompt.AdmitPersistedInstruction`,
+  `prompt.AdmitInitialInstruction`, `prompt.RootAssembler.DiscoverScopes`,
   `prompt.RootAssembler.AdmitPersistedInstruction`,
   `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
   `prompt.MultiAssembler.AdmitPersistedInstruction`. Added (minor).
+- **Unified typed instruction delivery and persisted `InitialContext`**: adds
+  `session.InstructionProvenance*` constants,
+  `session.NormalizeInstructionProvenance`, `session.InstructionTrustTier`
+  (`Unknown`, `User`, `Project`) and `session.NormalizeInstructionTrustTier`,
+  `session.InitialContextFragment`, `session.InitialContext` (`Messages`,
+  `EqualContent`, `Clone`), `session.InstructionSnapshot.ReplaceWinner`,
+  `Clone`, and `Prune`, `session.Session.InitialContext`,
+  `session.Session.RestoreInitialContext`,
+  `session.Session.ReplaceInitialContext`,
+  `session.Session.InvalidateInitialContext`,
+  `prompt.DefaultProjectInstructionMaxBytes`, `prompt.InstructionItem`,
+  `prompt.RenderedInstruction` (`InitialContextFragment`, `Message`),
+  `prompt.AssembleItems`, `prompt.DiscoverScopeItems`, `prompt.Assemble`,
+  `prompt.DiscoverScopes`, `prompt.RulesAssembler.TrustTier`,
+  `prompt.SoulAssembler.TrustTier`, and `agent.Deps.ProjectIngestionDenied`.
+  Added (minor).
 
 ### Changed
 
+- **Persisted frozen turn-0 `InitialContext` and `InstructionSnapshot` lifecycle**:
+  turn-0 fragments (`InitialContext`) and bounded discovery state
+  (`InstructionSnapshot`, without transient `Unavailable` entries) are now
+  persisted with the session via `sessnap` and reused verbatim across turns,
+  `Reopen`, and cold restarts until revoked by a trust or source change or
+  reloaded by compaction. Automatic compaction reloads `InitialContext` inline
+  (pinning run-start guardrail authority across parked-run resumes via
+  `InstructionMeta.DeliveredInRunID`), `Engine.CompactSession` invalidates
+  `InitialContext` for reload on the next run, and `Session.Rehome` clears both
+  when moving to a different `EnvironmentRef`. Custom `port.SessionStore`
+  implementations that do not serialize through `sessnap` must persist
+  `InitialContext` and `InstructionSnapshot` to preserve cold-restart parity.
+  Changed (breaking behavioral contract, pre-v1 minor).
 - **`prompt.InstructionKindTurn0` renamed to `prompt.InstructionKind`**: the label
   covers turn-0 guidance and mid-run nested deliveries. Changed (breaking, pre-v1 minor).
+- **Typed instruction delivery and centralized framing/budget**:
+  `prompt.InstructionAssembler.Assemble` and
+  `prompt.ScopedInstructionDiscoverer.DiscoverScopes` (along with
+  `RootAssembler`, `MultiAssembler`, `RulesAssembler`, `SoulAssembler`,
+  `MemoryIndexAssembler`, and `UserModelAssembler`) now return
+  `([]prompt.InstructionItem, error)` instead of
+  `([]session.Message, []prompt.InstructionManifest, error)`. Engine-boundary
+  callers finalize items via `prompt.Assemble` and `prompt.DiscoverScopes`
+  (returning `[]prompt.RenderedInstruction`), which centrally enforce
+  `ProjectInstructionMaxBytes`, UTF-8 normalization, tag neutralization, and
+  `<project-instructions>` rendering for all `project`-provenance items.
+  `prompt.DiscoverInstructions` returns `([]prompt.RenderedInstruction, error)`.
+  Changed (breaking, pre-v1 minor).
 - **Typed instruction path coordinates and map-backed discovery snapshot**:
   `session.InstructionScope` is renamed to `session.InstructionEntry` (with
-  `File session.SourcePath`), `session.InstructionSnapshot.Directories` is
-  replaced by `VisitedScopes map[session.ExecPath]struct{}`, and
+  `File session.SourcePath`, and without retained `Text`),
+  `session.InstructionSnapshot.Directories` is replaced by
+  `VisitedScopes map[session.ExecPath]struct{}`, and
   `session.InstructionSnapshot.Scopes` is replaced by
   `Entries map[session.InstructionKey]session.InstructionEntry`.
-  `prompt.InstructionManifest.Directory` uses `session.ExecPath` and `File` uses
-  `session.SourcePath`, `prompt.RootAssembler.SourcePrefix` is renamed to
+  `prompt.RootAssembler.SourcePrefix` is renamed to
   `ExecPrefix session.SourcePath`, and `prompt.DiscoverInstructions` takes
   `directory session.SourcePath`. Changed (breaking, pre-v1 minor).
 - **Split `prompt.InstructionAssembler` lifecycle**: `InstructionAssembler.Assemble`
-  drops the `directories []string` parameter (matching `AssembleWithManifest`) and
-  `InstructionAssembler` drops `TargetScoped() bool` (moved to
-  `ScopedInstructionDiscoverer`). Turn-0 assemblers (`RulesAssembler`, `SoulAssembler`,
-  `MemoryIndexAssembler`, `UserModelAssembler`) drop `TargetScoped()` and the unused
-  `directories` parameter. `RootAssembler.Assemble` now renders only starting-folder
-  (`scope="."`) guidance while `RootAssembler.DiscoverScopes` delivers newly discovered
-  nested scopes for append-only persistence, framed in `<project-instructions>` blocks
+  drops the `directories []string` parameter and `InstructionAssembler` drops
+  `TargetScoped() bool` (moved to `ScopedInstructionDiscoverer`). Turn-0
+  assemblers (`RulesAssembler`, `SoulAssembler`, `MemoryIndexAssembler`,
+  `UserModelAssembler`) drop `TargetScoped()` and the unused `directories`
+  parameter. `RootAssembler.Assemble` resolves only starting-folder (`scope="."`)
+  guidance while `RootAssembler.DiscoverScopes` delivers newly discovered nested
+  scopes for append-only persistence, framed in `<project-instructions>` blocks
   (emitting `path="..."` only when mapped to a visible file inside `ExecPrefix`).
   Changed (breaking, pre-v1 minor).
 - **Project-instruction framing**: `prompt.DiscoverInstructions` renders each file as a
@@ -82,6 +124,11 @@ API snapshots live in [`engine/api/`](./api/).
   `engine/adapter/kernel/providerhttp` becomes
   `kernel/adapter/provider/providerhttp`. The engine API surface is again the
   eight legacy core packages. Removed (breaking, pre-v1 minor).
+- **`prompt.InstructionManifest`**, **`prompt.AssembleWithManifest`**, and
+  **`session.InstructionEntry.Text`**: replaced by `prompt.InstructionItem`,
+  `prompt.RenderedInstruction`, `prompt.Assemble`/`AssembleItems`,
+  `prompt.DiscoverScopes`/`DiscoverScopeItems`, and persisted
+  `session.InitialContext`. Removed (breaking, pre-v1 minor).
 
 ## [0.21.0] - 2026-12-17
 

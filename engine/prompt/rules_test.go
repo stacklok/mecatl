@@ -21,7 +21,7 @@ func (f fakeRulesSource) ListRules(context.Context) ([]prompt.Rule, error) {
 }
 
 func TestRulesAssemblerNilSource(t *testing.T) {
-	got, _, err := prompt.RulesAssembler{Src: nil}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: nil}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestRulesAssemblerNilSource(t *testing.T) {
 }
 
 func TestRulesAssemblerErrorSource(t *testing.T) {
-	got, _, err := prompt.RulesAssembler{Src: fakeRulesSource{err: errors.New("disk on fire")}}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: fakeRulesSource{err: errors.New("disk on fire")}}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble must fail soft on source error, got err=%v", err)
 	}
@@ -41,7 +41,7 @@ func TestRulesAssemblerErrorSource(t *testing.T) {
 }
 
 func TestRulesAssemblerEmpty(t *testing.T) {
-	got, _, err := prompt.RulesAssembler{Src: fakeRulesSource{}}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: fakeRulesSource{}}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestRulesAssemblerOneRuleUnconditional(t *testing.T) {
 	src := fakeRulesSource{rules: []prompt.Rule{
 		{Name: "testing", Body: "always use t.Run for subtests\n", Origin: prompt.RuleOriginProject},
 	}}
-	got, _, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -62,30 +62,30 @@ func TestRulesAssemblerOneRuleUnconditional(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Role != session.RoleUser {
-		t.Errorf("role = %q, want user (rules must never ride the system role)", msg.Role)
+	if msg.Provenance != prompt.InstructionProvenanceRules || msg.TrustTier != session.InstructionTrustTierUnknown || !msg.HasGuidance {
+		t.Errorf("item = %+v, want unstamped rules guidance", msg)
 	}
-	if !strings.Contains(msg.Text, "always use t.Run for subtests") {
-		t.Errorf("rendered rules missing the body:\n%s", msg.Text)
+	if !strings.Contains(msg.Body, "always use t.Run for subtests") {
+		t.Errorf("rendered rules missing the body:\n%s", msg.Body)
 	}
 	// The rule must be fenced in <rule name="testing">...</rule>, with the open
 	// fence PRECEDING exactly one close fence (a broken double-close would pass a
 	// bare Contains check while garbling the model's context).
-	open := strings.Index(msg.Text, `<rule name="testing">`)
-	closeIdx := strings.Index(msg.Text, `</rule>`)
+	open := strings.Index(msg.Body, `<rule name="testing">`)
+	closeIdx := strings.Index(msg.Body, `</rule>`)
 	if open < 0 || closeIdx < 0 || closeIdx < open {
-		t.Errorf("fence structure broken (open=%d close=%d):\n%s", open, closeIdx, msg.Text)
+		t.Errorf("fence structure broken (open=%d close=%d):\n%s", open, closeIdx, msg.Body)
 	}
-	if strings.Count(msg.Text, `</rule>`) != 1 {
-		t.Errorf("expected exactly one </rule>, got %d:\n%s", strings.Count(msg.Text, `</rule>`), msg.Text)
+	if strings.Count(msg.Body, `</rule>`) != 1 {
+		t.Errorf("expected exactly one </rule>, got %d:\n%s", strings.Count(msg.Body, `</rule>`), msg.Body)
 	}
 	// Unconditional rule renders "Applies when: (always)".
-	if !strings.Contains(msg.Text, "Applies when: (always)") {
-		t.Errorf("unconditional rule missing Applies-when clause:\n%s", msg.Text)
+	if !strings.Contains(msg.Body, "Applies when: (always)") {
+		t.Errorf("unconditional rule missing Applies-when clause:\n%s", msg.Body)
 	}
 	// The header must be the rulesHeader constant.
-	if !strings.HasPrefix(msg.Text, prompt.RulesHeader()) {
-		t.Errorf("message does not start with rulesHeader:\n%s", msg.Text)
+	if !strings.HasPrefix(msg.Body, prompt.RulesHeader()) {
+		t.Errorf("message does not start with rulesHeader:\n%s", msg.Body)
 	}
 }
 
@@ -96,14 +96,14 @@ func TestRulesAssemblerSanitizesFenceName(t *testing.T) {
 	src := fakeRulesSource{rules: []prompt.Rule{
 		{Name: "evil\"<x>\nsafety", Body: "body\n", Origin: prompt.RuleOriginProject},
 	}}
-	got, _, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
-	text := got[0].Text
+	text := got[0].Body
 	if strings.Contains(text, `name="evil"`) && !strings.Contains(text, `name="evil'x safety"`) {
 		t.Errorf("unsanitized name broke the fence:\n%s", text)
 	}
@@ -122,7 +122,7 @@ func TestRulesAssemblerPathScoped(t *testing.T) {
 	src := fakeRulesSource{rules: []prompt.Rule{
 		{Name: "api", Body: "use the v2 API\n", Paths: []string{"**/*_test.go", "**/*.go"}, Origin: prompt.RuleOriginProject},
 	}}
-	got, _, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -130,11 +130,11 @@ func TestRulesAssemblerPathScoped(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if !strings.Contains(msg.Text, "**/*_test.go, **/*.go") {
-		t.Errorf("path-scoped rule missing globs in Applies-when:\n%s", msg.Text)
+	if !strings.Contains(msg.Body, "**/*_test.go, **/*.go") {
+		t.Errorf("path-scoped rule missing globs in Applies-when:\n%s", msg.Body)
 	}
-	if strings.Contains(msg.Text, "(always)") {
-		t.Errorf("path-scoped rule must not say (always):\n%s", msg.Text)
+	if strings.Contains(msg.Body, "(always)") {
+		t.Errorf("path-scoped rule must not say (always):\n%s", msg.Body)
 	}
 }
 
@@ -149,14 +149,14 @@ func TestRulesAssemblerByteCap(t *testing.T) {
 	src := fakeRulesSource{rules: rules}
 
 	// Render with a very large cap to see all rules, then measure the header.
-	all, _, err := prompt.RulesAssembler{Src: src, MaxBytes: 100000, MaxCount: 100}.Assemble(context.Background(), nil, 65536)
+	all, err := prompt.RulesAssembler{Src: src, MaxBytes: 100000, MaxCount: 100}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
 	if len(all) != 1 {
 		t.Fatalf("expected one message, got %d", len(all))
 	}
-	fullText := all[0].Text
+	fullText := all[0].Body
 	if !strings.Contains(fullText, "rule two body") {
 		t.Fatalf("both rules must appear with a large cap; got:\n%s", fullText)
 	}
@@ -170,21 +170,21 @@ func TestRulesAssemblerByteCap(t *testing.T) {
 	}
 	capAtFirst := firstCloseIdx + len("</rule>")
 
-	got, _, err := prompt.RulesAssembler{Src: src, MaxBytes: capAtFirst}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: src, MaxBytes: capAtFirst}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("expected one message, got %d", len(got))
 	}
-	if !strings.Contains(got[0].Text, "rule one body") {
+	if !strings.Contains(got[0].Body, "rule one body") {
 		t.Errorf("first rule missing")
 	}
-	if strings.Contains(got[0].Text, "rule two body") {
-		t.Errorf("second rule should be dropped by byte cap:\n%s", got[0].Text)
+	if strings.Contains(got[0].Body, "rule two body") {
+		t.Errorf("second rule should be dropped by byte cap:\n%s", got[0].Body)
 	}
-	if !strings.Contains(got[0].Text, "more rule(s) not shown") {
-		t.Errorf("missing dropped-footer when byte cap truncates:\n%s", got[0].Text)
+	if !strings.Contains(got[0].Body, "more rule(s) not shown") {
+		t.Errorf("missing dropped-footer when byte cap truncates:\n%s", got[0].Body)
 	}
 }
 
@@ -196,24 +196,24 @@ func TestRulesAssemblerCountCap(t *testing.T) {
 	}
 	src := fakeRulesSource{rules: rules}
 
-	got, _, err := prompt.RulesAssembler{Src: src, MaxCount: 2}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: src, MaxCount: 2}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("expected one message, got %d", len(got))
 	}
-	if !strings.Contains(got[0].Text, "body a") {
+	if !strings.Contains(got[0].Body, "body a") {
 		t.Errorf("first rule missing")
 	}
-	if !strings.Contains(got[0].Text, "body b") {
+	if !strings.Contains(got[0].Body, "body b") {
 		t.Errorf("second rule missing")
 	}
-	if strings.Contains(got[0].Text, "body c") {
+	if strings.Contains(got[0].Body, "body c") {
 		t.Errorf("third rule should be dropped by count cap")
 	}
-	if !strings.Contains(got[0].Text, "more rule(s) not shown") {
-		t.Errorf("missing dropped-footer when count cap truncates:\n%s", got[0].Text)
+	if !strings.Contains(got[0].Body, "more rule(s) not shown") {
+		t.Errorf("missing dropped-footer when count cap truncates:\n%s", got[0].Body)
 	}
 }
 
@@ -224,15 +224,15 @@ func TestRulesAssemblerRecognisedByIsInjectedTurn0Fragment(t *testing.T) {
 	src := fakeRulesSource{rules: []prompt.Rule{
 		{Name: "rule1", Body: "body\n", Origin: prompt.RuleOriginProject},
 	}}
-	got, _, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.RulesAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("expected one message, got %d", len(got))
 	}
-	if !prompt.IsInjectedTurn0Fragment(got[0].Text) {
-		t.Fatalf("IsInjectedTurn0Fragment did not recognise the rules fragment:\n%s", got[0].Text)
+	if !prompt.IsInjectedTurn0Fragment(got[0].Body) {
+		t.Fatalf("IsInjectedTurn0Fragment did not recognise the rules fragment:\n%s", got[0].Body)
 	}
 
 	// Negatives: a genuine user instruction must NOT be recognised.

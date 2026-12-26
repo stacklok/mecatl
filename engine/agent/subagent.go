@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -2413,7 +2412,7 @@ func (t *SubagentTool) resolveEngineAndLimits(callID session.ToolCallID, args su
 // still on disk — because this is the only place that sees the resumed session's
 // PERSISTED workspace before buildChildSession re-homes it. See editsSurvived's
 // doc-comment on the named result below and resumeWritableNote.
-func (t *SubagentTool) prepareChildSession(ctx context.Context, call session.ToolCall, env tool.Environment, args subagentArgs, resuming, writable bool, childID, parentID session.SessionID, parentIncarnation session.IncarnationID, parentMode session.PermissionMode, limits session.Limits, forkHistory []session.Message, forkInstructions session.InstructionSnapshot) (child *session.Session, runEnv tool.Environment, cleanup func() error, advisory string, editsSurvived bool, errResult session.ToolResult, ok bool) {
+func (t *SubagentTool) prepareChildSession(ctx context.Context, call session.ToolCall, env tool.Environment, args subagentArgs, resuming, writable bool, childID, parentID session.SessionID, parentIncarnation session.IncarnationID, parentMode session.PermissionMode, limits session.Limits, forkHistory []session.Message, forkInstructions forkInstructionState) (child *session.Session, runEnv tool.Environment, cleanup func() error, advisory string, editsSurvived bool, errResult session.ToolResult, ok bool) {
 	noop := func() error { return nil }
 	var resumedChild *session.Session
 	priorRef := session.EnvironmentRef{}
@@ -2545,9 +2544,9 @@ func (t *SubagentTool) run(ctx context.Context, call session.ToolCall, env tool.
 	if !ok {
 		return errResult, nil
 	}
-	var forkInstructions session.InstructionSnapshot
+	var forkInstructions forkInstructionState
 	if args.Fork {
-		forkHistory, forkInstructions = forkChildInstructions(engine, env, caps, forkHistory)
+		forkHistory, forkInstructions = forkChildInstructions(ctx, engine, env, caps, forkHistory)
 	}
 	if errResult, ok := t.authorizeResumeLookup(ctx, call.ID, session.SessionID(args.Resume), resuming); !ok {
 		return errResult, nil
@@ -2994,7 +2993,7 @@ type backgroundChild struct {
 	// the detach (the parent keeps appending after detach, so the snapshot must not
 	// be taken in driveBackground). nil on a non-fork call.
 	forkHistory      []session.Message
-	forkInstructions session.InstructionSnapshot
+	forkInstructions forkInstructionState
 	// routedCategory / routedModel are the OPT-IN model router's classification
 	// for this background child, captured SYNCHRONOUSLY in run() (the routeTask
 	// closure must fire on the dispatch goroutine, not the detached one). They ride the
@@ -4372,7 +4371,7 @@ func (t *SubagentTool) forkChildEnvironment(ctx context.Context, callID session.
 // path. (The child's prompt cwd is independently sourced from the engine's PromptConfig
 // and is NOT affected by this field.) A resumed child's persisted mode is also
 // re-admitted against the current parent (resumedChildMode).
-func (t *SubagentTool) buildChildSession(callID session.ToolCallID, childID, parentID session.SessionID, parentIncarnation session.IncarnationID, parentMode session.PermissionMode, resumedChild *session.Session, env tool.Environment, limits session.Limits, forkHistory []session.Message, forkInstructions session.InstructionSnapshot) (*session.Session, session.ToolResult, bool) {
+func (t *SubagentTool) buildChildSession(callID session.ToolCallID, childID, parentID session.SessionID, parentIncarnation session.IncarnationID, parentMode session.PermissionMode, resumedChild *session.Session, env tool.Environment, limits session.Limits, forkHistory []session.Message, forkInstructions forkInstructionState) (*session.Session, session.ToolResult, bool) {
 	if resumedChild == nil {
 		// When a named agent def pins limits, the child runs under THOSE; otherwise it uses
 		// the Subagent tool's default limits.
@@ -4403,7 +4402,23 @@ func (t *SubagentTool) buildChildSession(callID session.ToolCallID, childID, par
 					fmt.Sprintf("Subagent: failed to seed forked subagent %q from the parent conversation: %v", childID, err)), false
 			}
 		}
-		child.ReplaceInstructionSnapshot(forkInstructions)
+		// The inherited history's reasoning was produced under the parent's
+		// prefix. Install that prefix first so the aggregate clears reasoning
+		// whenever the child's prefix differs from it: either now, for a
+		// frozen inherited prefix, or (unfrozen) at the child's first-run
+		// ReplaceInitialContext.
+		if forkInstructions.initial.Frozen {
+			child.RestoreInitialContext(forkInstructions.parentInitial)
+			if err := child.ReplaceInitialContext(forkInstructions.initial); err != nil {
+				return nil, session.NewToolError(callID,
+					fmt.Sprintf("Subagent: failed to install forked subagent %q instructions: %v", childID, err)), false
+			}
+		} else if len(forkInstructions.parentInitial.Fragments) > 0 {
+			parent := forkInstructions.parentInitial
+			parent.Frozen = false
+			child.RestoreInitialContext(parent)
+		}
+		child.ReplaceInstructionSnapshot(forkInstructions.snapshot)
 		return child, session.ToolResult{}, true
 	}
 	if err := rehomeSessionInEnvironment(resumedChild, env); err != nil {
@@ -4502,48 +4517,100 @@ func drainChildObserved(run *Run, emit func(session.Event), parentCallID, childI
 	return finalText, stop, cause, usage, toolCount
 }
 
-// forkChildInstructions filters a fork's inherited conversation and discovery
-// snapshot through the CHILD engine's instruction admission: persisted nested
-// instructions survive only into a file-backed child whose scoped discovery
-// admits their source (mapped children inherit them unchanged); a NoFS,
-// unmapped, instruction-less, or revoked child gets them stripped along with
-// provider replay state.
-func forkChildInstructions(child *Engine, env tool.Environment, caps parentCaps, history []session.Message) ([]session.Message, session.InstructionSnapshot) {
+// forkInstructionState is the instruction state a fork:true child starts
+// from: its inherited turn-0 prefix and discovery snapshot, plus the parent's
+// prefix the inherited history (and its reasoning) was recorded against.
+type forkInstructionState struct {
+	initial       session.InitialContext
+	parentInitial session.InitialContext
+	snapshot      session.InstructionSnapshot
+}
+
+// forkChildInstructions filters a fork's inherited conversation, turn-0
+// prefix, and discovery snapshot through the CHILD engine's instruction
+// admission. Persisted nested instructions survive only into a file-backed
+// child whose scoped discovery admits their source; a NoFS, unmapped,
+// instruction-less, or revoked child gets them stripped along with provider
+// replay state. The parent's frozen project guidance is inherited verbatim
+// (never re-read from disk) when the child admits its source, followed by the
+// child's own non-project contributors assembled once here; parent soul and
+// memory fragments are dropped. Otherwise the child's prefix is left unfrozen
+// so it assembles its own on its first run.
+func forkChildInstructions(ctx context.Context, child *Engine, env tool.Environment, caps parentCaps, history []session.Message) ([]session.Message, forkInstructionState) {
 	instructions := child.deps.Instructions
 	noFS := env.Ref().Kind == session.EnvKindNoFS
-	scoped := !noFS && engineprompt.HasScopedDiscovery(instructions)
+	scoped := !child.deps.ProjectIngestionDenied && !noFS && engineprompt.HasScopedDiscovery(instructions)
 	keepSource := instructionSourceFilter(instructions, scoped)
 	history, droppedAny := session.StripProjectInstructions(history, keepSource)
-	var snapshot session.InstructionSnapshot
-	if caps.forkSession == nil || instructions == nil {
-		return history, snapshot
+	var state forkInstructionState
+	if caps.forkSession == nil {
+		return history, state
 	}
-	snapshot = caps.forkSession.InstructionSnapshot()
+	state.parentInitial = caps.forkSession.InitialContext()
+	if instructions == nil {
+		return history, state
+	}
+	childAdmitted := !child.deps.ProjectIngestionDenied
+	keepInitial := keepInitialFilter(instructions, childAdmitted)
+	state.initial = forkChildInitialContext(ctx, child, instructions, state.parentInitial, childAdmitted, keepInitial)
 	if !scoped {
-		// Only the source assembler knows which source-relative ancestors
-		// correspond to starting guidance in an unmapped or NoFS child.
-		snapshot.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
-		maps.DeleteFunc(snapshot.Entries, func(key session.InstructionKey, _ session.InstructionEntry) bool {
-			return key.Scope != "."
-		})
-	} else {
-		prevLen := len(snapshot.Entries)
-		maps.DeleteFunc(snapshot.Entries, func(key session.InstructionKey, _ session.InstructionEntry) bool {
-			return key.SourceID == "" || !keepSource(key.SourceID)
-		})
-		if droppedAny || len(snapshot.Entries) < prevLen {
-			// Allow a scoped child with a different source to
-			// rediscover guidance stripped from the parent source.
-			// A visited scope may sit below a stripped scope, so
-			// keep only the root.
-			if _, ok := snapshot.VisitedScopes["."]; ok {
-				snapshot.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
-			} else {
-				snapshot.VisitedScopes = nil
-			}
+		// Starting guidance travels in the inherited prefix; only the source
+		// assembler knows which source-relative ancestors it covers.
+		return history, state
+	}
+	state.snapshot = forkChildSnapshot(caps.forkSession.InstructionSnapshot(), keepSource, keepInitial, droppedAny)
+	return history, state
+}
+
+func forkChildInitialContext(ctx context.Context, child *Engine, instructions engineprompt.InstructionAssembler, parentIC session.InitialContext, childAdmitted bool, keepInitial func(session.InitialContextFragment) bool) session.InitialContext {
+	if !parentIC.Frozen || !childAdmitted {
+		return session.InitialContext{}
+	}
+	var frags []session.InitialContextFragment
+	for _, frag := range parentIC.Fragments {
+		if frag.Provenance == session.InstructionProvenanceProject && (!frag.Meta.IsNotice() || frag.Meta.SourceID != "") &&
+			engineprompt.AdmitInitialInstruction(instructions, frag.Meta) {
+			frags = append(frags, frag)
 		}
 	}
-	return history, snapshot
+	if len(frags) == 0 {
+		return session.InitialContext{}
+	}
+	// Project guidance the probe re-reads is discarded so edited files
+	// never leak into the child; only its own contributors are kept.
+	var probe session.InstructionSnapshot
+	rendered, err := engineprompt.Assemble(ctx, engineprompt.BindRun(instructions), &probe, child.deps.ProjectInstructionMaxBytes)
+	if err != nil {
+		return session.InitialContext{}
+	}
+	for _, ri := range rendered {
+		if ri.Provenance != session.InstructionProvenanceProject || ri.Meta.NoticeKind == session.InstructionNoticeUnmapped {
+			frags = append(frags, ri.InitialContextFragment())
+		}
+	}
+	return session.InitialContext{Fragments: filterInitialFragments(frags, keepInitial), ProjectAdmitted: childAdmitted, Frozen: true}
+}
+
+func forkChildSnapshot(snapshot session.InstructionSnapshot, keepSource func(string) bool, keepInitial func(session.InitialContextFragment) bool, droppedAny bool) session.InstructionSnapshot {
+	keepRoot := func(sourceID string) bool {
+		return sourceID != "" && keepInitial(session.InitialContextFragment{
+			Provenance: session.InstructionProvenanceProject,
+			TrustTier:  session.InstructionTrustTierProject,
+			Meta:       session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: sourceID, Scope: "."}, Provenance: session.InstructionProvenanceProject},
+		})
+	}
+	// Prune resets VisitedScopes itself when it drops a nested entry.
+	if _, nestedPruned := snapshot.Prune(keepRoot, keepSource); droppedAny && !nestedPruned {
+		// Allow a scoped child with a different source to rediscover guidance
+		// stripped from the parent history. A visited scope may sit below a
+		// stripped scope, so keep only the root.
+		if _, ok := snapshot.VisitedScopes["."]; ok {
+			snapshot.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
+		} else {
+			snapshot.VisitedScopes = nil
+		}
+	}
+	return snapshot
 }
 
 func isInstructionWarning(text string) bool {

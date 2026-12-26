@@ -48,44 +48,38 @@ func checkHarnessCommandAgreement(ctx context.Context, binding server.CommandSou
 }
 
 type partialHarnessInstructions struct {
-	messages []session.Message
-	rows     []prompt.InstructionManifest
+	items []prompt.InstructionItem
 }
 
-func (p partialHarnessInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return p.messages, p.rows, fs.ErrPermission
+func (p partialHarnessInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+	return p.items, fs.ErrPermission
 }
 
 func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name, tier                                         string
-		policy                                             HarnessProvenancePolicy
-		admitted, mismatch, wantMessage, wantOriginalError bool
+		name, tier                               string
+		policy                                   HarnessProvenancePolicy
+		admitted, wantMessage, wantOriginalError bool
+		wantTier                                 session.InstructionTrustTier
 	}{
-		{name: "admitted project", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, wantMessage: true, wantOriginalError: true},
+		{name: "admitted project", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierProject},
 		{name: "untrusted project", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, wantOriginalError: true},
 		{name: "fixed project remains untrusted", tier: "custom", policy: HarnessProvenancePolicy{Fixed: "project"}, wantOriginalError: true},
 		{name: "project cannot become driver", tier: "project", policy: HarnessProvenancePolicy{Fixed: "driver"}, admitted: true},
 		{name: "preserve denies unknown tier", tier: "custom", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true},
-		{name: "preserve admits project", tier: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true, wantMessage: true, wantOriginalError: true},
-		{name: "independent driver", tier: "custom", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true},
-		{name: "mismatched manifest", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, mismatch: true},
+		{name: "preserve admits project", tier: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierProject},
+		{name: "preserve admits user", tier: "user", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser},
+		{name: "independent driver", tier: "custom", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inner := partialHarnessInstructions{
-				messages: []session.Message{session.NewUserMessage("PARTIAL-GUIDANCE")},
-				rows:     []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: tc.tier, HasGuidance: true}},
-			}
-			if tc.mismatch {
-				inner.rows = nil
-			}
+			inner := partialHarnessInstructions{items: []prompt.InstructionItem{{Provenance: tc.tier, Body: "PARTIAL-GUIDANCE", HasGuidance: true}}}
 			a := fixedInstructionAssembler{inner: inner, provenance: tc.policy, projectAdmitted: tc.admitted}
-			messages, rows, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
-			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || len(messages) != len(rows) || (len(messages) == 1) != tc.wantMessage {
-				t.Fatalf("partial admission: messages=%v rows=%v err=%v", messages, rows, err)
+			items, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || (len(items) == 1) != tc.wantMessage {
+				t.Fatalf("partial admission: items=%v err=%v", items, err)
 			}
-			if tc.wantMessage && (messages[0].Text != "PARTIAL-GUIDANCE" || tc.policy.Fixed != "" && rows[0].Provenance != tc.policy.Fixed) {
-				t.Fatalf("partial contribution changed: %v %v", messages, rows)
+			if tc.wantMessage && (items[0].Body != "PARTIAL-GUIDANCE" || items[0].TrustTier != tc.wantTier || tc.policy.Fixed != "" && (items[0].Provenance != tc.policy.Fixed || items[0].Meta.Provenance != tc.policy.Fixed)) {
+				t.Fatalf("partial contribution changed: %+v", items)
 			}
 		})
 	}

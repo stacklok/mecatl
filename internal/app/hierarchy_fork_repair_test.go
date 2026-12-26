@@ -92,7 +92,7 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 	if parentGen.AdmitPersistedInstruction(meta) {
 		t.Fatal("retired generation admitted persisted instruction")
 	}
-	if _, _, err := parentGen.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536); err == nil {
+	if _, err := prompt.Assemble(t.Context(), parentGen, &session.InstructionSnapshot{}, 65536); err == nil {
 		t.Fatal("retired generation assembled instructions")
 	}
 
@@ -102,16 +102,17 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer releaseChild()
+	unmapped := session.InstructionKey{SourceID: "binding:unmapped", Directory: ".", Scope: "."}
 	state := &session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{".": {}},
 		Entries: map[session.InstructionKey]session.InstructionEntry{
-			{SourceID: "binding:unmapped", Directory: ".", Scope: "."}: {File: "AGENTS.md", Text: "retired", Examined: true},
+			unmapped: {File: "AGENTS.md", Bytes: len("retired"), Examined: true},
 		},
 	}
 	childGen := generationInstructions{harnessGeneration: childBinding.(*resolvedCommandBinding).generation, source: root}
-	messages, _, err := childGen.Assemble(t.Context(), state, 65536)
-	if err != nil || strings.Contains(fmt.Sprint(messages), "retired") || !strings.Contains(fmt.Sprint(messages), "current") {
-		t.Fatalf("unmapped snapshot reused: messages=%v err=%v", messages, err)
+	messages, err := prompt.Assemble(t.Context(), childGen, state, 65536)
+	if _, stale := state.Entries[unmapped]; err != nil || stale || !strings.Contains(fmt.Sprint(messages), "current") {
+		t.Fatalf("unmapped snapshot reused: messages=%v stale=%v err=%v", messages, stale, err)
 	}
 }
 

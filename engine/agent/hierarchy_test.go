@@ -464,12 +464,12 @@ type projectInstructionFixture struct {
 	text, provenance string
 }
 
-func (p projectInstructionFixture) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (p projectInstructionFixture) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.InstructionItem, error) {
 	provenance := p.provenance
 	if provenance == "" {
 		provenance = prompt.InstructionProvenanceProject
 	}
-	return []session.Message{session.NewUserMessage(p.text)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: provenance, HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Provenance: provenance, Body: p.text, HasGuidance: true}}, nil
 }
 
 func TestHierarchyOddRemainingBudgetAndMalformedUTF8(t *testing.T) {

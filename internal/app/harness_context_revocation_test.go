@@ -10,6 +10,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/engine/adapter/sessnap"
 	"github.com/stacklok/mecatl/engine/agent"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
@@ -96,13 +97,13 @@ func TestProjectAdmissionRevocationStripsScopedInstructions(t *testing.T) {
 // scopedProjectRootsOnly cannot see through.
 type opaqueScopedAssembler struct{ inner prompt.RootAssembler }
 
-func (a opaqueScopedAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a opaqueScopedAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
 	return a.inner.Assemble(ctx, state, maxContentBytes)
 }
 
 func (a opaqueScopedAssembler) TargetScoped() bool { return a.inner.TargetScoped() }
 
-func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
 	return a.inner.DiscoverScopes(ctx, directories, state, maxContentBytes)
 }
 
@@ -124,6 +125,53 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 	request, conversation := resumeWithPersistedInstructions(t, ws, fixed, map[string]session.InstructionMeta{"OPAQUE-RULES": meta})
 	if strings.Contains(request, "OPAQUE-RULES") || strings.Contains(conversation, "OPAQUE-RULES") {
 		t.Fatalf("revoked project instruction survived resume: %s", conversation)
+	}
+}
+
+// unkeyedProjectAssembler is a custom source whose turn-0 guidance carries no
+// InstructionKey of its own.
+type unkeyedProjectAssembler struct{ body string }
+
+func (a unkeyedProjectAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceProject, Body: a.body, HasGuidance: true}}, nil
+}
+
+// TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip pins that the root
+// entry fixedInstructionAssembler keys for an unkeyed source carries a valid
+// Directory, so sessnap restores it instead of failing it closed.
+func TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip(t *testing.T) {
+	fixed := fixedInstructionAssembler{id: "custom", inner: unkeyedProjectAssembler{body: "CUSTOM-ROOT"}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
+	state := &session.InstructionSnapshot{}
+	rendered, err := prompt.Assemble(t.Context(), fixed, state, 65536)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := session.InstructionKey{SourceID: "harness:custom", Directory: ".", Scope: "."}
+	if len(rendered) != 1 || rendered[0].Meta.InstructionKey != key {
+		t.Fatalf("rendered = %+v, want one fragment keyed %+v", rendered, key)
+	}
+	want, ok := state.Entries[key]
+	if !ok || want.Bytes != len("CUSTOM-ROOT") {
+		t.Fatalf("state entries = %+v, want %+v", state.Entries, key)
+	}
+
+	sess := session.New("unkeyed", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "test"}, session.Limits{}, time.Unix(1, 0))
+	sess.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{rendered[0].InitialContextFragment()}, ProjectAdmitted: true, Frozen: true})
+	sess.ReplaceInstructionSnapshot(*state)
+	snap, err := sessnap.Of(sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := snap.Restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := restored.InstructionSnapshot()
+	if entry, ok := got.Entries[key]; !ok || entry.Bytes != want.Bytes {
+		t.Fatalf("restored entries = %+v, want %+v: %+v", got.Entries, key, want)
+	}
+	if got.MetadataBytes() != state.MetadataBytes() {
+		t.Fatalf("restored MetadataBytes = %d, want %d", got.MetadataBytes(), state.MetadataBytes())
 	}
 }
 
@@ -165,14 +213,14 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 	first, release := generation()
 	run := prompt.BindRun(first)
 	state := &session.InstructionSnapshot{}
-	if _, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil {
+	if _, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	delivered, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
-	if err != nil || len(delivered) != 1 || delivered[0].Instruction == nil || !strings.Contains(delivered[0].Text, "SELECTED-NESTED") {
+	delivered, err := prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
+	if err != nil || len(delivered) != 1 || delivered[0].Meta.SourceID == "" || !strings.Contains(delivered[0].Text, "SELECTED-NESTED") {
 		t.Fatalf("first run delivery = %v err=%v", delivered, err)
 	}
-	meta := *delivered[0].Instruction
+	meta := delivered[0].Meta
 	release()
 
 	// A cold restart rebinds the session at a new revision with no live
@@ -189,7 +237,7 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 	}
 	run = prompt.BindRun(second)
 	state = &session.InstructionSnapshot{}
-	if _, _, err := prompt.AssembleWithManifest(t.Context(), run, state, 65536); err != nil {
+	if _, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
 	if !prompt.AdmitPersistedInstruction(run, meta) {
@@ -204,7 +252,7 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 		state.Entries = map[session.InstructionKey]session.InstructionEntry{}
 	}
 	state.Entries[meta.InstructionKey] = session.InstructionEntry{File: session.SourcePath(meta.File), Bytes: meta.Bytes, Examined: true}
-	again, _, err := prompt.DiscoverScopesWithManifest(t.Context(), run, []session.ExecPath{"nested", "other"}, state, 65536)
+	again, err := prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"nested", "other"}, state, 65536)
 	text := fmt.Sprint(again)
 	if err != nil || strings.Contains(text, "SELECTED-NESTED") || !strings.Contains(text, "SELECTED-OTHER") || strings.Contains(text, "LOWER-OTHER") {
 		t.Fatalf("restarted run duplicated delivery or lost the replace winner: %s err=%v", text, err)

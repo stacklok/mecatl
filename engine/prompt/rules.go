@@ -39,35 +39,35 @@ type RulesAssembler struct {
 	// MaxCount caps how many rules are rendered; 0 uses the default
 	// (defaultMaxRulesCount).
 	MaxCount int
+	// TrustTier is the trust decision that admitted these rules (project for
+	// workspace rules, user for user-level rules); see
+	// session.InstructionTrustTierUnknown for the fail-closed zero value.
+	TrustTier session.InstructionTrustTier
 }
 
 // Compile-time assertion that RulesAssembler satisfies the interface.
 var _ InstructionAssembler = RulesAssembler{}
 
-// Assemble renders the discovered rules into one user-role message.
-func (a RulesAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
-	messages := a.assembleRules(ctx)
-	return messages, manifestFor(messages, InstructionProvenanceRules), nil
+// Assemble renders the discovered rules into one item under the rules fence
+// and caps; the project-instruction budget does not apply.
+func (a RulesAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]InstructionItem, error) {
+	text := a.assembleRules(ctx)
+	if text == "" {
+		return nil, nil
+	}
+	return []InstructionItem{{Provenance: InstructionProvenanceRules, TrustTier: a.TrustTier, Body: text, HasGuidance: true}}, nil
 }
 
-func (a RulesAssembler) assembleRules(ctx context.Context) []session.Message {
+func (a RulesAssembler) assembleRules(ctx context.Context) string {
 	if a.Src == nil {
-		return nil
+		return ""
 	}
 	rules, err := a.Src.ListRules(ctx)
 	if err != nil {
 		// Best-effort context: never fail a run on a rules fault.
-		return nil
+		return ""
 	}
-	if len(rules) == 0 {
-		return nil
-	}
-
-	text := renderRules(rules, a.maxBytes(), a.maxCount())
-	if text == "" {
-		return nil
-	}
-	return []session.Message{session.NewUserMessage(text)}
+	return renderRules(rules, a.maxBytes(), a.maxCount())
 }
 
 func (a RulesAssembler) maxBytes() int {
