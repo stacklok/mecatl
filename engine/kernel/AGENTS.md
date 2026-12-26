@@ -61,8 +61,10 @@ These conventions apply to `engine/kernel/` and kernel-specific changes in
   purpose, preconditions, ownership/aliasing, concurrency, zero-value
   behavior, and errors callers branch on. Omit internal choreography
   (locks, goroutines, validation order) and link to contracts owned by
-  other symbols or packages rather than restating them. On edits, revise
-  rather than append.
+  other symbols or packages rather than restating them. Match the density of
+  unchanged neighboring symbols — keep each subtle contract on its single
+  owning symbol so shared enum blocks, `README.md`, and generic overviews stay
+  balanced across features. On edits, revise rather than append.
 - Keep unexported-symbol comments light (a short orienting line, or concise
   contracts on package-internal seams), never full Godoc-style specs. Capture
   non-obvious "why" — design rationale, lock ordering, happens-before

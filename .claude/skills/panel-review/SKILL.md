@@ -155,7 +155,10 @@ neighboring types, including unchanged code, for:
 - naming and identity semantics (scope, opacity, ID versus ordinal);
 - categorical representations (string versus numeric enums, closed versus open
   vocabularies, and discoverable constant grouping);
-- type/field documentation depth and explicit provisional design assumptions;
+- type/field documentation proportionality and single-owner contracts (match
+  unchanged neighboring symbol density, link to contracts owned elsewhere
+  instead of restating them across types, and mark provisional assumptions
+  explicitly);
 - ownership, aliasing, optionality, and zero-value conventions;
 - file boundaries for record-owned versus shared types.
 
