@@ -8,7 +8,7 @@
 # the digest still pins the build. Keep latest-dev for the builder and latest for
 # the runtime so updates cannot silently swap the development/runtime variants.
 # https://docs.renovatebot.com/docker/#digest-updating
-FROM cgr.dev/chainguard/node:latest-dev@sha256:bba4022cf28bf11aba10a9eba3c75a19ecfa1409fd564bba53dbdf7887cd693d AS builder
+FROM cgr.dev/chainguard/node:latest-dev@sha256:43a76755b3e89cec4b18bb98b923c49d74b09e9f654358360295197b42f02c6d AS builder
 
 WORKDIR /home/node/src
 COPY --chown=65532:65532 . .
@@ -23,7 +23,7 @@ FROM builder AS production-dependencies
 RUN cd examples/slack-bot && corepack pnpm@12.29.0 prune --prod
 RUN corepack pnpm@12.29.0 prune --prod
 
-FROM cgr.dev/chainguard/node:latest@sha256:a07f4b39140d6747807c61cfd6e79edd13a05ca24052f49d07ab286a1e96761f
+FROM cgr.dev/chainguard/node:latest@sha256:707831aeb4f176a0acc04436a846375386fed235be646d51828ba1cce53afa52
 
 # The current runtime image includes BusyBox. Remove its single executable (all
 # applet links, including /bin/sh, then become inert) before dropping privileges.
