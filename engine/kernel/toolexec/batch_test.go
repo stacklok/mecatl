@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1694,4 +1695,338 @@ func TestBatchRetryCommitDistinctOpCtx(t *testing.T) {
 			t.Fatalf("RetryCommit(canceledCtx) = %+v, %v; want Settled=2, context.Canceled", res, err)
 		}
 	})
+}
+
+// requireAbandoned checks that call has an accepted ToolInvocation but no
+// ToolDisposition in both the gate Snapshot and a fresh storage Load.
+func requireAbandoned(t *testing.T, f *fixture, call session.RequestedCallID) {
+	t.Helper()
+	for _, snap := range f.both(t) {
+		if _, ok := invocationOf(snap, call); !ok {
+			t.Fatalf("abandoned call %v has no accepted ToolInvocation", call)
+		}
+		if d, ok := dispositionOf(snap, call); ok {
+			t.Fatalf("abandoned call %v committed disposition %+v", call, d)
+		}
+	}
+}
+
+func TestBatchWorkAbandonedSerialLeavesCallUnsettled(t *testing.T) {
+	errUser := errors.New("user stop")
+	for name, tc := range map[string]struct {
+		cancel  bool
+		wantErr error
+	}{
+		"after opCtx cancel": {cancel: true, wantErr: context.Canceled},
+		"live opCtx":         {wantErr: toolexec.ErrWorkAbandoned},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newBatchFixture(t, []callSpec{{name: "write"}, {name: "write"}})
+			m1, m2 := f.calls[0], f.calls[1]
+			opCtx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+
+			exec := newBatchExecutor()
+			exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+				if in.Invocation.CallID() != m1 {
+					return toolexec.Outcome{}, errors.New("unexpected execution after abandonment")
+				}
+				if tc.cancel {
+					cancel(errUser)
+					<-ctx.Done()
+				}
+				return toolexec.Outcome{}, fmt.Errorf("settlement wrapper: %w", toolexec.ErrWorkAbandoned)
+			}
+
+			res, err := newTestBatch(t, f, exec).Execute(opCtx)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Execute() err = %v, want %v", err, tc.wantErr)
+			}
+			if res.Settled != 0 || !slices.Equal(res.UnsettledInvoked, []session.RequestedCallID{m1}) || !slices.Equal(res.UnsettledUninvoked, []session.RequestedCallID{m2}) {
+				t.Fatalf("Execute() res = %+v", res)
+			}
+			if exec.prepareCount(m2) != 0 {
+				t.Fatal("next call prepared after abandonment")
+			}
+			requireAbandoned(t, f, m1)
+		})
+	}
+}
+
+func TestBatchWorkAbandonedParallelCooperativeSibling(t *testing.T) {
+	t.Run("live opCtx", func(t *testing.T) {
+		f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "write"}})
+		r1, r2, m3 := f.calls[0], f.calls[1], f.calls[2]
+		r1Exited, r2Entered := make(chan struct{}), make(chan struct{})
+
+		exec := newBatchExecutor()
+		exec.classify = classifyByName
+		exec.execute = func(_ context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+			switch in.Invocation.CallID() {
+			case r1:
+				defer close(r1Exited)
+				<-r2Entered
+				return returned(session.ToolReturnSuccess, "r1"), nil
+			case r2:
+				close(r2Entered)
+				<-r1Exited
+				return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+			default:
+				return toolexec.Outcome{}, errors.New("unexpected execution after abandonment")
+			}
+		}
+
+		res, err := newTestBatch(t, f, exec).Execute(context.Background())
+		if !errors.Is(err, toolexec.ErrWorkAbandoned) {
+			t.Fatalf("Execute() err = %v, want ErrWorkAbandoned", err)
+		}
+		if res.Settled != 1 || !slices.Equal(res.UnsettledInvoked, []session.RequestedCallID{r2}) || !slices.Equal(res.UnsettledUninvoked, []session.RequestedCallID{m3}) {
+			t.Fatalf("Execute() res = %+v", res)
+		}
+		requireDisposition(t, f.both(t), r1, returned(session.ToolReturnSuccess, "r1"))
+		requireAbandoned(t, f, r2)
+	})
+
+	t.Run("after opCtx cancel", func(t *testing.T) {
+		f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "write"}})
+		r1, r2, m3 := f.calls[0], f.calls[1], f.calls[2]
+		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
+		opCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		exec := newBatchExecutor()
+		exec.classify = classifyByName
+		exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+			switch in.Invocation.CallID() {
+			case r1:
+				close(r1Entered)
+				<-r2Entered
+				<-ctx.Done()
+				return toolexec.Outcome{}, ctx.Err()
+			case r2:
+				close(r2Entered)
+				<-r1Entered
+				cancel()
+				<-ctx.Done()
+				return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+			default:
+				return toolexec.Outcome{}, errors.New("unexpected execution after abandonment")
+			}
+		}
+
+		res, err := newTestBatch(t, f, exec).Execute(opCtx)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute() err = %v, want context.Canceled", err)
+		}
+		if res.Settled != 1 || !slices.Equal(res.UnsettledInvoked, []session.RequestedCallID{r2}) || !slices.Equal(res.UnsettledUninvoked, []session.RequestedCallID{m3}) {
+			t.Fatalf("Execute() res = %+v", res)
+		}
+		requireDisposition(t, f.both(t), r1, indeterminate(session.ToolIndeterminateExecutorLost))
+		requireAbandoned(t, f, r2)
+	})
+}
+
+func TestBatchWorkAbandonedPreservesSiblingExecuteError(t *testing.T) {
+	f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "write"}})
+	r1, r2, m3 := f.calls[0], f.calls[1], f.calls[2]
+	r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
+
+	exec := newBatchExecutor()
+	exec.classify = classifyByName
+	exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+		switch in.Invocation.CallID() {
+		case r1:
+			close(r1Entered)
+			<-r2Entered
+			return toolexec.Outcome{}, errExecute
+		case r2:
+			close(r2Entered)
+			<-r1Entered
+			<-ctx.Done() // R1 failed and canceled waveCtx
+			return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+		default:
+			return toolexec.Outcome{}, errors.New("unexpected execution after stopping")
+		}
+	}
+
+	// Either worker result may reach the coordinator first; both orders must
+	// keep errExecute primary.
+	res, err := newTestBatch(t, f, exec).Execute(context.Background())
+	if !errors.Is(err, errExecute) || errors.Is(err, toolexec.ErrWorkAbandoned) {
+		t.Fatalf("Execute() err = %v, want errExecute", err)
+	}
+	if res.Settled != 1 || !slices.Equal(res.UnsettledInvoked, []session.RequestedCallID{r2}) || !slices.Equal(res.UnsettledUninvoked, []session.RequestedCallID{m3}) {
+		t.Fatalf("Execute() res = %+v", res)
+	}
+	requireDisposition(t, f.both(t), r1, indeterminate(session.ToolIndeterminateOther))
+	requireAbandoned(t, f, r2)
+}
+
+func TestBatchWorkAbandonedAfterSiblingCaptureFailure(t *testing.T) {
+	f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "write"}})
+	r1, r2, m3 := f.calls[0], f.calls[1], f.calls[2]
+	r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
+
+	exec := newBatchExecutor()
+	exec.classify = classifyByName
+	exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+		switch in.Invocation.CallID() {
+		case r1:
+			close(r1Entered)
+			<-r2Entered
+			return toolexec.Outcome{}, nil // invalid empty Outcome -> ErrCaptureFailed
+		case r2:
+			close(r2Entered)
+			<-r1Entered
+			<-ctx.Done() // R1 capture failure canceled waveCtx
+			return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+		default:
+			return toolexec.Outcome{}, errors.New("unexpected execution after stopping")
+		}
+	}
+
+	res, err := newTestBatch(t, f, exec).Execute(context.Background())
+	if !errors.Is(err, toolexec.ErrCaptureFailed) {
+		t.Fatalf("Execute() err = %v, want ErrCaptureFailed", err)
+	}
+	if res.Settled != 0 || !slices.Equal(res.UnsettledInvoked, []session.RequestedCallID{r1, r2}) || !slices.Equal(res.UnsettledUninvoked, []session.RequestedCallID{m3}) {
+		t.Fatalf("Execute() res = %+v", res)
+	}
+	requireAbandoned(t, f, r1)
+	requireAbandoned(t, f, r2)
+}
+
+func TestBatchWorkAbandonedDrainedAfterSiblingPause(t *testing.T) {
+	f := newBatchFixture(t, []callSpec{{name: "read"}, {name: "read"}, {name: "write"}})
+	r1, r2, m3 := f.calls[0], f.calls[1], f.calls[2]
+	r2Entered, releaseR2 := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseR2) }) })
+
+	exec := newBatchExecutor()
+	exec.classify = classifyByName
+	exec.execute = func(_ context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
+		switch in.Invocation.CallID() {
+		case r1:
+			<-r2Entered
+			f.backend.setHook(failAppend) // R1's disposition commit pauses
+			return returned(session.ToolReturnSuccess, "r1"), nil
+		case r2:
+			close(r2Entered)
+			<-releaseR2
+			return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+		default:
+			return toolexec.Outcome{}, errors.New("unexpected execution after abandonment")
+		}
+	}
+
+	batch := newTestBatch(t, f, exec)
+	paused, err := batch.Execute(context.Background())
+	if !errors.Is(err, session.ErrAcceptanceUnknown) || !slices.Equal(paused.UnsettledInvoked, []session.RequestedCallID{r1, r2}) {
+		t.Fatalf("Execute() = %+v, %v; want ErrAcceptanceUnknown", paused, err)
+	}
+
+	// R2 abandons while paused; RetryCommit settles R1 and then drains R2.
+	releaseOnce.Do(func() { close(releaseR2) })
+	f.backend.setHook(nil)
+	res, err := batch.RetryCommit(context.Background())
+	if !errors.Is(err, toolexec.ErrWorkAbandoned) {
+		t.Fatalf("RetryCommit() err = %v, want ErrWorkAbandoned", err)
+	}
+	if res.Settled != 1 || !slices.Equal(res.UnsettledInvoked, []session.RequestedCallID{r2}) || !slices.Equal(res.UnsettledUninvoked, []session.RequestedCallID{m3}) {
+		t.Fatalf("RetryCommit() res = %+v", res)
+	}
+	requireDisposition(t, f.both(t), r1, returned(session.ToolReturnSuccess, "r1"))
+	requireAbandoned(t, f, r2)
+	if exec.prepareCount(m3) != 0 {
+		t.Fatal("m3 prepared after abandonment")
+	}
+}
+
+func TestBatchWorkAbandonedAttributesAdmissionCause(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		parallel bool
+		trigger  func(*fixture) error
+		wantErr  error
+	}{
+		{
+			name:    "serial gate shutdown",
+			trigger: func(f *fixture) error { return f.shutdown() },
+			wantErr: resourcegroup.ErrGroupShuttingDown,
+		},
+		{
+			name:     "parallel gate shutdown",
+			parallel: true,
+			trigger:  func(f *fixture) error { return f.shutdown() },
+			wantErr:  resourcegroup.ErrGroupShuttingDown,
+		},
+		{
+			name:    "serial lease loss",
+			trigger: func(f *fixture) error { return f.loseLease() },
+			wantErr: context.Canceled,
+		},
+		{
+			name:     "parallel lease loss",
+			parallel: true,
+			trigger:  func(f *fixture) error { return f.loseLease() },
+			wantErr:  context.Canceled,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			specs := []callSpec{{name: "write"}, {name: "write"}}
+			if tc.parallel {
+				specs = []callSpec{{name: "read"}, {name: "read"}, {name: "write"}}
+			}
+			f := newBatchFixture(t, specs)
+			entered := make(chan struct{}, 2)
+			triggerReady := make(chan struct{})
+
+			exec := newBatchExecutor()
+			if tc.parallel {
+				exec.classify = classifyByName
+			}
+			exec.execute = func(ctx context.Context, _ toolexec.ExecuteInput) (toolexec.Outcome, error) {
+				entered <- struct{}{}
+				<-triggerReady
+				<-ctx.Done()
+				return toolexec.Outcome{}, toolexec.ErrWorkAbandoned
+			}
+
+			type result struct {
+				res toolexec.BatchResult
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				res, err := newTestBatch(t, f, exec).Execute(context.Background())
+				done <- result{res: res, err: err}
+			}()
+
+			wantEntered := 1
+			if tc.parallel {
+				wantEntered = 2
+			}
+			for range wantEntered {
+				waitCh(t, entered, "worker entry")
+			}
+			close(triggerReady)
+			if err := tc.trigger(f); err != nil {
+				t.Fatal(err)
+			}
+
+			got := <-done
+			if !errors.Is(got.err, tc.wantErr) || errors.Is(got.err, toolexec.ErrWorkAbandoned) {
+				t.Fatalf("Execute() err = %v; want %v without ErrWorkAbandoned", got.err, tc.wantErr)
+			}
+			wantInvoked := f.calls[:wantEntered]
+			wantUninvoked := f.calls[wantEntered:]
+			if got.res.Settled != 0 || !slices.Equal(got.res.UnsettledInvoked, wantInvoked) || !slices.Equal(got.res.UnsettledUninvoked, wantUninvoked) {
+				t.Fatalf("Execute() res = %+v; want invoked=%v uninvoked=%v", got.res, wantInvoked, wantUninvoked)
+			}
+			if exec.prepareCount(wantUninvoked[0]) != 0 {
+				t.Fatal("subsequent call prepared after abandonment")
+			}
+		})
+	}
 }

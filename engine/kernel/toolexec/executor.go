@@ -109,7 +109,8 @@ type Executor interface {
 	// permission. Implementations must detach mutable returned backing from
 	// reusable buffers and must not fabricate Returned solely from ctx
 	// cancellation or lease loss. With err != nil the Outcome is ignored and
-	// the call settles as Indeterminate with omitted output.
+	// the call settles as Indeterminate with omitted output, except that Batch
+	// leaves ErrWorkAbandoned unsettled for the caller (see ErrWorkAbandoned).
 	Execute(ctx context.Context, in ExecuteInput) (Outcome, error)
 }
 

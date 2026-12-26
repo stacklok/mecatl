@@ -15,4 +15,8 @@ var (
 	// could not queue a structural event within SubscribeOptions.Buffer. The
 	// subscription has been dropped; resubscribe to resynchronize.
 	ErrSubscriberLagged = errors.New("session runtime subscriber lagged")
+	// ErrSettlementTimeout is joined onto a run's final error (Run.Wait and
+	// RunEndedEvent.Err) when Config.SettlementTimeout expires and abandons an
+	// admitted call. Not joined on AbandonShutdownDrain.
+	ErrSettlementTimeout = errors.New("session runtime settlement timeout")
 )

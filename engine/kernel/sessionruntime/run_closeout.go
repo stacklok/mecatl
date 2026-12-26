@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/history"
@@ -52,28 +53,45 @@ func (r *SessionRuntime) closeRunCancelled(run *Run, invoked, uninvoked []sessio
 }
 
 // closeRun commits the run's ending, settling disjoint response-ordered invoked
-// and uninvoked calls via unsettledToolDisposition. If rejected for limits
-// before append, it falls back to the minimal reserved-room bulk RunEndedLimit
-// closeout.
+// and uninvoked calls via unsettledToolDisposition. On pre-append limit
+// rejection it retries without settlement diagnostics, then falls back to the
+// minimal reserved-room bulk RunEndedLimit closeout.
 func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
-	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
-		i, j := 0, 0
-		for i < len(invoked) || j < len(uninvoked) {
-			if j >= len(uninvoked) || (i < len(invoked) && invoked[i].RequestRelative() < uninvoked[j].RequestRelative()) {
-				if err := b.AddToolDisposition(invoked[i], unsettledToolDisposition(reason, true)); err != nil {
-					return err
+	// explanation is non-nil whenever any call was abandoned, so it alone says
+	// whether the detailed closeout differs from the plain one.
+	explanation, abandoned := r.settlementAbandonment(run)
+	commit := func(withDetail bool) (session.CommitResult, error) {
+		return run.gate.Commit(func(b *session.SessionCommit) error {
+			i, j := 0, 0
+			for i < len(invoked) || j < len(uninvoked) {
+				if j >= len(uninvoked) || (i < len(invoked) && invoked[i].RequestRelative() < uninvoked[j].RequestRelative()) {
+					d := unsettledToolDisposition(reason, true)
+					if _, ok := abandoned[invoked[i]]; ok && withDetail {
+						d.Diagnostic = new(toolAbandonedExplanation)
+					}
+					if err := b.AddToolDisposition(invoked[i], d); err != nil {
+						return err
+					}
+					i++
+				} else {
+					if err := b.AddToolDisposition(uninvoked[j], unsettledToolDisposition(reason, false)); err != nil {
+						return err
+					}
+					j++
 				}
-				i++
-			} else {
-				if err := b.AddToolDisposition(uninvoked[j], unsettledToolDisposition(reason, false)); err != nil {
-					return err
-				}
-				j++
 			}
-		}
-		return b.AddRunEnded(runID, session.RunEnded{Reason: reason})
-	})
+			ending := session.RunEnded{Reason: reason}
+			if withDetail {
+				ending.Explanation = explanation
+			}
+			return b.AddRunEnded(runID, ending)
+		})
+	}
+	res, err := commit(true)
+	if explanation != nil && rejectedForLimits(res, err) {
+		res, err = commit(false)
+	}
 	if rejectedForLimits(res, err) {
 		run.endReason = session.RunEndedLimit
 		run.primaryErr = cmp.Or(primary, err)
@@ -85,13 +103,19 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 }
 
 // closeRunBulk commits a bulk ending (any reason except RunEndedCompleted).
-// Non-reserved reasons rejected for limits before append fall back to the
-// minimal bulk RunEndedLimit ending.
+// Pre-append limit rejection drops any settlement explanation, then
+// non-reserved reasons fall back to minimal bulk RunEndedLimit.
 func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
 	runID := r.beginCloseout(run, reason, primary)
+	explanation, _ := r.settlementAbandonment(run)
 	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
-		return b.AddRunEnded(runID, session.RunEnded{Reason: reason, BulkToolCloseout: true})
+		return b.AddRunEnded(runID, session.RunEnded{Reason: reason, BulkToolCloseout: true, Explanation: explanation})
 	})
+	if explanation != nil && rejectedForLimits(res, err) {
+		res, err = run.gate.Commit(func(b *session.SessionCommit) error {
+			return b.AddRunEnded(runID, session.RunEnded{Reason: reason, BulkToolCloseout: true})
+		})
+	}
 	if reason != session.RunEndedLimit && reason != session.RunEndedCaptureFailed && rejectedForLimits(res, err) {
 		run.endReason = session.RunEndedLimit
 		run.primaryErr = cmp.Or(primary, err)
@@ -169,6 +193,13 @@ func (*SessionRuntime) afterCloseout(run *Run, res session.CommitResult, err err
 
 // --- File-private closeout helpers ---
 
+// Static, payload-free closeout diagnostics for settlement-timeout
+// abandonment; they never carry error text or external payloads.
+const (
+	modelAbandonedExplanation = "model invocation abandoned after settlement timeout"
+	toolAbandonedExplanation  = "tool execution abandoned after settlement timeout"
+)
+
 // beginCloseout transitions run into its closeout phase, recording the
 // driver-owned state that survives a paused closeout for RetryCommit, and
 // returns the run's accepted RunID.
@@ -177,6 +208,22 @@ func (r *SessionRuntime) beginCloseout(run *Run, reason session.RunEndedReason, 
 	run.res.Stage, run.endReason, run.primaryErr = RunStageCloseout, reason, primary
 	r.enterRunStage(run, RunStageCloseout)
 	return run.acceptedRun()
+}
+
+// settlementAbandonment snapshots run's settlement-timeout abandonment: the
+// RunEnded explanation (nil when nothing was abandoned) and the abandoned
+// tool calls.
+func (r *SessionRuntime) settlementAbandonment(run *Run) (*string, map[session.RequestedCallID]struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	calls := maps.Clone(run.abandonedCalls)
+	switch {
+	case run.abandonedModel:
+		return new(modelAbandonedExplanation), calls
+	case len(calls) > 0:
+		return new(toolAbandonedExplanation), calls
+	}
+	return nil, calls
 }
 
 // runCancelOutcome classifies run's canceled operation context into the

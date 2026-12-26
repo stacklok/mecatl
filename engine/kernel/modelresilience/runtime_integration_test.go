@@ -33,6 +33,9 @@ const (
 	// commitTimeout differs from every resilience delay so a commit attempt's
 	// clock waiter never matches a deadline the tests wait for.
 	commitTimeout = 37 * time.Second
+	// settlementTimeout is likewise distinct from every resilience delay and
+	// far beyond any clock advance the tests use.
+	settlementTimeout = time.Hour
 	// secret is planted in provider failure explanations and must never reach
 	// a status Summary.
 	secret = "sk-planted-secret-7c1e"
@@ -180,10 +183,11 @@ func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.Sessi
 			InstanceID: 1,
 			Now:        e.clock.Now,
 		},
-		History:       history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 4},
-		Clock:         e.clock,
-		CommitTimeout: commitTimeout,
-		Invoker:       inv,
+		History:           history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 4},
+		Clock:             e.clock,
+		CommitTimeout:     commitTimeout,
+		SettlementTimeout: settlementTimeout,
+		Invoker:           inv,
 	})
 	if err != nil {
 		t.Fatalf("Create() = %v", err)

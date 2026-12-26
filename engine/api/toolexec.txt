@@ -44,3 +44,4 @@ var ErrCallComplete error
 var ErrCancelled error
 var ErrCaptureFailed error
 var ErrInvalid error
+var ErrWorkAbandoned error

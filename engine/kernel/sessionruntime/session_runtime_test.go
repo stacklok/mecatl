@@ -27,6 +27,9 @@ const (
 	renewInterval  = 4 * time.Second
 	attemptTimeout = time.Second
 	commitTimeout  = 5 * time.Second
+	// settlementTimeout exceeds every fake-clock advance the tests use (up to
+	// ten minutes) so a canceled call is never abandoned by accident.
+	settlementTimeout = time.Hour
 	// testTimeout is a wall-clock safety net that fails a hung test; tests never
 	// rely on it for ordering.
 	testTimeout = 10 * time.Second
@@ -103,29 +106,39 @@ func (c *fakeClock) Advance(d time.Duration) {
 // WaitForDeadline blocks until some goroutine waits for exactly at.
 func (c *fakeClock) WaitForDeadline(t *testing.T, at time.Time) {
 	t.Helper()
-	if err := c.waitForDeadline(at); err != nil {
+	c.WaitForDeadlines(t, at, 1)
+}
+
+// WaitForDeadlines blocks until at least n goroutines wait for exactly at.
+func (c *fakeClock) WaitForDeadlines(t *testing.T, at time.Time, n int) {
+	t.Helper()
+	if err := c.waitForDeadlines(at, n); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // waitForDeadline is WaitForDeadline for use off the test goroutine.
-func (c *fakeClock) waitForDeadline(at time.Time) error {
+func (c *fakeClock) waitForDeadline(at time.Time) error { return c.waitForDeadlines(at, 1) }
+
+func (c *fakeClock) waitForDeadlines(at time.Time, n int) error {
 	timeout := time.After(testTimeout)
 	for {
 		c.mu.Lock()
-		found := false
+		found := 0
 		for w := range c.waiters {
-			found = found || w.until.Equal(at)
+			if w.until.Equal(at) {
+				found++
+			}
 		}
 		changed := c.changed
 		c.mu.Unlock()
-		if found {
+		if found >= n {
 			return nil
 		}
 		select {
 		case <-changed:
 		case <-timeout:
-			return fmt.Errorf("timed out waiting for clock deadline %v", at)
+			return fmt.Errorf("timed out waiting for %d clock deadlines %v", n, at)
 		}
 	}
 }
@@ -209,9 +222,10 @@ func (h *host) config() sessionruntime.Config {
 			InstanceID: 1,
 			Now:        h.clock.Now,
 		},
-		History:       history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
-		Clock:         h.commitClock,
-		CommitTimeout: commitTimeout,
+		History:           history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+		Clock:             h.commitClock,
+		CommitTimeout:     commitTimeout,
+		SettlementTimeout: settlementTimeout,
 	}
 	if h.tweak != nil {
 		h.tweak(&cfg)
@@ -276,6 +290,13 @@ func TestConfigValidate(t *testing.T) {
 	noTimeout.CommitTimeout = 0
 	if err := noTimeout.Validate(); !errors.Is(err, sessiongate.ErrInvalid) {
 		t.Fatalf("zero CommitTimeout = %v", err)
+	}
+	for _, d := range []time.Duration{0, -time.Second} {
+		badSettlement := good
+		badSettlement.SettlementTimeout = d
+		if err := badSettlement.Validate(); !errors.Is(err, sessiongate.ErrInvalid) {
+			t.Fatalf("SettlementTimeout %v = %v", d, err)
+		}
 	}
 	if good.Invoker != nil {
 		t.Fatal("test config unexpectedly has an Invoker")

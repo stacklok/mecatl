@@ -257,6 +257,11 @@ type Run struct {
 	liveStage         RunStage
 	acceptedRunID     session.RunID
 	acceptedRequestID session.ModelRequestID
+	// abandonedModel and abandonedCalls are guarded by rt.mu and record work
+	// abandoned on AbandonSettlementTimeout only, so a Shutdown drain never
+	// surfaces as ErrSettlementTimeout.
+	abandonedModel bool
+	abandonedCalls map[session.RequestedCallID]struct{}
 
 	// Driver state (touched only by the active driver goroutine; successive
 	// driver goroutines are ordered through rt.mu). RetryCommit routes from
@@ -318,12 +323,12 @@ func (run *Run) Status() RunStatus {
 
 // Wait blocks until the current driver step settles, then returns its
 // detached result and error: an error matching session.ErrAcceptanceUnknown
-// for a pause (see RetryCommit), or the run's final result and primary error once
-// done (context.Canceled after Cancel, or an error also matching
-// resourcegroup.ErrGroupShuttingDown after Shutdown; see StartRun). A paused or
-// done run returns at once. Any number of callers may wait, repeatedly. If ctx
-// ends first it returns a zero result and ctx.Err() without affecting the run.
-// A nil or zero receiver or nil ctx returns resourcegroup.ErrInvalid.
+// for a pause (see RetryCommit), or the run's final result and primary error
+// once done (context.Canceled after Cancel, or an error also matching
+// resourcegroup.ErrGroupShuttingDown after Shutdown; see StartRun). A paused
+// or done run returns at once. Any number of callers may wait, repeatedly. If
+// ctx ends first it returns a zero result and ctx.Err() without affecting the
+// run. A nil or zero receiver or nil ctx returns resourcegroup.ErrInvalid.
 func (run *Run) Wait(ctx context.Context) (RunResult, error) {
 	if !run.valid() || ctx == nil {
 		return RunResult{}, resourcegroup.ErrInvalid
@@ -430,10 +435,12 @@ func (run *Run) Cancel() error {
 // commit leaving the session reload-required stops with ReloadRequired set.
 // Run.Cancel ends the run with session.RunEndedCancelled (context.Canceled);
 // Shutdown ends it with session.RunEndedInterrupted (matching
-// resourcegroup.ErrGroupShuttingDown); whichever signals first decides. After
-// ownership loss no further writes occur and the run remains active in history.
-// Limit-rejected closeouts fall back to a minimal bulk session.RunEndedLimit
-// closeout; uncapturable outcomes end with session.RunEndedCaptureFailed.
+// resourcegroup.ErrGroupShuttingDown); whichever signals first decides. If a
+// canceled model or tool call is abandoned after Config.SettlementTimeout, the
+// run's final error also matches ErrSettlementTimeout. After ownership loss no
+// further writes occur and the run remains active in history. Limit-rejected
+// closeouts fall back to a minimal bulk session.RunEndedLimit closeout;
+// uncapturable outcomes end with session.RunEndedCaptureFailed.
 //
 // Synchronous refusals return resourcegroup.ErrInvalid (nil/zero receiver or
 // negative MaxModelSteps), ErrNoInvoker (nil Config.Invoker), codec validation
@@ -662,7 +669,7 @@ func (run *Run) absorb(m modelexec.Result) {
 // newInteraction builds one model turn of run. prepare authors the run start
 // on the first turn and is nil on later turns.
 func (r *SessionRuntime) newInteraction(run *Run, prepare func(*session.SessionCommit) error) (*modelexec.Interaction, error) {
-	return modelexec.New(run.gate, r.cfg.Invoker, modelexec.StepInput{
+	return modelexec.New(run.gate, newSettlementInvoker(r, run, r.cfg.Invoker), modelexec.StepInput{
 		Prepare:      prepare,
 		Parameters:   run.input.Parameters,
 		Limits:       r.cfg.Session.Policy.PayloadLimits,
@@ -674,11 +681,11 @@ func (r *SessionRuntime) newInteraction(run *Run, prepare func(*session.SessionC
 	})
 }
 
-// toolExecutor returns Config.ToolExecutor, or unavailableToolExecutor when
-// none is configured.
-func (r *SessionRuntime) toolExecutor() toolexec.Executor {
+// toolExecutor returns Config.ToolExecutor wrapped for bounded settlement of
+// run's current tool batch, or unavailableToolExecutor when none is configured.
+func (r *SessionRuntime) toolExecutor(run *Run) toolexec.Executor {
 	if r.cfg.ToolExecutor != nil {
-		return r.cfg.ToolExecutor
+		return newSettlementToolExecutor(r, run, run.res.RequestID, r.cfg.ToolExecutor)
 	}
 	return unavailableToolExecutor{}
 }
@@ -798,6 +805,11 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 	res := run.res.clone()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The single choke point joining ErrSettlementTimeout onto a terminal
+	// error, so every ending path reports a settlement-timeout abandonment.
+	if !paused && (run.abandonedModel || len(run.abandonedCalls) > 0) && !errors.Is(err, ErrSettlementTimeout) {
+		err = errors.Join(err, ErrSettlementTimeout)
+	}
 	st.res, st.err = res, err
 	run.settled, run.liveStage = st, res.Stage
 	r.commitStatus = nil
@@ -967,7 +979,7 @@ func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
 			run.pendingCalls = nil
 			return halt(r.closeRunCancelled(run, nil, uninvoked))
 		}
-		batch, newErr := toolexec.NewBatch(run.gate, r.toolExecutor(), toolexec.BatchInput{
+		batch, newErr := toolexec.NewBatch(run.gate, r.toolExecutor(run), toolexec.BatchInput{
 			Calls:  run.pendingCalls,
 			Limits: r.cfg.Session.Policy.PayloadLimits,
 		})
@@ -1001,11 +1013,11 @@ func (r *SessionRuntime) driveTools(run *Run) (cont, paused bool, err error) {
 // finishToolBatch resolves a non-uncertain tool batch outcome and prepares the
 // next model turn when all requested calls settled cleanly.
 func (r *SessionRuntime) finishToolBatch(run *Run, bRes toolexec.BatchResult, err error) (cont, paused bool, closeErr error) {
-	switch {
-	case r.handle.Context().Err() != nil:
+	switch lost := r.handle.Context().Err(); {
+	case lost != nil:
 		// Never write a synthetic ending under lost ownership.
 		run.dropBatch()
-		return false, false, cmp.Or(err, r.handle.Context().Err())
+		return false, false, cmp.Or(err, lost)
 	case bRes.ReloadRequired || errors.Is(err, session.ErrReloadRequired):
 		run.res.ReloadRequired = true
 		run.dropBatch()
@@ -1054,6 +1066,12 @@ func (r *SessionRuntime) closeUnsettledToolBatch(run *Run, bRes toolexec.BatchRe
 	run.dropBatch()
 	if run.ctx.Err() != nil {
 		return halt(r.closeRunCancelled(run, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
+	}
+	if errors.Is(err, toolexec.ErrWorkAbandoned) {
+		// Defensive: toolexec.Batch attributes canceled-admission abandonment
+		// to its cancellation cause; only a live-context ErrWorkAbandoned can
+		// reach here, and we never surface the wrapper's internal sentinel.
+		err = context.Canceled
 	}
 	return halt(r.closeRun(run, session.RunEndedError, err, bRes.UnsettledInvoked, bRes.UnsettledUninvoked))
 }

@@ -3,6 +3,8 @@ package sessionruntime
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
 	"github.com/stacklok/mecatl/engine/kernel/history"
+	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
@@ -322,9 +325,10 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 				InstanceID: 1,
 				Now:        clock.Now,
 			},
-			History:       history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
-			Clock:         clock,
-			CommitTimeout: time.Second,
+			History:           history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+			Clock:             clock,
+			CommitTimeout:     time.Second,
+			SettlementTimeout: time.Hour,
 		}
 		rt, sid, err := Create(ctx, g, cfg)
 		if err != nil {
@@ -429,6 +433,146 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 	})
 }
 
+// TestCloseUnsettledToolBatchWorkAbandoned pins the defensive fallback that
+// keeps toolexec.ErrWorkAbandoned from surfacing if a live run ever reaches
+// closeUnsettledToolBatch with the sentinel directly.
+func TestCloseUnsettledToolBatchWorkAbandoned(t *testing.T) {
+	rt, runID, reqID, calls := newToolCallRuntime(t, true)
+	runCtx, cancelRun := context.WithCancelCause(rt.handle.Context())
+	defer cancelRun(nil)
+	run := &Run{rt: rt, ctx: runCtx, cancel: cancelRun, gate: rt.gate, acceptedRunID: runID, acceptedRequestID: reqID}
+	bRes := toolexec.BatchResult{UnsettledInvoked: calls[:1], UnsettledUninvoked: calls[1:]}
+
+	cont, paused, err := rt.finishToolBatch(run, bRes, toolexec.ErrWorkAbandoned)
+	if cont || paused || !errors.Is(err, context.Canceled) || errors.Is(err, toolexec.ErrWorkAbandoned) || run.res.EndReason != session.RunEndedError {
+		t.Fatalf("finishToolBatch() = cont=%v paused=%v err=%v res=%+v; want context.Canceled / RunEndedError", cont, paused, err, run.res)
+	}
+	if run.toolBatch != nil {
+		t.Fatal("batch not dropped")
+	}
+}
+
+// settleNowClock is a frozen Clock whose Wait reports every deadline as
+// already reached, signaling waited on each call.
+type settleNowClock struct {
+	frozenClock
+	waited chan struct{}
+}
+
+func (c settleNowClock) Wait(context.Context, time.Time) error {
+	c.waited <- struct{}{}
+	return nil
+}
+
+// invokerFunc adapts a function to modelexec.Invoker.
+type invokerFunc func(context.Context, modelrequest.Request, func(modelexec.Progress)) (modelexec.Outcome, error)
+
+func (f invokerFunc) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+	return f(ctx, req, emit)
+}
+
+// TestSettlementInvokerEmitFence pins that an in-flight progress emit finishes
+// before the settlement deadline's abandonment is published or observed, and
+// that progress emitted after abandonment is dropped.
+func TestSettlementInvokerEmitFence(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		log []string
+	)
+	record := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		log = append(log, s)
+	}
+	snapshot := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(log)
+	}
+	abandoned, exited := make(chan struct{}), make(chan struct{})
+	clock := settleNowClock{frozenClock: frozenClock{now: time.Unix(1_000_000, 0)}, waited: make(chan struct{}, 1)}
+	r := &SessionRuntime{
+		cfg: Config{Clock: clock, SettlementTimeout: time.Hour, Observer: Observer{
+			OnWorkAbandoned:       func(AbandonedWork) { record("abandoned"); close(abandoned) },
+			OnAbandonedWorkExited: func(AbandonedWork) { close(exited) },
+		}},
+		sessionID:    sessionid.NewSessionID(),
+		drainStop:    make(chan struct{}),
+		stateChanged: make(chan struct{}),
+	}
+
+	emitEntered, emitRelease, innerRelease := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseEmitOnce, releaseInnerOnce sync.Once
+	releaseEmit := func() { releaseEmitOnce.Do(func() { close(emitRelease) }) }
+	releaseInner := func() { releaseInnerOnce.Do(func() { close(innerRelease) }) }
+	t.Cleanup(func() {
+		releaseEmit()
+		releaseInner()
+	})
+	progress := modelexec.Progress{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentOutput, Text: "x"}}
+	inner := invokerFunc(func(ctx context.Context, _ modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+		emit(progress) // blocks in the caller's emit until emitRelease
+		<-ctx.Done()
+		<-innerRelease
+		emit(progress) // after abandonment: must be dropped
+		return modelexec.Outcome{}, nil
+	})
+	var emits int
+	emit := func(modelexec.Progress) {
+		emits++
+		if emits == 1 {
+			close(emitEntered)
+			<-emitRelease
+		}
+		record("emit-returned")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		out modelexec.Outcome
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := newSettlementInvoker(r, &Run{}, inner).Invoke(ctx, modelrequest.Request{}, emit)
+		done <- result{out, err}
+	}()
+
+	<-emitEntered
+	cancel()
+	// The settlement deadline is reached while the emit is still in flight.
+	<-clock.waited
+	// A correct fence can never fire here; the short real-time window only
+	// gives a broken one the chance to, so it cannot make this test flaky.
+	select {
+	case <-abandoned:
+		t.Fatal("abandonment observed while an emit was in flight")
+	case <-done:
+		t.Fatal("Invoke returned while an emit was in flight")
+	case <-time.After(20 * time.Millisecond):
+	}
+	releaseEmit()
+	res := <-done
+	if !errors.Is(res.err, context.Canceled) {
+		t.Fatalf("Invoke() = %+v, %v; want context.Canceled", res.out, res.err)
+	}
+	if got := snapshot(); !slices.Equal(got, []string{"emit-returned", "abandoned"}) {
+		t.Fatalf("order = %v, want emit before abandonment", got)
+	}
+
+	releaseInner()
+	<-exited
+	if emits != 1 {
+		t.Fatalf("emits = %d, want late progress dropped", emits)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.abandonedCount != 0 {
+		t.Fatalf("abandonedCount = %d after exit", r.abandonedCount)
+	}
+}
+
 // newToolCallRuntime creates a runtime whose accepted history holds an active
 // run with one normal response requesting two calls, invoking calls[0] when
 // invoked.
@@ -463,9 +607,10 @@ func newToolCallRuntime(t *testing.T, invoked bool) (*SessionRuntime, session.Ru
 			InstanceID: 1,
 			Now:        clock.Now,
 		},
-		History:       history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
-		Clock:         clock,
-		CommitTimeout: time.Second,
+		History:           history.Policy{CommitLimits: limits, RetryWindow: 16, MaxPageBytes: limits.MaxBytes, MaxPageCommits: 2},
+		Clock:             clock,
+		CommitTimeout:     time.Second,
+		SettlementTimeout: time.Hour,
 	}
 	rt, sid, err := Create(ctx, g, cfg)
 	if err != nil {

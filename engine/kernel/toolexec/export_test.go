@@ -15,12 +15,12 @@ func DeliverSiblingFirstForTest(opCtx context.Context, b *Batch, failingIdx, can
 	b.calls[canceledIdx].state = callInvoked
 	b.waveCancel(siblingExecuteError{err: primaryErr})
 	if paused, err := b.handleWorkerResult(opCtx, workerResult{
-		idx: canceledIdx, err: context.Canceled, ctxCanceled: true,
+		idx: canceledIdx, err: context.Canceled, admCause: context.Cause(b.waveCtx),
 	}); paused || err != nil {
 		return err
 	}
 	if paused, err := b.handleWorkerResult(opCtx, workerResult{
-		idx: failingIdx, err: primaryErr, ctxCanceled: false,
+		idx: failingIdx, err: primaryErr,
 	}); paused || err != nil {
 		return err
 	}

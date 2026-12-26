@@ -20,10 +20,13 @@ import (
 //   - EventRunPaused and EventRunEnded append their error text, if any;
 //   - EventCommitStatus shortens its trailing run/request ID to session-relative
 //     form;
+//   - EventWorkAbandoned shortens its trailing call, request, or run ID to
+//     session-relative form;
 //   - every other kind, a zero Event, a missing payload and an unknown Kind
 //     render as their header line alone.
 //
-// The text carries no elapsed or wall-clock time.
+// The text carries no wall-clock time (EventWorkAbandoned includes
+// deterministic Clock-domain elapsed=<dur>).
 func (r Renderer) Event(ev sessionruntime.Event) string {
 	switch ev.Kind {
 	case sessionruntime.EventCommitted:
@@ -81,6 +84,11 @@ func (r Renderer) Event(ev sessionruntime.Event) string {
 			return ev.Summary()
 		}
 		return shortenTrailingRunRequest(ev.Summary(), ev.CommitStatus.RunID, ev.CommitStatus.RequestID)
+	case sessionruntime.EventWorkAbandoned:
+		if ev.WorkAbandoned == nil {
+			return ev.Summary()
+		}
+		return shortenTrailingWorkID(ev.Summary(), ev.WorkAbandoned.Work)
 	default:
 		return ev.Summary()
 	}
@@ -172,12 +180,31 @@ func (r Renderer) modelProgress(m *sessionruntime.ModelProgressEvent) string {
 // shortenTrailingRunID replaces the trailing " run=<session>:run:<n>" suffix
 // emitted by Event.Summary with " run=run:<n>".
 func shortenTrailingRunID(summary string, runID session.RunID) string {
-	full := runID.String()
+	return shortenTrailingID(summary, "run", runID.String())
+}
+
+// shortenTrailingWorkID replaces the trailing call, request, or run ID suffix
+// emitted by Event.Summary for EventWorkAbandoned with its session-relative form.
+func shortenTrailingWorkID(summary string, k sessionruntime.AbandonedWork) string {
+	switch {
+	case k.CallID.String() != "":
+		return shortenTrailingID(summary, "call", k.CallID.String())
+	case k.RequestID.String() != "":
+		return shortenTrailingID(summary, "request", k.RequestID.String())
+	default:
+		return shortenTrailingID(summary, "run", k.RunID.String())
+	}
+}
+
+// shortenTrailingID replaces a trailing " key=<full>" suffix emitted by
+// Event.Summary with the session-relative form of full; an empty full or a
+// missing suffix leaves summary unchanged.
+func shortenTrailingID(summary, key, full string) string {
 	if full == "" {
 		return summary
 	}
-	if prefix, ok := strings.CutSuffix(summary, " run="+full); ok {
-		return prefix + " run=" + shortScopedID(full)
+	if prefix, ok := strings.CutSuffix(summary, " "+key+"="+full); ok {
+		return prefix + " " + key + "=" + shortScopedID(full)
 	}
 	return summary
 }

@@ -215,11 +215,53 @@ func TestEventRunKinds(t *testing.T) {
 	}
 }
 
-// TestEventAllKindsHandleMissingAndUnknown covers all nine kinds with a nil
+func TestEventWorkAbandoned(t *testing.T) {
+	f := newFixture(t)
+	runID, err := session.NewRunID(f.snapshot.SessionID(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqID, err := session.NewModelRequestID(runID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callID, err := session.NewRequestedCallID(reqID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abandoned := func(w sessionruntime.AbandonedWork) sessionruntime.Event {
+		return sessionruntime.Event{Kind: sessionruntime.EventWorkAbandoned, WorkAbandoned: &sessionruntime.WorkAbandonedEvent{Work: w}}
+	}
+	r := sessiondebug.Renderer{}
+	tests := []struct {
+		name string
+		ev   sessionruntime.Event
+		want string
+	}{
+		{"model", abandoned(sessionruntime.AbandonedWork{RunID: runID, RequestID: reqID,
+			Kind: sessionruntime.AbandonedWorkModel, Reason: sessionruntime.AbandonSettlementTimeout, Elapsed: 1500 * time.Millisecond}),
+			"work-abandoned kind=model reason=settlement-timeout elapsed=1.5s request=run:1:req:1"},
+		{"tool", abandoned(sessionruntime.AbandonedWork{RunID: runID, RequestID: reqID, CallID: callID,
+			Kind: sessionruntime.AbandonedWorkTool, Reason: sessionruntime.AbandonShutdownDrain, Elapsed: 2 * time.Second}),
+			"work-abandoned kind=tool reason=shutdown-drain elapsed=2s call=run:1:req:1:call:2"},
+		{"run only", abandoned(sessionruntime.AbandonedWork{RunID: runID}),
+			"work-abandoned kind=model reason=settlement-timeout elapsed=0s run=run:1"},
+		{"nil payload", sessionruntime.Event{Kind: sessionruntime.EventWorkAbandoned}, "work-abandoned payload=missing"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := r.Event(tc.ev); got != tc.want {
+				t.Errorf("Event = %q; want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestEventAllKindsHandleMissingAndUnknown covers all ten kinds with a nil
 // payload, the zero Event and an unknown kind.
 func TestEventAllKindsHandleMissingAndUnknown(t *testing.T) {
 	r := sessiondebug.Renderer{}
-	for k := sessionruntime.EventCommitted; k <= sessionruntime.EventCommitStatus; k++ {
+	for k := sessionruntime.EventCommitted; k <= sessionruntime.EventWorkAbandoned; k++ {
 		ev := sessionruntime.Event{Kind: k}
 		if got, want := r.Event(ev), k.String()+" payload=missing"; got != want {
 			t.Errorf("Event(%v, nil payload) = %q; want %q", k, got, want)

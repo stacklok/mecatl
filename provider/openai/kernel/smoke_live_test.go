@@ -133,12 +133,13 @@ func TestLiveSmoke(t *testing.T) {
 	exec := &codewordExecutor{nonce: nonce, maxCalls: 4}
 
 	rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
-		Session:       session.Config{Policy: sessPolicy, InstanceID: 1},
-		History:       histPolicy,
-		Clock:         wallClock{},
-		CommitTimeout: 5 * time.Second,
-		Invoker:       inv,
-		ToolExecutor:  exec,
+		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
+		History:           histPolicy,
+		Clock:             wallClock{},
+		CommitTimeout:     5 * time.Second,
+		SettlementTimeout: 30 * time.Second,
+		Invoker:           inv,
+		ToolExecutor:      exec,
 	})
 	if err != nil {
 		t.Fatalf("sessionruntime.Create: %v", err)
@@ -302,12 +303,13 @@ func TestLiveSmoke(t *testing.T) {
 		t.Fatalf("coldMgr.Load: %v", err)
 	}
 	coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.Config{
-		Session:       session.Config{Policy: sessPolicy, InstanceID: 2},
-		History:       histPolicy,
-		Clock:         wallClock{},
-		CommitTimeout: 5 * time.Second,
-		Invoker:       coldInv,
-		ToolExecutor:  coldExec,
+		Session:           session.Config{Policy: sessPolicy, InstanceID: 2},
+		History:           histPolicy,
+		Clock:             wallClock{},
+		CommitTimeout:     5 * time.Second,
+		SettlementTimeout: 30 * time.Second,
+		Invoker:           coldInv,
+		ToolExecutor:      coldExec,
 	})
 	if err != nil {
 		t.Fatalf("sessionruntime.Load: %v", err)
