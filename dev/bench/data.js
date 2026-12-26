@@ -489388,6 +489388,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798258083125,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5c076ee6c825ddb645160f5aec394e38aa0c0301",
+          "message": "refactor(kernel): remove vestigial valueBudget pre-encode sizing pass in session (#3457)\n\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-26T13:19:42-08:00",
+          "tree_id": "dcc877868794111adc322002e77583e9a70775ea",
+          "url": "https://github.com/stacklok/mecatl/commit/5c076ee6c825ddb645160f5aec394e38aa0c0301"
+        },
+        "date": 1798320768938,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -704774,6 +704808,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798320762406,
+  "lastUpdate": 1798320770067,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
