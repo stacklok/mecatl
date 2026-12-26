@@ -31,6 +31,7 @@ Relates to #
 
 <!-- Check applicable commands; explain intentionally skipped runtime gates. -->
 
+- [ ] Commits signed off with DCO (`Signed-off-by`, `git commit -s`)
 - [ ] Linting (`task lint`)
 - [ ] Fast offline test suite (`task test`)
 - [ ] Pre-review race suite (`task test:race`)
