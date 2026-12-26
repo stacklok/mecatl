@@ -220,7 +220,7 @@ func TestInteractionByteExportsCopyOnlyRequestedField(t *testing.T) {
 					snap := s.Snapshot()
 					request, _ := snap.RecordAt(3).ModelRequest()
 					response, _ := snap.RecordAt(6).ModelResponse()
-					private, _ := response.Private()
+					private, _ := response.Items().At(1).Private()
 					itemCall, _ := response.Items().At(1).Call()
 					content, _ := response.Items().At(0).Content()
 					media, _ := content.Parts().At(1).Media()
@@ -291,7 +291,7 @@ func TestInteractionNestedHandlesPinnedAcrossAppends(t *testing.T) {
 			usage := usageRecord.Report()
 			evidence, _ := failure.Evidence()
 			response, _ := old.RecordAt(6).ModelResponse()
-			private, _ := response.Private()
+			private, _ := response.Items().At(1).Private()
 			itemCall, _ := response.Items().At(1).Call()
 			items := response.Items()
 			content, _ := items.At(0).Content()
@@ -406,8 +406,10 @@ func TestInteractionNestedAggregatePresence(t *testing.T) {
 						case "response":
 							v, _ := record.ModelResponse()
 							e, ep = v.Evidence()
-							if private, ok := v.Private(); ok || private != (session.OpaqueProviderDataView{}) {
-								t.Fatal("absent private")
+							for _, item := range v.Items().All() {
+								if private, ok := item.Private(); ok || private != (session.OpaqueProviderDataView{}) {
+									t.Fatal("absent private")
+								}
 							}
 						case "capture":
 							v, _ := record.RunEnded()
@@ -485,8 +487,8 @@ func TestInteractionEmptyOpaqueProviderDataPresenceAcrossSubmitAndLoad(t *testin
 			submitBatch(t, s, b)
 			id := addInteractionRequest(t, s, run, nil, nil)
 			b = beginBatch(t, s)
-			mustBatch(t, b.AddModelResponse(id, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: &session.OpaqueProviderData{Producer: "private", Format: "envelope", Version: 4, Data: input}, Items: []session.ResponseItem{
-				{Call: &session.RequestedCall{Name: "tool", Arguments: input}},
+			mustBatch(t, b.AddModelResponse(id, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
+				{Call: &session.RequestedCall{Name: "tool", Arguments: input}, Private: &session.OpaqueProviderData{Producer: "private", Format: "envelope", Version: 4, Data: input}},
 				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: input}}}}},
 			}}))
 			submitBatch(t, s, b)
@@ -503,7 +505,7 @@ func TestInteractionEmptyOpaqueProviderDataPresenceAcrossSubmitAndLoad(t *testin
 						t.Fatal("present-empty generated collections/byte leaves collapsed")
 					}
 					inline.All()(func(int, byte) bool { t.Fatal("empty inline bytes yielded"); return true })
-					private, privatePresent := response.Private()
+					private, privatePresent := response.Items().At(0).Private()
 					if !privatePresent || private.Producer() != "private" || private.Format() != "envelope" || private.Version() != 4 || len(private.Data().Copy()) != 0 || !bytes.Equal(private.Data().Copy(), input) {
 						t.Fatal("empty private presence or fields")
 					}
@@ -528,7 +530,7 @@ func TestModelInteractionZeroViews(t *testing.T) {
 	if _, ok := request.RetryOf(); ok {
 		t.Fatal("zero retry")
 	}
-	if _, ok := response.Private(); ok {
+	if _, ok := (session.ResponseItemView{}).Private(); ok {
 		t.Fatal("zero private")
 	}
 	if _, ok := (session.RecordView{}).Usage(); ok {
@@ -614,19 +616,19 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	}
 	response := session.ModelResponse{Terminal: session.ResponseTerminalError, ProviderStopReason: new("unknown/provider/reason"),
 		Items: []session.ResponseItem{
-			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("")}, {Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: []byte{0xff, 0}}}}}},
+			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("")}, {Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: []byte{0xff, 0}}}}}, Private: &session.OpaqueProviderData{Producer: "future/provider", Format: "relations", Version: 7, Data: []byte{0, 0xff}}},
 			{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("not JSON")}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal}},
 			{Call: &session.RequestedCall{Name: "unknown", Arguments: []byte{}}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{}}},
-		}, Private: &session.OpaqueProviderData{Producer: "future/provider", Format: "relations", Version: 7, Data: []byte{0, 0xff}},
+		},
 	}
 	b = beginBatch(t, s)
 	mustBatch(t, b.AddModelResponse(second, response))
 	_, err = b.AddUsage(nil, &second, session.UsagePurposeMain, session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Output: new(int64(0))}}}})
 	mustBatch(t, err)
 	response.Items[1].Call.Arguments[0] = 'X'
-	clear(response.Private.Data)
+	clear(response.Items[0].Private.Data)
 	submitBatch(t, s, b)
 	accepted := s.Snapshot()
 	view, ok := accepted.RecordAt(10).ModelResponse()
@@ -669,7 +671,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 		}
 	}
 	clear(calls[0].Arguments().Copy())
-	private, ok := view.Private()
+	private, ok := view.Items().At(0).Private()
 	if !ok || !bytes.Equal(private.Data().Copy(), []byte{0, 0xff}) {
 		t.Fatal("private evidence")
 	}
@@ -709,7 +711,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 		t.Fatal("successor did not reset request counter")
 	}
 	b = beginBatch(t, s)
-	mustBatch(t, b.AddModelResponse(third, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1}}))
+	mustBatch(t, b.AddModelResponse(third, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1}}}}))
 	mustBatch(t, b.EndRun(session.RunEndedCompleted))
 	submitBatch(t, s, b)
 	wg.Wait()

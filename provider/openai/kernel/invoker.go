@@ -28,9 +28,8 @@ const API = "openai-responses"
 // Provisional: isolated kernel-experiment adapter (#2896); revisit constructor
 // options, private reasoning replay, and media projection during #2667.
 type Invoker struct {
-	service       responses.ResponseService
-	selectedRoute string
-	clock         func() time.Time
+	service responses.ResponseService
+	clock   func() time.Time
 }
 
 // Compile-time check that Invoker satisfies modelexec.Invoker.
@@ -65,12 +64,6 @@ func WithHTTPClient(client *http.Client) Option {
 			c.httpClient = client
 		}
 	}
-}
-
-// WithSelectedRoute sets the optional configured logical route label copied
-// onto UsageBucket.SelectedRoute. Empty omits SelectedRoute.
-func WithSelectedRoute(route string) Option {
-	return func(c *config) { c.selectedRoute = route }
 }
 
 // WithMaxResponseBytes caps cumulative raw HTTP response body bytes read per
@@ -148,16 +141,16 @@ func New(opts ...Option) *Invoker {
 	// Construct the service directly (bypassing openai.NewClient and
 	// DefaultClientOptions) so ambient OPENAI_* env vars are never read.
 	return &Invoker{
-		service:       responses.NewResponseService(reqOpts...),
-		selectedRoute: c.selectedRoute,
-		clock:         clock,
+		service: responses.NewResponseService(reqOpts...),
+		clock:   clock,
 	}
 }
 
 // Invoke implements modelexec.Invoker: it validates req locally, executes at
 // most one streaming Responses API call, emits display-only Progress
 // sequentially via emit (if non-nil), and returns a detached canonical Outcome
-// or ctx.Err() on caller cancellation.
+// or ctx.Err() on caller cancellation. Usage buckets leave SelectedRoute nil
+// for modelexec.Interaction to attribute to the request's active route.
 func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return modelexec.Outcome{}, err
@@ -183,7 +176,7 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 	stream := inv.service.NewStreaming(ctx, params, reqOpts...)
 	defer func() { _ = stream.Close() }()
 
-	tr := newStreamTranslator(req.Model(), inv.selectedRoute)
+	tr := newStreamTranslator(req.Model())
 	for stream.Next() {
 		if err := ctx.Err(); err != nil {
 			_ = stream.Close()
@@ -231,7 +224,6 @@ type config struct {
 	apiKey           string
 	baseURL          string
 	httpClient       *http.Client
-	selectedRoute    string
 	maxResponseBytes int64
 	clock            func() time.Time
 	extra            []option.RequestOption

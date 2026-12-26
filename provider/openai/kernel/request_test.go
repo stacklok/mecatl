@@ -3,6 +3,7 @@ package kernel
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
+	"github.com/stacklok/mecatl/engine/kernel/value"
 )
 
 type requestFixtureConfig struct {
@@ -230,14 +232,22 @@ func buildTestRequest(t *testing.T, cfg requestFixtureConfig) modelrequest.Reque
 		t.Fatalf("b3.View: %v", err)
 	}
 	paramsV1 := modelrequestformat.ParametersV1{}
-	if cfg.priorResponse.Private != nil {
-		paramsV1.PrivateReplay = []modelrequestformat.PrivateReplaySelector{{
+	// Select every prior item's private envelope so it reaches the request.
+	for _, item := range cfg.priorResponse.Items {
+		if item.Private == nil {
+			continue
+		}
+		sel := modelrequestformat.PrivateReplaySelector{
+			SourceRoute: "test-route",
 			SourceAPI:   api,
 			SourceModel: model,
-			Producer:    cfg.priorResponse.Private.Producer,
-			Format:      cfg.priorResponse.Private.Format,
-			Version:     cfg.priorResponse.Private.Version,
-		}}
+			Producer:    item.Private.Producer,
+			Format:      item.Private.Format,
+			Version:     item.Private.Version,
+		}
+		if !slices.Contains(paramsV1.PrivateReplay, sel) {
+			paramsV1.PrivateReplay = append(paramsV1.PrivateReplay, sel)
+		}
 	}
 	built2, err := modelrequest.Construct(view3, paramsV1, limits)
 	if err != nil {
@@ -286,12 +296,6 @@ func TestBuildParamsValidFullRequest(t *testing.T) {
 				{Call: &session.RequestedCall{ProviderCallID: "call_1", Name: "lookup_codeword", Arguments: []byte(`{ "topic" : "smoke" }`)}},
 				{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: []session.ContentPart{{Text: new("declined extra")}}}},
 				{Call: &session.RequestedCall{ProviderCallID: "call_2", Name: "ping", Arguments: []byte(`{}`)}},
-			},
-			Private: &session.OpaqueProviderData{
-				Producer: "openai-responses",
-				Format:   "reasoning",
-				Version:  1,
-				Data:     []byte("ignored-private-blob"),
 			},
 		},
 		priorOutcomes: []session.ToolDisposition{
@@ -459,6 +463,85 @@ func TestBuildParamsReasoningEffortMapping(t *testing.T) {
 	}
 }
 
+func TestBuildParamsOptions(t *testing.T) {
+	reasoningBody := func(t *testing.T, settings session.ModelSettings) (map[string]any, bool) {
+		t.Helper()
+		params, fail := buildParams(buildTestRequest(t, requestFixtureConfig{settings: settings}))
+		if fail != nil {
+			t.Fatalf("unexpected failure: %+v", fail)
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		r, ok := body["reasoning"].(map[string]any)
+		return r, ok
+	}
+	withOptions := func(t *testing.T, o ModelOptions, effort *string) session.ModelSettings {
+		t.Helper()
+		opts, err := o.Map()
+		if err != nil {
+			t.Fatalf("Map: %v", err)
+		}
+		return session.ModelSettings{ReasoningEffort: effort, Options: opts}
+	}
+
+	for _, summary := range []ReasoningSummary{ReasoningSummaryAuto, ReasoningSummaryConcise, ReasoningSummaryDetailed} {
+		t.Run("summary_"+string(summary), func(t *testing.T) {
+			r, ok := reasoningBody(t, withOptions(t, ModelOptions{ReasoningSummary: summary}, nil))
+			if !ok || r["summary"] != string(summary) {
+				t.Errorf("reasoning = %v, want summary %s", r, summary)
+			}
+			if _, has := r["effort"]; has {
+				t.Errorf("reasoning.effort = %v, want omitted", r["effort"])
+			}
+		})
+	}
+	t.Run("summary_with_effort", func(t *testing.T) {
+		r, _ := reasoningBody(t, withOptions(t, ModelOptions{ReasoningSummary: ReasoningSummaryDetailed}, new("high")))
+		if r["summary"] != "detailed" || r["effort"] != "high" {
+			t.Errorf("reasoning = %v, want summary detailed and effort high", r)
+		}
+	})
+	t.Run("zero_options_omit_reasoning", func(t *testing.T) {
+		for _, s := range []session.ModelSettings{
+			withOptions(t, ModelOptions{}, nil),
+			{Options: value.Map{}},
+		} {
+			if r, ok := reasoningBody(t, s); ok {
+				t.Errorf("reasoning = %v, want omitted", r)
+			}
+		}
+	})
+
+	rejects := map[string]value.Map{
+		"unknown_key":       {"service_tier": value.String("flex")},
+		"unknown_with_good": {reasoningSummaryKey: value.String("auto"), "Reasoning_Summary": value.String("auto")},
+		"int":               {reasoningSummaryKey: value.Int64(1)},
+		"bool":              {reasoningSummaryKey: value.Bool(true)},
+		"null":              {reasoningSummaryKey: value.Null()},
+		"map":               {reasoningSummaryKey: value.Object(value.Map{"mode": value.String("auto")})},
+		"array":             {reasoningSummaryKey: value.Array([]value.Value{value.String("auto")})},
+		"empty":             {reasoningSummaryKey: value.String("")},
+		"unsupported":       {reasoningSummaryKey: value.String("verbose")},
+		"wrong_case":        {reasoningSummaryKey: value.String("AUTO")},
+	}
+	for name, opts := range rejects {
+		t.Run("reject_"+name, func(t *testing.T) {
+			req := buildTestRequest(t, requestFixtureConfig{settings: session.ModelSettings{Options: opts}})
+			_, fail := buildParams(req)
+			assertLocalFailure(t, fail)
+			if !strings.Contains(*fail.Explanation, "model options") {
+				t.Errorf("Explanation = %q, want model options rejection", *fail.Explanation)
+			}
+		})
+	}
+}
+
 func TestBuildParamsLocalRejections(t *testing.T) {
 	inlineImage := session.ContentPart{
 		Media: &session.Media{
@@ -469,11 +552,49 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 		},
 	}
 
+	private := &session.OpaqueProviderData{Producer: "openai-responses", Format: "item", Version: 1, Data: []byte("opaque")}
+	replayed := func(item session.ResponseItem, outcomes ...session.ToolDisposition) func(t *testing.T) modelrequest.Request {
+		return func(t *testing.T) modelrequest.Request {
+			return buildTestRequest(t, requestFixtureConfig{
+				priorResponse: &session.ModelResponse{
+					Terminal: session.ResponseTerminalNormal,
+					Items:    []session.ResponseItem{item},
+				},
+				priorOutcomes: outcomes,
+			})
+		}
+	}
+	text := []session.ContentPart{{Text: new("x")}}
+
 	cases := []struct {
 		name        string
 		req         func(t *testing.T) modelrequest.Request
 		explanation string // required Explanation substring; empty means any
 	}{
+		{
+			name:        "private_on_assistant_output",
+			req:         replayed(session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: text}, Private: private}),
+			explanation: "private replay",
+		},
+		{
+			name:        "private_on_assistant_refusal",
+			req:         replayed(session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: text}, Private: private}),
+			explanation: "private replay",
+		},
+		{
+			name: "private_on_assistant_call",
+			req: replayed(
+				session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call_p", Name: "tool", Arguments: []byte(`{}`)}, Private: private},
+				session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable}},
+			),
+			explanation: "private replay",
+		},
+		{
+			// modelrequest projects reasoning only with matched Private.
+			name:        "assistant_reasoning_item",
+			req:         replayed(session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: text}, Private: private}),
+			explanation: "reasoning replay",
+		},
 		{
 			name:        "zero_request",
 			req:         func(*testing.T) modelrequest.Request { return modelrequest.Request{} },

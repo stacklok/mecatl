@@ -33,17 +33,17 @@ func TestUsageExcludedFromConstructionAndReconstruction(t *testing.T) {
 			f.submit()
 			// Only the response's small private payload may enter the logical request.
 			private := &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte("response-private")}
-			requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: private}))
+			requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: private}}}))
 			if !sameBatch {
 				f.submit()
 			}
-			parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
+			parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
 			limits := testLimits()
 			limits.MaxBytes, limits.MaxByteStringBytes = 4096, 128
 			baseline, err := Construct(f.view(), parameters, limits)
 			requireConstruction(t, err)
 			conversation := baseline.Request().MutableClone().Conversation
-			if len(conversation) != 2 || conversation[1].Assistant == nil || !conversation[1].Assistant.Private.Equal(*private) {
+			if len(conversation) != 2 || conversation[1].Assistant == nil || len(conversation[1].Assistant.Items) != 1 || conversation[1].Assistant.Items[0].Private == nil || !conversation[1].Assistant.Items[0].Private.Equal(*private) {
 				t.Fatal("positive control: response private replay missing")
 			}
 			wantBytes, err := codec.Encode(baseline.Request().MutableClone(), limits)

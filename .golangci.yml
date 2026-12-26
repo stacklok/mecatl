@@ -188,6 +188,7 @@ linters:
             - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
             - github.com/stacklok/mecatl/engine/kernel/session$
             - github.com/stacklok/mecatl/engine/kernel/session/format$
+            - github.com/stacklok/mecatl/engine/kernel/value$
             - github.com/stacklok/mecatl/engine/kernel/views$
           deny:
             - pkg: os
@@ -1611,6 +1612,7 @@ linters:
             - github.com/stacklok/mecatl/engine/kernel/modelrequest$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
             - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/value$
           deny:
             - pkg: os
               desc: 'provider/openai/kernel is a provisional modelexec.Invoker over the OpenAI Responses API; it must not touch os, parent provider/openai, legacy engine packages, or the root module'

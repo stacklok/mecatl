@@ -98,12 +98,12 @@
     method func (ModelResponseView).Evidence() (ObservedEvidenceView, bool)
     method func (ModelResponseView).Items() ResponseItemList
     method func (ModelResponseView).MutableClone() format.ModelResponse
-    method func (ModelResponseView).Private() (OpaqueProviderDataView, bool)
     method func (ModelResponseView).ProviderStopReason() (string, bool)
     method func (ModelResponseView).RequestID() ModelRequestID
     method func (ModelResponseView).Terminal() format.ResponseTerminalClass
     method func (ModelSettingsView).MaxOutputTokens() (int64, bool)
     method func (ModelSettingsView).MutableClone() format.ModelSettings
+    method func (ModelSettingsView).Options() value.MapView
     method func (ModelSettingsView).ReasoningEffort() (string, bool)
     method func (ObservedEvidenceView).Correlation() (string, bool)
     method func (ObservedEvidenceView).Detail() (string, bool)
@@ -155,6 +155,7 @@
     method func (ResponseItemView).Call() (RequestedCallDataView, bool)
     method func (ResponseItemView).Content() (ResponseContentView, bool)
     method func (ResponseItemView).MutableClone() format.ResponseItem
+    method func (ResponseItemView).Private() (OpaqueProviderDataView, bool)
     method func (RootInstructionsView).Blocks() InstructionBlockList
     method func (RootInstructionsView).MutableClone() format.RootInstructions
     method func (RootInstructionsView).SessionID() id.SessionID

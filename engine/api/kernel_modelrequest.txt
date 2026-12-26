@@ -6,12 +6,14 @@
     method func (AssistantItemView).Call() (ToolCallView, bool)
     method func (AssistantItemView).MutableClone() format.AssistantItem
     method func (AssistantItemView).Output() (ContentBlockView, bool)
+    method func (AssistantItemView).Private() (OpaqueProviderDataView, bool)
+    method func (AssistantItemView).Reasoning() (ContentBlockView, bool)
     method func (AssistantItemView).Refusal() (ContentBlockView, bool)
     method func (AssistantMessageView).Items() AssistantItemList
     method func (AssistantMessageView).MutableClone() format.AssistantMessage
-    method func (AssistantMessageView).Private() (OpaqueProviderDataView, bool)
     method func (ConstructionResult).Recipe() session.ConstructionRecipe
     method func (ConstructionResult).Request() Request
+    method func (ConstructionResult).Route() string
     method func (ContentBlockView).MutableClone() format.ContentBlock
     method func (ContentBlockView).Parts() ContentPartList
     method func (ContentPartView).Media() (MediaView, bool)
@@ -35,6 +37,7 @@
     method func (MediaView).Title() string
     method func (ModelSettingsView).MaxOutputTokens() (int64, bool)
     method func (ModelSettingsView).MutableClone() format.ModelSettings
+    method func (ModelSettingsView).Options() value.MapView
     method func (ModelSettingsView).ReasoningEffort() (string, bool)
     method func (OpaqueProviderDataView).Data() views.Bytes
     method func (OpaqueProviderDataView).Format() string

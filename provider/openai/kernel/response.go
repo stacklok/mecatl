@@ -72,8 +72,8 @@ func buildModelResponse(resp responses.Response, respID string, incomplete bool)
 
 // mapUsage maps an authoritative Responses usage block into a detached
 // session.UsageReport. Absent usage returns nil; absent individual counters stay
-// nil (unknown != zero).
-func mapUsage(resp responses.Response, model, selectedRoute string) *session.UsageReport {
+// nil (unknown != zero). SelectedRoute is left nil for modelexec.Interaction.
+func mapUsage(resp responses.Response, model string) *session.UsageReport {
 	if !resp.JSON.Usage.Valid() {
 		return nil
 	}
@@ -108,10 +108,6 @@ func mapUsage(resp responses.Response, model, selectedRoute string) *session.Usa
 	if model != "" && utf8.ValidString(model) {
 		m := strings.Clone(model)
 		bucket.SelectedModel = &m
-	}
-	if selectedRoute != "" && utf8.ValidString(selectedRoute) {
-		r := strings.Clone(selectedRoute)
-		bucket.SelectedRoute = &r
 	}
 	return modelexec.NewActiveUsageReport(bucket)
 }

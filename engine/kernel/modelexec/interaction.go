@@ -3,6 +3,7 @@ package modelexec
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
@@ -30,6 +31,9 @@ type Interaction struct {
 
 	state state
 	res   Result
+	// route is the selected ModelBinding.Route of the authored request, kept
+	// beside res.Request so a paused request commit retries with it intact.
+	route string
 	// calls, responseTerminal, failureClass, failureMetadata, usageID, and
 	// includedUsage are provisional outcome-commit results, published in res
 	// only once the outcome commit is accepted.
@@ -85,7 +89,7 @@ func (it *Interaction) Execute(opCtx context.Context) (Result, error) {
 	res, err := it.gate.Commit(it.authorRequest)
 	if err != nil && res.Proposal == (history.CommitRef{}) {
 		// Nothing was prepared, so provisional identities name no proposal.
-		it.res.RunID, it.res.RequestID, it.res.Request = session.RunID{}, session.ModelRequestID{}, modelrequest.Request{}
+		it.res.RunID, it.res.RequestID, it.res.Request, it.route = session.RunID{}, session.ModelRequestID{}, modelrequest.Request{}, ""
 	}
 	return it.afterRequestCommit(opCtx, res, err)
 }
@@ -198,7 +202,7 @@ func (it *Interaction) authorRequest(b *session.SessionCommit) error {
 	if err != nil {
 		return err
 	}
-	it.res.RunID, it.res.RequestID, it.res.Request = src.ActiveRun(), reqID, built.Request()
+	it.res.RunID, it.res.RequestID, it.res.Request, it.route = src.ActiveRun(), reqID, built.Request(), built.Route()
 	return nil
 }
 
@@ -260,6 +264,10 @@ func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 		if !ok {
 			return
 		}
+		if detached.UsageSnapshot != nil && defaultSelectedRoute(detached.UsageSnapshot.Buckets, it.route) &&
+			codec.Check(*detached.UsageSnapshot, it.input.Limits) != nil {
+			return
+		}
 		if detached.ContentDelta != nil || detached.CallDelta != nil {
 			emittedSemantic = true
 		}
@@ -271,7 +279,8 @@ func (it *Interaction) invoke(adm *sessiongate.Admission) (Outcome, error) {
 		}
 		it.input.Observer.OnProgress(detached)
 	}
-	return it.invoker.Invoke(WithRequestID(adm.Context(), it.res.RequestID), it.res.Request, emit)
+	ctx := WithRequestID(adm.Context(), it.res.RequestID)
+	return it.invoker.Invoke(ctx, it.res.Request, emit)
 }
 
 // enterStage records s as the current stage and notifies Observer.OnStage.
@@ -369,7 +378,7 @@ func (it *Interaction) commitOutcome(out Outcome, meta *FailureMetadata, withUsa
 				it.res.UsageErr = codec.ErrInvalidData
 				return nil
 			}
-			id, usageErr := b.AddUsage(nil, &reqID, it.input.UsagePurpose, *out.Usage)
+			id, usageErr := b.AddUsage(nil, &reqID, it.input.UsagePurpose, it.routedUsage(*out.Usage))
 			if usageErr != nil {
 				it.res.UsageErr = usageErr
 				return nil
@@ -428,15 +437,46 @@ func (it *Interaction) captureFailed(usage *session.UsageReport, detail string) 
 	it.res.CaptureFailure = &ev
 	it.res.UsageErr = nil
 	if usage != nil {
-		switch err := codec.Check(*usage, it.input.Limits); {
+		report := it.routedUsage(*usage)
+		switch err := codec.Check(report, it.input.Limits); {
 		case err != nil:
 			it.res.UsageErr = err
-		case usage.State != session.UsageReportActive:
+		case report.State != session.UsageReportActive:
 			it.res.UsageErr = codec.ErrInvalidData
 		default:
-			c := usage.Clone()
+			c := report.Clone()
 			it.res.PendingUsage = &c
 		}
 	}
 	return it.finish(ErrCaptureFailed)
+}
+
+// routedUsage returns r with nil bucket SelectedRoute values defaulted to the
+// request's route, cloning r only when a default applies so the Invoker's
+// backing is never mutated.
+func (it *Interaction) routedUsage(r session.UsageReport) session.UsageReport {
+	if it.route == "" || !slices.ContainsFunc(r.Buckets, func(b session.UsageBucket) bool { return b.SelectedRoute == nil }) {
+		return r
+	}
+	c := r.Clone()
+	defaultSelectedRoute(c.Buckets, it.route)
+	return c
+}
+
+// defaultSelectedRoute sets each nil SelectedRoute in the caller-owned buckets
+// to a fresh copy of route, reporting whether any changed. Explicit labels are
+// kept verbatim.
+func defaultSelectedRoute(buckets []session.UsageBucket, route string) bool {
+	if route == "" {
+		return false
+	}
+	changed := false
+	for i := range buckets {
+		if buckets[i].SelectedRoute == nil {
+			r := route
+			buckets[i].SelectedRoute = &r
+			changed = true
+		}
+	}
+	return changed
 }

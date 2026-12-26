@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/jcalabro/atmos/cbor"
 
@@ -19,6 +20,11 @@ type Map map[string]Value
 // MarshalJSON encodes m as a native JSON object; nil and empty both encode as {}.
 // It uses Value.MarshalJSON's traversal, cost, failure and stable-backing contract.
 func (m Map) MarshalJSON() ([]byte, error) { return BorrowMap(m).MarshalJSON() }
+
+// Validate checks structural validity (UTF-8 keys, initialized UTF-8 descendants,
+// and local depth at most 128, including cycles) without applying operational
+// codec limits. Nil and empty maps are valid. Inputs must remain stable.
+func (m Map) Validate() error { return m.validate(0) }
 
 // Admit validates m before detaching all mutable descendants and publishing an
 // immutable MapView. Failure returns a zero view. Inputs must remain stable across
@@ -89,6 +95,21 @@ func (m Map) Clone() Map { return m.clone(0) }
 func (m Map) Equal(other Map) bool { return m.equal(other, 0) }
 
 // --- Package-internal caller surface ---
+
+func (m Map) validate(local int) error {
+	if local > maxLocalDepth || (local == maxLocalDepth && len(m) != 0) {
+		return ErrDepthExceeded
+	}
+	for key, child := range m {
+		if !utf8.ValidString(key) {
+			return codec.ErrInvalidData
+		}
+		if err := child.validate(local + 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (m Map) check(b *codec.Budget, depth, fieldMax, local int) error {
 	if local > maxLocalDepth || (local == maxLocalDepth && len(m) != 0) {

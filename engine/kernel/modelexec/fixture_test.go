@@ -226,6 +226,7 @@ type fixture struct {
 type fixtureOptions struct {
 	hold        bool
 	noBinding   bool
+	route       string
 	retryWindow int64
 }
 
@@ -237,12 +238,15 @@ func withShutdownHold(o *fixtureOptions) { o.hold = true }
 // withoutBinding leaves the Session without a ModelBinding.
 func withoutBinding(o *fixtureOptions) { o.noBinding = true }
 
+// withBindingRoute sets the ModelBinding route (default "test").
+func withBindingRoute(route string) fixtureOption { return func(o *fixtureOptions) { o.route = route } }
+
 // withRetryWindow sets the History retry window.
 func withRetryWindow(n int64) fixtureOption { return func(o *fixtureOptions) { o.retryWindow = n } }
 
 func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 	t.Helper()
-	o := fixtureOptions{retryWindow: 16}
+	o := fixtureOptions{route: "test", retryWindow: 16}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -310,7 +314,7 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 		if o.noBinding {
 			return nil
 		}
-		return b.ReplaceModelBinding(f.sid, session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"})
+		return b.ReplaceModelBinding(f.sid, session.ModelBinding{Route: o.route, API: "test-api", Model: "test-model"})
 	}); err != nil {
 		t.Fatalf("setup Commit() = %v", err)
 	}
@@ -504,12 +508,11 @@ func richResponse() *session.ModelResponse {
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("calling tools")}}}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-a", Name: "read", Arguments: []byte(`{"path":"a"}`)}},
-			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}},
+			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}, Private: &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: []byte("private-bytes")}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-b", Name: "write", Arguments: []byte(`{"path":"b"}`)}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-c", Name: "list", Arguments: []byte(`{}`)}},
 		},
 		Evidence: &session.ObservedEvidence{Detail: new("observed"), Correlation: new("corr-1")},
-		Private:  &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: []byte("private-bytes")},
 	}
 }
 
@@ -530,6 +533,48 @@ func labeledUsage(n int) *session.UsageReport {
 		buckets[i] = session.UsageBucket{SelectedRoute: new(label), SelectedModel: new(label)}
 	}
 	return &session.UsageReport{State: session.UsageReportActive, Buckets: buckets}
+}
+
+// longRoute is a maximal binding route whose defaulting pushes routelessUsage
+// and unlabeledUsage over limits.
+var longRoute = string(bigBytes(128))
+
+// routelessUsage returns labeledUsage(16) without selected routes: within
+// commitLimits as a standalone report, but over them once every bucket
+// defaults to longRoute.
+func routelessUsage() *session.UsageReport {
+	r := labeledUsage(16)
+	for i := range r.Buckets {
+		r.Buckets[i].SelectedRoute = nil
+	}
+	return r
+}
+
+// unlabeledUsage returns an active report of 10 empty buckets: its payload
+// commits alongside a response, but not once every bucket defaults to
+// longRoute, which exceeds the commit's byte-string limit.
+func unlabeledUsage() *session.UsageReport {
+	return &session.UsageReport{State: session.UsageReportActive, Buckets: make([]session.UsageBucket, 10)}
+}
+
+// mixedRouteUsage returns an active report with one unlabeled bucket and one
+// explicitly labeled "fallback".
+func mixedRouteUsage() *session.UsageReport {
+	return &session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{
+		{SelectedModel: new("test-model"), Counters: session.UsageCounters{Input: new(int64(10))}},
+		{SelectedRoute: new("fallback"), Counters: session.UsageCounters{Output: new(int64(5))}},
+	}}
+}
+
+// withSelectedRoute returns a clone of r with nil bucket routes set to route.
+func withSelectedRoute(r *session.UsageReport, route string) session.UsageReport {
+	c := r.Clone()
+	for i := range c.Buckets {
+		if c.Buckets[i].SelectedRoute == nil {
+			c.Buckets[i].SelectedRoute = new(route)
+		}
+	}
+	return c
 }
 
 // failure returns a normalized invocation failure.

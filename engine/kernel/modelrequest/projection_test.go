@@ -71,7 +71,7 @@ func TestConstructCoalescesWithinContentSequences(t *testing.T) {
 				{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: parts()}},
 				{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "first"}},
 				{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "second"}},
-			}, nil)
+			})
 			for call := range response.Calls() {
 				requireConstruction(t, f.b.AddToolDisposition(call.ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUserDenied}}))
 			}

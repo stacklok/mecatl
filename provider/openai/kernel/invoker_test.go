@@ -66,7 +66,6 @@ func TestInvokerStreamingSuccessAndKeepalive(t *testing.T) {
 	inv := New(
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
-		WithSelectedRoute("loopback"),
 		WithHTTPClient(srv.Client()),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
 	)
@@ -110,8 +109,8 @@ func TestInvokerStreamingSuccessAndKeepalive(t *testing.T) {
 	if *out.Response.Items[0].Content.Parts[0].Text != "ok done" {
 		t.Errorf("response text = %q", *out.Response.Items[0].Content.Parts[0].Text)
 	}
-	if out.Usage == nil || out.Usage.Buckets[0].SelectedRoute == nil || *out.Usage.Buckets[0].SelectedRoute != "loopback" {
-		t.Errorf("Usage = %+v", out.Usage)
+	if out.Usage == nil || len(out.Usage.Buckets) != 1 || out.Usage.Buckets[0].SelectedRoute != nil {
+		t.Errorf("Usage = %+v, want single bucket with nil SelectedRoute", out.Usage)
 	}
 }
 

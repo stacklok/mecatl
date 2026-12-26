@@ -12,6 +12,10 @@ import (
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
+//
 //dtogen:include
 //dtogen:validate validateLocal
 type RequestV1 struct {

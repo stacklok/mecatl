@@ -409,7 +409,6 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	inv := New(
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
-		WithSelectedRoute("loopback-smoke"),
 		WithHTTPClient(srv.Client()),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
 	)
@@ -679,6 +678,9 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 		if uView, ok := rv.Usage(); ok {
 			sawUsageCount++
 			if buckets := uView.Report().Buckets(); buckets.Len() == 1 {
+				if route, ok := buckets.At(0).SelectedRoute(); !ok || route != "loopback-smoke" {
+					t.Errorf("usage SelectedRoute = %q, %v; want binding route loopback-smoke", route, ok)
+				}
 				if in, ok := buckets.At(0).Counters().Input(); ok {
 					usageInputs = append(usageInputs, in)
 				}
@@ -1439,6 +1441,92 @@ func (o *observingInvoker) Invoke(ctx context.Context, req modelrequest.Request,
 	o.outcome = append(o.outcome, out)
 	o.mu.Unlock()
 	return out, err
+}
+
+func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_r\",\"status\":\"completed\",\"output\":[{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n"))
+	})
+
+	ctx := context.Background()
+	mgr := newCompositionManager(t, newRecordingStore())
+	defer func() { _ = mgr.Shutdown(ctx) }()
+	group, err := mgr.Load(ctx, groupid.NewGroupID())
+	if err != nil {
+		t.Fatalf("mgr.Load: %v", err)
+	}
+	_, sessPolicy, histPolicy := compositionPolicies()
+	obs := &observingInvoker{inner: New(
+		WithAPIKey("sk-test"),
+		WithBaseURL(srv.URL+"/v1"),
+		WithHTTPClient(srv.Client()),
+		WithRequestOption(option.WithUnsafeAllowHTTP()),
+	)}
+	rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
+		History:           histPolicy,
+		Clock:             wallClock{},
+		CommitTimeout:     2 * time.Second,
+		SettlementTimeout: 5 * time.Second,
+		Invoker:           obs,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	routes := []string{"route-a", "route-b"}
+	for _, route := range routes {
+		setupSession(ctx, t, rt, session.ModelBinding{Route: route, API: API, Model: "gpt-4.1-mini"}, "", nil)
+		run, err := rt.StartRun(sessionruntime.RunInput{
+			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxModelSteps: 1,
+		})
+		if err != nil {
+			t.Fatalf("StartRun(%s): %v", route, err)
+		}
+		if _, err := run.Wait(ctx); err != nil {
+			t.Fatalf("Wait(%s): %v", route, err)
+		}
+	}
+
+	// The adapter's own Outcome leaves SelectedRoute nil (adapters stay
+	// route-agnostic), while Interaction attributes each committed Usage record
+	// to its active ModelBinding.Route.
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.outcome) != len(routes) {
+		t.Fatalf("outcomes = %d, want %d", len(obs.outcome), len(routes))
+	}
+	for i, out := range obs.outcome {
+		if out.Usage == nil || len(out.Usage.Buckets) != 1 {
+			t.Fatalf("outcome %d Usage = %+v", i, out.Usage)
+		}
+		if got := out.Usage.Buckets[0].SelectedRoute; got != nil {
+			t.Errorf("outcome %d SelectedRoute = %q, want nil from adapter", i, *got)
+		}
+	}
+	snap, err := rt.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	var gotRoutes []string
+	for i := range snap.RecordCount() {
+		if uView, ok := snap.RecordAt(i).Usage(); ok {
+			buckets := uView.Report().Buckets()
+			if buckets.Len() != 1 {
+				t.Fatalf("usage %d buckets = %d, want 1", len(gotRoutes), buckets.Len())
+			}
+			route, ok := buckets.At(0).SelectedRoute()
+			if !ok {
+				t.Fatalf("usage %d SelectedRoute unset", len(gotRoutes))
+			}
+			gotRoutes = append(gotRoutes, route)
+		}
+	}
+	if len(gotRoutes) != len(routes) || gotRoutes[0] != routes[0] || gotRoutes[1] != routes[1] {
+		t.Errorf("committed usage routes = %q, want %q", gotRoutes, routes)
+	}
 }
 
 func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *testing.T) {

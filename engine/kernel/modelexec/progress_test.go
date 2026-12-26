@@ -154,6 +154,50 @@ func TestProgressStreamsDetachedDisplayOnlyUpdates(t *testing.T) {
 	}
 }
 
+func TestUsageSnapshotDefaultsSelectedRoute(t *testing.T) {
+	cases := map[string]struct {
+		opts  []fixtureOption
+		usage func() *session.UsageReport
+		route string
+	}{
+		// Only the unlabeled bucket defaults; "fallback" is kept verbatim.
+		"mixed labels": {usage: mixedRouteUsage, route: "test"},
+		"all labeled":  {usage: usageReport, route: "test"},
+		"unlabeled":    {usage: routelessUsage, route: "test"},
+		// Defaulting pushes the snapshot over Limits, so it is dropped like
+		// any other over-limit update.
+		"over limits after defaulting": {opts: []fixtureOption{withBindingRoute(longRoute)}, usage: routelessUsage},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, tc.opts...)
+			var o observed
+			usage := tc.usage()
+			before := usage.Clone()
+			inv := streamer(func(_ context.Context, _ modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+				emit(modelexec.Progress{UsageSnapshot: usage})
+				if !usage.Equal(before) {
+					t.Error("emit mutated the Invoker's snapshot")
+				}
+				return modelexec.Outcome{Response: textResponse("ok")}, nil
+			})
+			if res, err := newInteraction(t, f, inv, observedInput(&o)).Execute(context.Background()); err != nil || res.Stage != modelexec.StageCompleted {
+				t.Fatalf("Execute() = %+v, %v", res, err)
+			}
+			if tc.route == "" {
+				if len(o.progress) != 0 {
+					t.Fatalf("OnProgress calls = %d; want the snapshot dropped", len(o.progress))
+				}
+				return
+			}
+			if len(o.progress) != 1 {
+				t.Fatalf("OnProgress calls = %d; want 1", len(o.progress))
+			}
+			requireProgress(t, o.progress[0], modelexec.Progress{UsageSnapshot: new(withSelectedRoute(&before, tc.route))})
+		})
+	}
+}
+
 func TestProgressClone(t *testing.T) {
 	if got := (modelexec.Progress{}).Clone(); got != (modelexec.Progress{}) {
 		t.Fatalf("zero Clone() = %+v", got)

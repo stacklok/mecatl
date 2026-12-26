@@ -676,7 +676,7 @@ func TestSubscribeZeroGap(t *testing.T) {
 func TestProvisionalDiscardedOnProvenNonPersistence(t *testing.T) {
 	errInvoke := errors.New("provider aborted")
 	oversized := textResponse("x")
-	oversized.Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(5000)}
+	oversized.Items[0].Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(5000)}
 	captureFailed := []want{stage(sessionruntime.RunStageOutcomeCommit), stage(sessionruntime.RunStageCaptureFailed)}
 	cases := map[string]struct {
 		stop   func(t *testing.T, sc *scripted, run *sessionruntime.Run)

@@ -107,7 +107,7 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 
 func TestModelResponseCodecPreservesEmpty(t *testing.T) {
 	empty := ""
-	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "tool", Arguments: []byte("invalid JSON")}}}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}
+	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "tool", Arguments: []byte("invalid JSON")}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}}}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +117,8 @@ func TestModelResponseCodecPreservesEmpty(t *testing.T) {
 		t.Fatalf("roundtrip: %v", err)
 	}
 	v.Items[1].Call.Arguments[0] = 'X'
-	v.Private.Data[0] = 9
-	if string(got.Items[1].Call.Arguments) != "invalid JSON" || got.Private.Data[0] != 1 || got.ProviderStopReason == nil || *got.ProviderStopReason != "" {
+	v.Items[1].Private.Data[0] = 9
+	if string(got.Items[1].Call.Arguments) != "invalid JSON" || got.Items[1].Private.Data[0] != 1 || got.ProviderStopReason == nil || *got.ProviderStopReason != "" {
 		t.Fatal("codec aliased or lost explicit representation")
 	}
 }
@@ -129,7 +129,7 @@ func TestModelResponseCodecRejectsInvalidOpaqueVersions(t *testing.T) {
 			RunID:     1,
 			RequestID: 1,
 			Terminal:  format.ResponseTerminalNormal,
-			Private:   &format.OpaqueProviderData{Producer: "provider", Format: "response", Version: 1},
+			Items:     []format.ResponseItem{{Call: &format.RequestedCall{Name: "tool"}, Private: &format.OpaqueProviderData{Producer: "provider", Format: "response", Version: 1}}},
 		}
 	}
 	if wire, err := codec.Encode(valid(), limits()); err != nil || wire == nil {
@@ -142,8 +142,8 @@ func TestModelResponseCodecRejectsInvalidOpaqueVersions(t *testing.T) {
 		name string
 		edit func(*format.ModelResponse)
 	}{
-		{"zero private version", func(v *format.ModelResponse) { v.Private.Version = 0 }},
-		{"negative private version", func(v *format.ModelResponse) { v.Private.Version = -1 }},
+		{"zero private version", func(v *format.ModelResponse) { v.Items[0].Private.Version = 0 }},
+		{"negative private version", func(v *format.ModelResponse) { v.Items[0].Private.Version = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := valid()

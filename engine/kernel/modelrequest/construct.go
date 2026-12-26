@@ -12,7 +12,7 @@ import (
 )
 
 // ErrIncompatiblePrivateReplay reports that retained history contains a
-// ModelResponse.Private envelope matched by no ParametersV1.PrivateReplay
+// ResponseItem.Private envelope matched by no ParametersV1.PrivateReplay
 // selector while ParametersV1.OmitUnmatchedPrivate is false.
 var ErrIncompatiblePrivateReplay = errors.New("unmatched private provider replay data")
 
@@ -36,7 +36,7 @@ type Source interface {
 // media, message, instruction-block and assistant-item boundaries are preserved.
 // It derives the run from source, never mutable Session state. Idle,
 // pending-model, unsettled-tool and unscoped sources fail. Retained
-// ModelResponse.Private envelopes that match no PrivateReplay selector fail with
+// ResponseItem.Private envelopes that match no PrivateReplay selector fail with
 // ErrIncompatiblePrivateReplay unless parameters.OmitUnmatchedPrivate is true.
 // Limits govern parameters and projected output, not unrelated history. Output
 // limits are checked during final encoding, after projection; they do not bound
@@ -58,7 +58,12 @@ func Construct(source Source, parameters format.ParametersV1, limits codec.Limit
 	if err != nil {
 		return ConstructionResult{}, err
 	}
-	return finalizeConstruction(request, parameters, limits)
+	built, err := finalizeConstruction(request, parameters, limits)
+	if err != nil {
+		return ConstructionResult{}, err
+	}
+	built.route = selection.binding.Route()
+	return built, nil
 }
 
 // --- Package-internal caller surface ---
@@ -102,14 +107,17 @@ func (s *chronologicalSelection) inputParts(v session.InputItemView) (session.Co
 	return inline.Parts(), "supplemental-context", nil
 }
 
-func (s *chronologicalSelection) private(v session.ModelResponseView) (session.OpaqueProviderDataView, bool, error) {
-	p, ok := v.Private()
+// privateItem resolves one item's envelope against the selectors using the
+// originating request's route, API and model; ok=false with nil error means none
+// or authorized omission.
+func (s *chronologicalSelection) privateItem(request session.ModelRequestID, item session.ResponseItemView) (session.OpaqueProviderDataView, bool, error) {
+	p, ok := item.Private()
 	if !ok {
 		return session.OpaqueProviderDataView{}, false, nil
 	}
-	origin := s.origins[v.RequestID()]
+	origin := s.origins[request]
 	for _, selector := range s.parameters.PrivateReplay {
-		if selector.SourceAPI == origin.API() && selector.SourceModel == origin.Model() && selector.Producer == p.Producer() && selector.Format == p.Format() && selector.Version == p.Version() {
+		if selector.SourceRoute == origin.Route() && selector.SourceAPI == origin.API() && selector.SourceModel == origin.Model() && selector.Producer == p.Producer() && selector.Format == p.Format() && selector.Version == p.Version() {
 			return p, true, nil
 		}
 	}

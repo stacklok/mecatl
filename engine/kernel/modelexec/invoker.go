@@ -33,8 +33,16 @@ type Invoker interface {
 	// errors.Is when teardown differs by domain reason (for example user
 	// cancellation vs. host shutdown or lease loss). ctx also carries the
 	// invocation's ModelRequestID, readable through RequestIDFromContext as a
-	// non-authoritative correlation hint, and must be propagated unchanged to
+	// non-authoritative correlation hint. ctx must be propagated unchanged to
 	// every attempt.
+	//
+	// Usage in Progress.UsageSnapshot and Outcome.Usage is attributed by the
+	// Interaction to the request's selected ModelBinding.Route: the Interaction
+	// fills each bucket whose SelectedRoute is nil with that route, on detached
+	// copies, and keeps explicit non-nil labels verbatim. Adapters should leave
+	// SelectedRoute nil unless attributing a different route explicitly. A
+	// snapshot over Limits after defaulting is dropped; an over-limit
+	// Outcome.Usage is lost as Result.UsageErr reports.
 	//
 	// emit is never nil when called by an Interaction. It reports display-only
 	// Progress and returns after the update was delivered or dropped; it
@@ -76,8 +84,9 @@ type Outcome struct {
 	FailureMetadata *FailureMetadata
 	// Usage is an optional active usage report correlated to the request. Nil
 	// records no usage. A non-active (withdrawn or unset) report is never
-	// committed; Result.UsageErr reports codec.ErrInvalidData. See
-	// NewActiveUsageReport.
+	// committed; Result.UsageErr reports codec.ErrInvalidData. Nil bucket
+	// SelectedRoute values default to the request's route (see Invoker.Invoke).
+	// See NewActiveUsageReport.
 	Usage *session.UsageReport
 }
 

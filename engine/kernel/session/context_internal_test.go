@@ -12,6 +12,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	historyformat "github.com/stacklok/mecatl/engine/kernel/history/format"
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
+	"github.com/stacklok/mecatl/engine/kernel/value"
 )
 
 func TestRichConstructorsBudgetBeforeEncoding(t *testing.T) {
@@ -41,7 +42,7 @@ func TestRichConstructorsBudgetBeforeEncoding(t *testing.T) {
 	nestedEffective := EffectiveInput{Inputs: []InputItem{{Inline: &AttributedInput{Parts: parts}}}}
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
 	oversizeResponse := ModelResponse{Items: make([]ResponseItem, oversizeElements)}
-	privateResponse := ModelResponse{Private: &OpaqueProviderData{Data: settings}}
+	privateResponse := ModelResponse{Items: []ResponseItem{{Call: &RequestedCall{Name: "tool"}, Private: &OpaqueProviderData{Data: settings}}}}
 	evidenceResponse := ModelResponse{Evidence: &ObservedEvidence{Correlation: &oversizeText}}
 	usage := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedModel: &oversizeText}}}}
 	manyBuckets := sessionformat.Usage{ID: 1, Report: UsageReport{State: UsageReportActive, Buckets: make([]UsageBucket, oversizeElements)}}
@@ -120,7 +121,7 @@ func TestNewRecordMaterializationAndGeneratedLimitsAgree(t *testing.T) {
 	authored := identifiedInput{ID: input, UserInput: UserInput{Parts: content}}
 	instructions := RootInstructions{Blocks: []InstructionBlock{{Key: "harness/core", Parts: content, Source: source}}}
 	catalog := ToolCatalog{Tools: []ToolDefinition{{Name: "read", ArgumentSchema: []byte(" true ")}}}
-	binding := ModelBinding{Route: "r", API: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: new(" exact "), MaxOutputTokens: new(int64(42))}}
+	binding := ModelBinding{Route: "r", API: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: new(" exact "), MaxOutputTokens: new(int64(42)), Options: value.Map{"k": value.String(" exact "), "on": value.Bool(true)}}}
 	effective := EffectiveInput{Inputs: []InputItem{{UserInputID: new(input.ordinal)}, {Inline: &AttributedInput{Actor: "harness", Purpose: PromptContext, Parts: []ContentPart{{Text: new("supplement")}}, Source: source}}}}
 	manyInputs := EffectiveInput{Inputs: make([]InputItem, limits.MaxArrayElements)}
 	for i := range manyInputs.Inputs {
@@ -133,7 +134,7 @@ func TestNewRecordMaterializationAndGeneratedLimitsAgree(t *testing.T) {
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
 	request := identifiedRequest{ID: requestID, ModelRequest: ModelRequest{Source: &SourceHead{Sequence: 1, CID: contentid.Sum([]byte("source"))}, Recipe: ConstructionRecipe{Algorithm: "a", Version: 1, Parameters: []byte{0xff}, Check: []byte{0}}, RetryOf: new(requestID.RunRelative())}}
 	usage := sessionformat.Usage{ID: 1, Definition: &UsageDefinition{Purpose: UsagePurposeMain}, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedRoute: new(" route "), SelectedModel: new("model"), Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(3))}}, {}}}}
-	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: content}}, {Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}}}, Evidence: &ObservedEvidence{Correlation: new("")}, Private: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{0xff}}}
+	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: content}}, {Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}, Private: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{0xff}}}}, Evidence: &ObservedEvidence{Correlation: new("")}}
 	failure := InvocationFailure{Class: InvocationFailureTransport, Evidence: response.Evidence, Explanation: new("")}
 	ending := RunEnded{Reason: RunEndedCaptureFailed, Capture: &CaptureFailureEvidence{RequestID: requestID.RunRelative(), Evidence: response.Evidence}}
 	storedRequest := request.ModelRequest

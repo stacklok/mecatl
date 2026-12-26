@@ -254,10 +254,11 @@ var coreImportRules = []coreImportRule{
 			modulePrefix + "engine/kernel/modelrequest/format": true,
 			modulePrefix + "engine/kernel/session":             true,
 			modulePrefix + "engine/kernel/session/format":      true,
+			modulePrefix + "engine/kernel/value":               true,
 			modulePrefix + "engine/kernel/views":               true,
 		},
 		allowedExternal: map[string]bool{},
-		desc:            "logical model requests may import only their format, session inspection and format, session identity, codec, content identity, borrowed views and stdlib, never execution or host code",
+		desc:            "logical model requests may import only their format, session inspection and format, session identity, codec, content identity, structured values, borrowed views and stdlib, never execution or host code",
 	},
 	{
 		pkg: modulePrefix + "engine/kernel/modelrequest/format",

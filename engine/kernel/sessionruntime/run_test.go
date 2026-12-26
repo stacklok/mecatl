@@ -657,7 +657,7 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 	// frozen cannot alter what is retried and accepted.
 	resp.Items[1].Call.Arguments[0] = 'X'
 	resp.Items[0].Content.Parts[0].Text = new("mutated")
-	resp.Private.Data[0] = 'X'
+	resp.Items[2].Private.Data[0] = 'X'
 	resp.Items = append(resp.Items[:1], resp.Items[2:]...)
 	*usage.Buckets[0].Counters.Input = 999
 	*usage.Buckets[0].SelectedModel = "mutated"
@@ -699,9 +699,9 @@ func requireTraversal(t *testing.T, s session.Snapshot) {
 				if call, ok := item.Call(); ok && len(call.Arguments().Copy()) == 0 {
 					t.Fatal("call arguments lost")
 				}
-			}
-			if p, ok := v.Private(); ok && len(p.Data().Copy()) == 0 {
-				t.Fatal("private data lost")
+				if p, ok := item.Private(); ok && len(p.Data().Copy()) == 0 {
+					t.Fatal("private data lost")
+				}
 			}
 		}
 	}
@@ -769,7 +769,7 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	p := newPrepared(t, inv, nil)
 	in := userRun("original")
 	in.EffectiveInput = &session.EffectiveInput{Inputs: []session.InputItem{{UserInputID: new(uint64(1))}, inlineInput("inline")}}
-	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}}}
+	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceRoute: "r", SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}}}
 	wantUser, wantEffective := in.UserInput.Clone(), in.EffectiveInput.Clone()
 	run := startRun(t, p.rt, in)
 	b.await(t)
@@ -863,7 +863,7 @@ func TestRunUsageIsBestEffort(t *testing.T) {
 func TestRunCaptureFailureClosesRun(t *testing.T) {
 	oversized := func() *session.ModelResponse {
 		r := textResponse("x")
-		r.Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(5000)}
+		r.Items[0].Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(5000)}
 		return r
 	}
 	cases := map[string]struct {

@@ -3,13 +3,13 @@
 package session
 
 import (
-	dtogenType2 "github.com/stacklok/mecatl/engine/kernel/contentid"
+	dtogenType3 "github.com/stacklok/mecatl/engine/kernel/contentid"
 	dtogenType0 "github.com/stacklok/mecatl/engine/kernel/session/format"
-	dtogenType3 "github.com/stacklok/mecatl/engine/kernel/value"
+	dtogenType2 "github.com/stacklok/mecatl/engine/kernel/value"
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: c866dd31ab8a41142ed403ad44994d033c687ecb67a9cb7ac26d792fd6b166b0.
+// Selected view layouts, source policy and documentation fingerprint: 20ab8ea0a6664477dd2791e3fa62ddb6c9adcac9429d507c7fa786e394f0b084.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -1074,10 +1074,10 @@ func (v ModelRequestView) Recipe() ConstructionRecipeView {
 // Backing contract for ModelResponseView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
+// ModelResponse is an atomic terminal provider response. Opaque provider data is
+// per item (see ResponseItem.Private). Assignment shares nested storage; Clone
+// detaches it. Session authoring supplies the destination request separately and
+// requires RunID and RequestID zero. Validate checks persisted IDs.
 var _ = (*struct {
 	RunID              uint64                            "cbor:\"r\" view:\"-\""
 	RequestID          uint64                            "cbor:\"q\" view:\"manual\""
@@ -1085,7 +1085,6 @@ var _ = (*struct {
 	ProviderStopReason *string                           "cbor:\"p,omitempty\""
 	Items              []dtogenType0.ResponseItem        "cbor:\"i\""
 	Evidence           *dtogenType0.ObservedEvidence     "cbor:\"e,omitempty\""
-	Private            *dtogenType0.OpaqueProviderData   "cbor:\"x,omitempty\""
 })((*dtogenType0.ModelResponse)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1104,10 +1103,10 @@ func (v ModelResponseView) MutableClone() dtogenType0.ModelResponse {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
+// ModelResponse is an atomic terminal provider response. Opaque provider data is
+// per item (see ResponseItem.Private). Assignment shares nested storage; Clone
+// detaches it. Session authoring supplies the destination request separately and
+// requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 // Terminal is a required normalized ResponseTerminal class; empty and unknown
 // classes are rejected independently of the original provider stop reason.
@@ -1124,10 +1123,10 @@ func (v ModelResponseView) Terminal() dtogenType0.ResponseTerminalClass {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
+// ModelResponse is an atomic terminal provider response. Opaque provider data is
+// per item (see ResponseItem.Private). Assignment shares nested storage; Clone
+// detaches it. Session authoring supplies the destination request separately and
+// requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 // ProviderStopReason retains the provider's original stop/finish reason, not
 // reasoning content or a reasoning summary. The vocabulary is provider-owned
@@ -1145,10 +1144,10 @@ func (v ModelResponseView) ProviderStopReason() (string, bool) {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
+// ModelResponse is an atomic terminal provider response. Opaque provider data is
+// per item (see ResponseItem.Private). Assignment shares nested storage; Clone
+// detaches it. Session authoring supplies the destination request separately and
+// requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 // Items preserve complete response order, including content/call interleaving.
 // Nil and empty are equivalent empty responses; codec traversal validates items
@@ -1166,10 +1165,10 @@ func (v ModelResponseView) Items() ResponseItemList {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
+// ModelResponse is an atomic terminal provider response. Opaque provider data is
+// per item (see ResponseItem.Private). Assignment shares nested storage; Clone
+// detaches it. Session authoring supplies the destination request separately and
+// requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 // Evidence is optional diagnostic observation. Nil omits it; traversal validates
 // only its local UTF-8 contract, not disclosure safety or remote effects.
@@ -1180,44 +1179,23 @@ func (v ModelResponseView) Evidence() (ObservedEvidenceView, bool) {
 	return dtogenViewObservedEvidenceView(v.value.Evidence), true
 }
 
-// Private reads Private in O(1) without copying sibling payloads.
-// A zero view or nil field returns zero, false; present zero/empty values return true.
-// The returned child borrows backing, which must remain stable for every derived view's lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
-//
-// Private is optional response-wide opaque provider data, not per-item identity.
-// Nil omits it; traversal validates metadata but does not interpret its bytes.
-func (v ModelResponseView) Private() (OpaqueProviderDataView, bool) {
-	if v.value == nil || v.value.Private == nil {
-		return OpaqueProviderDataView{}, false
-	}
-	return dtogenViewOpaqueProviderDataView(v.value.Private), true
-}
-
 // Backing contract for ModelSettingsView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ModelSettings retains explicit prepared model controls. Nil fields intentionally
-// omit upstream controls; they never inherit defaults. Assignment shares pointers;
-// Clone detaches them. Zero is valid and omits all controls. Preparation resolves
-// preferences; consumers must not normalize or clamp retained settings.
-//
-// Provisional: revisit additional controls and provider grouping at adapter
-// integration; retained omission and exact values remain guaranteed.
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
 // dtogenViewModelSettingsView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewModelSettingsView(value *dtogenType0.ModelSettings) ModelSettingsView {
 	return ModelSettingsView{value: value}
 }
 
 var _ = (*struct {
-	ReasoningEffort *string "cbor:\"r,omitempty\""
-	MaxOutputTokens *int64  "cbor:\"m,omitempty\""
+	ReasoningEffort *string         "cbor:\"r,omitempty\""
+	MaxOutputTokens *int64          "cbor:\"m,omitempty\""
+	Options         dtogenType2.Map "cbor:\"o\" cborlimit:\"items=256\""
 })((*dtogenType0.ModelSettings)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1237,12 +1215,10 @@ func (v ModelSettingsView) MutableClone() dtogenType0.ModelSettings {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ModelSettings retains explicit prepared model controls. Nil fields intentionally
-// omit upstream controls; they never inherit defaults. Assignment shares pointers;
-// Clone detaches them. Zero is valid and omits all controls. Preparation resolves
-// preferences; consumers must not normalize or clamp retained settings.
-//
-// Provisional: revisit additional controls and provider grouping at adapter
-// integration; retained omission and exact values remain guaranteed.
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
 //
 // ReasoningEffort is an optional nonempty exact UTF-8 target-native label,
 // not a universal closed vocabulary. Nil intentionally omits the control.
@@ -1260,12 +1236,10 @@ func (v ModelSettingsView) ReasoningEffort() (string, bool) {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ModelSettings retains explicit prepared model controls. Nil fields intentionally
-// omit upstream controls; they never inherit defaults. Assignment shares pointers;
-// Clone detaches them. Zero is valid and omits all controls. Preparation resolves
-// preferences; consumers must not normalize or clamp retained settings.
-//
-// Provisional: revisit additional controls and provider grouping at adapter
-// integration; retained omission and exact values remain guaranteed.
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
 //
 // MaxOutputTokens is an optional positive output-token limit. Nil intentionally
 // omits the control; zero and negative values are invalid when present.
@@ -1274,6 +1248,28 @@ func (v ModelSettingsView) MaxOutputTokens() (int64, bool) {
 		return *new(int64), false
 	}
 	return *v.value.MaxOutputTokens, true
+}
+
+// Options reads Options in O(1) without copying sibling payloads.
+// A zero view returns zero.
+// The returned view borrows stable structured-value backing for every derived view's lifetime.
+// Access neither freezes nor synchronizes backing.
+//
+// Source contract (DTO semantics, not a mutable accessor):
+// ModelSettings retains explicit prepared model controls. Nil fields intentionally
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
+//
+// Options are explicit adapter-owned controls for the enclosing
+// ModelBinding.API, retained without interpreting keys or values. At most 256
+// immediate entries; nil and empty are equivalent.
+func (v ModelSettingsView) Options() dtogenType2.MapView {
+	if v.value == nil {
+		return dtogenType2.MapView{}
+	}
+	return dtogenType2.BorrowMap(v.value.Options)
 }
 
 // Backing contract for ObservedEvidenceView.
@@ -1758,15 +1754,17 @@ func (v ResponseContentView) Parts() ContentPartList {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ResponseItem preserves one ordered response occurrence. Exactly one branch is
-// required; assignment shares its selected child and Clone detaches it.
+// required; Private may accompany either branch. Assignment shares its selected
+// child and Private; Clone detaches them.
 // dtogenViewResponseItemView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewResponseItemView(value *dtogenType0.ResponseItem) ResponseItemView {
 	return ResponseItemView{value: value}
 }
 
 var _ = (*struct {
-	Content *dtogenType0.ResponseContent "cbor:\"c,omitempty\""
-	Call    *dtogenType0.RequestedCall   "cbor:\"a,omitempty\""
+	Content *dtogenType0.ResponseContent    "cbor:\"c,omitempty\""
+	Call    *dtogenType0.RequestedCall      "cbor:\"a,omitempty\""
+	Private *dtogenType0.OpaqueProviderData "cbor:\"x,omitempty\""
 })((*dtogenType0.ResponseItem)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1786,7 +1784,8 @@ func (v ResponseItemView) MutableClone() dtogenType0.ResponseItem {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ResponseItem preserves one ordered response occurrence. Exactly one branch is
-// required; assignment shares its selected child and Clone detaches it.
+// required; Private may accompany either branch. Assignment shares its selected
+// child and Private; Clone detaches them.
 //
 // Content is the optional content branch. It is mutually exclusive with Call;
 // codec traversal validates it when present.
@@ -1804,7 +1803,8 @@ func (v ResponseItemView) Content() (ResponseContentView, bool) {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ResponseItem preserves one ordered response occurrence. Exactly one branch is
-// required; assignment shares its selected child and Clone detaches it.
+// required; Private may accompany either branch. Assignment shares its selected
+// child and Private; Clone detaches them.
 //
 // Call is the optional requested-call branch. It is mutually exclusive with
 // Content; codec traversal validates it when present.
@@ -1813,6 +1813,26 @@ func (v ResponseItemView) Call() (RequestedCallDataView, bool) {
 		return RequestedCallDataView{}, false
 	}
 	return dtogenViewRequestedCallDataView(v.value.Call), true
+}
+
+// Private reads Private in O(1) without copying sibling payloads.
+// A zero view or nil field returns zero, false; present zero/empty values return true.
+// The returned child borrows backing, which must remain stable for every derived view's lifetime.
+// Access neither freezes nor synchronizes backing.
+//
+// Source contract (DTO semantics, not a mutable accessor):
+// ResponseItem preserves one ordered response occurrence. Exactly one branch is
+// required; Private may accompany either branch. Assignment shares its selected
+// child and Private; Clone detaches them.
+//
+// Private is optional opaque provider data attached to this item, whichever
+// branch it selects. Nil omits it; traversal validates metadata but does not
+// interpret its bytes.
+func (v ResponseItemView) Private() (OpaqueProviderDataView, bool) {
+	if v.value == nil || v.value.Private == nil {
+		return OpaqueProviderDataView{}, false
+	}
+	return dtogenViewOpaqueProviderDataView(v.value.Private), true
 }
 
 // Backing contract for RootInstructionsView.
@@ -1986,7 +2006,7 @@ func dtogenViewSourceHeadView(value *dtogenType0.SourceHead) SourceHeadView {
 
 var _ = (*struct {
 	Sequence int64           "cbor:\"s\""
-	CID      dtogenType2.CID "cbor:\"c\" view:\"manual\""
+	CID      dtogenType3.CID "cbor:\"c\" view:\"manual\""
 })((*dtogenType0.SourceHead)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -2439,7 +2459,7 @@ var _ = (*struct {
 	RequestID     uint64          "cbor:\"q\" view:\"-\""
 	CallID        uint64          "cbor:\"c\" view:\"manual\""
 	Name          string          "cbor:\"n\" cborlimit:\"bytes=4096\""
-	Arguments     dtogenType3.Map "cbor:\"a\" cborlimit:\"items=4096\""
+	Arguments     dtogenType2.Map "cbor:\"a\" cborlimit:\"items=4096\""
 	Prerequisites []uint64        "cbor:\"p\" cborlimit:\"items=4096\" view:\"manual\""
 })((*dtogenType0.ToolInvocation)(nil))
 
@@ -2501,11 +2521,11 @@ func (v ToolInvocationView) Name() string {
 // enclosing codec limits bound descendant sizes and total retained work.
 // Assignment shares backing; Clone detaches all mutable descendants. Original
 // model-request bytes remain separate from these effective semantic arguments.
-func (v ToolInvocationView) Arguments() dtogenType3.MapView {
+func (v ToolInvocationView) Arguments() dtogenType2.MapView {
 	if v.value == nil {
-		return dtogenType3.MapView{}
+		return dtogenType2.MapView{}
 	}
-	return dtogenType3.BorrowMap(v.value.Arguments)
+	return dtogenType2.BorrowMap(v.value.Arguments)
 }
 
 // Backing contract for ToolNotInvokedView.

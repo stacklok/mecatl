@@ -111,7 +111,7 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 			if err != nil {
 				return nil, err
 			}
-			if len(assistant.Items) != 0 || assistant.Private != nil {
+			if len(assistant.Items) != 0 {
 				out = append(out, format.ConversationItem{Assistant: assistant})
 			}
 			for call := range response.Calls() {
@@ -126,36 +126,54 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 	return out, nil
 }
 
+// assistant projects a response item by item, resolving each item's envelope
+// independently; reasoning is projected verbatim, only with a matched envelope.
 func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format.AssistantMessage, error) {
 	out := &format.AssistantMessage{}
 	for i := 0; i < v.Items().Len(); i++ {
 		item := v.Items().At(i)
+		private, matched, err := s.privateItem(v.RequestID(), item)
+		if err != nil {
+			return nil, err
+		}
+		var owned *sessionformat.OpaqueProviderData
+		if matched {
+			clone := private.MutableClone()
+			owned = &clone
+		}
 		if call, ok := item.Call(); ok {
-			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: call.ProviderCallID(), Name: call.Name(), Arguments: call.Arguments().Copy()}})
+			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: call.ProviderCallID(), Name: call.Name(), Arguments: call.Arguments().Copy()}, Private: owned})
 			continue
 		}
 		content, ok := item.Content()
-		if !ok || content.Kind() == sessionformat.ResponseContentReasoning {
+		if !ok {
+			continue
+		}
+		if content.Kind() == sessionformat.ResponseContentReasoning {
+			if matched {
+				out.Items = append(out.Items, format.AssistantItem{Reasoning: &format.ContentBlock{Parts: cloneParts(content.Parts())}, Private: owned})
+			}
 			continue
 		}
 		parts := projectParts(content.Parts(), "")
-		if len(parts) == 0 {
+		if len(parts) == 0 && !matched {
 			continue
 		}
 		block := &format.ContentBlock{Parts: parts}
 		if content.Kind() == sessionformat.ResponseContentRefusal {
-			out.Items = append(out.Items, format.AssistantItem{Refusal: block})
+			out.Items = append(out.Items, format.AssistantItem{Refusal: block, Private: owned})
 		} else {
-			out.Items = append(out.Items, format.AssistantItem{Output: block})
+			out.Items = append(out.Items, format.AssistantItem{Output: block, Private: owned})
 		}
 	}
-	private, ok, err := s.private(v)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		owned := private.MutableClone()
-		out.Private = &owned
-	}
 	return out, nil
+}
+
+// cloneParts copies every part, including empty text, without joining text.
+func cloneParts(v session.ContentPartList) []sessionformat.ContentPart {
+	var out []sessionformat.ContentPart
+	for i := 0; i < v.Len(); i++ {
+		out = append(out, v.At(i).MutableClone())
+	}
+	return out
 }

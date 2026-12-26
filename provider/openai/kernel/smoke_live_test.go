@@ -126,7 +126,6 @@ func TestLiveSmoke(t *testing.T) {
 	inv := New(
 		WithAPIKey(target.apiKey),
 		WithBaseURL(target.baseURL),
-		WithSelectedRoute(target.route),
 		WithHTTPClient(httpClient),
 		WithMaxResponseBytes(1<<20),
 	)

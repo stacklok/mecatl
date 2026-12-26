@@ -410,12 +410,11 @@ func richResponse() *session.ModelResponse {
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("calling tools")}}}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-a", Name: "read", Arguments: []byte(`{"path":"a"}`)}},
-			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}},
+			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}, Private: &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: []byte("private-bytes")}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-b", Name: "write", Arguments: []byte(`{"path":"b"}`)}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-c", Name: "list", Arguments: []byte(`{}`)}},
 		},
 		Evidence: &session.ObservedEvidence{Detail: new("observed"), Correlation: new("corr-1")},
-		Private:  &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: []byte("private-bytes")},
 	}
 }
 

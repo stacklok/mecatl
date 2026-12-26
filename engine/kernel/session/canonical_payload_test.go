@@ -213,9 +213,8 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 		Items: []sessionformat.ResponseItem{
 			{Content: &sessionformat.ResponseContent{Kind: sessionformat.ResponseContentOutput, Parts: []sessionformat.ContentPart{
 				{Text: new("response text")}, {Media: &sessionformat.Media{Kind: sessionformat.MediaKindDocument, Source: sessionformat.MediaSourceInline, MIMEType: "application/octet-stream", InlineData: []byte{0xfd, 3}}}}}},
-			{Call: &sessionformat.RequestedCall{Name: "tool", Arguments: []byte{0xff, 4}}}},
-		Evidence: &sessionformat.ObservedEvidence{Detail: new("response detail"), Correlation: new("")},
-		Private:  &sessionformat.OpaqueProviderData{Producer: "p", Format: "private", Version: 2, Data: []byte{0xfb, 6}}}
+			{Call: &sessionformat.RequestedCall{Name: "tool", Arguments: []byte{0xff, 4}}, Private: &sessionformat.OpaqueProviderData{Producer: "p", Format: "private", Version: 2, Data: []byte{0xfb, 6}}}},
+		Evidence: &sessionformat.ObservedEvidence{Detail: new("response detail"), Correlation: new("")}}
 	responseUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedRoute: new("response route"), Counters: session.UsageCounters{Output: new(int64(0))}}, {SelectedModel: new("response model")}}}
 	originalResponse := response.Clone()
 	b = canonicalBegin(t, s)
@@ -237,7 +236,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	*responseUsage.Buckets[0].Counters.Output = 99
 	*responseUsage.Buckets[0].SelectedRoute = "changed"
 	responseUsage.Buckets[1] = session.UsageBucket{}
-	clear(response.Private.Data)
+	clear(response.Items[1].Private.Data)
 	canonicalOK(t, b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true}))
 	canonicalSubmit(t, s, b)
 
@@ -451,7 +450,7 @@ func TestCanonicalExplicitDestinationAndDirtyFieldPrecedence(t *testing.T) {
 			}},
 			{"ending", func() error { return b.AddRunEnded(run, sessionformat.RunEnded{RunID: component}) }, func() error { return b.AddRunEnded(foreignRun, sessionformat.RunEnded{RunID: component}) }, func() error { return b.AddRunEnded(session.RunID{}, sessionformat.RunEnded{RunID: component}) }},
 			{"response run", func() error {
-				return b.AddModelResponse(destination, sessionformat.ModelResponse{RunID: component, Private: &sessionformat.OpaqueProviderData{Data: oversized}})
+				return b.AddModelResponse(destination, sessionformat.ModelResponse{RunID: component, Items: []sessionformat.ResponseItem{{Call: &sessionformat.RequestedCall{Name: "tool"}, Private: &sessionformat.OpaqueProviderData{Data: oversized}}}})
 			}, func() error { return b.AddModelResponse(foreignRequest, sessionformat.ModelResponse{RunID: component}) }, func() error {
 				return b.AddModelResponse(session.ModelRequestID{}, sessionformat.ModelResponse{RunID: component})
 			}},

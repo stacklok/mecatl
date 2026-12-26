@@ -27,7 +27,12 @@ func requestFixture() format.RequestV1 {
 		Tools: []sessionformat.ToolDefinition{{Name: "tool", Description: "desc", ArgumentSchema: []byte("true")}},
 		Conversation: []format.ConversationItem{
 			{User: &format.UserMessage{Parts: block.Clone().Parts}},
-			{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{{Output: new(block.Clone())}, {Call: &format.ToolCall{Name: "tool", ProviderCallID: "original", Arguments: []byte{0xff, '{'}}}, {Refusal: new(block.Clone())}}, Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{7, 8, 9}}}},
+			{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
+				{Output: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{7, 8, 9}}},
+				{Call: &format.ToolCall{Name: "tool", ProviderCallID: "original", Arguments: []byte{0xff, '{'}}},
+				{Refusal: new(block.Clone())},
+				{Reasoning: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{4, 5}}},
+			}}},
 			{ToolResult: &format.ToolResult{ProviderCallID: "original", Outcome: format.ToolOutcomeIndeterminate, Parts: block.Clone().Parts}},
 		},
 	}
@@ -36,7 +41,7 @@ func requestFixture() format.RequestV1 {
 func TestFinalizationOwnershipAndIdentity(t *testing.T) {
 	input := requestFixture()
 	before := input.Clone()
-	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
+	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
 	built, err := finalizeConstruction(input, parameters, testLimits())
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +83,9 @@ func TestFinalizationOwnershipAndIdentity(t *testing.T) {
 	detached.Conversation[0].User.Parts = nil
 	detached.Conversation[1].Assistant.Items[0].Output.Parts = nil
 	detached.Conversation[1].Assistant.Items[1].Call.Arguments[0] = 0
-	detached.Conversation[1].Assistant.Private.Data[0] = 0
+	detached.Conversation[1].Assistant.Items[0].Private.Data[0] = 0
+	detached.Conversation[1].Assistant.Items[3].Reasoning.Parts = nil
+	detached.Conversation[1].Assistant.Items[3].Private.Data[0] = 0
 	detached.Conversation[2].ToolResult.Parts = nil
 	parameters.PrivateReplay[0].SourceAPI = "changed"
 	clear(recipe.Check)
@@ -156,7 +163,7 @@ func TestRequestNestedViews(t *testing.T) {
 	}
 	checkParts(user.Parts())
 	assistant, ok := request.Conversation().At(1).Assistant()
-	if !ok || assistant.Items().Len() != 3 {
+	if !ok || assistant.Items().Len() != 4 {
 		t.Fatal("assistant")
 	}
 	output, ok := assistant.Items().At(0).Output()
@@ -178,7 +185,7 @@ func TestRequestNestedViews(t *testing.T) {
 	if call.Arguments().Copy()[0] != 0xff {
 		t.Fatal("arguments copy aliases")
 	}
-	private, ok := assistant.Private()
+	private, ok := assistant.Items().At(0).Private()
 	if !ok || private.Producer() != "producer" || private.Format() != "format" || private.Version() != 1 {
 		t.Fatal("private metadata")
 	}
@@ -186,6 +193,21 @@ func TestRequestNestedViews(t *testing.T) {
 	data[0] = 0
 	if private.Data().Copy()[0] != 7 {
 		t.Fatal("private copy aliases")
+	}
+	reasoning, ok := assistant.Items().At(3).Reasoning()
+	if !ok {
+		t.Fatal("reasoning")
+	}
+	checkParts(reasoning.Parts())
+	reasoningPrivate, ok := assistant.Items().At(3).Private()
+	if !ok || reasoningPrivate.Data().Copy()[0] != 4 {
+		t.Fatal("reasoning private")
+	}
+	if _, ok := assistant.Items().At(1).Private(); ok {
+		t.Fatal("call has no private")
+	}
+	if _, ok := assistant.Items().At(0).Reasoning(); ok {
+		t.Fatal("output is not reasoning")
 	}
 	result, ok := request.Conversation().At(2).ToolResult()
 	if !ok || result.ProviderCallID() != call.ProviderCallID() || result.Outcome() != format.ToolOutcomeIndeterminate {
@@ -236,7 +258,10 @@ func TestRequestZeroViews(t *testing.T) {
 	if _, ok := (AssistantItemView{}).Call(); ok {
 		t.Fatal("zero call")
 	}
-	if _, ok := (AssistantMessageView{}).Private(); ok {
+	if _, ok := (AssistantItemView{}).Reasoning(); ok {
+		t.Fatal("zero reasoning")
+	}
+	if _, ok := (AssistantItemView{}).Private(); ok {
 		t.Fatal("zero private")
 	}
 	if (AssistantMessageView{}).Items().Len() != 0 {
@@ -306,7 +331,7 @@ func TestRequestScalarAndLeafCopies(t *testing.T) {
 	v := requestFixture()
 	// Large unrelated siblings make accidental whole-request copies observable.
 	v.RootInstructions[0].Parts[0].Text = new(strings.Repeat("r", 1<<20))
-	v.Conversation[1].Assistant.Private.Data = bytes.Repeat([]byte{'p'}, 1<<20)
+	v.Conversation[1].Assistant.Items[0].Private.Data = bytes.Repeat([]byte{'p'}, 1<<20)
 	request, err := finalizeRequest(v, testLimits())
 	if err != nil {
 		t.Fatal(err)

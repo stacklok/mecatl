@@ -30,8 +30,8 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-func translateSSEFixture(r io.Reader, model, selectedRoute string, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
-	tr := newStreamTranslator(model, selectedRoute)
+func translateSSEFixture(r io.Reader, model string, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
+	tr := newStreamTranslator(model)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
@@ -66,7 +66,7 @@ func loadFixture(t *testing.T, name string) *bytes.Reader {
 
 func TestTranslateCompletedText(t *testing.T) {
 	var progress []modelexec.Progress
-	out, err := translateSSEFixture(loadFixture(t, "completed_text.sse"), "gpt-4.1-mini", "openrouter", func(p modelexec.Progress) {
+	out, err := translateSSEFixture(loadFixture(t, "completed_text.sse"), "gpt-4.1-mini", func(p modelexec.Progress) {
 		progress = append(progress, p)
 	})
 	if err != nil {
@@ -98,8 +98,10 @@ func TestTranslateCompletedText(t *testing.T) {
 	if resp.ProviderStopReason == nil || *resp.ProviderStopReason != "completed" {
 		t.Errorf("ProviderStopReason = %v, want completed", resp.ProviderStopReason)
 	}
-	if resp.Private != nil {
-		t.Errorf("Private = %+v, want nil", resp.Private)
+	for i, item := range resp.Items {
+		if item.Private != nil {
+			t.Errorf("Items[%d].Private = %+v, want nil", i, item.Private)
+		}
 	}
 	if resp.Evidence == nil || resp.Evidence.Correlation == nil || *resp.Evidence.Correlation != "resp_text_001" {
 		t.Errorf("Evidence = %+v, want correlation resp_text_001", resp.Evidence)
@@ -115,8 +117,8 @@ func TestTranslateCompletedText(t *testing.T) {
 	if b.SelectedModel == nil || *b.SelectedModel != "gpt-4.1-mini" {
 		t.Errorf("SelectedModel = %v, want gpt-4.1-mini", b.SelectedModel)
 	}
-	if b.SelectedRoute == nil || *b.SelectedRoute != "openrouter" {
-		t.Errorf("SelectedRoute = %v, want openrouter", b.SelectedRoute)
+	if b.SelectedRoute != nil {
+		t.Errorf("SelectedRoute = %q, want nil", *b.SelectedRoute)
 	}
 	assertInt64Ptr(t, "Input", b.Counters.Input, 42)
 	assertInt64Ptr(t, "Output", b.Counters.Output, 7)
@@ -131,7 +133,7 @@ func TestTranslateCompletedText(t *testing.T) {
 
 func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 	var progress []modelexec.Progress
-	out, err := translateSSEFixture(loadFixture(t, "completed_reasoning_and_call.sse"), "o4-mini", "", func(p modelexec.Progress) {
+	out, err := translateSSEFixture(loadFixture(t, "completed_reasoning_and_call.sse"), "o4-mini", func(p modelexec.Progress) {
 		progress = append(progress, p)
 	})
 	if err != nil {
@@ -177,8 +179,10 @@ func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 	}
 
 	resp := out.Response
-	if resp.Private != nil {
-		t.Errorf("Private = %+v, want nil (encrypted_content ignored in #2896)", resp.Private)
+	for i, item := range resp.Items {
+		if item.Private != nil {
+			t.Errorf("Items[%d].Private = %+v, want nil (encrypted_content not captured yet)", i, item.Private)
+		}
 	}
 	if len(resp.Items) != 3 {
 		t.Fatalf("len(Items) = %d, want 3", len(resp.Items))
@@ -213,7 +217,7 @@ func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 
 func TestTranslateCompletedRefusal(t *testing.T) {
 	var progress []modelexec.Progress
-	out, err := translateSSEFixture(loadFixture(t, "completed_refusal.sse"), "gpt-4.1-mini", "", func(p modelexec.Progress) {
+	out, err := translateSSEFixture(loadFixture(t, "completed_refusal.sse"), "gpt-4.1-mini", func(p modelexec.Progress) {
 		progress = append(progress, p)
 	})
 	if err != nil {
@@ -235,7 +239,7 @@ func TestTranslateCompletedRefusal(t *testing.T) {
 
 func TestTranslateIncomplete(t *testing.T) {
 	t.Run("max_output_tokens_omits_incomplete_call", func(t *testing.T) {
-		out, err := translateSSEFixture(loadFixture(t, "incomplete_limit.sse"), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(loadFixture(t, "incomplete_limit.sse"), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -263,7 +267,7 @@ func TestTranslateIncomplete(t *testing.T) {
 
 	t.Run("content_filter", func(t *testing.T) {
 		sse := "data: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_cf\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"output\":[]}}\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -277,7 +281,7 @@ func TestTranslateIncomplete(t *testing.T) {
 
 	t.Run("unknown_or_unsafe_reason", func(t *testing.T) {
 		sse := "data: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_oth\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"bad reason with space\\nsecret\"},\"output\":[]}}\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -292,7 +296,7 @@ func TestTranslateIncomplete(t *testing.T) {
 
 func TestTranslateFailuresAndSanitization(t *testing.T) {
 	t.Run("response_failed", func(t *testing.T) {
-		out, err := translateSSEFixture(loadFixture(t, "failed_stream.sse"), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(loadFixture(t, "failed_stream.sse"), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -317,7 +321,7 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 	})
 
 	t.Run("sse_error", func(t *testing.T) {
-		out, err := translateSSEFixture(loadFixture(t, "sse_error.sse"), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(loadFixture(t, "sse_error.sse"), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -338,7 +342,7 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 
 	t.Run("unknown_error_code_not_echoed", func(t *testing.T) {
 		sse := "data: {\"type\":\"error\",\"code\":\"sk-secret-code\",\"message\":\"boom\"}\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -351,7 +355,7 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 	})
 
 	t.Run("truncated_eof", func(t *testing.T) {
-		out, err := translateSSEFixture(loadFixture(t, "truncated_eof.sse"), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(loadFixture(t, "truncated_eof.sse"), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -376,7 +380,7 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 
 	t.Run("duplicate_call_ids_fail_closed", func(t *testing.T) {
 		sse := `data: {"type":"response.completed","response":{"id":"resp_dup","status":"completed","output":[{"id":"fc1","type":"function_call","status":"completed","call_id":"call_dup","name":"a","arguments":"{}"},{"id":"fc2","type":"function_call","status":"completed","call_id":"call_dup","name":"b","arguments":"{}"}],"usage":{"input_tokens":7,"output_tokens":3}}}` + "\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -407,7 +411,7 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				out, err := translateSSEFixture(strings.NewReader(tc.sse), "gpt-4.1-mini", "", nil)
+				out, err := translateSSEFixture(strings.NewReader(tc.sse), "gpt-4.1-mini", nil)
 				if err != nil {
 					t.Fatalf("translateSSEFixture: %v", err)
 				}
@@ -422,7 +426,7 @@ func TestTranslateFailuresAndSanitization(t *testing.T) {
 func TestTranslateTerminalRefusalVsMixedNormal(t *testing.T) {
 	t.Run("refusal_plus_output_is_normal_and_preserves_order", func(t *testing.T) {
 		sse := `data: {"type":"response.completed","response":{"id":"resp_mix_1","status":"completed","output":[{"id":"m1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"part a"},{"type":"refusal","refusal":"cannot do b"},{"type":"output_text","text":"part c"}]}]}}` + "\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -441,7 +445,7 @@ func TestTranslateTerminalRefusalVsMixedNormal(t *testing.T) {
 
 	t.Run("refusal_plus_tool_call_is_normal", func(t *testing.T) {
 		sse := `data: {"type":"response.completed","response":{"id":"resp_mix_2","status":"completed","output":[{"id":"m1","type":"message","role":"assistant","status":"completed","content":[{"type":"refusal","refusal":"partial refusal"}]},{"id":"fc1","type":"function_call","status":"completed","call_id":"call_1","name":"lookup","arguments":"{}"}]}}` + "\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -553,7 +557,7 @@ func TestTranslateResponseBoundsAndUTF8FailClosed(t *testing.T) {
 }
 
 func TestTranslateOutOfRangeWireIndices(t *testing.T) {
-	tr := newStreamTranslator("gpt-4.1-mini", "")
+	tr := newStreamTranslator("gpt-4.1-mini")
 	var emitted int
 	emit := func(modelexec.Progress) { emitted++ }
 
@@ -580,7 +584,7 @@ func TestMapUsage(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"id":"r1","status":"completed"}`), &resp); err != nil {
 			t.Fatalf("Unmarshal: %v", err)
 		}
-		if got := mapUsage(resp, "m", "r"); got != nil {
+		if got := mapUsage(resp, "m"); got != nil {
 			t.Errorf("got %+v, want nil", got)
 		}
 	})
@@ -590,7 +594,7 @@ func TestMapUsage(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"id":"r1","usage":{}}`), &resp); err != nil {
 			t.Fatalf("Unmarshal: %v", err)
 		}
-		got := mapUsage(resp, "m", "")
+		got := mapUsage(resp, "m")
 		if got == nil || len(got.Buckets) != 1 {
 			t.Fatalf("got %+v", got)
 		}
@@ -606,9 +610,12 @@ func TestMapUsage(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
 			t.Fatalf("Unmarshal: %v", err)
 		}
-		got := mapUsage(resp, "m", "route")
+		got := mapUsage(resp, "m")
 		if got == nil {
 			t.Fatal("expected non-nil UsageReport")
+		}
+		if got.Buckets[0].SelectedRoute != nil {
+			t.Errorf("SelectedRoute = %q, want nil", *got.Buckets[0].SelectedRoute)
 		}
 		c := got.Buckets[0].Counters
 		assertInt64Ptr(t, "Input", c.Input, 10)
@@ -626,7 +633,7 @@ func TestMapUsage(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
 			t.Fatalf("Unmarshal: %v", err)
 		}
-		got := mapUsage(resp, "m", "")
+		got := mapUsage(resp, "m")
 		if got.Buckets[0].Counters.CacheWrite != nil {
 			t.Errorf("expected nil CacheWrite without Input, got %d", *got.Buckets[0].Counters.CacheWrite)
 		}
@@ -1024,7 +1031,7 @@ func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
 	for _, tc := range codeCases {
 		t.Run("sse_error/"+tc.code, func(t *testing.T) {
 			sse := fmt.Sprintf("data: {\"type\":\"error\",\"code\":%q,\"message\":\"secret-msg-canary\"}\n\n", tc.code)
-			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 			if err != nil {
 				t.Fatalf("translateSSEFixture: %v", err)
 			}
@@ -1041,7 +1048,7 @@ func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
 		})
 		t.Run("response_failed/"+tc.code, func(t *testing.T) {
 			sse := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_f\",\"status\":\"failed\",\"error\":{\"code\":%q,\"message\":\"secret-msg-canary\"}}}\n\n", tc.code)
-			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 			if err != nil {
 				t.Fatalf("translateSSEFixture: %v", err)
 			}
@@ -1068,7 +1075,7 @@ func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
 	for i, phrase := range overflowPhrases {
 		t.Run(fmt.Sprintf("overflow_message_%d", i), func(t *testing.T) {
 			sse := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_ovf\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":%q}}}\n\n", phrase+" secret-canary")
-			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+			out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 			if err != nil {
 				t.Fatalf("translateSSEFixture: %v", err)
 			}
@@ -1087,7 +1094,7 @@ func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
 	}
 	t.Run("overflow_in_param", func(t *testing.T) {
 		sse := `data: {"type":"error","code":"invalid_request_error","message":"rejected","param":"context_length exceeds the token limit"}` + "\n\n"
-		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+		out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 		if err != nil {
 			t.Fatalf("translateSSEFixture: %v", err)
 		}
@@ -1109,7 +1116,7 @@ func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
 		for i, nm := range nearMisses {
 			t.Run(fmt.Sprintf("near_miss_%d", i), func(t *testing.T) {
 				sse := fmt.Sprintf("data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_nm\",\"status\":\"failed\",\"error\":{\"code\":%q,\"message\":%q}}}\n\n", nm.code, nm.message)
-				out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", "", nil)
+				out, err := translateSSEFixture(strings.NewReader(sse), "gpt-4.1-mini", nil)
 				if err != nil {
 					t.Fatalf("translateSSEFixture: %v", err)
 				}

@@ -191,10 +191,10 @@ func TestReconstructSameCommitOutcomeAndPrivateReplay(t *testing.T) {
 	firstID, err := f.b.AddModelRequest(f.run, capture, session.ModelRequest{Recipe: first.Recipe()})
 	requireConstruction(t, err)
 	f.submit()
-	requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{0xff, 0, 7}}}))
+	requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{0xff, 0, 7}}}}}))
 	// Private matching uses the first request's binding, not this new one.
 	requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "next", API: "next API", Model: "next model"}))
-	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
+	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
 	capture = f.view()
 	built, err := Construct(capture, parameters, testLimits())
 	requireConstruction(t, err)
@@ -225,9 +225,9 @@ func TestReconstructRejectsRetainedRecipe(t *testing.T) {
 			v.Parameters = []byte{0xa2, 0x61, 'p', 0x80, 0x61, 'x', 0x00}
 		}, codec.ErrInvalidData},
 		{"extra-selector-field", func(v *session.ConstructionRecipe) {
-			v.Parameters = []byte{0xa1, 0x61, 'p', 0x81, 0xa6,
+			v.Parameters = []byte{0xa1, 0x61, 'p', 0x81, 0xa7,
 				0x61, 'a', 0x61, 'a', 0x61, 'f', 0x61, 'f', 0x61, 'm', 0x61, 'm',
-				0x61, 'p', 0x61, 'p', 0x61, 'v', 0x01, 0x61, 'x', 0x00}
+				0x61, 'p', 0x61, 'p', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01, 0x61, 'x', 0x00}
 		}, codec.ErrInvalidData},
 		{"wrong-parameter-type", func(v *session.ConstructionRecipe) { v.Parameters = []byte{0xa1, 0x61, 'p', 0x01} }, codec.ErrInvalidData},
 		{"truncated-parameters", func(v *session.ConstructionRecipe) { v.Parameters = []byte{0xa1, 0x61, 'p'} }, codec.ErrInvalidData},
@@ -325,7 +325,7 @@ func TestReconstructCIDIgnoresHistoryRouteAndIrrelevantSelectors(t *testing.T) {
 		}
 		parameters := format.ParametersV1{}
 		if i != 0 {
-			parameters.PrivateReplay = []format.PrivateReplaySelector{{SourceAPI: "unused", SourceModel: "unused", Producer: "unused", Format: "unused", Version: 1}}
+			parameters.PrivateReplay = []format.PrivateReplaySelector{{SourceRoute: "unused", SourceAPI: "unused", SourceModel: "unused", Producer: "unused", Format: "unused", Version: 1}}
 		}
 		capture := f.view()
 		built, err := Construct(capture, parameters, testLimits())

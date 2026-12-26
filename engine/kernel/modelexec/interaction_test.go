@@ -113,7 +113,7 @@ func TestExecuteResponseWithUsage(t *testing.T) {
 	// The Invoker reusing its buffers after Execute cannot alter history.
 	resp.Items[1].Call.Arguments[0] = 'X'
 	resp.Evidence.Detail = new("mutated")
-	resp.Private.Data[0] = 'X'
+	resp.Items[2].Private.Data[0] = 'X'
 	*usage.Buckets[0].Counters.Output = 999
 	*usage.Buckets[0].SelectedModel = "mutated"
 	usage.Buckets[0].SelectedRoute = nil
@@ -507,7 +507,7 @@ func TestOutcomeCommitUnknownRetryKeepsSingleInvocation(t *testing.T) {
 	// Mutate every returned buffer while the outcome batch is frozen.
 	resp.Items[1].Call.Arguments[0] = 'X'
 	resp.Items[0].Content.Parts[0].Text = new("mutated")
-	resp.Private.Data[0] = 'X'
+	resp.Items[2].Private.Data[0] = 'X'
 	resp.Items = append(resp.Items[:1], resp.Items[2:]...)
 	*usage.Buckets[0].Counters.Input = 999
 	*usage.Buckets[0].SelectedModel = "mutated"
@@ -1011,6 +1011,87 @@ func TestInvokerContextCarriesAcceptedRequestID(t *testing.T) {
 	// The stamp is confined to the Invoker's context.
 	if id, ok := modelexec.RequestIDFromContext(opCtx); !ok || id != forged {
 		t.Fatalf("caller context changed: %v, %v", id, ok)
+	}
+}
+
+func TestRequestCommitRetryKeepsSelectedRoute(t *testing.T) {
+	f := newFixture(t, withBindingRoute("paused-route"))
+	inv := streamer(func(_ context.Context, _ modelrequest.Request, _ func(modelexec.Progress)) (modelexec.Outcome, error) {
+		return modelexec.Outcome{Response: textResponse("ok"), Usage: mixedRouteUsage()}, nil
+	})
+	it := newInteraction(t, f, inv, stepInput())
+	f.backend.setHook(func(context.Context, func() (history.Observation, error)) (history.Observation, error) {
+		return history.Observation{}, errStorage
+	})
+	if _, err := it.Execute(context.Background()); !errors.Is(err, session.ErrAcceptanceUnknown) {
+		t.Fatalf("Execute() = %v", err)
+	}
+	f.backend.setHook(nil)
+	res, err := it.RetryCommit(context.Background())
+	if err != nil || res.Stage != modelexec.StageCompleted {
+		t.Fatalf("RetryCommit() = %+v, %v", res, err)
+	}
+	if !lastUsage(t, f.loaded(t)).Report().MutableClone().Equal(withSelectedRoute(mixedRouteUsage(), "paused-route")) {
+		t.Fatal("committed usage not attributed to the retried request's route")
+	}
+}
+
+func TestOutcomeUsageDefaultsSelectedRoute(t *testing.T) {
+	cases := map[string]struct {
+		opts    []fixtureOption
+		usage   func() *session.UsageReport
+		route   string
+		failure bool
+	}{
+		// Only the unlabeled bucket defaults; "fallback" is kept verbatim.
+		"mixed labels":         {usage: mixedRouteUsage, route: "test"},
+		"failure mixed labels": {usage: mixedRouteUsage, route: "test", failure: true},
+		"all labeled":          {usage: usageReport, route: "test"},
+		"unlabeled":            {usage: unlabeledUsage, route: "test"},
+		// Defaulting pushes the batch over its limits: the outcome commits
+		// alone rather than with a stripped route.
+		"over limits after defaulting": {opts: []fixtureOption{withBindingRoute(longRoute)}, usage: unlabeledUsage},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, tc.opts...)
+			usage := tc.usage()
+			before := usage.Clone()
+			out := modelexec.Outcome{Usage: usage}
+			if tc.failure {
+				out.Failure = failure()
+			} else {
+				out.Response = textResponse("ok")
+			}
+			inv := returning(out)
+			res, err := newInteraction(t, f, inv, stepInput()).Execute(context.Background())
+			if err != nil || res.Stage != modelexec.StageCompleted {
+				t.Fatalf("Execute() = %+v, %v", res, err)
+			}
+			if !usage.Equal(before) {
+				t.Fatal("Interaction mutated the Invoker's Outcome.Usage")
+			}
+			s := f.loaded(t)
+			if tc.failure {
+				if countRecords(s).failures != 1 {
+					t.Fatalf("failures = %d; want 1", countRecords(s).failures)
+				}
+			} else {
+				requireResponse(t, s, res.RequestID, *textResponse("ok"))
+			}
+			if tc.route == "" {
+				if !errors.Is(res.UsageErr, codec.ErrLimitExceeded) || res.UsageID != (session.UsageID{}) || countRecords(s).usages != 0 {
+					t.Fatalf("UsageErr = %v, UsageID = %v, usages = %d", res.UsageErr, res.UsageID, countRecords(s).usages)
+				}
+				return
+			}
+			if res.UsageErr != nil {
+				t.Fatalf("UsageErr = %v", res.UsageErr)
+			}
+			if u := lastUsage(t, s); u.ID() != res.UsageID || !u.Report().MutableClone().Equal(withSelectedRoute(&before, tc.route)) {
+				t.Fatalf("committed usage = %+v", u.Report().MutableClone())
+			}
+		})
 	}
 }
 

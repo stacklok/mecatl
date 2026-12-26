@@ -7,6 +7,7 @@
     method func (Map).Clone() Map
     method func (Map).Equal(other Map) bool
     method func (Map).MarshalJSON() ([]byte, error)
+    method func (Map).Validate() error
     method func (MapView).All() iter.Seq2[string, View]
     method func (MapView).Get(key string) (View, bool)
     method func (MapView).Len() int
@@ -17,6 +18,7 @@
     method func (Value).Clone() Value
     method func (Value).Equal(other Value) bool
     method func (Value).MarshalJSON() ([]byte, error)
+    method func (Value).Validate() error
     method func (View).Array() (views.SliceView[Value, View], bool)
     method func (View).Bool() (bool, bool)
     method func (View).Int64() (int64, bool)

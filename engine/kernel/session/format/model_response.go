@@ -100,7 +100,8 @@ func (v ResponseContent) Validate() error {
 }
 
 // ResponseItem preserves one ordered response occurrence. Exactly one branch is
-// required; assignment shares its selected child and Clone detaches it.
+// required; Private may accompany either branch. Assignment shares its selected
+// child and Private; Clone detaches them.
 //
 //dtogen:validate validateLocal
 //dtogen:include
@@ -111,12 +112,21 @@ type ResponseItem struct {
 	// Call is the optional requested-call branch. It is mutually exclusive with
 	// Content; codec traversal validates it when present.
 	Call *RequestedCall `cbor:"a,omitempty"`
+	// Private is optional opaque provider data attached to this item, whichever
+	// branch it selects. Nil omits it; traversal validates metadata but does not
+	// interpret its bytes.
+	Private *OpaqueProviderData `cbor:"x,omitempty"`
 }
 
-// Validate checks branch exclusivity and the selected branch.
+// Validate checks branch exclusivity, the selected branch and Private metadata.
 func (v ResponseItem) Validate() error {
 	if err := v.validateLocal(); err != nil {
 		return err
+	}
+	if v.Private != nil {
+		if err := v.Private.Validate(); err != nil {
+			return err
+		}
 	}
 	if v.Content != nil {
 		return v.Content.Validate()
@@ -124,10 +134,10 @@ func (v ResponseItem) Validate() error {
 	return v.Call.Validate()
 }
 
-// ModelResponse is an atomic terminal provider response. Private is one
-// response-wide envelope, not per-item provider identity. Assignment shares nested
-// storage; Clone detaches it. Session authoring supplies the destination request
-// separately and requires RunID and RequestID zero. Validate checks persisted IDs.
+// ModelResponse is an atomic terminal provider response. Opaque provider data is
+// per item (see ResponseItem.Private). Assignment shares nested storage; Clone
+// detaches it. Session authoring supplies the destination request separately and
+// requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 //dtogen:validate validateLocal
 //dtogen:include
@@ -152,9 +162,6 @@ type ModelResponse struct {
 	// Evidence is optional diagnostic observation. Nil omits it; traversal validates
 	// only its local UTF-8 contract, not disclosure safety or remote effects.
 	Evidence *ObservedEvidence `cbor:"e,omitempty"`
-	// Private is optional response-wide opaque provider data, not per-item identity.
-	// Nil omits it; traversal validates metadata but does not interpret its bytes.
-	Private *OpaqueProviderData `cbor:"x,omitempty"`
 }
 
 // Validate checks persisted identity, terminal shape, response-local nonempty
@@ -168,11 +175,6 @@ func (v ModelResponse) Validate() error {
 	}
 	if v.Evidence != nil {
 		if err := v.Evidence.Validate(); err != nil {
-			return err
-		}
-	}
-	if v.Private != nil {
-		if err := v.Private.Validate(); err != nil {
 			return err
 		}
 	}

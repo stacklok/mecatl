@@ -7,15 +7,21 @@ import (
 )
 
 // ConstructionResult pairs an immutable logical request with its privately owned
-// reconstruction recipe. Copies share immutable backing. Zero has an unset Request
-// and zero Recipe; it is not a partial usable construction or invocation commitment.
+// reconstruction recipe and selected ModelBinding route. Copies share immutable
+// backing. Zero has an unset Request, zero Recipe, and empty Route; it is not a
+// partial usable construction or invocation commitment.
 type ConstructionResult struct {
 	request Request
 	recipe  session.ConstructionRecipe
+	route   string
 }
 
 // Request returns the immutable handle without copying request payloads.
 func (v ConstructionResult) Request() Request { return v.request }
+
+// Route returns the selected ModelBinding route the request was constructed under,
+// or "" for zero. The route is not part of Request or its CID.
+func (v ConstructionResult) Route() string { return v.route }
 
 // Recipe returns a detached mutable recipe. Mutating it cannot change this result.
 // The caller supplies it to session authoring; this method chooses no RetryOf.

@@ -23,7 +23,7 @@ func TestInteractionOversizeCaptureFallback(t *testing.T) {
 				if oversized == "content" {
 					response.Items = []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new(strings.Repeat("x", s.policy.PayloadLimits.MaxStringBytes+1))}}}}}
 				} else {
-					response.Private = &OpaqueProviderData{Producer: "p", Format: "unknown", Version: 1, Data: bytes.Repeat([]byte{0xff}, s.policy.PayloadLimits.MaxByteStringBytes+1)}
+					response.Items = []ResponseItem{{Call: &RequestedCall{Name: "tool"}, Private: &OpaqueProviderData{Producer: "p", Format: "unknown", Version: 1, Data: bytes.Repeat([]byte{0xff}, s.policy.PayloadLimits.MaxByteStringBytes+1)}}}
 				}
 				b, err := s.BeginCommit()
 				interactionCheck(t, err)

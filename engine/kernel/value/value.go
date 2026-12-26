@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/jcalabro/atmos/cbor"
 
@@ -109,6 +110,11 @@ func Object(v Map) Value { return Value{kind: MapKind, object: v} }
 // No operational codec admission limits are applied.
 func (v Value) MarshalJSON() ([]byte, error) { return marshalJSON(Borrow(v)) }
 
+// Validate checks structural validity (initialized values, UTF-8 text and keys,
+// and local depth at most 128, including cycles) without applying operational
+// codec limits. Inputs must remain stable.
+func (v Value) Validate() error { return v.validate(0) }
+
 // Admit validates v under limits before cloning mutable descendants. It publishes
 // only an immutable view; failure returns a zero View. Inputs must remain stable
 // across both passes. Shared subtrees are detached per occurrence, not preserved.
@@ -195,6 +201,35 @@ func (v Value) Equal(other Value) bool { return v.equal(other, 0) }
 // --- Package-internal caller surface ---
 
 const maxLocalDepth = 128
+
+func (v Value) validate(local int) error {
+	if local > maxLocalDepth {
+		return ErrDepthExceeded
+	}
+	switch v.kind {
+	case NullKind, BoolKind, IntegerKind:
+		return nil
+	case StringKind:
+		if !utf8.ValidString(v.text) {
+			return codec.ErrInvalidData
+		}
+		return nil
+	case ArrayKind:
+		if local == maxLocalDepth && len(v.array) != 0 {
+			return ErrDepthExceeded
+		}
+		for _, child := range v.array {
+			if err := child.validate(local + 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	case MapKind:
+		return v.object.validate(local)
+	default:
+		return codec.ErrInvalidData
+	}
+}
 
 // check tracks local value depth separately from the shared wire depth. Container
 // declarations and local child depth are checked before any child traversal.

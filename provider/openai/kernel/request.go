@@ -49,6 +49,13 @@ func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *sessio
 		}
 		params.Reasoning.Effort = mapped
 	}
+	opts, err := ParseModelOptions(settings.Options())
+	if err != nil {
+		return responses.ResponseNewParams{}, localFailure("openai-responses invalid model options")
+	}
+	if opts.ReasoningSummary != "" {
+		params.Reasoning.Summary = shared.ReasoningSummary(opts.ReasoningSummary)
+	}
 
 	instructions, fail := buildInstructions(req)
 	if fail != nil {
@@ -166,7 +173,6 @@ func buildInput(req modelrequest.Request) (responses.ResponseInputParam, *sessio
 				text, responses.EasyInputMessageRoleUser,
 			))
 		} else if a, ok := entry.Assistant(); ok {
-			// Assistant.Private is intentionally ignored in #2896 (deferred to #2667).
 			aItems, fail := buildAssistantItems(a)
 			if fail != nil {
 				return nil, fail
@@ -195,6 +201,14 @@ func buildAssistantItems(a modelrequest.AssistantMessageView) (responses.Respons
 	out := make(responses.ResponseInputParam, 0, src.Len())
 	for i := range src.Len() {
 		item := src.At(i)
+		// Reasoning and private replay are deferred until this adapter captures
+		// them; dropping either would silently break provider replay contracts.
+		if _, ok := item.Reasoning(); ok {
+			return nil, localFailure("openai-responses reasoning replay is not supported")
+		}
+		if _, ok := item.Private(); ok {
+			return nil, localFailure("openai-responses private replay data is not supported")
+		}
 		block, ok := item.Output()
 		if !ok {
 			block, ok = item.Refusal()

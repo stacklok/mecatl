@@ -5,24 +5,28 @@ package modelrequest
 import (
 	dtogenType0 "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	dtogenType1 "github.com/stacklok/mecatl/engine/kernel/session/format"
+	dtogenType3 "github.com/stacklok/mecatl/engine/kernel/value"
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 2d6d657b3c74b0d65b31556d1af590ce83bd8dbc8145e2a7f8e0dca18cb4f2d8.
+// Selected view layouts, source policy and documentation fingerprint: 2fe1a85515cdad2efb406820d9f1455bb2285992753e231625193dd984022028.
 // Backing contract for AssistantItemView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// AssistantItem requires exactly one typed output, refusal, or requested call.
-// Assignment shares the child; Clone detaches it. Refusal is explicit, not inferred.
+// AssistantItem requires exactly one typed output, reasoning, refusal, or
+// requested call, with an optional per-item private envelope. Assignment shares
+// children; Clone detaches them. Refusal is explicit, not inferred.
 // dtogenViewAssistantItemView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewAssistantItemView(value *dtogenType0.AssistantItem) AssistantItemView {
 	return AssistantItemView{value: value}
 }
 
 var _ = (*struct {
-	Output  *dtogenType0.ContentBlock "cbor:\"o,omitempty\""
-	Refusal *dtogenType0.ContentBlock "cbor:\"r,omitempty\""
-	Call    *dtogenType0.ToolCall     "cbor:\"c,omitempty\""
+	Output    *dtogenType0.ContentBlock       "cbor:\"o,omitempty\""
+	Reasoning *dtogenType0.ContentBlock       "cbor:\"t,omitempty\""
+	Refusal   *dtogenType0.ContentBlock       "cbor:\"r,omitempty\""
+	Call      *dtogenType0.ToolCall           "cbor:\"c,omitempty\""
+	Private   *dtogenType1.OpaqueProviderData "cbor:\"p,omitempty\""
 })((*dtogenType0.AssistantItem)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -41,15 +45,36 @@ func (v AssistantItemView) MutableClone() dtogenType0.AssistantItem {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// AssistantItem requires exactly one typed output, refusal, or requested call.
-// Assignment shares the child; Clone detaches it. Refusal is explicit, not inferred.
+// AssistantItem requires exactly one typed output, reasoning, refusal, or
+// requested call, with an optional per-item private envelope. Assignment shares
+// children; Clone detaches them. Refusal is explicit, not inferred.
 //
-// Output is optional ordinary output, exclusive with Refusal and Call.
+// Output is optional ordinary output, exclusive with the other branches.
 func (v AssistantItemView) Output() (ContentBlockView, bool) {
 	if v.value == nil || v.value.Output == nil {
 		return ContentBlockView{}, false
 	}
 	return dtogenViewContentBlockView(v.value.Output), true
+}
+
+// Reasoning reads Reasoning in O(1) without copying sibling payloads.
+// A zero view or nil field returns zero, false; present zero/empty values return true.
+// The returned child borrows backing, which must remain stable for every derived view's lifetime.
+// Access neither freezes nor synchronizes backing.
+//
+// Source contract (DTO semantics, not a mutable accessor):
+// AssistantItem requires exactly one typed output, reasoning, refusal, or
+// requested call, with an optional per-item private envelope. Assignment shares
+// children; Clone detaches them. Refusal is explicit, not inferred.
+//
+// Reasoning is optional reasoning content, exclusive with the other branches.
+// Construct emits it only with a matching PrivateReplay envelope; Parts keep
+// provider boundaries and empty parts verbatim.
+func (v AssistantItemView) Reasoning() (ContentBlockView, bool) {
+	if v.value == nil || v.value.Reasoning == nil {
+		return ContentBlockView{}, false
+	}
+	return dtogenViewContentBlockView(v.value.Reasoning), true
 }
 
 // Refusal reads Refusal in O(1) without copying sibling payloads.
@@ -58,8 +83,9 @@ func (v AssistantItemView) Output() (ContentBlockView, bool) {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// AssistantItem requires exactly one typed output, refusal, or requested call.
-// Assignment shares the child; Clone detaches it. Refusal is explicit, not inferred.
+// AssistantItem requires exactly one typed output, reasoning, refusal, or
+// requested call, with an optional per-item private envelope. Assignment shares
+// children; Clone detaches them. Refusal is explicit, not inferred.
 //
 // Refusal is optional provider-typed refusal content, exclusive with other branches.
 func (v AssistantItemView) Refusal() (ContentBlockView, bool) {
@@ -75,8 +101,9 @@ func (v AssistantItemView) Refusal() (ContentBlockView, bool) {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// AssistantItem requires exactly one typed output, refusal, or requested call.
-// Assignment shares the child; Clone detaches it. Refusal is explicit, not inferred.
+// AssistantItem requires exactly one typed output, reasoning, refusal, or
+// requested call, with an optional per-item private envelope. Assignment shares
+// children; Clone detaches them. Refusal is explicit, not inferred.
 //
 // Call is an optional original requested call, exclusive with content branches.
 func (v AssistantItemView) Call() (ToolCallView, bool) {
@@ -86,21 +113,39 @@ func (v AssistantItemView) Call() (ToolCallView, bool) {
 	return dtogenViewToolCallView(v.value.Call), true
 }
 
+// Private reads Private in O(1) without copying sibling payloads.
+// A zero view or nil field returns zero, false; present zero/empty values return true.
+// The returned child borrows backing, which must remain stable for every derived view's lifetime.
+// Access neither freezes nor synchronizes backing.
+//
+// Source contract (DTO semantics, not a mutable accessor):
+// AssistantItem requires exactly one typed output, reasoning, refusal, or
+// requested call, with an optional per-item private envelope. Assignment shares
+// children; Clone detaches them. Refusal is explicit, not inferred.
+//
+// Private is an optional opaque envelope for this item. Nil omits it; a present
+// envelope with empty Data is distinct. Its metadata does not prove replay
+// compatibility.
+func (v AssistantItemView) Private() (OpaqueProviderDataView, bool) {
+	if v.value == nil || v.value.Private == nil {
+		return OpaqueProviderDataView{}, false
+	}
+	return dtogenViewOpaqueProviderDataView(v.value.Private), true
+}
+
 // Backing contract for AssistantMessageView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// AssistantMessage preserves one response's interleaved items and optional whole
-// private envelope. Zero is valid empty content. Assignment shares storage; Clone
-// detaches it. Nonempty provider call IDs must be unique within this message;
-// multiple empty IDs are allowed.
+// AssistantMessage preserves one response's interleaved items. Zero is valid
+// empty content. Assignment shares storage; Clone detaches it. Nonempty provider
+// call IDs must be unique within this message; multiple empty IDs are allowed.
 // dtogenViewAssistantMessageView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewAssistantMessageView(value *dtogenType0.AssistantMessage) AssistantMessageView {
 	return AssistantMessageView{value: value}
 }
 
 var _ = (*struct {
-	Items   []dtogenType0.AssistantItem     "cbor:\"i\""
-	Private *dtogenType1.OpaqueProviderData "cbor:\"p,omitempty\""
+	Items []dtogenType0.AssistantItem "cbor:\"i\""
 })((*dtogenType0.AssistantMessage)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -119,37 +164,16 @@ func (v AssistantMessageView) MutableClone() dtogenType0.AssistantMessage {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// AssistantMessage preserves one response's interleaved items and optional whole
-// private envelope. Zero is valid empty content. Assignment shares storage; Clone
-// detaches it. Nonempty provider call IDs must be unique within this message;
-// multiple empty IDs are allowed.
+// AssistantMessage preserves one response's interleaved items. Zero is valid
+// empty content. Assignment shares storage; Clone detaches it. Nonempty provider
+// call IDs must be unique within this message; multiple empty IDs are allowed.
 //
-// Items preserves output/refusal/call order. Nil and empty are equivalent.
+// Items preserves reasoning/output/refusal/call order. Nil and empty are equivalent.
 func (v AssistantMessageView) Items() AssistantItemList {
 	if v.value == nil {
 		return AssistantItemList{}
 	}
 	return dtogenViews.BorrowSliceView(v.value.Items, dtogenViewAssistantItemView)
-}
-
-// Private reads Private in O(1) without copying sibling payloads.
-// A zero view or nil field returns zero, false; present zero/empty values return true.
-// The returned child borrows backing, which must remain stable for every derived view's lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// AssistantMessage preserves one response's interleaved items and optional whole
-// private envelope. Zero is valid empty content. Assignment shares storage; Clone
-// detaches it. Nonempty provider call IDs must be unique within this message;
-// multiple empty IDs are allowed.
-//
-// Private is an optional whole opaque envelope. Nil omits it; a present envelope
-// with empty Data is distinct. Its metadata does not prove replay compatibility.
-func (v AssistantMessageView) Private() (OpaqueProviderDataView, bool) {
-	if v.value == nil || v.value.Private == nil {
-		return OpaqueProviderDataView{}, false
-	}
-	return dtogenViewOpaqueProviderDataView(v.value.Private), true
 }
 
 // Backing contract for ContentBlockView.
@@ -569,20 +593,19 @@ func (v MediaView) Title() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ModelSettings retains explicit prepared model controls. Nil fields intentionally
-// omit upstream controls; they never inherit defaults. Assignment shares pointers;
-// Clone detaches them. Zero is valid and omits all controls. Preparation resolves
-// preferences; consumers must not normalize or clamp retained settings.
-//
-// Provisional: revisit additional controls and provider grouping at adapter
-// integration; retained omission and exact values remain guaranteed.
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
 // dtogenViewModelSettingsView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewModelSettingsView(value *dtogenType1.ModelSettings) ModelSettingsView {
 	return ModelSettingsView{value: value}
 }
 
 var _ = (*struct {
-	ReasoningEffort *string "cbor:\"r,omitempty\""
-	MaxOutputTokens *int64  "cbor:\"m,omitempty\""
+	ReasoningEffort *string         "cbor:\"r,omitempty\""
+	MaxOutputTokens *int64          "cbor:\"m,omitempty\""
+	Options         dtogenType3.Map "cbor:\"o\" cborlimit:\"items=256\""
 })((*dtogenType1.ModelSettings)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -602,12 +625,10 @@ func (v ModelSettingsView) MutableClone() dtogenType1.ModelSettings {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ModelSettings retains explicit prepared model controls. Nil fields intentionally
-// omit upstream controls; they never inherit defaults. Assignment shares pointers;
-// Clone detaches them. Zero is valid and omits all controls. Preparation resolves
-// preferences; consumers must not normalize or clamp retained settings.
-//
-// Provisional: revisit additional controls and provider grouping at adapter
-// integration; retained omission and exact values remain guaranteed.
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
 //
 // ReasoningEffort is an optional nonempty exact UTF-8 target-native label,
 // not a universal closed vocabulary. Nil intentionally omits the control.
@@ -625,12 +646,10 @@ func (v ModelSettingsView) ReasoningEffort() (string, bool) {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ModelSettings retains explicit prepared model controls. Nil fields intentionally
-// omit upstream controls; they never inherit defaults. Assignment shares pointers;
-// Clone detaches them. Zero is valid and omits all controls. Preparation resolves
-// preferences; consumers must not normalize or clamp retained settings.
-//
-// Provisional: revisit additional controls and provider grouping at adapter
-// integration; retained omission and exact values remain guaranteed.
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
 //
 // MaxOutputTokens is an optional positive output-token limit. Nil intentionally
 // omits the control; zero and negative values are invalid when present.
@@ -639,6 +658,28 @@ func (v ModelSettingsView) MaxOutputTokens() (int64, bool) {
 		return *new(int64), false
 	}
 	return *v.value.MaxOutputTokens, true
+}
+
+// Options reads Options in O(1) without copying sibling payloads.
+// A zero view returns zero.
+// The returned view borrows stable structured-value backing for every derived view's lifetime.
+// Access neither freezes nor synchronizes backing.
+//
+// Source contract (DTO semantics, not a mutable accessor):
+// ModelSettings retains explicit prepared model controls. Nil fields intentionally
+// omit upstream controls; they never inherit defaults. Assignment shares pointers
+// and Options; Clone detaches them. Zero is valid and omits all controls.
+// Preparation resolves preferences; consumers must not normalize or clamp
+// retained settings. Options keys and values follow value.Map's contracts.
+//
+// Options are explicit adapter-owned controls for the enclosing
+// ModelBinding.API, retained without interpreting keys or values. At most 256
+// immediate entries; nil and empty are equivalent.
+func (v ModelSettingsView) Options() dtogenType3.MapView {
+	if v.value == nil {
+		return dtogenType3.MapView{}
+	}
+	return dtogenType3.BorrowMap(v.value.Options)
 }
 
 // Backing contract for OpaqueProviderDataView.
@@ -777,6 +818,10 @@ func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 // It has no envelope, version, route, source identity, recipe, or CID. Nil and
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
+//
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
 var _ = (*struct {
 	API              string                         "cbor:\"a\""
 	Model            string                         "cbor:\"m\""
@@ -808,6 +853,10 @@ func (v Request) MutableClone() dtogenType0.RequestV1 {
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
+//
 // API is the required nonempty exact UTF-8 target API label, not credentials.
 func (v Request) API() string {
 	if v.value == nil {
@@ -827,6 +876,10 @@ func (v Request) API() string {
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
+//
 // Model is the required nonempty exact UTF-8 target model label.
 func (v Request) Model() string {
 	if v.value == nil {
@@ -845,6 +898,10 @@ func (v Request) Model() string {
 // It has no envelope, version, route, source identity, recipe, or CID. Nil and
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
+//
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
 //
 // Settings contains explicit prepared controls. Nil controls mean omission,
 // never inheritance or current defaults; consumers must not normalize them.
@@ -866,6 +923,10 @@ func (v Request) Settings() ModelSettingsView {
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
+//
 // RootInstructions preserves prepared root block order and boundaries.
 func (v Request) RootInstructions() ContentBlockList {
 	if v.value == nil {
@@ -884,6 +945,10 @@ func (v Request) RootInstructions() ContentBlockList {
 // It has no envelope, version, route, source identity, recipe, or CID. Nil and
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
+//
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
 //
 // UserInstructions preserves independently prepared standing user-guidance blocks
 // in order.
@@ -905,6 +970,10 @@ func (v Request) UserInstructions() ContentBlockList {
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
 //
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
+//
 // Tools preserves advertised order and requires unique exact names.
 func (v Request) Tools() ToolDefinitionList {
 	if v.value == nil {
@@ -923,6 +992,10 @@ func (v Request) Tools() ToolDefinitionList {
 // It has no envelope, version, route, source identity, recipe, or CID. Nil and
 // empty collections are equivalent; optional present-empty leaves remain distinct.
 // Assignment shares mutable storage; Clone detaches the complete value.
+//
+// RootInstructions, UserInstructions, and Tools form the static cacheable prefix;
+// mid-session updates append to Conversation. Wire cache controls belong on
+// Invoker construction options, not on RequestV1 or ParametersV1.
 //
 // Conversation preserves chronological effective messages. Every call requires
 // exactly one result, in requested-call order before the next user/assistant

@@ -94,7 +94,7 @@ func summaryFixture(t testing.TB) summaryFixtureState {
 		mustBatch(t, b.ReplaceUserInstructions(scope, session.UserInstructions{Blocks: []session.InstructionBlock{{Key: "a", Parts: text(sentUserInstr), Source: source}, {Key: "b", Parts: text(sentUserInstr), Source: source}}}))
 		mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: tools}))
 		mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route\nline", API: "api", Model: strings.Repeat("m", 100),
-			Settings: session.ModelSettings{ReasoningEffort: new(sentSettings)}}))
+			Settings: session.ModelSettings{ReasoningEffort: new(sentSettings), Options: value.Map{"k": value.String(sentSettings)}}}))
 	})
 	var run session.RunID
 	submit(func(b *session.SessionCommit) {
@@ -127,14 +127,17 @@ func summaryFixture(t testing.TB) summaryFixtureState {
 		content := func(kind session.ResponseContentKind, v string) session.ResponseItem {
 			return session.ResponseItem{Content: &session.ResponseContent{Kind: kind, Parts: text(v)}}
 		}
+		withPrivate := func(item session.ResponseItem) session.ResponseItem {
+			item.Private = &session.OpaqueProviderData{Producer: "provider", Format: "fmt", Version: 1, Data: []byte(sentOpaque)}
+			return item
+		}
 		call := func(name string) session.ResponseItem {
 			return session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call-" + name, Name: name, Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}}
 		}
 		mustBatch(t, b.AddModelResponse(second, session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop\nreason"),
-			Items: []session.ResponseItem{content(session.ResponseContentReasoning, sentReasoning), content(session.ResponseContentOutput, sentModelText),
-				content(session.ResponseContentRefusal, sentRefusal), call("read\nfile"), call("write"), call("exec")},
-			Evidence: &session.ObservedEvidence{Detail: new(sentEvidence), Correlation: new(sentEvidence)},
-			Private:  &session.OpaqueProviderData{Producer: "provider", Format: "fmt", Version: 1, Data: []byte(sentOpaque)}}))
+			Items: []session.ResponseItem{withPrivate(content(session.ResponseContentReasoning, sentReasoning)), content(session.ResponseContentOutput, sentModelText),
+				withPrivate(content(session.ResponseContentRefusal, sentRefusal)), call("read\nfile"), call("write"), withPrivate(call("exec"))},
+			Evidence: &session.ObservedEvidence{Detail: new(sentEvidence), Correlation: new(sentEvidence)}}))
 		var err error
 		usage, err = b.AddUsage(nil, &second, session.UsagePurposeMain, report("second"))
 		mustBatch(t, err)
