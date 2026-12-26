@@ -543625,6 +543625,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798322467791,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "496b8bdad28c668aa0683a426823f9dcd05720bd",
+          "message": "test(sessionruntime): fix lease-loss teardown race in TestDelayedAppendFencedAfterTakeover (#3463)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-26T14:42:02-08:00",
+          "tree_id": "691d6d84ec917ef7df927a5137d397503b7e1600",
+          "url": "https://github.com/stacklok/mecatl/commit/496b8bdad28c668aa0683a426823f9dcd05720bd"
+        },
+        "date": 1798325661604,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13185,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12894,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -706341,6 +706380,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798325655599,
+  "lastUpdate": 1798325662473,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
