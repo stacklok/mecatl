@@ -32,6 +32,7 @@ type youRecorder struct {
 	key     string
 	ua      string
 	body    map[string]any
+	accept  string
 	status  int
 	headers map[string]string
 	payload string
@@ -47,10 +48,13 @@ func newYouServer(t *testing.T) (*httptest.Server, *youRecorder) {
 		rec.method, rec.path = r.Method, r.URL.Path
 		rec.query, rec.count = r.URL.Query().Get("query"), r.URL.Query().Get("count")
 		rec.key, rec.ua = r.Header.Get("X-API-Key"), r.Header.Get("User-Agent")
+		rec.accept = r.Header.Get("Accept")
 		rec.body = nil
+		mcp := false
 		if r.Method == http.MethodPost {
 			raw, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(raw, &rec.body)
+			_, mcp = rec.body["jsonrpc"]
 		}
 		for k, v := range rec.headers {
 			w.Header().Set(k, v)
@@ -60,14 +64,29 @@ func newYouServer(t *testing.T) (*httptest.Server, *youRecorder) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if mcp {
+			_, _ = io.WriteString(w, youMCPEnvelope(rec.payload))
+			return
+		}
 		_, _ = io.WriteString(w, rec.payload)
 	}))
 	t.Cleanup(srv.Close)
 	return srv, rec
 }
 
+// youMCPEnvelope wraps a search payload the way the keyless MCP endpoint does:
+// the JSON as text in result.content[]. A payload that is not JSON is carried
+// verbatim so malformed-body cases stay malformed.
+func youMCPEnvelope(payload string) string {
+	text, err := json.Marshal(payload)
+	if err != nil {
+		panic(err)
+	}
+	return `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":` + string(text) + `}],"isError":false}}`
+}
+
 func TestYouProvider_DefaultEndpoints(t *testing.T) {
-	if got := NewYouProvider(YouConfig{}).Endpoint(); got != "https://api.you.com/v1/agents/search" {
+	if got := NewYouProvider(YouConfig{}).Endpoint(); got != "https://api.you.com/mcp/free" {
 		t.Fatalf("keyless endpoint = %q", got)
 	}
 	p := NewYouProvider(YouConfig{APIKey: "k"})
@@ -79,18 +98,32 @@ func TestYouProvider_DefaultEndpoints(t *testing.T) {
 	}
 }
 
-func TestYouProvider_KeylessGET(t *testing.T) {
+func TestYouProvider_KeylessMCP(t *testing.T) {
 	srv, rec := newYouServer(t)
-	p := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL + "/v1/agents/search", HTTPClient: srv.Client()})
-	got, err := p.Search(t.Context(), tool.SearchQuery{Query: "go release notes", Limit: 2})
+	p := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL + "/mcp/free", HTTPClient: srv.Client()})
+	got, err := p.Search(t.Context(), tool.SearchQuery{Query: "go release notes", Limit: 2, Site: "go.dev", Freshness: "week"})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
-	if rec.method != http.MethodGet || rec.path != "/v1/agents/search" {
-		t.Fatalf("got %s %s, want GET /v1/agents/search", rec.method, rec.path)
+	if rec.method != http.MethodPost || rec.path != "/mcp/free" {
+		t.Fatalf("got %s %s, want POST /mcp/free", rec.method, rec.path)
 	}
-	if rec.query != "go release notes" || rec.count != "2" {
-		t.Fatalf("query=%q count=%q", rec.query, rec.count)
+	if rec.accept != "application/json, text/event-stream" {
+		t.Fatalf("Accept = %q", rec.accept)
+	}
+	if rec.body["method"] != "tools/call" {
+		t.Fatalf("JSON-RPC method = %v, want tools/call", rec.body["method"])
+	}
+	params, _ := rec.body["params"].(map[string]any)
+	args, _ := params["arguments"].(map[string]any)
+	if params["name"] != "you-search" {
+		t.Fatalf("tool = %v, want you-search", params["name"])
+	}
+	if args["query"] != "go release notes site:go.dev" || args["count"] != float64(2) || args["freshness"] != "week" {
+		t.Fatalf("arguments = %v", args)
+	}
+	if rec.query != "" {
+		t.Fatal("keyless mode must not put the query in the URL")
 	}
 	if rec.key != "" {
 		t.Fatal("keyless mode must not send X-API-Key")
@@ -362,7 +395,7 @@ func TestYouProvider_ConcurrencyBounded(t *testing.T) {
 		}
 		<-release
 		inFlight.Add(-1)
-		_, _ = io.WriteString(w, youResultsJSON)
+		_, _ = io.WriteString(w, youMCPEnvelope(youResultsJSON))
 	}))
 	t.Cleanup(srv.Close)
 	p := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL, HTTPClient: srv.Client(), MaxConcurrent: maxConcurrent, Timeout: 5 * time.Second})
@@ -394,7 +427,10 @@ func TestYouProvider_ConcurrencyBounded(t *testing.T) {
 
 // TestYouProvider_PerCallTimeout ports TestHTTPProviderPerCallTimeout.
 func TestYouProvider_PerCallTimeout(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
 	t.Cleanup(srv.Close)
 	p := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL, HTTPClient: srv.Client(), Timeout: 50 * time.Millisecond})
 	start := time.Now()
@@ -409,7 +445,10 @@ func TestYouProvider_PerCallTimeout(t *testing.T) {
 
 // TestYouProvider_ContextCancel ports TestHTTPProviderContextCancel.
 func TestYouProvider_ContextCancel(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
 	t.Cleanup(srv.Close)
 	p := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL, HTTPClient: srv.Client()})
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -436,5 +475,86 @@ func TestYouProvider_OversizedResponse(t *testing.T) {
 		Search(context.Background(), tool.SearchQuery{Query: "q", Limit: 1})
 	if !errors.Is(err, tool.ErrSearchBackendDown) {
 		t.Fatalf("oversized body: err = %v, want ErrSearchBackendDown", err)
+	}
+}
+
+// TestYouProvider_KeylessMCPReplyFormats covers the reply shapes the keyless
+// MCP endpoint can send: structuredContent, and a text/event-stream reply.
+func TestYouProvider_KeylessMCPReplyFormats(t *testing.T) {
+	structured := `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"not json"}],"structuredContent":` + youResultsJSON + `,"isError":false}}`
+	cases := map[string]struct {
+		contentType string
+		body        string
+	}{
+		"structuredContent": {"application/json", structured},
+		"sse":               {"text/event-stream", "event: message\ndata: " + youMCPEnvelope(youResultsJSON) + "\n\n"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+			got, err := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL, HTTPClient: srv.Client()}).
+				Search(t.Context(), tool.SearchQuery{Query: "q", Limit: 3})
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if len(got) != 3 || got[0].URL != "https://go.dev/doc/go1.26" || got[0].Snippet != "matched passage" {
+				t.Fatalf("results = %+v", got)
+			}
+		})
+	}
+}
+
+// TestYouProvider_KeylessMCPToolRateLimit: the keyless MCP endpoint reports a
+// rate limit as HTTP 200 with isError set. That must surface as a
+// *YouRateLimitError and start the cooldown, like an HTTP 429 does.
+func TestYouProvider_KeylessMCPToolRateLimit(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Error: Rate limited by You.com API. Please try again later."}],"isError":true}}`)
+	}))
+	t.Cleanup(srv.Close)
+	p := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL, HTTPClient: srv.Client()})
+	_, err := p.Search(t.Context(), tool.SearchQuery{Query: "q", Limit: 1})
+	var rl *YouRateLimitError
+	if !errors.As(err, &rl) || rl.RetryAfter != youDefaultRetryAfter || rl.Keyed {
+		t.Fatalf("err = %v, want keyless *YouRateLimitError with the default cooldown", err)
+	}
+	if !errors.Is(err, tool.ErrSearchBackendDown) {
+		t.Fatal("rate limit must surface as backend-down")
+	}
+	_, err = p.Search(t.Context(), tool.SearchQuery{Query: "q", Limit: 1})
+	if !errors.As(err, &rl) {
+		t.Fatalf("second call: err = %v, want *YouRateLimitError", err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("calls = %d, want 1 (cooldown should block the second call)", n)
+	}
+}
+
+// TestYouProvider_KeylessMCPToolError: a non-rate-limit tool error or a
+// JSON-RPC error is backend-down.
+func TestYouProvider_KeylessMCPToolError(t *testing.T) {
+	for name, body := range map[string]string{
+		"tool error":    `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Error: Query is required"}],"isError":true}}`,
+		"jsonrpc error": `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"unknown tool"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, body)
+			}))
+			t.Cleanup(srv.Close)
+			_, err := NewYouProvider(YouConfig{KeylessEndpoint: srv.URL, HTTPClient: srv.Client()}).
+				Search(t.Context(), tool.SearchQuery{Query: "q", Limit: 1})
+			if !errors.Is(err, tool.ErrSearchBackendDown) {
+				t.Fatalf("err = %v, want ErrSearchBackendDown", err)
+			}
+		})
 	}
 }

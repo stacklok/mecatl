@@ -6,11 +6,15 @@ package search
 //
 // It has two modes over two FIXED endpoints and contacts no other URL:
 //
-//   - keyless:  GET  https://api.you.com/v1/agents/search?query=...&count=...
+//   - keyless:  POST https://api.you.com/mcp/free, a stateless JSON-RPC
+//     tools/call for the you-search tool
 //   - keyed:    POST https://ydc-index.io/v1/search with the key in X-API-Key
 //
-// Both return plain JSON (results.web[] with url/title/description/snippets/
-// page_age), so this is a small HTTP adapter rather than an MCP client. Like
+// The keyed endpoint returns plain JSON (results.web[] with url/title/
+// description/snippets/page_age). The keyless MCP tool returns the same shape,
+// either as result.structuredContent or as JSON text in result.content[], in a
+// JSON or text/event-stream reply. So this is a small HTTP adapter rather than
+// an MCP client. Like
 // httpsearch.go and exasearch.go it carries its OWN per-call timeout and
 // concurrency limiter, caps the response body, never follows redirects, and
 // passes the query VERBATIM (a Site refinement is appended as " site:<domain>",
@@ -33,6 +37,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,8 +53,10 @@ import (
 )
 
 const (
-	// defaultYouKeylessEndpoint is the keyless (no account) You.com search endpoint.
-	defaultYouKeylessEndpoint = "https://api.you.com/v1/agents/search"
+	// defaultYouKeylessEndpoint is the keyless (no account) You.com MCP endpoint.
+	defaultYouKeylessEndpoint = "https://api.you.com/mcp/free"
+	// youMCPSearchTool is the MCP tool the keyless endpoint exposes for search.
+	youMCPSearchTool = "you-search"
 	// defaultYouKeyedEndpoint is the keyed You.com search endpoint (X-API-Key).
 	defaultYouKeyedEndpoint = "https://ydc-index.io/v1/search"
 	// youAPIKeyHeader carries the YDC_API_KEY on the keyed endpoint.
@@ -227,6 +234,7 @@ func (p *YouProvider) Search(ctx context.Context, q tool.SearchQuery) ([]tool.Se
 	}
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	_ = resp.Body.Close()
+	contentType := resp.Header.Get("Content-Type")
 
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized,
@@ -244,6 +252,18 @@ func (p *YouProvider) Search(ctx context.Context, q tool.SearchQuery) ([]tool.Se
 		return nil, fmt.Errorf("search: read you.com response: %w: %v", tool.ErrSearchBackendDown, rerr)
 	}
 
+	if !p.Keyed() {
+		var uerr error
+		body, uerr = unwrapYouMCP(body, contentType)
+		if uerr != nil {
+			var rl *YouRateLimitError
+			if errors.As(uerr, &rl) {
+				p.block(rl.RetryAfter)
+			}
+			return nil, uerr
+		}
+	}
+
 	out, err := parseYouResults(body, q.Limit)
 	if err != nil {
 		return nil, err
@@ -256,7 +276,7 @@ func (p *YouProvider) Search(ctx context.Context, q tool.SearchQuery) ([]tool.Se
 	return out, nil
 }
 
-// newRequest builds the keyless GET or the keyed POST.
+// newRequest builds the keyless MCP tools/call POST or the keyed REST POST.
 func (p *YouProvider) newRequest(ctx context.Context, q tool.SearchQuery) (*http.Request, error) {
 	query := q.Query
 	if q.Site != "" {
@@ -282,27 +302,120 @@ func (p *YouProvider) newRequest(ctx context.Context, q tool.SearchQuery) (*http
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(youAPIKeyHeader, p.apiKey)
 	} else {
-		u, err := url.Parse(p.endpoint)
-		if err != nil {
-			return nil, err
-		}
-		vals := u.Query()
-		vals.Set("query", query)
+		args := map[string]any{"query": query}
 		if q.Limit > 0 {
-			vals.Set("count", strconv.Itoa(q.Limit))
+			args["count"] = q.Limit
 		}
 		if q.Freshness != "" {
-			vals.Set("freshness", q.Freshness)
+			args["freshness"] = q.Freshness
 		}
-		u.RawQuery = vals.Encode()
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		buf, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": youMCPSearchTool, "arguments": args},
+		})
 		if err != nil {
 			return nil, err
 		}
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, p.endpoint, bytes.NewReader(buf))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Accept", "application/json")
+	if p.Keyed() {
+		req.Header.Set("Accept", "application/json")
+	} else {
+		// The MCP endpoint requires clients to accept both reply formats.
+		req.Header.Set("Accept", "application/json, text/event-stream")
+	}
 	req.Header.Set("User-Agent", youUserAgent)
 	return req, nil
+}
+
+// youMCPReply is the subset of a JSON-RPC tools/call reply this adapter reads.
+type youMCPReply struct {
+	Result *struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		StructuredContent json.RawMessage `json:"structuredContent"`
+		IsError           bool            `json:"isError"`
+	} `json:"result"`
+	Error json.RawMessage `json:"error"`
+}
+
+// unwrapYouMCP extracts the search JSON from a keyless MCP reply. A tool error
+// (isError) that reports rate limiting becomes a *YouRateLimitError with the
+// default cooldown, since the MCP reply carries no Retry-After. Any other
+// JSON-RPC or tool error maps to tool.ErrSearchBackendDown.
+func unwrapYouMCP(body []byte, contentType string) ([]byte, error) {
+	down := func(what string) error {
+		return fmt.Errorf("search: you.com MCP %s: %w", what, tool.ErrSearchBackendDown)
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "text/event-stream") {
+		body = youMCPSSEData(body)
+	}
+	var reply youMCPReply
+	if err := json.Unmarshal(body, &reply); err != nil {
+		return nil, down("reply is not JSON")
+	}
+	if len(reply.Error) > 0 && string(reply.Error) != "null" {
+		return nil, down("returned an error")
+	}
+	if reply.Result == nil {
+		return nil, down("reply has no result")
+	}
+	text := ""
+	for _, c := range reply.Result.Content {
+		if c.Type == "text" {
+			text = c.Text
+			break
+		}
+	}
+	if reply.Result.IsError {
+		if strings.Contains(strings.ToLower(text), "rate limit") {
+			return nil, &YouRateLimitError{RetryAfter: youDefaultRetryAfter}
+		}
+		return nil, down("tool reported an error")
+	}
+	if sc := reply.Result.StructuredContent; len(sc) > 0 && string(sc) != "null" {
+		return sc, nil
+	}
+	if text == "" {
+		return nil, down("reply has no content")
+	}
+	return []byte(text), nil
+}
+
+// youMCPSSEData returns the data of the first server-sent event that carries a
+// JSON-RPC message, joining multi-line data fields.
+func youMCPSSEData(raw []byte) []byte {
+	var data []string
+	flush := func() []byte {
+		if len(data) == 0 {
+			return nil
+		}
+		joined := strings.Join(data, "\n")
+		data = nil
+		if strings.Contains(joined, "\"jsonrpc\"") {
+			return []byte(joined)
+		}
+		return nil
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		switch {
+		case line == "":
+			if ev := flush(); ev != nil {
+				return ev
+			}
+		case strings.HasPrefix(line, "data:"):
+			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+		}
+	}
+	return flush()
 }
 
 // cooldown returns how long remains on an active Retry-After window.

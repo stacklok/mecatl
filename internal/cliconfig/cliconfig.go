@@ -269,6 +269,7 @@ func (*ProviderFlags) applyResolvedAPIKeys(cfg *app.Config, keys ResolvedCredent
 	cfg.TypesafeAPIKey = keys.Typesafe
 	cfg.ExaAPIKey = keys.Exa
 	cfg.BraveAPIKey = keys.Brave
+	cfg.YouAPIKey = keys.You
 	cfg.WebSearchAPIKey = keys.WebSearch
 }
 
