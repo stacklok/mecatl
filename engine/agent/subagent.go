@@ -4579,7 +4579,7 @@ func forkChildInitialContext(ctx context.Context, child *Engine, instructions en
 	// Project guidance the probe re-reads is discarded so edited files
 	// never leak into the child; only its own contributors are kept.
 	var probe session.InstructionSnapshot
-	rendered, err := engineprompt.Assemble(ctx, engineprompt.BindRun(instructions), &probe, child.deps.ProjectInstructionMaxBytes)
+	rendered, err := engineprompt.AssembleInitial(ctx, engineprompt.BindRun(instructions), &probe, child.deps.ProjectInstructionMaxBytes)
 	if err != nil {
 		return session.InitialContext{}
 	}

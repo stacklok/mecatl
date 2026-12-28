@@ -229,13 +229,15 @@ type Deps struct {
 	// Instructions assembles the turn-0 instruction messages frozen into the
 	// session's InitialContext; nil → prompt.RootAssembler (root-only AGENTS.md /
 	// CLAUDE.md, the v1 default).
-	Instructions               prompt.InstructionAssembler
+	Instructions prompt.InstructionAssembler
+	// ProjectInstructionMaxBytes bounds project-instruction content and metadata
+	// budget per session; non-positive values default to
+	// prompt.DefaultProjectInstructionMaxBytes.
 	ProjectInstructionMaxBytes int
 	// ProjectIngestionDenied reports that the current configuration does not
-	// admit workspace-authored (project-tier) instructions; see
-	// initRunInstructions. Its zero value (admitted) keeps unit tests and
-	// embedders that predate the field unchanged; host composition always sets
-	// it to !projectIngestionAdmitted.
+	// admit workspace-authored (project-tier) instructions. Its zero value
+	// admits project instructions; host composition sets it to
+	// !projectIngestionAdmitted.
 	ProjectIngestionDenied bool
 	// CommandExpander rewrites a raw user prompt into the text the model sees,
 	// expanding slash-command invocations (e.g. "/review foo.go") against the
@@ -3157,7 +3159,7 @@ func (r *Run) admitInstruction(meta session.InstructionMeta) bool {
 	if !r.targetedInstructions {
 		return false
 	}
-	return prompt.AdmitPersistedInstruction(r.instructionAssembly, meta)
+	return prompt.AdmitNestedInstruction(r.instructionAssembly, meta)
 }
 
 // instructionSourceFilter returns a memoized source-admission predicate for
@@ -3181,7 +3183,7 @@ func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bo
 		if sourceID == "" {
 			meta.NoticeKind = session.InstructionNoticeOther
 		}
-		keep := prompt.AdmitPersistedInstruction(instructions, meta)
+		keep := prompt.AdmitNestedInstruction(instructions, meta)
 		cache[sourceID] = keep
 		return keep
 	}
@@ -3192,7 +3194,6 @@ func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bo
 // when project ingestion is denied only explicitly user-tier, non-project
 // guidance and source-less harness notices survive; when admitted, project
 // guidance and source-keyed notices must still be claimed by a current source.
-// A nil predicate (no assembler) rejects everything.
 func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) func(session.InitialContextFragment) bool {
 	if assembly == nil {
 		return nil
@@ -3281,15 +3282,13 @@ func stripUnavailableEntries(snapshot *session.InstructionSnapshot) bool {
 	return len(snapshot.Entries) != before
 }
 
-// prepareSnapshotForTurn0Assembly assembles turn-0 instructions against a
-// fresh snapshot holding no root or transient entries (only prior's
-// replace-mode winner), so persisted nested content can never starve or alter
-// root truncation. It then re-seeds admitted persisted nested deliveries from
-// messages and merges prior's non-root visited scopes, admitted negative
-// probes, and metadata exhaustion within the metadata budget.
+// prepareSnapshotForTurn0Assembly assembles turn-0 instructions against a fresh
+// snapshot carrying only prior's replace-mode winner, so persisted nested
+// content cannot alter root truncation, then re-seeds admitted nested state
+// from messages and prior within the metadata budget.
 func (r *Run) prepareSnapshotForTurn0Assembly(ctx context.Context, assembly prompt.InstructionAssembler, messages []session.Message, prior session.InstructionSnapshot, limit int, keepNested func(string) bool) ([]prompt.RenderedInstruction, session.InstructionSnapshot, error) {
 	fresh := session.InstructionSnapshot{ReplaceWinner: prior.ReplaceWinner}
-	rendered, aerr := prompt.Assemble(ctx, assembly, &fresh, limit)
+	rendered, aerr := prompt.AssembleInitial(ctx, assembly, &fresh, limit)
 	r.seedPersistedInstructionScopes(messages, &fresh, limit)
 	used := fresh.MetadataBytes()
 	for scope := range prior.VisitedScopes {
@@ -3452,9 +3451,7 @@ func stampMidRunFragments(frags, prior []session.InitialContextFragment, runID s
 // reloadInitialContext re-assembles and freezes the turn-0 prefix after
 // automatic compaction rewrote history, so the compacted session continues from
 // current starting guidance. It is fail-soft: an assembly error keeps the
-// existing context. Carried-forward nested deliveries in the conversation are
-// untouched, and runStartPositiveDigests is deliberately not refreshed, so
-// guidance edited during the run earns no guardrail authority until a fresh run.
+// existing context. runStartPositiveDigests is deliberately not refreshed.
 func (e *Engine) reloadInitialContext(ctx context.Context, r *Run, sess *session.Session) {
 	if r.instructionAssembly == nil {
 		return
@@ -3765,7 +3762,7 @@ func warnLimitedProjectFragments(ctx context.Context, r *Run) bool {
 		if frag.Meta.Provenance != prompt.InstructionProvenanceProject {
 			continue
 		}
-		if !frag.HasGuidance {
+		if frag.Meta.IsNotice() {
 			if frag.Meta.NoticeKind == session.InstructionNoticeContentBudget || frag.Meta.NoticeKind == session.InstructionNoticeMetadataBudget {
 				diagLimited = true
 			}
@@ -3839,7 +3836,7 @@ func instructionScopeWarnings(prior, snapshot session.InstructionSnapshot) (limi
 
 func instructionOmissionWarning(frags []session.InitialContextFragment) bool {
 	for _, frag := range frags {
-		if frag.Meta.Provenance == prompt.InstructionProvenanceProject && !frag.HasGuidance && frag.Meta.NoticeKind == session.InstructionNoticeContentBudget {
+		if frag.Meta.Provenance == prompt.InstructionProvenanceProject && frag.Meta.NoticeKind == session.InstructionNoticeContentBudget {
 			return true
 		}
 	}
@@ -3848,7 +3845,7 @@ func instructionOmissionWarning(frags []session.InitialContextFragment) bool {
 
 func warnInstructionReplacement(r *Run, warn func(string), frags []session.InitialContextFragment) {
 	for _, frag := range frags {
-		if frag.Meta.Provenance != prompt.InstructionProvenanceProject || frag.HasGuidance {
+		if frag.Meta.Provenance != prompt.InstructionProvenanceProject {
 			continue
 		}
 		switch frag.Meta.NoticeKind {

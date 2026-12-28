@@ -58,9 +58,10 @@ type MemoryIndexAssembler struct {
 // Compile-time assertion that MemoryIndexAssembler satisfies the interface.
 var _ InstructionAssembler = MemoryIndexAssembler{}
 
-// Assemble renders the capped tier-0 index into one user-tier item under the
-// memory-index fence; the project-instruction budget does not apply.
-func (a MemoryIndexAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]InstructionItem, error) {
+// AssembleInitial renders the capped tier-0 index into one user-tier
+// instruction under the memory-index fence; the project-instruction budget does
+// not apply.
+func (a MemoryIndexAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	if a.Src == nil {
 		return nil, nil
 	}
@@ -77,7 +78,7 @@ func (a MemoryIndexAssembler) Assemble(ctx context.Context, _ *session.Instructi
 	if text == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser, Body: text, HasGuidance: true}}, nil
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser, Text: text}}, nil
 }
 
 func (a MemoryIndexAssembler) maxEntries() int {

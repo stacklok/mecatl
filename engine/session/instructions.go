@@ -152,13 +152,18 @@ func NormalizeInstructionTrustTier(t InstructionTrustTier) InstructionTrustTier 
 }
 
 // InitialContextFragment is one assembled, provider-ready turn-0 instruction
-// message together with the trust tier that admitted it. Meta.Provenance is
-// its single provenance field.
+// message together with the trust tier that admitted it and its structured
+// metadata.
 type InitialContextFragment struct {
-	Text        string               `json:"text"`
-	TrustTier   InstructionTrustTier `json:"trust_tier,omitempty"`
-	HasGuidance bool                 `json:"has_guidance,omitempty"`
-	Meta        InstructionMeta      `json:"meta,omitzero"`
+	Text      string               `json:"text"`
+	TrustTier InstructionTrustTier `json:"trust_tier,omitempty"`
+	Meta      InstructionMeta      `json:"meta,omitzero"`
+}
+
+// HasGuidance reports whether f carries actual instruction content rather than
+// a harness status notice or an empty omitted="true" placeholder.
+func (f InitialContextFragment) HasGuidance() bool {
+	return !f.Meta.IsNotice() && !f.Meta.Omitted && f.Text != ""
 }
 
 // InitialContext is the session's persisted turn-0 instruction prefix. It is
@@ -345,9 +350,9 @@ func (s *Session) ReplaceInitialContext(ic InitialContext) error {
 
 // InvalidateInitialContext marks the turn-0 prefix for re-assembly on the next
 // run (the manual-compaction seam) and drops root-scope (Scope ".") discovery
-// entries so the root is re-read. Fragments are retained so that run's
-// ReplaceInitialContext clears reasoning only if the content actually changed;
-// nested entries and ReplaceWinner are preserved. Like ReplaceHistoryAtBoundary
+// entries so the root is re-read. Fragments are retained, so that run's
+// ReplaceInitialContext decides reasoning invalidation; nested entries and
+// ReplaceWinner are preserved. Like ReplaceHistoryAtBoundary
 // it is legal from idle and all terminal states, and rejected from running,
 // awaiting, and authorizing and while a workspace enrollment is pending.
 func (s *Session) InvalidateInitialContext() error {

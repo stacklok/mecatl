@@ -48,10 +48,10 @@ func checkHarnessCommandAgreement(ctx context.Context, binding server.CommandSou
 }
 
 type partialHarnessInstructions struct {
-	items []prompt.InstructionItem
+	items []prompt.RenderedInstruction
 }
 
-func (p partialHarnessInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (p partialHarnessInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	return p.items, fs.ErrPermission
 }
 
@@ -84,13 +84,13 @@ func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
 		{name: "preserve user denies tier name", prov: "user", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inner := partialHarnessInstructions{items: []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: tc.prov}, Body: "PARTIAL-GUIDANCE", HasGuidance: true}}}
+			inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: tc.prov}, Text: "PARTIAL-GUIDANCE"}}}
 			a := fixedInstructionAssembler{inner: inner, provenance: tc.policy, projectAdmitted: tc.admitted}
-			items, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+			items, err := a.AssembleInitial(t.Context(), &session.InstructionSnapshot{}, 65536)
 			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || (len(items) == 1) != tc.wantMessage {
 				t.Fatalf("partial admission: items=%v err=%v", items, err)
 			}
-			if tc.wantMessage && (items[0].Body != "PARTIAL-GUIDANCE" || items[0].TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
+			if tc.wantMessage && (items[0].Text != "PARTIAL-GUIDANCE" || items[0].TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
 				t.Fatalf("partial contribution changed: %+v", items)
 			}
 		})

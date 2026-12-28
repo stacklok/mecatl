@@ -35,8 +35,8 @@ func (t manifestTool) Advertised() tool.ToolSpec {
 
 type customManifestInstructions struct{ secret string }
 
-func (a customManifestInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: "custom secret " + a.secret}}, nil
+func (a customManifestInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: "custom secret " + a.secret}}, nil
 }
 
 type manifestSink struct {

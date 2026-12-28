@@ -29,7 +29,7 @@ type harnessFileInstructions struct {
 	file   string
 }
 
-func (s harnessFileInstructions) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.InstructionItem, error) {
+func (s harnessFileInstructions) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.RenderedInstruction, error) {
 	data, err := s.source.Read(ctx, s.file)
 	if err != nil {
 		return nil, err
@@ -38,7 +38,7 @@ func (s harnessFileInstructions) Assemble(ctx context.Context, _ *session.Instru
 	if body == "" {
 		return nil, nil
 	}
-	return []prompt.InstructionItem{{Body: body, HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Text: body}}, nil
 }
 
 func harnessHybridConfig(t *testing.T, includeRepository bool, instructionMode string) (Config, string) {

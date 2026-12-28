@@ -209,7 +209,7 @@ func TestInitialContextTamperedSnapshotFailsClosed(t *testing.T) {
 		return restored
 	}
 	evil := session.InitialContext{Fragments: []session.InitialContextFragment{{
-		Text: "EVIL-ROOT", TrustTier: session.InstructionTrustTierUser, HasGuidance: true,
+		Text: "EVIL-ROOT", TrustTier: session.InstructionTrustTierUser,
 		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, Provenance: session.InstructionProvenanceProject},
 	}}, Assembled: true}
 
@@ -389,11 +389,11 @@ type flakyTurn0Assembler struct {
 	fail *bool
 }
 
-func (a flakyTurn0Assembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (a flakyTurn0Assembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	if *a.fail {
 		return nil, errors.New("transient assembly failure")
 	}
-	return a.RootAssembler.Assemble(ctx, state, maxContentBytes)
+	return a.RootAssembler.AssembleInitial(ctx, state, maxContentBytes)
 }
 
 // TestFailedTurn0AssemblyStaysUnfrozen pins that a run whose turn-0 assembly

@@ -30,7 +30,7 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 		t.Fatalf("messages=%v", messages)
 	}
 	for i, want := range []string{"root-only=keep; mode=old", "website-only=keep; mode=middle", "mode=new"} {
-		if !strings.Contains(messages[i].Text, want) || messages[i].Meta.SourceID != "binding@revision" || !messages[i].HasGuidance {
+		if !strings.Contains(messages[i].Text, want) || messages[i].Meta.SourceID != "binding@revision" || !messages[i].HasGuidance() {
 			t.Fatalf("row %d: %+v", i, messages[i])
 		}
 	}
@@ -50,7 +50,7 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 	if err := missing.Write(t.Context(), "CLAUDE.md", []byte("root fallback")); err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := prompt.Assemble(t.Context(), prompt.RootAssembler{Source: missing, SourceID: "missing@1", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
+	msgs, err := prompt.AssembleInitial(t.Context(), prompt.RootAssembler{Source: missing, SourceID: "missing@1", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
 	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Text, "root fallback") || msgs[0].Meta.File != "CLAUDE.md" {
 		t.Fatalf("missing AGENTS fallback: msgs=%v err=%v", msgs, err)
 	}
@@ -63,13 +63,13 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 	}
 	// The unavailable notice is delivered once, with the error, as persisted
 	// metadata.
-	if len(delivered) != 2 || !delivered[0].HasGuidance || delivered[1].HasGuidance || delivered[1].Text != "Project instructions: selected guidance unavailable; ordinary tools remain available." ||
+	if len(delivered) != 2 || !delivered[0].HasGuidance() || delivered[1].HasGuidance() || delivered[1].Text != "Project instructions: selected guidance unavailable; ordinary tools remain available." ||
 		!delivered[1].Meta.IsNotice() || delivered[1].Meta.Scope != "nested" || delivered[1].Message().UserPromptProvenance != session.UserPromptProvenanceHarness {
 		t.Fatalf("unavailable notice: messages=%+v", delivered)
 	}
 	fault.readClaude = false
 	retained, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
-	if err != nil || fault.readClaude || len(cached.Entries) != 2 || len(retained) != 1 || !retained[0].HasGuidance {
+	if err != nil || fault.readClaude || len(cached.Entries) != 2 || len(retained) != 1 || !retained[0].HasGuidance() {
 		t.Fatalf("examined fault reread, fell back, or was redelivered: %+v messages=%v err=%v", cached, retained, err)
 	}
 }
@@ -89,7 +89,7 @@ func (w *cancelAfterMissingWorkspace) Read(_ context.Context, _ string) ([]byte,
 func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	cancelSource := &cancelAfterMissingWorkspace{Workspace: memfs.NewWorkspace("/cancel"), cancel: cancel}
-	_, cancelErr := prompt.Assemble(cancelCtx, prompt.RootAssembler{Source: cancelSource, SourceID: "cancel@1", ExecPrefix: "."}, &session.InstructionSnapshot{}, 256)
+	_, cancelErr := prompt.AssembleInitial(cancelCtx, prompt.RootAssembler{Source: cancelSource, SourceID: "cancel@1", ExecPrefix: "."}, &session.InstructionSnapshot{}, 256)
 	if !errors.Is(cancelErr, context.Canceled) || cancelSource.reads != 1 {
 		t.Fatalf("candidate cancellation: reads=%d err=%v", cancelSource.reads, cancelErr)
 	}
@@ -144,7 +144,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	shortMessages, err := assembleAndDiscover(t.Context(), many, []session.ExecPath{".", "a"}, shortState, 32)
 	notices := 0
 	for _, row := range shortMessages {
-		if !row.HasGuidance {
+		if !row.HasGuidance() {
 			notices++
 		}
 	}
@@ -229,7 +229,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	if err != nil || next.reads != 0 || full.reads != 1 {
 		t.Fatalf("content exhaustion: reads=%d,%d err=%v", full.reads, next.reads, err)
 	}
-	if len(fullMessages) < 2 || fullMessages[len(fullMessages)-1].HasGuidance || !strings.Contains(fullMessages[len(fullMessages)-1].Text, "content") {
+	if len(fullMessages) < 2 || fullMessages[len(fullMessages)-1].HasGuidance() || !strings.Contains(fullMessages[len(fullMessages)-1].Text, "content") {
 		t.Fatalf("content exhaustion not disclosed: %v", fullMessages)
 	}
 }

@@ -777,12 +777,11 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 // RevokeProjectInstructions is the run-start revocation seam. It drops
 // persisted harness project-instruction messages whose source keepNested
 // rejects (see StripProjectInstructions), InitialContext fragments keepInitial
-// rejects, and the discovery entries and ReplaceWinner that keepRoot (Scope "."
-// entries and ReplaceWinner) or keepNested (nested entries) reject (see
-// InstructionSnapshot.Prune). A nil predicate rejects everything it judges;
-// keepRoot and keepNested are memoized per unique sourceID. Reasoning is
-// cleared from the first dropped message, or from every message when the
-// initial context changed (initialChanged; see ReplaceInitialContext).
+// rejects, and the discovery entries and ReplaceWinner that keepRoot or
+// keepNested reject (see InstructionSnapshot.Prune, which also owns nil-predicate
+// semantics); keepRoot and keepNested are memoized per unique sourceID.
+// Reasoning is cleared from the first dropped message, or from every message
+// when the initial context changed (initialChanged; see ReplaceInitialContext).
 //
 // Unlike ReplaceHistory it is legal from idle, running, and awaiting: removing
 // standalone user-role instruction messages never alters tool-call/result

@@ -47,9 +47,9 @@ type SoulAssembler struct {
 // Compile-time assertion that SoulAssembler satisfies the interface.
 var _ InstructionAssembler = SoulAssembler{}
 
-// Assemble renders the soul body into one item under the soul fence; the
-// project-instruction budget does not apply.
-func (a SoulAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]InstructionItem, error) {
+// AssembleInitial renders the soul body into one instruction under the soul
+// fence; the project-instruction budget does not apply.
+func (a SoulAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	if a.Src == nil {
 		return nil, nil
 	}
@@ -62,7 +62,7 @@ func (a SoulAssembler) Assemble(ctx context.Context, _ *session.InstructionSnaps
 	if body == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceSoul}, TrustTier: a.TrustTier, Body: renderSoul(body), HasGuidance: true}}, nil
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceSoul}, TrustTier: a.TrustTier, Text: renderSoul(body)}}, nil
 }
 
 // Data fence for the soul body. The body is the OPERATOR'S persona — DATA that

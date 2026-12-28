@@ -61,9 +61,9 @@ type UserModelAssembler struct {
 // Compile-time assertion that UserModelAssembler satisfies the interface.
 var _ InstructionAssembler = UserModelAssembler{}
 
-// Assemble renders the capped user-model into one user-tier item under the
-// user-model fence; the project-instruction budget does not apply.
-func (a UserModelAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]InstructionItem, error) {
+// AssembleInitial renders the capped user-model into one user-tier instruction
+// under the user-model fence; the project-instruction budget does not apply.
+func (a UserModelAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	if a.Src == nil {
 		return nil, nil
 	}
@@ -80,7 +80,7 @@ func (a UserModelAssembler) Assemble(ctx context.Context, _ *session.Instruction
 	if text == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceUserModel}, TrustTier: session.InstructionTrustTierUser, Body: text, HasGuidance: true}}, nil
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceUserModel}, TrustTier: session.InstructionTrustTierUser, Text: text}}, nil
 }
 
 func (a UserModelAssembler) maxEntries() int {

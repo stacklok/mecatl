@@ -36,9 +36,9 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 
 	render := func(a prompt.InstructionAssembler) string {
 		t.Helper()
-		msgs, err := prompt.Assemble(ctx, a, nil, 0)
+		msgs, err := prompt.AssembleInitial(ctx, a, nil, 0)
 		if err != nil {
-			t.Fatalf("Assemble: %v", err)
+			t.Fatalf("AssembleInitial: %v", err)
 		}
 		if len(msgs) != 1 {
 			t.Fatalf("expected exactly one assembled message, got %d", len(msgs))

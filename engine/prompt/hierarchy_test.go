@@ -41,10 +41,10 @@ func (w *faultingHierarchyWorkspace) Read(ctx context.Context, name string) ([]b
 	return w.Workspace.Read(ctx, name)
 }
 
-// assembleAndDiscover runs turn-0 Assemble and then DiscoverScopes for
+// assembleAndDiscover runs turn-0 AssembleInitial and then DiscoverScopes for
 // directories, concatenating their output the way one run delivers it.
 func assembleAndDiscover(ctx context.Context, a prompt.InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
-	rendered, err := prompt.Assemble(ctx, a, state, maxContentBytes)
+	rendered, err := prompt.AssembleInitial(ctx, a, state, maxContentBytes)
 	if err != nil {
 		return rendered, err
 	}

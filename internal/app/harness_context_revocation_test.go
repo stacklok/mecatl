@@ -56,7 +56,7 @@ func TestCombineDeselectedSourceInstructionsRevokedOnResume(t *testing.T) {
 		"GONE-RULES": {InstructionKey: session.InstructionKey{SourceID: "gone", Directory: "engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: 10},
 	}
 	both := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{source("kept"), source("gone")}}
-	if !prompt.AdmitPersistedInstruction(both, persisted["GONE-RULES"]) {
+	if !prompt.AdmitNestedInstruction(both, persisted["GONE-RULES"]) {
 		t.Fatal("selected source rejected its own persisted instruction")
 	}
 	deselected := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{source("kept")}}
@@ -75,7 +75,7 @@ func TestProjectAdmissionRevocationStripsScopedInstructions(t *testing.T) {
 	for _, policy := range []HarnessProvenancePolicy{{Fixed: harnessProjectTier}, {PreserveAllowed: []string{harnessProjectTier}}} {
 		t.Run(fmt.Sprintf("%+v", policy), func(t *testing.T) {
 			fixed := fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, provenance: policy, projectAdmitted: true}
-			if !fixed.TargetScoped() || !prompt.AdmitPersistedInstruction(fixed, meta) {
+			if !fixed.TargetScoped() || !prompt.AdmitNestedInstruction(fixed, meta) {
 				t.Fatal("admitted project source must discover and admit its scopes")
 			}
 			fixed.projectAdmitted = false
@@ -97,13 +97,13 @@ func TestProjectAdmissionRevocationStripsScopedInstructions(t *testing.T) {
 // scopedProjectRootsOnly cannot see through.
 type opaqueScopedAssembler struct{ inner prompt.RootAssembler }
 
-func (a opaqueScopedAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
-	return a.inner.Assemble(ctx, state, maxContentBytes)
+func (a opaqueScopedAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
+	return a.inner.AssembleInitial(ctx, state, maxContentBytes)
 }
 
 func (a opaqueScopedAssembler) TargetScoped() bool { return a.inner.TargetScoped() }
 
-func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	return a.inner.DiscoverScopes(ctx, directories, state, maxContentBytes)
 }
 
@@ -167,17 +167,18 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 // InstructionKey of its own.
 type unkeyedProjectAssembler struct{ body string }
 
-func (a unkeyedProjectAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Body: a.body, HasGuidance: true}}, nil
+func (a unkeyedProjectAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Text: a.body}}, nil
 }
 
-// TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip pins that the root
-// entry fixedInstructionAssembler keys for an unkeyed source carries a valid
-// Directory, so sessnap restores it instead of failing it closed.
+// TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip pins that the root key
+// fixedInstructionAssembler stamps for an unkeyed source carries a valid
+// Directory, so both InitialContext and InstructionSnapshot round-trip through
+// sessnap instead of failing closed.
 func TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip(t *testing.T) {
 	fixed := fixedInstructionAssembler{id: "custom", inner: unkeyedProjectAssembler{body: "CUSTOM-ROOT"}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true}
 	state := &session.InstructionSnapshot{}
-	rendered, err := prompt.Assemble(t.Context(), fixed, state, 65536)
+	rendered, err := prompt.AssembleInitial(t.Context(), fixed, state, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,10 +186,8 @@ func TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip(t *testing.T) {
 	if len(rendered) != 1 || rendered[0].Meta.InstructionKey != key {
 		t.Fatalf("rendered = %+v, want one fragment keyed %+v", rendered, key)
 	}
-	want, ok := state.Entries[key]
-	if !ok || want.Bytes != len("CUSTOM-ROOT") {
-		t.Fatalf("state entries = %+v, want %+v", state.Entries, key)
-	}
+	want := session.InstructionEntry{Bytes: len("CUSTOM-ROOT"), Examined: true}
+	state.Entries = map[session.InstructionKey]session.InstructionEntry{key: want}
 
 	sess := session.New("unkeyed", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "test"}, session.Limits{}, time.Unix(1, 0))
 	sess.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{rendered[0].InitialContextFragment()}, ProjectAdmitted: true, Assembled: true})
@@ -248,7 +247,7 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 	first, release := generation()
 	run := prompt.BindRun(first)
 	state := &session.InstructionSnapshot{}
-	if _, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil {
+	if _, err := prompt.AssembleInitial(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
 	delivered, err := prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
@@ -272,15 +271,15 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 	}
 	run = prompt.BindRun(second)
 	state = &session.InstructionSnapshot{}
-	if _, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil {
+	if _, err := prompt.AssembleInitial(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	if !prompt.AdmitPersistedInstruction(run, meta) {
+	if !prompt.AdmitNestedInstruction(run, meta) {
 		t.Fatalf("persisted instruction not admitted with stable SourceID (was %q)", meta.SourceID)
 	}
 	stale := meta
 	stale.SourceID = "root:stale"
-	if prompt.AdmitPersistedInstruction(run, stale) {
+	if prompt.AdmitNestedInstruction(run, stale) {
 		t.Fatal("unknown source admitted after restart")
 	}
 	if state.Entries == nil {

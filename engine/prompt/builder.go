@@ -379,30 +379,6 @@ func firstLine(s string) string {
 // per directory and avoids duplicated/conflicting guidance when both files exist.
 var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}
 
-// DiscoverInstructions selects one source-relative directory. Callers assemble
-// ancestor chains with RootAssembler, which owns retention and byte accounting.
-func DiscoverInstructions(ctx context.Context, source tool.WorkspaceReader, directory session.SourcePath) ([]RenderedInstruction, error) {
-	if !validInstructionDirectory(string(directory)) {
-		return nil, fmt.Errorf("invalid instruction directory")
-	}
-	found, file, text, err := readInstructionScope(ctx, source, directory)
-	if err != nil || !found {
-		return nil, err
-	}
-	meta := session.InstructionMeta{
-		InstructionKey: session.InstructionKey{Directory: directory, Scope: session.ExecPath(directory)},
-		File:           session.ExecPath(file),
-		Bytes:          len(text),
-		Provenance:     InstructionProvenanceProject,
-	}
-	return []RenderedInstruction{{
-		Text:        renderProjectInstructions(string(meta.File), string(meta.Scope), false, false, text),
-		TrustTier:   session.InstructionTrustTierProject,
-		HasGuidance: true,
-		Meta:        meta,
-	}}, nil
-}
-
 func readInstructionScope(ctx context.Context, source tool.WorkspaceReader, directory session.SourcePath) (bool, session.SourcePath, string, error) {
 	for _, f := range instructionFiles {
 		if err := ctx.Err(); err != nil {

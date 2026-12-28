@@ -33,7 +33,7 @@ func renderTurn0Fragments(t *testing.T) []session.Message {
 			Key: "pref/runner", Value: "gotestsum", Description: "preferred test runner",
 		}}}},
 	)
-	rendered, err := prompt.Assemble(context.Background(), asm, nil, 65536)
+	rendered, err := prompt.AssembleInitial(context.Background(), asm, nil, 65536)
 	if err != nil {
 		t.Fatalf("assemble turn-0 fragments: %v", err)
 	}
@@ -234,9 +234,9 @@ type countingAssembler struct {
 	msg    string
 }
 
-func (a *countingAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (a *countingAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	a.called++
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: a.msg}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: a.msg}}, nil
 }
 
 func countInjected(sess *session.Session) int {
@@ -253,7 +253,7 @@ func countInjected(sess *session.Session) int {
 // buildRequest's once-per-run fragment assembly.
 type erroringAssembler struct{ err error }
 
-func (a erroringAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (a erroringAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	return nil, a.err
 }
 

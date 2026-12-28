@@ -376,15 +376,20 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name             string
+		text             string
 		partial, omitted bool
 	}{
-		{"partial", true, false},
-		{"omitted", false, true},
+		{"partial", "guidance", true, false},
+		{"omitted", `<project-instructions scope="." truncated="true" omitted="true"></project-instructions>`, false, true},
 	} {
-		warned, contentLimited := runCheck("guidance", session.InitialContextFragment{
-			HasGuidance: true,
-			Meta:        session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}, Partial: tc.partial, Omitted: tc.omitted},
-		})
+		frag := session.InitialContextFragment{
+			Text: tc.text,
+			Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}, Partial: tc.partial, Omitted: tc.omitted},
+		}
+		if tc.omitted && frag.HasGuidance() {
+			t.Fatalf("omitted fragment must not report HasGuidance")
+		}
+		warned, contentLimited := runCheck(tc.text, frag)
 		if !warned || !contentLimited {
 			t.Fatalf("%s guidance row: warned=%v contentLimited=%v, want true/true", tc.name, warned, contentLimited)
 		}
@@ -397,7 +402,7 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 	}
 	if warned, contentLimited := runCheck(
 		"soul",
-		session.InitialContextFragment{HasGuidance: true, Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul, Partial: true}},
+		session.InitialContextFragment{Text: "soul", Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul, Partial: true}},
 	); warned || contentLimited {
 		t.Fatalf("non-project partial row: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
 	}

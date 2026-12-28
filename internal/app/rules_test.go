@@ -153,7 +153,7 @@ func TestBuildInstructionAssemblerRulesOrdering(t *testing.T) {
 	rulesSrc := staticRulesSource{rules: []prompt.Rule{{Name: "testing", Body: "RULES-MARKER"}}}
 
 	asm := buildInstructionAssembler(memfs.NewWorkspace("/ws"), rulesSrc, soulSrc, session.InstructionTrustTierUser, nil, nil, false)
-	msgs, err := prompt.Assemble(ctx, asm, &session.InstructionSnapshot{}, 65536)
+	msgs, err := prompt.AssembleInitial(ctx, asm, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestBuildInstructionAssemblerRulesOrdering(t *testing.T) {
 	}
 	// A nil rulesSrc must NOT include the rules header.
 	noRules := buildInstructionAssembler(memfs.NewWorkspace("/ws"), nil, soulSrc, session.InstructionTrustTierUser, nil, nil, false)
-	msgs2, err := prompt.Assemble(ctx, noRules, &session.InstructionSnapshot{}, 65536)
+	msgs2, err := prompt.AssembleInitial(ctx, noRules, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}

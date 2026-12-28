@@ -120,9 +120,9 @@ func sourceInitialContext() session.InitialContext {
 		Assembled:       true,
 		ProjectAdmitted: true,
 		Fragments: []session.InitialContextFragment{
-			{Text: "WS-A-ROOT-PROJECT", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject}, TrustTier: session.InstructionTrustTierProject, HasGuidance: true},
-			{Text: "WS-A-RULES", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules}, TrustTier: session.InstructionTrustTierProject, HasGuidance: true},
-			{Text: "WS-A-MEMORY-INDEX", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser, HasGuidance: true},
+			{Text: "WS-A-ROOT-PROJECT", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject}, TrustTier: session.InstructionTrustTierProject},
+			{Text: "WS-A-RULES", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules}, TrustTier: session.InstructionTrustTierProject},
+			{Text: "WS-A-MEMORY-INDEX", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser},
 		},
 	}
 }

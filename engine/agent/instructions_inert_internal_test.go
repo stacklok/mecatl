@@ -13,8 +13,8 @@ import (
 
 type fixedInstructions struct{}
 
-func (fixedInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: "global guidance"}}, nil
+func (fixedInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: "global guidance"}}, nil
 }
 
 func TestInertRootAssemblerDoesNotTrackScopesOrAddProtocol(t *testing.T) {
@@ -111,16 +111,16 @@ func TestHierarchyEmptyGlobalContributorRunsOnceAcrossScopes(t *testing.T) {
 
 type countingEmptyInstructions struct{ calls *int }
 
-func (c countingEmptyInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (c countingEmptyInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	*c.calls++
 	return nil, nil
 }
 
 type countingGlobalInstructions struct{ calls *int }
 
-func (c countingGlobalInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (c countingGlobalInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	*c.calls++
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul}, Body: "global guidance", HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul}, Text: "global guidance"}}, nil
 }
 
 func TestInertRootInMultiKeepsGlobalContributor(t *testing.T) {

@@ -20,8 +20,8 @@ func assembledInitialContext() session.InitialContext {
 		Fragments: []session.InitialContextFragment{
 			{
 				Text:      "<project-instructions>root</project-instructions>",
-				TrustTier: session.InstructionTrustTierProject, HasGuidance: true,
-				Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 4, Provenance: session.InstructionProvenanceProject},
+				TrustTier: session.InstructionTrustTierProject,
+				Meta:      session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 4, Provenance: session.InstructionProvenanceProject},
 			},
 			{Text: "soul", TrustTier: session.InstructionTrustTierUser, Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul}},
 		},
@@ -94,7 +94,7 @@ func TestInstructionStateRoundTripIsDeterministic(t *testing.T) {
 	}
 	ic := restored.InitialContext()
 	want := assembledInitialContext()
-	if !ic.EqualContent(want) || !ic.Assembled || !ic.ProjectAdmitted || ic.Fragments[0].Meta != want.Fragments[0].Meta || !ic.Fragments[0].HasGuidance {
+	if !ic.EqualContent(want) || !ic.Assembled || !ic.ProjectAdmitted || ic.Fragments[0].Meta != want.Fragments[0].Meta || !ic.Fragments[0].HasGuidance() {
 		t.Fatalf("InitialContext = %+v", ic)
 	}
 	snap := restored.InstructionSnapshot()

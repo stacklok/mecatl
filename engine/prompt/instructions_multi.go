@@ -45,30 +45,31 @@ func (m MultiAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	return false
 }
 
-// Assemble combines each contributor's items within one snapshot budget.
-func (m MultiAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]InstructionItem, error) {
-	return m.combine(state, maxContentBytes, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]InstructionItem, error) {
-		return AssembleItems(ctx, a, state, maxContentBytes)
+// AssembleInitial combines each contributor's turn-0 instructions within one
+// snapshot budget.
+func (m MultiAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+	return m.combine(state, maxContentBytes, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+		return AssembleInitial(ctx, a, state, maxContentBytes)
 	})
 }
 
 // DiscoverScopes combines each contributor's newly discovered scopes within
 // one snapshot budget.
-func (m MultiAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]InstructionItem, error) {
-	return m.combine(state, maxContentBytes, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]InstructionItem, error) {
-		return DiscoverScopeItems(ctx, a, directories, state, maxContentBytes)
+func (m MultiAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+	return m.combine(state, maxContentBytes, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+		return DiscoverScopes(ctx, a, directories, state, maxContentBytes)
 	})
 }
 
 // combine runs each contributor and collapses their omission notices: one per
 // source, or a single global notice when the shared budget cannot name them
 // all.
-func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBytes int, run func(InstructionAssembler, *session.InstructionSnapshot, int) ([]InstructionItem, error)) ([]InstructionItem, error) {
+func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBytes int, run func(InstructionAssembler, *session.InstructionSnapshot, int) ([]RenderedInstruction, error)) ([]RenderedInstruction, error) {
 	if state == nil {
 		state = &session.InstructionSnapshot{}
 	}
 	maxContentBytes = limitOrDefault(maxContentBytes)
-	var items []InstructionItem
+	var items []RenderedInstruction
 	var firstErr error
 	for _, a := range m.Assemblers {
 		child, err := run(a, state, maxContentBytes)
@@ -78,7 +79,7 @@ func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBy
 		}
 	}
 	remaining := maxContentBytes - state.MetadataBytes()
-	var kept, notices []InstructionItem
+	var kept, notices []RenderedInstruction
 	seen := make(map[string]bool)
 	global := false
 	for _, item := range items {
@@ -100,9 +101,10 @@ func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBy
 		notices = append(notices, item)
 	}
 	if global || remaining < 0 {
-		notices = []InstructionItem{{
-			Body: instructionBudgetNotice,
-			Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject},
+		notices = []RenderedInstruction{{
+			Text:      instructionBudgetNotice,
+			TrustTier: session.InstructionTrustTierUser,
+			Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject},
 		}}
 	}
 	return append(kept, notices...), firstErr

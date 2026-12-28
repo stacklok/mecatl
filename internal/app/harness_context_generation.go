@@ -97,22 +97,22 @@ func (g generationInstructions) AdmitsInstruction(meta session.InstructionMeta) 
 	return prompt.AdmitInstructionSource(bound, meta)
 }
 
-func (g generationInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (g generationInstructions) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	return prompt.AssembleItems(ctx, g.bind(state), state, maxContentBytes)
+	return prompt.AssembleInitial(ctx, g.bind(state), state, maxContentBytes)
 }
 
-func (g generationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (g generationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	return prompt.DiscoverScopeItems(ctx, g.bind(state), directories, state, maxContentBytes)
+	return prompt.DiscoverScopes(ctx, g.bind(state), directories, state, maxContentBytes)
 }
 
 // bind returns the generation-bound source and restricts state to entries of
@@ -196,16 +196,16 @@ func (g childUnmappedInstructions) AdmitsInstruction(meta session.InstructionMet
 	return meta.Scope == "." && prompt.AdmitInstructionSource(g.source, meta)
 }
 
-func (g childUnmappedInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (g childUnmappedInstructions) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	// Retain examined source-relative ancestors, but do not project paths
 	// visited only by the parent into an unmapped child workspace.
 	if state != nil {
 		state.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
 	}
-	items, err := prompt.AssembleItems(ctx, g.source, state, maxContentBytes)
-	items = append(items, prompt.InstructionItem{
+	items, err := prompt.AssembleInitial(ctx, g.source, state, maxContentBytes)
+	items = append(items, prompt.RenderedInstruction{
 		TrustTier: session.InstructionTrustTierUser,
-		Body:      "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
+		Text:      "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
 		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeUnmapped, Provenance: prompt.InstructionProvenanceProject},
 	})
 	return items, err
@@ -221,16 +221,16 @@ func (g childGenerationInstructions) BindRun() prompt.InstructionAssembler {
 	return childGenerationInstructions{generationInstructions: g.generationInstructions.BindRun().(generationInstructions)}
 }
 
-func (g childGenerationInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (g childGenerationInstructions) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
 		return nil, err
 	}
 	context.AfterFunc(ctx, release)
-	return g.generationInstructions.Assemble(ctx, state, maxContentBytes)
+	return g.generationInstructions.AssembleInitial(ctx, state, maxContentBytes)
 }
 
-func (g childGenerationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (g childGenerationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
 		return nil, err

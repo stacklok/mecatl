@@ -48,14 +48,14 @@ type RulesAssembler struct {
 // Compile-time assertion that RulesAssembler satisfies the interface.
 var _ InstructionAssembler = RulesAssembler{}
 
-// Assemble renders the discovered rules into one item under the rules fence
-// and caps; the project-instruction budget does not apply.
-func (a RulesAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]InstructionItem, error) {
+// AssembleInitial renders the discovered rules into one instruction under the
+// rules fence and caps; the project-instruction budget does not apply.
+func (a RulesAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	text := a.assembleRules(ctx)
 	if text == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceRules}, TrustTier: a.TrustTier, Body: text, HasGuidance: true}}, nil
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceRules}, TrustTier: a.TrustTier, Text: text}}, nil
 }
 
 func (a RulesAssembler) assembleRules(ctx context.Context) string {

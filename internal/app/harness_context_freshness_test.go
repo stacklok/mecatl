@@ -82,7 +82,7 @@ func TestHarnessContext_ProjectInstructionsSessionRetention(t *testing.T) {
 		}
 	}
 	a := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{fixedInstructionAssembler{inner: prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}}}
-	rendered, err := prompt.Assemble(t.Context(), a, &session.InstructionSnapshot{}, 65536)
+	rendered, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,16 +108,9 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 				harnessSeed(t, ws, "CLAUDE.md", tc.claude)
 			}
 			harnessSeed(t, ws, "nested/AGENTS.md", "NOT-ROOT")
-			assembled, err := prompt.Assemble(t.Context(), prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
+			assembled, err := prompt.AssembleInitial(t.Context(), prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
 			if err != nil {
 				t.Fatal(err)
-			}
-			discovered, err := prompt.DiscoverInstructions(t.Context(), ws, ".")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(assembled) != len(discovered) || len(assembled) == 1 && assembled[0].Text != discovered[0].Text {
-				t.Fatal("source binding changed discovery framing")
 			}
 			if tc.want == "" {
 				if len(assembled) != 0 {
@@ -133,10 +126,10 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 	ws := memfs.NewWorkspace("/fault")
 	harnessSeed(t, ws, "CLAUDE.md", "must not hide fault")
 	source := &harnessInstructionReads{Workspace: ws, fault: fs.ErrPermission}
-	if _, err := (prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}).Assemble(t.Context(), nil, 65536); !errors.Is(err, fs.ErrPermission) {
+	if _, err := (prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}).AssembleInitial(t.Context(), nil, 65536); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("real read fault became fallback: %v", err)
 	}
-	if messages, err := (prompt.RootAssembler{}).Assemble(t.Context(), nil, 65536); err != nil || len(messages) != 0 {
+	if messages, err := (prompt.RootAssembler{}).AssembleInitial(t.Context(), nil, 65536); err != nil || len(messages) != 0 {
 		t.Fatal("optional nil source changed")
 	}
 }

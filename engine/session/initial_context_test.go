@@ -14,15 +14,14 @@ func newInitialContextSession(t *testing.T) *Session {
 
 func rootFragment(source, text string) InitialContextFragment {
 	return InitialContextFragment{
-		Text:        text,
-		TrustTier:   InstructionTrustTierProject,
-		HasGuidance: true,
-		Meta:        InstructionMeta{InstructionKey: InstructionKey{SourceID: source, Directory: ".", Scope: "."}, Provenance: InstructionProvenanceProject},
+		Text:      text,
+		TrustTier: InstructionTrustTierProject,
+		Meta:      InstructionMeta{InstructionKey: InstructionKey{SourceID: source, Directory: ".", Scope: "."}, Provenance: InstructionProvenanceProject},
 	}
 }
 
 func userFragment(text string) InitialContextFragment {
-	return InitialContextFragment{Text: text, TrustTier: InstructionTrustTierUser, HasGuidance: true, Meta: InstructionMeta{Provenance: InstructionProvenanceSoul}}
+	return InitialContextFragment{Text: text, TrustTier: InstructionTrustTierUser, Meta: InstructionMeta{Provenance: InstructionProvenanceSoul}}
 }
 
 // reasoningHistory returns a fresh history whose messages all carry provider
@@ -88,11 +87,22 @@ func TestInitialContextValueMethods(t *testing.T) {
 
 	same := ic.Clone()
 	same.Assembled, same.ProjectAdmitted = false, true
-	same.Fragments[0].HasGuidance = false
 	same.Fragments[0].Meta.Bytes = 99
 	same.Fragments[0].Meta.SourceID = "other"
 	if !ic.EqualContent(same) {
-		t.Fatal("EqualContent must ignore Assembled, ProjectAdmitted, HasGuidance, and Meta other than Provenance")
+		t.Fatal("EqualContent must ignore Assembled, ProjectAdmitted, and Meta other than Provenance")
+	}
+	if !rootFragment("ws", "root").HasGuidance() {
+		t.Fatal("content fragment must report HasGuidance")
+	}
+	for name, frag := range map[string]InitialContextFragment{
+		"empty":   {Meta: InstructionMeta{Provenance: InstructionProvenanceProject}},
+		"omitted": {Text: `<project-instructions scope="." omitted="true"></project-instructions>`, Meta: InstructionMeta{Omitted: true, Provenance: InstructionProvenanceProject}},
+		"notice":  {Text: "notice", Meta: InstructionMeta{NoticeKind: InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject}},
+	} {
+		if frag.HasGuidance() {
+			t.Fatalf("%s fragment reported HasGuidance=true", name)
+		}
 	}
 	for name, mutate := range map[string]func(*InitialContext){
 		"text":       func(c *InitialContext) { c.Fragments[1].Text = "x" },

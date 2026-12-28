@@ -43,9 +43,7 @@ const (
 
 // HarnessProvenancePolicy constrains the admission tiers a source may produce.
 // Exactly one mode is required. Fixed enforces one of project, user, explicit,
-// or driver on every contribution (for instructions, Fixed sets the trust tier
-// while preserving non-project content provenance and refusing project
-// provenance on non-project tiers). PreserveAllowed retains only values from a
+// or driver on every contribution. PreserveAllowed retains only values from a
 // nonempty subset of those tiers and is reserved for trusted compatibility
 // adapters with mixed origins; rules cannot preserve or use explicit.
 type HarnessProvenancePolicy struct {
@@ -1351,9 +1349,8 @@ func (a fixedInstructionAssembler) BindRun() prompt.InstructionAssembler {
 // This source's own root (".") guidance survives excluded project admission
 // only when the source may emit a non-project tier and the guidance is not
 // project provenance. Other persisted deliveries are project-tier by
-// construction, so excluded project admission revokes them regardless of what
-// the inner source claims; nested scopes additionally require current scoped
-// discovery, while root (".") guidance does not.
+// construction, so excluded project admission revokes them; nested scopes
+// additionally require current scoped discovery.
 func (a fixedInstructionAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	if meta.SourceID == a.itemSourceID() {
 		return meta.Scope == "." && (a.projectAdmitted || (a.provenance.allowsNonProjectTier() && meta.Provenance != prompt.InstructionProvenanceProject))
@@ -1371,27 +1368,25 @@ func (a fixedInstructionAssembler) itemSourceID() string {
 	return "harness:" + string(a.id)
 }
 
-func (a fixedInstructionAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (a fixedInstructionAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	if a.projectTierBlocked() {
 		state = nil
 	}
-	return a.admit(prompt.AssembleItems(ctx, a.inner, state, maxContentBytes))
+	return a.admit(prompt.AssembleInitial(ctx, a.inner, state, maxContentBytes))
 }
 
-func (a fixedInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
-	return a.admit(prompt.DiscoverScopeItems(ctx, a.inner, directories, state, maxContentBytes))
+func (a fixedInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
+	return a.admit(prompt.DiscoverScopes(ctx, a.inner, directories, state, maxContentBytes))
 }
 
-// admit validates the inner source's provenance, drops project guidance that
-// project admission excludes, and stamps each item's trust tier: project for
-// project provenance, user for everything else and for tier-less harness
-// notices. A fixed project tier forces project provenance; a fixed non-project
-// tier keeps the item's content provenance (never the harness tier name) and
-// refuses project provenance rather than relabelling it. Preserved provenance
-// must be a known content provenance whose trust tier the policy allows.
+// admit validates the inner source's provenance against the policy, drops
+// project guidance that project admission excludes, and stamps each item's
+// trust tier: project for project-provenance guidance, user for everything else
+// and for tier-less harness notices. A fixed non-project tier keeps the item's
+// content provenance and refuses project provenance rather than relabelling it.
 // Unkeyed root guidance is keyed to this source.
-func (a fixedInstructionAssembler) admit(items []prompt.InstructionItem, err error) ([]prompt.InstructionItem, error) {
-	var out []prompt.InstructionItem
+func (a fixedInstructionAssembler) admit(items []prompt.RenderedInstruction, err error) ([]prompt.RenderedInstruction, error) {
+	var out []prompt.RenderedInstruction
 	for _, item := range items {
 		prov, keep, provErr := a.admitProvenance(item.Meta.Provenance)
 		if provErr != nil {
@@ -1506,25 +1501,25 @@ func (a policyInstructionAssembler) AdmitsInstruction(meta session.InstructionMe
 	return false
 }
 
-// Assemble renders turn-0 guidance. In replace mode the session-sticky winner
-// recorded in state.ReplaceWinner is the only source consulted, so a
+// AssembleInitial renders turn-0 guidance. In replace mode the session-sticky
+// winner recorded in state.ReplaceWinner is the only source consulted, so a
 // higher-priority source gaining guidance later never displaces it; without
 // one, the first source with guidance wins and is recorded. Either way the
 // winner is pinned for the run's later scoped discovery.
-func (a policyInstructionAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (a policyInstructionAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	if a.mode == harnessModeReplace {
 		if winner, ok := a.stickyWinner(state); ok {
 			a.runState.pin(winner)
-			items, err := prompt.AssembleItems(ctx, a.sources[winner], state, maxContentBytes)
+			items, err := prompt.AssembleInitial(ctx, a.sources[winner], state, maxContentBytes)
 			if err == nil && winner+1 < len(a.sources) && incompleteInstructionGuidance(items) {
 				items = append(items, replacementNotice())
 			}
 			return items, err
 		}
 	}
-	var out []prompt.InstructionItem
+	var out []prompt.RenderedInstruction
 	for i, source := range a.sources {
-		items, err := prompt.AssembleItems(ctx, source, state, maxContentBytes)
+		items, err := prompt.AssembleInitial(ctx, source, state, maxContentBytes)
 		out = append(out, items...)
 		if err != nil {
 			return out, err
@@ -1542,14 +1537,14 @@ func (a policyInstructionAssembler) Assemble(ctx context.Context, state *session
 
 // DiscoverScopes delivers newly discovered nested guidance. Combine mode asks
 // every source; replace mode asks only the pinned winner. A run whose turn-0
-// context was reused without Assemble pins the session-sticky winner (or, for
-// a legacy snapshot without one, the source owning persisted guidance), and
-// otherwise the first source with guidance is pinned and recorded.
-func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
-	var out []prompt.InstructionItem
+// context was reused without AssembleInitial pins the session-sticky winner
+// (see persistedWinner for legacy snapshots), and otherwise the first source
+// with guidance is pinned and recorded.
+func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
+	var out []prompt.RenderedInstruction
 	if a.mode != harnessModeReplace {
 		for _, source := range a.sources {
-			items, err := prompt.DiscoverScopeItems(ctx, source, directories, state, maxContentBytes)
+			items, err := prompt.DiscoverScopes(ctx, source, directories, state, maxContentBytes)
 			out = append(out, items...)
 			if err != nil {
 				return out, err
@@ -1572,14 +1567,14 @@ func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, director
 		}
 	}
 	if pinned {
-		items, err := prompt.DiscoverScopeItems(ctx, a.sources[winner], directories, state, maxContentBytes)
+		items, err := prompt.DiscoverScopes(ctx, a.sources[winner], directories, state, maxContentBytes)
 		if err == nil && winner+1 < len(a.sources) && incompleteInstructionGuidance(items) {
 			items = append(items, replacementNotice())
 		}
 		return items, err
 	}
 	for i, source := range a.sources {
-		items, err := prompt.DiscoverScopeItems(ctx, source, directories, state, maxContentBytes)
+		items, err := prompt.DiscoverScopes(ctx, source, directories, state, maxContentBytes)
 		out = append(out, items...)
 		if err != nil {
 			return out, err
@@ -1612,10 +1607,10 @@ func (a policyInstructionAssembler) stickyWinner(state *session.InstructionSnaps
 
 // pinWinner pins source i for this run and records the SourceID of its
 // delivered guidance as the session-sticky winner.
-func (a policyInstructionAssembler) pinWinner(state *session.InstructionSnapshot, i int, items []prompt.InstructionItem) {
+func (a policyInstructionAssembler) pinWinner(state *session.InstructionSnapshot, i int, items []prompt.RenderedInstruction) {
 	a.runState.pin(i)
 	for _, item := range items {
-		if !item.Meta.IsNotice() && item.HasGuidance && item.Meta.SourceID != "" {
+		if item.HasGuidance() && item.Meta.SourceID != "" {
 			a.recordWinner(state, i, item.Meta.SourceID)
 			return
 		}
@@ -1635,9 +1630,9 @@ func rootInstructionMeta(sourceID string) session.InstructionMeta {
 }
 
 // persistedWinner finds the highest-priority source owning guidance already
-// delivered in an earlier run of a legacy snapshot that predates
-// ReplaceWinner, so a resumed or cold-restarted run keeps that run's
-// replacement winner deterministically.
+// delivered in an earlier run of a legacy snapshot that has no ReplaceWinner,
+// so a resumed or cold-restarted run keeps that run's replacement winner
+// deterministically.
 func (a policyInstructionAssembler) persistedWinner(state *session.InstructionSnapshot) (int, string, bool) {
 	if state == nil {
 		return 0, "", false
@@ -1655,15 +1650,15 @@ func (a policyInstructionAssembler) persistedWinner(state *session.InstructionSn
 	return 0, "", false
 }
 
-func replacementNotice() prompt.InstructionItem {
-	return prompt.InstructionItem{
+func replacementNotice() prompt.RenderedInstruction {
+	return prompt.RenderedInstruction{
 		TrustTier: session.InstructionTrustTierUser,
-		Body:      replacementIncompleteNotice,
+		Text:      replacementIncompleteNotice,
 		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeReplacementIncomplete, Provenance: prompt.InstructionProvenanceProject},
 	}
 }
 
-func incompleteInstructionGuidance(items []prompt.InstructionItem) bool {
+func incompleteInstructionGuidance(items []prompt.RenderedInstruction) bool {
 	for _, item := range items {
 		if item.Meta.Partial || item.Meta.Omitted {
 			return true
@@ -1672,9 +1667,9 @@ func incompleteInstructionGuidance(items []prompt.InstructionItem) bool {
 	return false
 }
 
-func hasInstructionGuidance(items []prompt.InstructionItem) bool {
+func hasInstructionGuidance(items []prompt.RenderedInstruction) bool {
 	for _, item := range items {
-		if item.HasGuidance {
+		if item.HasGuidance() {
 			return true
 		}
 	}

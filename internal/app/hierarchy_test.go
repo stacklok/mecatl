@@ -219,7 +219,7 @@ func TestHierarchyFactoryAbsentRootLoadsNestedThroughHostWrapper(t *testing.T) {
 
 type emptyHostInstructions struct{ calls *int }
 
-func (a emptyHostInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (a emptyHostInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	*a.calls++
 	return nil, nil
 }
@@ -518,7 +518,7 @@ func TestHierarchyUnmappedPartialRoot(t *testing.T) {
 		inner:      prompt.RootAssembler{Source: ws, SourceID: "source", ExecPrefix: "bad"},
 		provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true,
 	}}
-	messages, err := prompt.Assemble(t.Context(), a, &state, 65536)
+	messages, err := prompt.AssembleInitial(t.Context(), a, &state, 65536)
 	text := fmt.Sprint(messages)
 	if !errors.Is(err, os.ErrPermission) || !strings.Contains(text, "ADMITTED-ROOT") || !strings.Contains(text, "scope mapping unavailable") || strings.Contains(text, "NESTED-POISON") || strings.Contains(text, "permission denied") {
 		t.Fatalf("partial unmapped result: %v err=%v", messages, err)
@@ -543,7 +543,7 @@ type failingRefreshInstructions struct{ calls int }
 
 func (*failingRefreshInstructions) TargetScoped() bool { return true }
 
-func (a *failingRefreshInstructions) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (a *failingRefreshInstructions) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	a.calls++
 	return nil, errors.New("PRIVATE-SOURCE-FAILURE")
 }
@@ -552,12 +552,12 @@ func (*failingRefreshInstructions) AdmitsInstruction(session.InstructionMeta) bo
 	return false
 }
 
-func (a *failingRefreshInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (a *failingRefreshInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	a.calls++
 	if a.calls > 1 {
 		return nil, errors.New("PRIVATE-SOURCE-FAILURE")
 	}
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Body: "ADMITTED-CUSTOM-GUIDANCE", HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Text: "ADMITTED-CUSTOM-GUIDANCE"}}, nil
 }
 
 func TestHierarchyConfiguredNilRefreshRetainsGuidance(t *testing.T) {
@@ -787,13 +787,13 @@ func TestHierarchyReplacementFaultKeepsPartialSourceWithoutLowerFallback(t *test
 	}}
 	state := &session.InstructionSnapshot{}
 	run := prompt.BindRun(policy)
-	messages, err := prompt.Assemble(t.Context(), run, state, 65536)
+	messages, err := prompt.AssembleInitial(t.Context(), run, state, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
 	nested, err := prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"good", "bad"}, state, 65536)
 	messages = append(messages, nested...)
-	if !errors.Is(err, os.ErrPermission) || len(messages) != 3 || !messages[0].HasGuidance || !messages[1].HasGuidance || messages[2].HasGuidance || !strings.Contains(fmt.Sprint(messages), "GOOD-HIGH") || strings.Contains(fmt.Sprint(messages), "LOW-POISON") || low.reads != 0 || high.fallbackReads != 0 {
+	if !errors.Is(err, os.ErrPermission) || len(messages) != 3 || !messages[0].HasGuidance() || !messages[1].HasGuidance() || messages[2].HasGuidance() || !strings.Contains(fmt.Sprint(messages), "GOOD-HIGH") || strings.Contains(fmt.Sprint(messages), "LOW-POISON") || low.reads != 0 || high.fallbackReads != 0 {
 		t.Fatalf("replacement fault: messages=%v low reads=%d fallback reads=%d err=%v", messages, low.reads, high.fallbackReads, err)
 	}
 	_, err = prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"good", "bad"}, state, 65536)
@@ -840,8 +840,8 @@ func TestHierarchyIncompleteReplacementDisclosesSuppressedSource(t *testing.T) {
 		prompt.RootAssembler{Source: high, SourceID: "high", ExecPrefix: "."},
 		prompt.RootAssembler{Source: low, SourceID: "low", ExecPrefix: "."},
 	}}
-	messages, err := prompt.Assemble(t.Context(), policy, &session.InstructionSnapshot{}, 32)
-	if err != nil || len(messages) != 2 || !messages[0].Meta.Partial || messages[1].HasGuidance || messages[1].Meta.NoticeKind != session.InstructionNoticeReplacementIncomplete || !strings.Contains(messages[1].Text, "lower-priority sources were not loaded") || strings.Contains(fmt.Sprint(messages), "LOWER-CONTRIBUTION") {
+	messages, err := prompt.AssembleInitial(t.Context(), policy, &session.InstructionSnapshot{}, 32)
+	if err != nil || len(messages) != 2 || !messages[0].Meta.Partial || messages[1].HasGuidance() || messages[1].Meta.NoticeKind != session.InstructionNoticeReplacementIncomplete || !strings.Contains(messages[1].Text, "lower-priority sources were not loaded") || strings.Contains(fmt.Sprint(messages), "LOWER-CONTRIBUTION") {
 		t.Fatalf("incomplete replacement: messages=%v err=%v", messages, err)
 	}
 	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "test"}
@@ -860,7 +860,7 @@ func TestHierarchyIncompleteReplacementDisclosesSuppressedSource(t *testing.T) {
 	}
 	missing := memfs.NewWorkspace("/ws")
 	policy.sources[0] = prompt.RootAssembler{Source: missing, SourceID: "missing", ExecPrefix: "."}
-	messages, err = prompt.Assemble(t.Context(), policy, &session.InstructionSnapshot{}, 128)
+	messages, err = prompt.AssembleInitial(t.Context(), policy, &session.InstructionSnapshot{}, 128)
 	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, "LOWER-CONTRIBUTION") {
 		t.Fatalf("empty higher source wrongly won replace: %v %v", messages, err)
 	}
@@ -895,7 +895,7 @@ func TestHierarchyWholeSourceReplacement(t *testing.T) {
 	// every sibling.
 	run := prompt.BindRun(policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{source(a, "a"), source(c, "c")}})
 	state := &session.InstructionSnapshot{}
-	if first, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil || len(first) != 0 {
+	if first, err := prompt.AssembleInitial(t.Context(), run, state, 65536); err != nil || len(first) != 0 {
 		t.Fatalf("turn 0: %v %v", first, err)
 	}
 	mixed, err := prompt.DiscoverScopes(context.Background(), run, []session.ExecPath{"website", "services"}, state, 65536)

@@ -92,11 +92,11 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 	if parentGen.AdmitsInstruction(meta) {
 		t.Fatal("retired generation admitted persisted instruction")
 	}
-	if _, err := prompt.Assemble(t.Context(), parentGen, &session.InstructionSnapshot{}, 65536); err == nil {
+	if _, err := prompt.AssembleInitial(t.Context(), parentGen, &session.InstructionSnapshot{}, 65536); err == nil {
 		t.Fatal("retired generation assembled instructions")
 	}
 
-	// Unmapped SourceIDs in a snapshot are discarded on Assemble.
+	// Unmapped SourceIDs in a snapshot are discarded on AssembleInitial.
 	childBinding, releaseChild, err := resolver.Borrow(t.Context(), "child", nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 		},
 	}
 	childGen := generationInstructions{harnessGeneration: childBinding.(*resolvedCommandBinding).generation, source: root}
-	messages, err := prompt.Assemble(t.Context(), childGen, state, 65536)
+	messages, err := prompt.AssembleInitial(t.Context(), childGen, state, 65536)
 	if _, stale := state.Entries[unmapped]; err != nil || stale || !strings.Contains(fmt.Sprint(messages), "current") {
 		t.Fatalf("unmapped snapshot reused: messages=%v stale=%v err=%v", messages, stale, err)
 	}

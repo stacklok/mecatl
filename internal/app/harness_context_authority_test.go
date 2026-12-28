@@ -221,7 +221,7 @@ func testHarnessChildFactoryLifetime(t *testing.T) {
 			if provider.sourceCloses.Load() != 2 {
 				t.Fatalf("source closes=%d", provider.sourceCloses.Load())
 			}
-			if _, err := prompt.Assemble(t.Context(), cfg.harnessInstructions, nil, 65536); err == nil {
+			if _, err := prompt.AssembleInitial(t.Context(), cfg.harnessInstructions, nil, 65536); err == nil {
 				t.Fatal("released generation remained readable")
 			}
 		})

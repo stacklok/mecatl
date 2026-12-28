@@ -454,11 +454,11 @@ func TestDefaultToneSafetyAndCorrectnessClauses(t *testing.T) {
 	}
 }
 
-func TestDiscoverInstructionsAgentsPresent(t *testing.T) {
+func TestRootAssemblerAgentsPresent(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
 	mustWrite(t, ws, "AGENTS.md", "Use tabs, not spaces.")
 
-	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.AssembleInitial(context.Background(), prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}, &session.InstructionSnapshot{}, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -477,9 +477,9 @@ func TestDiscoverInstructionsAgentsPresent(t *testing.T) {
 	}
 }
 
-func TestDiscoverInstructionsNeitherPresent(t *testing.T) {
+func TestRootAssemblerNeitherPresent(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
-	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.AssembleInitial(context.Background(), prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}, &session.InstructionSnapshot{}, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -488,14 +488,14 @@ func TestDiscoverInstructionsNeitherPresent(t *testing.T) {
 	}
 }
 
-// TestDiscoverInstructionsAgentsWinsOverClaude documents and verifies the chosen
+// TestRootAssemblerAgentsWinsOverClaude documents and verifies the chosen
 // precedence: when both files exist, AGENTS.md wins and CLAUDE.md is ignored.
-func TestDiscoverInstructionsAgentsWinsOverClaude(t *testing.T) {
+func TestRootAssemblerAgentsWinsOverClaude(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
 	mustWrite(t, ws, "AGENTS.md", "AGENTS content")
 	mustWrite(t, ws, "CLAUDE.md", "CLAUDE content")
 
-	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.AssembleInitial(context.Background(), prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}, &session.InstructionSnapshot{}, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -510,14 +510,14 @@ func TestDiscoverInstructionsAgentsWinsOverClaude(t *testing.T) {
 	}
 }
 
-// TestDiscoverInstructionsClaudeFallback verifies CLAUDE.md is used when only it
+// TestRootAssemblerClaudeFallback verifies CLAUDE.md is used when only it
 // exists, and that an empty AGENTS.md falls through to it.
-func TestDiscoverInstructionsClaudeFallback(t *testing.T) {
+func TestRootAssemblerClaudeFallback(t *testing.T) {
 	ws := memfs.NewWorkspace("/proj")
 	mustWrite(t, ws, "AGENTS.md", "   \n\t  ") // whitespace-only -> treated as absent
 	mustWrite(t, ws, "CLAUDE.md", "CLAUDE fallback content")
 
-	msgs, err := prompt.DiscoverInstructions(context.Background(), ws, ".")
+	msgs, err := prompt.AssembleInitial(context.Background(), prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."}, &session.InstructionSnapshot{}, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

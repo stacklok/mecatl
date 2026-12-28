@@ -332,11 +332,11 @@ type reloadFailingAssembler struct {
 	fail *bool
 }
 
-func (a reloadFailingAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+func (a reloadFailingAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	if *a.fail {
 		return nil, fmt.Errorf("transient assembly failure")
 	}
-	return a.RootAssembler.Assemble(ctx, state, maxContentBytes)
+	return a.RootAssembler.AssembleInitial(ctx, state, maxContentBytes)
 }
 
 // TestAutoCompactionReloadErrorKeepsPriorInitialContext pins that a failed
@@ -404,13 +404,13 @@ func TestForkChildInheritsFrozenInitialContext(t *testing.T) {
 	}
 	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	rootFrag := session.InitialContextFragment{
-		Text: "ROOT-FROZEN", TrustTier: session.InstructionTrustTierProject, HasGuidance: true,
+		Text: "ROOT-FROZEN", TrustTier: session.InstructionTrustTierProject,
 		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 11, Provenance: session.InstructionProvenanceProject},
 	}
 	parent.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{
 		rootFrag,
-		{Text: "PARENT-SOUL", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul}, TrustTier: session.InstructionTrustTierUser, HasGuidance: true},
-		{Text: "PARENT-MEMORY", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser, HasGuidance: true},
+		{Text: "PARENT-SOUL", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul}, TrustTier: session.InstructionTrustTierUser},
+		{Text: "PARENT-MEMORY", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser},
 	}, ProjectAdmitted: true, Assembled: true})
 	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{".": {}},
@@ -487,7 +487,7 @@ func TestForkChildInheritsFrozenInitialContext(t *testing.T) {
 // while *fail is set, leaving the other contributors' fragments partial.
 type failingInstructionAssembler struct{ fail *bool }
 
-func (a failingInstructionAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (a failingInstructionAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	if *a.fail {
 		return nil, fmt.Errorf("transient assembly failure")
 	}
@@ -693,7 +693,7 @@ func TestForkChildReasoningFollowsInheritedPrefix(t *testing.T) {
 	}
 	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	parent.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{{
-		Text: "ROOT-FROZEN", TrustTier: session.InstructionTrustTierProject, HasGuidance: true,
+		Text: "ROOT-FROZEN", TrustTier: session.InstructionTrustTierProject,
 		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 11, Provenance: session.InstructionProvenanceProject},
 	}}, ProjectAdmitted: true, Assembled: true})
 	call := session.NewToolCall("c1", "Read", json.RawMessage(`{"path":"AGENTS.md"}`))
@@ -747,7 +747,7 @@ type stubRootAdmitter struct {
 	allowOther bool
 }
 
-func (stubRootAdmitter) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (stubRootAdmitter) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	return nil, nil
 }
 

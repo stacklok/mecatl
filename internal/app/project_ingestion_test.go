@@ -56,7 +56,7 @@ func TestBuildInstructionAssemblerNoRootOmitsAGENTS(t *testing.T) {
 	}
 
 	def := buildInstructionAssembler(ws, nil, nil, session.InstructionTrustTierUser, nil, nil, false)
-	msgs, err := prompt.Assemble(ctx, def, &session.InstructionSnapshot{}, 65536)
+	msgs, err := prompt.AssembleInitial(ctx, def, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatalf("default Assemble: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestBuildInstructionAssemblerNoRootOmitsAGENTS(t *testing.T) {
 	if pinned == nil {
 		t.Fatal("noRoot with no other assembler must return an honest no-op assembler, not nil")
 	}
-	pmsgs, err := prompt.Assemble(ctx, pinned, &session.InstructionSnapshot{}, 65536)
+	pmsgs, err := prompt.AssembleInitial(ctx, pinned, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatalf("pinned Assemble: %v", err)
 	}

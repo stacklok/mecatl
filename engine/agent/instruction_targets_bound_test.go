@@ -138,10 +138,10 @@ type recordingTargetAssembler struct {
 }
 
 func (recordingTargetAssembler) TargetScoped() bool { return true }
-func (a recordingTargetAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, limit int) ([]prompt.InstructionItem, error) {
-	return a.root.Assemble(ctx, state, limit)
+func (a recordingTargetAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, limit int) ([]prompt.RenderedInstruction, error) {
+	return a.root.AssembleInitial(ctx, state, limit)
 }
-func (a recordingTargetAssembler) DiscoverScopes(ctx context.Context, dirs []session.ExecPath, state *session.InstructionSnapshot, limit int) ([]prompt.InstructionItem, error) {
+func (a recordingTargetAssembler) DiscoverScopes(ctx context.Context, dirs []session.ExecPath, state *session.InstructionSnapshot, limit int) ([]prompt.RenderedInstruction, error) {
 	*a.batches = append(*a.batches, append([]session.ExecPath(nil), dirs...))
 	return a.root.DiscoverScopes(ctx, dirs, state, limit)
 }

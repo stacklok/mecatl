@@ -29,12 +29,12 @@ type changingPolicyGlobal struct {
 	empty bool
 }
 
-func (g *changingPolicyGlobal) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (g *changingPolicyGlobal) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	g.reads++
 	if g.empty {
 		return nil, nil
 	}
-	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: fmt.Sprintf("global-%d", g.reads), HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: fmt.Sprintf("global-%d", g.reads)}}, nil
 }
 
 func TestBuildReplacePolicyGlobalStableAcrossReadDiscovery(t *testing.T) {
@@ -89,7 +89,7 @@ func TestReplacePolicyGlobalLivesForOneRun(t *testing.T) {
 			policy := policyInstructionAssembler{mode: harnessModeReplace, sources: []prompt.InstructionAssembler{project, independent}}
 			run := prompt.BindRun(policy)
 			state := &session.InstructionSnapshot{}
-			first, err := prompt.Assemble(t.Context(), run, state, 65536)
+			first, err := prompt.AssembleInitial(t.Context(), run, state, 65536)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -108,7 +108,7 @@ func TestReplacePolicyGlobalLivesForOneRun(t *testing.T) {
 			if global.reads != 1 {
 				t.Fatalf("global reads after new directory = %d", global.reads)
 			}
-			if _, err := prompt.Assemble(t.Context(), prompt.BindRun(policy), &session.InstructionSnapshot{}, 65536); err != nil || global.reads != 2 {
+			if _, err := prompt.AssembleInitial(t.Context(), prompt.BindRun(policy), &session.InstructionSnapshot{}, 65536); err != nil || global.reads != 2 {
 				t.Fatalf("new run global reads = %d, err=%v", global.reads, err)
 			}
 		})
@@ -135,7 +135,7 @@ func TestReplacePolicySeedsPersistedWinnerAfterRestart(t *testing.T) {
 	// Run 1: no turn-0 guidance; the first nested discovery pins b.
 	run := prompt.BindRun(policy)
 	state := &session.InstructionSnapshot{}
-	if _, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil {
+	if _, err := prompt.AssembleInitial(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
 	delivered, err := prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"nested"}, state, 65536)
@@ -148,10 +148,10 @@ func TestReplacePolicySeedsPersistedWinnerAfterRestart(t *testing.T) {
 	// persisted metadata survives, seeded after turn 0.
 	run = prompt.BindRun(policy)
 	state = &session.InstructionSnapshot{}
-	if _, err := prompt.Assemble(t.Context(), run, state, 65536); err != nil {
+	if _, err := prompt.AssembleInitial(t.Context(), run, state, 65536); err != nil {
 		t.Fatal(err)
 	}
-	if !prompt.AdmitPersistedInstruction(run, meta) {
+	if !prompt.AdmitNestedInstruction(run, meta) {
 		t.Fatal("persisted b not admitted")
 	}
 	if state.Entries == nil {
@@ -379,9 +379,9 @@ func TestReplacePolicyColdRestartWinnerThroughEngine(t *testing.T) {
 	}
 }
 
-type funcInstructionAssembler func() []prompt.InstructionItem
+type funcInstructionAssembler func() []prompt.RenderedInstruction
 
-func (f funcInstructionAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+func (f funcInstructionAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	return f(), nil
 }
 
@@ -420,11 +420,11 @@ func TestReplaceWinnerTrustFlip(t *testing.T) {
 	t.Run("driver winner survives", func(t *testing.T) {
 		s0 := memfs.NewWorkspace("/s0")
 		var higherUserBody string
-		higherUser := prompt.InstructionAssembler(funcInstructionAssembler(func() []prompt.InstructionItem {
+		higherUser := prompt.InstructionAssembler(funcInstructionAssembler(func() []prompt.RenderedInstruction {
 			if higherUserBody == "" {
 				return nil
 			}
-			return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: higherUserBody, HasGuidance: true}}
+			return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: higherUserBody}}
 		}))
 		global := &changingPolicyGlobal{}
 		sources := func(admitted bool) []prompt.InstructionAssembler {
@@ -505,7 +505,7 @@ func TestReplacePolicyGlobalBodyStableAcrossNewDirectory(t *testing.T) {
 		fixedInstructionAssembler{id: "project", inner: prompt.RootAssembler{Source: ws, SourceID: "repo", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: true},
 	}})
 	state := &session.InstructionSnapshot{}
-	first, err := prompt.Assemble(t.Context(), policy, state, 65536)
+	first, err := prompt.AssembleInitial(t.Context(), policy, state, 65536)
 	if err != nil || !strings.Contains(fmt.Sprint(first), "global-1") {
 		t.Fatalf("first=%v err=%v", first, err)
 	}
@@ -556,7 +556,7 @@ func TestReplacementIncompleteNotice(t *testing.T) {
 				}
 				run := prompt.BindRun(policyInstructionAssembler{mode: harnessModeReplace, sources: sources})
 				state := &session.InstructionSnapshot{ReplaceWinner: "a"}
-				rendered, err := prompt.Assemble(t.Context(), run, state, limit)
+				rendered, err := prompt.AssembleInitial(t.Context(), run, state, limit)
 				if err != nil {
 					t.Fatal(err)
 				}
