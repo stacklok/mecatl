@@ -82,7 +82,7 @@ func TestAuthnConfigPreservesSecurityPolicy(t *testing.T) {
 	if got.MaxJWKSStaleness != 23*time.Minute || len(got.Audiences) != 1 || got.Audiences[0] != "mecatl" {
 		t.Fatalf("authn config did not preserve audience/staleness: %#v", got)
 	}
-	if got.AllowAnyAudience || got.InsecureAllowHTTP || got.AllowPrivateIP {
+	if got.AllowAnyAudience || got.InsecureAllowHTTP || got.AllowPrivateIP || got.Redirects != authn.RedirectsNone {
 		t.Fatalf("secure defaults changed: %#v", got)
 	}
 }
@@ -814,6 +814,37 @@ func TestReady(t *testing.T) {
 				t.Fatal("Ready followed a redirect")
 			}
 		})
+	}
+}
+
+// NewValidator must refuse even same-host redirects on JWKS fetches when the
+// caller supplied an HTTPClient without its own CheckRedirect, matching
+// readinessClient and the private/Kubernetes transports.
+func TestNewValidatorRefusesSameHostJWKSRedirect(t *testing.T) {
+	fixture := newJWKSFixture(t)
+	var followed atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/followed", http.StatusFound)
+	})
+	mux.HandleFunc("/followed", func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		fixture.writeJWKS(w)
+	})
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+
+	validator, err := NewValidator(t.Context(), Config{
+		Issuer: server.URL, JWKSURI: server.URL + "/keys", Audience: testAudience, HTTPClient: server.Client(),
+	})
+	if validator != nil {
+		_ = validator.Close()
+	}
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("NewValidator = (%v, %v), want ErrInvalidConfig", validator, err)
+	}
+	if followed.Load() != 0 {
+		t.Fatalf("NewValidator followed %d redirect(s)", followed.Load())
 	}
 }
 
