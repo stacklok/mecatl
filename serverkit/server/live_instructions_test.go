@@ -108,7 +108,7 @@ func TestInstructionStatePersistsAcrossServiceRestartAndCompactionReloadsRoot(t 
 	}
 	before := stored(sess.ID)
 	initial, discovery := before.InitialContext(), before.InstructionSnapshot()
-	if !initial.Frozen || len(initial.Fragments) == 0 {
+	if !initial.Assembled || len(initial.Fragments) == 0 {
 		t.Fatalf("stored InitialContext = %+v", initial)
 	}
 	engineKey := session.InstructionKey{SourceID: "ws@1", Directory: "engine", Scope: "engine"}
@@ -164,7 +164,7 @@ func TestInstructionStatePersistsAcrossServiceRestartAndCompactionReloadsRoot(t 
 		if err != nil || !compaction.Changed {
 			t.Fatalf("%s: manual compaction = %+v, %v", label, compaction, err)
 		}
-		if ic := stored(sess.ID).InitialContext(); ic.Frozen {
+		if ic := stored(sess.ID).InitialContext(); ic.Assembled {
 			t.Fatalf("%s: compaction left InitialContext frozen: %+v", label, ic)
 		}
 		got := turn(next, sess.ID)

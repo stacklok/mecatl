@@ -182,8 +182,8 @@ type Snapshot struct {
 	EnvironmentRef session.EnvironmentRef `json:"environment_ref"`
 	// Placement is safe display-only metadata and is never used for reattachment.
 	Placement session.PlacementMetadata `json:"placement,omitempty"`
-	// InitialContext is the session's frozen turn-0 instruction prefix. Absent
-	// in legacy snapshots, which restore unfrozen and re-assemble on their next
+	// InitialContext is the session's assembled turn-0 instruction prefix.
+	// Absent in legacy snapshots, which restore unassembled and re-assemble on their next
 	// run. Additive, no format-tag bump.
 	InitialContext *initialContextDTO `json:"initial_context,omitempty"`
 	// InstructionState is the bounded instruction-discovery state, encoded
@@ -196,7 +196,7 @@ type Snapshot struct {
 type initialContextDTO struct {
 	Fragments       []session.InitialContextFragment `json:"fragments,omitempty"`
 	ProjectAdmitted bool                             `json:"project_admitted,omitempty"`
-	Frozen          bool                             `json:"frozen,omitempty"`
+	Assembled       bool                             `json:"assembled,omitempty"`
 }
 
 // instructionStateDTO mirrors session.InstructionSnapshot with its maps as
@@ -227,10 +227,10 @@ type instructionEntryDTO struct {
 const maxPersistedInstructionBytes = 16 << 20
 
 func toInitialContextDTO(ic session.InitialContext) *initialContextDTO {
-	if !ic.Frozen && !ic.ProjectAdmitted && len(ic.Fragments) == 0 {
+	if !ic.Assembled && !ic.ProjectAdmitted && len(ic.Fragments) == 0 {
 		return nil
 	}
-	return &initialContextDTO{Fragments: ic.Fragments, ProjectAdmitted: ic.ProjectAdmitted, Frozen: ic.Frozen}
+	return &initialContextDTO{Fragments: ic.Fragments, ProjectAdmitted: ic.ProjectAdmitted, Assembled: ic.Assembled}
 }
 
 // fromInitialContextDTO restores an initial context, normalizing unrecognized
@@ -239,12 +239,11 @@ func fromInitialContextDTO(dto *initialContextDTO) session.InitialContext {
 	if dto == nil {
 		return session.InitialContext{}
 	}
-	ic := session.InitialContext{ProjectAdmitted: dto.ProjectAdmitted, Frozen: dto.Frozen}
+	ic := session.InitialContext{ProjectAdmitted: dto.ProjectAdmitted, Assembled: dto.Assembled}
 	if len(dto.Fragments) > 0 {
 		ic.Fragments = make([]session.InitialContextFragment, len(dto.Fragments))
 	}
 	for i, f := range dto.Fragments {
-		f.Provenance = session.NormalizeInstructionProvenance(f.Provenance)
 		f.Meta.Provenance = session.NormalizeInstructionProvenance(f.Meta.Provenance)
 		f.TrustTier = session.NormalizeInstructionTrustTier(f.TrustTier)
 		ic.Fragments[i] = f
@@ -253,8 +252,13 @@ func fromInitialContextDTO(dto *initialContextDTO) session.InitialContext {
 }
 
 func toInstructionStateDTO(snap session.InstructionSnapshot) *instructionStateDTO {
+	if len(snap.VisitedScopes) == 0 && len(snap.Entries) == 0 && !snap.DiscoveryExhausted && snap.ReplaceWinner == "" {
+		return nil
+	}
 	dto := &instructionStateDTO{DiscoveryExhausted: snap.DiscoveryExhausted, ReplaceWinner: snap.ReplaceWinner}
-	dto.VisitedScopes = slices.Sorted(maps.Keys(snap.VisitedScopes))
+	if len(snap.VisitedScopes) > 0 {
+		dto.VisitedScopes = slices.Sorted(maps.Keys(snap.VisitedScopes))
+	}
 	for key, entry := range snap.Entries {
 		if entry.Unavailable {
 			continue
@@ -268,13 +272,15 @@ func toInstructionStateDTO(snap session.InstructionSnapshot) *instructionStateDT
 			Examined:       entry.Examined,
 		})
 	}
-	slices.SortFunc(dto.Entries, func(a, b instructionEntryDTO) int {
-		return cmp.Or(
-			strings.Compare(a.SourceID, b.SourceID),
-			strings.Compare(string(a.Directory), string(b.Directory)),
-			strings.Compare(string(a.Scope), string(b.Scope)),
-		)
-	})
+	if len(dto.Entries) > 1 {
+		slices.SortFunc(dto.Entries, func(a, b instructionEntryDTO) int {
+			return cmp.Or(
+				strings.Compare(a.SourceID, b.SourceID),
+				strings.Compare(string(a.Directory), string(b.Directory)),
+				strings.Compare(string(a.Scope), string(b.Scope)),
+			)
+		})
+	}
 	if len(dto.VisitedScopes) == 0 && len(dto.Entries) == 0 && !dto.DiscoveryExhausted && dto.ReplaceWinner == "" {
 		return nil
 	}
@@ -283,11 +289,11 @@ func toInstructionStateDTO(snap session.InstructionSnapshot) *instructionStateDT
 
 // fromInstructionStateDTO restores discovery state fail-closed. It drops
 // visited scopes and entries with invalid paths, Unavailable entries, and
-// root-scope entries when the initial context is not frozen (so the root is
+// root-scope entries when the initial context is not assembled (so the root is
 // re-read alongside it). An entry with negative Bytes, or whose Bytes would
 // push the running total past maxPersistedInstructionBytes, is dropped and
 // marks discovery exhausted.
-func fromInstructionStateDTO(dto *instructionStateDTO, initialFrozen bool) session.InstructionSnapshot {
+func fromInstructionStateDTO(dto *instructionStateDTO, initialAssembled bool) session.InstructionSnapshot {
 	if dto == nil {
 		return session.InstructionSnapshot{}
 	}
@@ -310,7 +316,7 @@ func fromInstructionStateDTO(dto *instructionStateDTO, initialFrozen bool) sessi
 		if e.Unavailable ||
 			!validInstructionPath(string(e.Directory)) || !validInstructionPath(string(e.Scope)) ||
 			(e.File != "" && !validInstructionPath(string(e.File))) ||
-			(e.Scope == "." && !initialFrozen) {
+			(e.Scope == "." && !initialAssembled) {
 			continue
 		}
 		if e.Bytes > maxPersistedInstructionBytes-total {
@@ -587,7 +593,7 @@ func (s Snapshot) Restore() (*session.Session, error) {
 	}
 	initial := fromInitialContextDTO(s.InitialContext)
 	restored.RestoreInitialContext(initial)
-	restored.ReplaceInstructionSnapshot(fromInstructionStateDTO(s.InstructionState, initial.Frozen))
+	restored.ReplaceInstructionSnapshot(fromInstructionStateDTO(s.InstructionState, initial.Assembled))
 	// Restore opaque creation labels by direct assignment. Title-specific metadata
 	// restores atomically through RestoreTitleMetadata below.
 	restored.Profile = s.Profile

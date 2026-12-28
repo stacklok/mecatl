@@ -85,9 +85,9 @@ func (g generationInstructions) BindRun() prompt.InstructionAssembler {
 	return g
 }
 
-// AdmitPersistedInstruction fails closed on a retired generation; otherwise it
-// admits metadata of a currently selected root.
-func (g generationInstructions) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction fails closed on a retired generation; otherwise it admits
+// metadata of a currently selected root.
+func (g generationInstructions) AdmitsInstruction(meta session.InstructionMeta) bool {
 	release, err := g.borrow()
 	if err != nil {
 		return false
@@ -134,7 +134,9 @@ func (g generationInstructions) bind(state *session.InstructionSnapshot) prompt.
 // ExecPrefix) tuple so neither session IDs nor backend paths enter the logical
 // manifest or model-facing scope metadata. Hashing only the source identity
 // keeps SourceID stable across same-session close/resume, cold restarts, and
-// multi-generation forks while distinguishing changed or replaced sources.
+// multi-generation forks while distinguishing changed or replaced sources. The
+// hash is prefixed with the registration ID ("root" when unregistered) so the
+// SourceID stays readable.
 func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAssembler, map[string]bool) {
 	selected := make(map[string]bool)
 	var bind func(prompt.InstructionAssembler, HarnessSourceID) prompt.InstructionAssembler
@@ -143,7 +145,11 @@ func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAsse
 		case prompt.RootAssembler:
 			if v.Source != nil && v.SourceID != "" {
 				digest := sha256.Sum256([]byte(string(registration) + "\x00" + v.SourceID + "\x00" + string(v.ExecPrefix)))
-				v.SourceID = "binding:" + hex.EncodeToString(digest[:16])
+				prefix := string(registration)
+				if prefix == "" {
+					prefix = "root"
+				}
+				v.SourceID = prefix + ":" + hex.EncodeToString(digest[:16])
 				selected[v.SourceID] = true
 			}
 			return v
@@ -180,23 +186,13 @@ func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAsse
 
 type childUnmappedInstructions struct{ source prompt.InstructionAssembler }
 
-// TargetScoped is false: an unmapped child never discovers or admits nested
-// guidance.
-func (childUnmappedInstructions) TargetScoped() bool { return false }
-
-// DiscoverScopes discovers nothing; it exists so the root guidance this child
-// keeps stays claimable through AdmitPersistedInstruction.
-func (childUnmappedInstructions) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return nil, nil
-}
-
 func (g childUnmappedInstructions) BindRun() prompt.InstructionAssembler {
 	return childUnmappedInstructions{source: prompt.BindRun(g.source)}
 }
 
-// AdmitPersistedInstruction admits only the source's root (".") guidance,
-// which an unmapped child keeps; nested scopes are never admitted.
-func (g childUnmappedInstructions) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction admits only the source's root (".") guidance, which an
+// unmapped child keeps; nested scopes are never admitted.
+func (g childUnmappedInstructions) AdmitsInstruction(meta session.InstructionMeta) bool {
 	return meta.Scope == "." && prompt.AdmitInstructionSource(g.source, meta)
 }
 
@@ -208,10 +204,9 @@ func (g childUnmappedInstructions) Assemble(ctx context.Context, state *session.
 	}
 	items, err := prompt.AssembleItems(ctx, g.source, state, maxContentBytes)
 	items = append(items, prompt.InstructionItem{
-		Provenance: prompt.InstructionProvenanceProject,
-		TrustTier:  session.InstructionTrustTierUser,
-		Body:       "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
-		Meta:       session.InstructionMeta{NoticeKind: session.InstructionNoticeUnmapped, Provenance: prompt.InstructionProvenanceProject},
+		TrustTier: session.InstructionTrustTierUser,
+		Body:      "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
+		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeUnmapped, Provenance: prompt.InstructionProvenanceProject},
 	})
 	return items, err
 }

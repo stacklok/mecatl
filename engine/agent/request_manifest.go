@@ -135,7 +135,7 @@ func requestPromptManifest(system prompt.Layered, fragments []session.Message, m
 	for i, fragment := range fragments {
 		kind, provenance := session.RequestProvenanceCustom, session.RequestProvenanceUnknown
 		if i < len(metadata) {
-			kind, provenance = prompt.InstructionKind, metadata[i].Provenance
+			kind, provenance = prompt.InstructionKind, metadata[i].Meta.Provenance
 		}
 		body, _ := json.Marshal(fragment)
 		appendComponent(kind, provenance, body)

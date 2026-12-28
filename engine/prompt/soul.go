@@ -62,7 +62,7 @@ func (a SoulAssembler) Assemble(ctx context.Context, _ *session.InstructionSnaps
 	if body == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Provenance: InstructionProvenanceSoul, TrustTier: a.TrustTier, Body: renderSoul(body), HasGuidance: true}}, nil
+	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceSoul}, TrustTier: a.TrustTier, Body: renderSoul(body), HasGuidance: true}}, nil
 }
 
 // Data fence for the soul body. The body is the OPERATOR'S persona — DATA that

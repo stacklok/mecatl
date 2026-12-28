@@ -15,18 +15,18 @@ func instructionSession(t *testing.T) *session.Session {
 	return session.New("instr", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "v1"}, session.Limits{}, time.Unix(0, 0))
 }
 
-func frozenInitialContext() session.InitialContext {
+func assembledInitialContext() session.InitialContext {
 	return session.InitialContext{
 		Fragments: []session.InitialContextFragment{
 			{
-				Text: "<project-instructions>root</project-instructions>", Provenance: session.InstructionProvenanceProject,
+				Text:      "<project-instructions>root</project-instructions>",
 				TrustTier: session.InstructionTrustTierProject, HasGuidance: true,
 				Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 4, Provenance: session.InstructionProvenanceProject},
 			},
-			{Text: "harness tier", Provenance: "driver", TrustTier: session.InstructionTrustTierUser},
+			{Text: "soul", TrustTier: session.InstructionTrustTierUser, Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul}},
 		},
 		ProjectAdmitted: true,
-		Frozen:          true,
+		Assembled:       true,
 	}
 }
 
@@ -46,7 +46,7 @@ func discoverySnapshot() session.InstructionSnapshot {
 
 func TestInstructionStateRoundTripIsDeterministic(t *testing.T) {
 	s := instructionSession(t)
-	s.RestoreInitialContext(frozenInitialContext())
+	s.RestoreInitialContext(assembledInitialContext())
 	s.ReplaceInstructionSnapshot(discoverySnapshot())
 
 	first, err := Marshal(s)
@@ -93,8 +93,8 @@ func TestInstructionStateRoundTripIsDeterministic(t *testing.T) {
 		t.Fatal(err)
 	}
 	ic := restored.InitialContext()
-	want := frozenInitialContext()
-	if !ic.EqualContent(want) || !ic.Frozen || !ic.ProjectAdmitted || ic.Fragments[0].Meta != want.Fragments[0].Meta || !ic.Fragments[0].HasGuidance {
+	want := assembledInitialContext()
+	if !ic.EqualContent(want) || !ic.Assembled || !ic.ProjectAdmitted || ic.Fragments[0].Meta != want.Fragments[0].Meta || !ic.Fragments[0].HasGuidance {
 		t.Fatalf("InitialContext = %+v", ic)
 	}
 	snap := restored.InstructionSnapshot()
@@ -159,21 +159,21 @@ func snapshotWith(t *testing.T, initialContext, instructionState string) []byte 
 	return out
 }
 
-func TestLegacySnapshotRestoresUnfrozenAndDropsOrphanedRootEntries(t *testing.T) {
+func TestLegacySnapshotRestoresUnassembledAndDropsOrphanedRootEntries(t *testing.T) {
 	state := `{"visited_scopes":[".","engine"],"entries":[` +
 		`{"source_id":"ws","directory":".","scope":".","file":"AGENTS.md","bytes":4,"examined":true},` +
 		`{"source_id":"ws","directory":"engine","scope":"engine","bytes":6,"examined":true}]}`
 	for name, initial := range map[string]string{
-		"absent":   "",
-		"unfrozen": `{"fragments":[{"text":"root","provenance":"project","trust_tier":"project"}],"project_admitted":true}`,
+		"absent":      "",
+		"unassembled": `{"fragments":[{"text":"root","trust_tier":"project","meta":{"provenance":"project"}}],"project_admitted":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			restored, err := Unmarshal(snapshotWith(t, initial, state))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if restored.InitialContext().Frozen {
-				t.Fatal("legacy/unfrozen snapshot restored frozen")
+			if restored.InitialContext().Assembled {
+				t.Fatal("legacy/unassembled snapshot restored assembled")
 			}
 			snap := restored.InstructionSnapshot()
 			if len(snap.Entries) != 1 {
@@ -188,15 +188,16 @@ func TestLegacySnapshotRestoresUnfrozenAndDropsOrphanedRootEntries(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ic := restored.InitialContext(); ic.Frozen || ic.Fragments != nil {
+	if ic := restored.InitialContext(); ic.Assembled || ic.Fragments != nil {
 		t.Fatalf("legacy InitialContext = %+v", ic)
 	}
 }
 
 func TestTamperedInstructionStateFailsClosed(t *testing.T) {
-	initial := `{"frozen":true,"project_admitted":false,"fragments":[` +
-		`{"text":"a","provenance":"principal","trust_tier":"operator","meta":{"provenance":"root"}},` +
-		`{"text":"b","provenance":"project","trust_tier":"project"}]}`
+	initial := `{"assembled":true,"project_admitted":false,"fragments":[` +
+		`{"text":"a","trust_tier":"operator","meta":{"provenance":"root"}},` +
+		`{"text":"b","trust_tier":"project","meta":{"provenance":"project"}},` +
+		`{"text":"c","trust_tier":"user","meta":{"provenance":"driver"}}]}`
 	state := `{"visited_scopes":["engine","/abs","../up","a/../b","","nul\u0000x","a//b"],"discovery_exhausted":false,"replace_winner":"ws","entries":[` +
 		`{"source_id":"ws","directory":"ok","scope":"ok","file":"ok/AGENTS.md","bytes":5,"examined":true},` +
 		`{"source_id":"ws","directory":"neg","scope":"neg","bytes":-1,"examined":true},` +
@@ -212,14 +213,17 @@ func TestTamperedInstructionStateFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	ic := restored.InitialContext()
-	if len(ic.Fragments) != 2 {
+	if len(ic.Fragments) != 3 || !ic.Assembled {
 		t.Fatalf("fragments = %+v", ic.Fragments)
 	}
-	if f := ic.Fragments[0]; f.Provenance != session.InstructionProvenanceUnknown || f.TrustTier != session.InstructionTrustTierUnknown || f.Meta.Provenance != session.InstructionProvenanceUnknown {
+	if f := ic.Fragments[0]; f.TrustTier != session.InstructionTrustTierUnknown || f.Meta.Provenance != session.InstructionProvenanceUnknown {
 		t.Fatalf("unrecognized vocabulary not normalized: %+v", f)
 	}
-	if f := ic.Fragments[1]; f.Provenance != session.InstructionProvenanceProject || f.TrustTier != session.InstructionTrustTierProject {
+	if f := ic.Fragments[1]; f.Meta.Provenance != session.InstructionProvenanceProject || f.TrustTier != session.InstructionTrustTierProject {
 		t.Fatalf("recognized vocabulary altered: %+v", f)
+	}
+	if f := ic.Fragments[2]; f.Meta.Provenance != session.InstructionProvenanceUnknown || f.TrustTier != session.InstructionTrustTierUser {
+		t.Fatalf("harness tier label must normalize to unknown provenance: %+v", f)
 	}
 
 	snap := restored.InstructionSnapshot()

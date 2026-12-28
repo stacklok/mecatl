@@ -866,9 +866,12 @@ type Run struct {
 	midRunInstructions map[session.InstructionKey]struct{}
 	// instructionsBound, targetedInstructions: initRunInstructions ran, and
 	// whether nested scoped discovery (and persisted-instruction admission) is
-	// active.
+	// active. resumedRun is set by continuation entry points that continue an
+	// already-started RunID (approval resume, authorization continuation, failed-
+	// step retry) so any mid-run turn-0 re-assembly stays advisory.
 	instructionsBound         bool
 	targetedInstructions      bool
+	resumedRun                bool
 	warnedInstructionOmission bool
 	warnedInstructionMetadata bool
 	warnedInstructionError    bool
@@ -1377,6 +1380,7 @@ func (e *Engine) RetryFailedStep(ctx context.Context, sess *session.Session, env
 			return
 		}
 		e.emit(r, session.Event{Type: session.EvSessionInit})
+		r.resumedRun = true
 		e.initRunInstructions(ctx, r, sess, env)
 		metadata, pending := sess.FailedStepRetryPending()
 		if !pending {
@@ -1575,6 +1579,7 @@ func (e *Engine) PrepareAuthorizationContinuation(ctx context.Context, sess *ses
 	status := resolution.Status()
 	return e.prepareRun(ctx, sess, RunRequest{RunID: sess.RunID(), CanPresentAuthorization: true}, session.Usage{}, func(ctx context.Context, r *Run) {
 		e.emit(r, session.Event{Type: session.EvSessionInit})
+		r.resumedRun = true
 		e.initRunInstructions(ctx, r, sess, env)
 		noteOpenTurnInstructionTargets(r, sess, env)
 		reject := func(callReason, resultReason string) {
@@ -1662,6 +1667,7 @@ func (e *Engine) PrepareAfterAuthorization(ctx context.Context, sess *session.Se
 	status := resolution.Status()
 	return e.prepareRun(ctx, sess, RunRequest{RunID: sess.RunID(), CanPresentAuthorization: true}, session.Usage{}, func(ctx context.Context, r *Run) {
 		e.emit(r, session.Event{Type: session.EvSessionInit})
+		r.resumedRun = true
 		e.initRunInstructions(ctx, r, sess, env)
 		noteOpenTurnInstructionTargets(r, sess, env)
 		e.emitAuthorizationResolution(r, sess.Counters.Turns, authorization, callID, status, results)
@@ -3186,9 +3192,10 @@ func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bo
 // when project ingestion is denied only explicitly user-tier, non-project
 // guidance and source-less harness notices survive; when admitted, project
 // guidance and source-keyed notices must still be claimed by a current source.
+// A nil predicate (no assembler) rejects everything.
 func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) func(session.InitialContextFragment) bool {
 	if assembly == nil {
-		return func(session.InitialContextFragment) bool { return false }
+		return nil
 	}
 	return func(frag session.InitialContextFragment) bool {
 		if frag.Meta.IsNotice() {
@@ -3198,7 +3205,7 @@ func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted boo
 			return currentAdmitted && prompt.AdmitInitialInstruction(assembly, frag.Meta)
 		}
 		if !currentAdmitted {
-			if frag.Provenance == session.InstructionProvenanceProject || frag.TrustTier != session.InstructionTrustTierUser {
+			if frag.Meta.Provenance == session.InstructionProvenanceProject || frag.TrustTier != session.InstructionTrustTierUser {
 				return false
 			}
 			if frag.Meta.SourceID != "" {
@@ -3206,15 +3213,40 @@ func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted boo
 			}
 			return true
 		}
-		if frag.Provenance == session.InstructionProvenanceProject || frag.Meta.SourceID != "" {
+		if frag.Meta.Provenance == session.InstructionProvenanceProject || frag.Meta.SourceID != "" {
 			return prompt.AdmitInitialInstruction(assembly, frag.Meta)
 		}
 		return true
 	}
 }
 
-// filterInitialFragments returns the fragments keep admits.
+// keepRootFilter returns the run's predicate for persisted root (Scope ".")
+// discovery entries and the replace-mode winner: a source must be claimed by a
+// current source as project guidance (only while project ingestion is
+// admitted) or as custom guidance. A nil predicate (no assembler) rejects
+// everything.
+func keepRootFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) func(sourceID string) bool {
+	if assembly == nil {
+		return nil
+	}
+	return func(sourceID string) bool {
+		if sourceID == "" {
+			return false
+		}
+		key := session.InstructionKey{SourceID: sourceID, Scope: "."}
+		if currentAdmitted && prompt.AdmitInitialInstruction(assembly, session.InstructionMeta{InstructionKey: key, Provenance: session.InstructionProvenanceProject}) {
+			return true
+		}
+		return prompt.AdmitInitialInstruction(assembly, session.InstructionMeta{InstructionKey: key, Provenance: session.InstructionProvenanceCustom})
+	}
+}
+
+// filterInitialFragments returns the fragments keep admits; a nil keep admits
+// none.
 func filterInitialFragments(frags []session.InitialContextFragment, keep func(session.InitialContextFragment) bool) []session.InitialContextFragment {
+	if len(frags) == 0 || keep == nil {
+		return nil
+	}
 	var out []session.InitialContextFragment
 	for _, frag := range frags {
 		if keep(frag) {
@@ -3240,6 +3272,9 @@ func filterRenderedToInitialFragments(rendered []prompt.RenderedInstruction, kee
 // at run start makes a continuous session retry exactly like a cold restart.
 func stripUnavailableEntries(snapshot *session.InstructionSnapshot) bool {
 	before := len(snapshot.Entries)
+	if before == 0 {
+		return false
+	}
 	maps.DeleteFunc(snapshot.Entries, func(_ session.InstructionKey, entry session.InstructionEntry) bool {
 		return entry.Unavailable
 	})
@@ -3311,8 +3346,9 @@ func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.
 		sess.ReplaceInstructionSnapshot(snap)
 	}
 	keepNested := instructionSourceFilter(r.instructionAssembly, r.targetedInstructions)
+	keepRoot := keepRootFilter(r.instructionAssembly, currentAdmitted)
 	keepInitial := keepInitialFilter(r.instructionAssembly, currentAdmitted)
-	changed, initialChanged, err := sess.RevokeProjectInstructions(keepNested, keepInitial)
+	changed, initialChanged, err := sess.RevokeProjectInstructions(keepRoot, keepNested, keepInitial)
 	if err != nil {
 		r.diag.Log(ctx, port.LevelWarn, "persisted project instructions could not be revoked", "error", err)
 	} else if changed {
@@ -3328,19 +3364,22 @@ func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.
 	e.establishReviewPrincipal(r, sess)
 }
 
-// resolveInitialContext sets the run's turn-0 fragments. A frozen
+// resolveInitialContext sets the run's turn-0 fragments. An assembled
 // InitialContext whose admission still matches is reused verbatim with no
 // assembly; otherwise (first run, invalidated, legacy, a prior assembly error,
-// a trust flip, or a revoked source) it is re-assembled and frozen. An
-// assembly error leaves the context unfrozen so the next run retries, and adds
-// an unavailable notice for this run only.
+// a trust flip, or a revoked source) it is re-assembled. An
+// assembly error records the fragments actually sent, plus an unavailable
+// notice, unassembled so the next run retries; recording what was sent keeps
+// the reasoning invariant of ReplaceInitialContext exact. Re-assembly while
+// resuming the same RunID stamps guidance absent at that run's start as
+// delivered in it, so it stays advisory (see positiveInstructionDigests).
 func (e *Engine) resolveInitialContext(ctx context.Context, r *Run, sess *session.Session, keepNested func(string) bool, keepInitial func(session.InitialContextFragment) bool, currentAdmitted, initialChanged bool) {
 	if r.instructionAssembly == nil {
 		return
 	}
 	limit := e.deps.ProjectInstructionMaxBytes
 	ic := sess.InitialContext()
-	if ic.Frozen && ic.ProjectAdmitted == currentAdmitted && !initialChanged {
+	if ic.Assembled && ic.ProjectAdmitted == currentAdmitted && !initialChanged {
 		snap := sess.InstructionSnapshot()
 		if r.seedPersistedInstructionScopes(sess.Conversation.Messages, &snap, limit) {
 			sess.ReplaceInstructionSnapshot(snap)
@@ -3353,24 +3392,61 @@ func (e *Engine) resolveInitialContext(ctx context.Context, r *Run, sess *sessio
 	}
 	rendered, fresh, aerr := r.prepareSnapshotForTurn0Assembly(ctx, r.instructionAssembly, sess.Conversation.Messages, sess.InstructionSnapshot(), limit, keepNested)
 	frags := filterRenderedToInitialFragments(rendered, keepInitial)
+	runID := sess.RunID()
+	if runID != "" && (r.resumedRun || sess.State == session.StateAwaiting || hasDeliveredInRun(ic.Fragments, runID)) {
+		stampMidRunFragments(frags, ic.Fragments, runID)
+	}
 	warnSnap := fresh.Clone()
 	stripUnavailableEntries(&fresh)
-	next := session.InitialContext{Fragments: frags, ProjectAdmitted: currentAdmitted, Frozen: aerr == nil}
 	if aerr != nil {
-		// Keep the prior fragments for the next run's content comparison.
-		next.Fragments = ic.Fragments
+		r.diag.Log(ctx, port.LevelWarn, "instruction-fragment assembly failed; continuing with available turn-0 fragments")
+		notice := instructionNotice(instructionErrorWarning, session.InstructionNoticeUnavailable).InitialContextFragment()
+		// Marks the run so a resume of this same RunID is recognized as one.
+		notice.Meta.DeliveredInRunID = runID
+		frags = append(frags, notice)
 	}
+	next := session.InitialContext{Fragments: frags, ProjectAdmitted: currentAdmitted, Assembled: aerr == nil}
 	if err := sess.ReplaceInitialContext(next); err != nil {
 		r.diag.Log(ctx, port.LevelWarn, "initial instruction context could not be recorded", "error", err)
 	}
 	sess.ReplaceInstructionSnapshot(fresh)
 	e.save(ctx, r, sess)
-	if aerr != nil {
-		r.diag.Log(ctx, port.LevelWarn, "instruction-fragment assembly failed; continuing with available turn-0 fragments")
-		frags = append(frags, instructionNotice(instructionErrorWarning, session.InstructionNoticeUnavailable).InitialContextFragment())
-	}
 	r.setInitialFragments(frags)
 	e.warnInitialFragments(ctx, r, warnSnap, aerr != nil)
+}
+
+// hasDeliveredInRun reports whether any fragment was delivered during runID.
+func hasDeliveredInRun(frags []session.InitialContextFragment, runID string) bool {
+	return slices.ContainsFunc(frags, func(frag session.InitialContextFragment) bool {
+		return frag.Meta.DeliveredInRunID == runID
+	})
+}
+
+// isPositiveInstructionProvenance reports whether guidance of provenance can
+// earn a guardrail PositiveVerdict.
+func isPositiveInstructionProvenance(provenance string) bool {
+	return provenance == session.InstructionProvenanceProject || provenance == session.InstructionProvenanceRules
+}
+
+// stampMidRunFragments marks project and rules guidance in frags that was not
+// already admitted at the start of runID (per prior, the run's earlier
+// InitialContext) as delivered in runID.
+func stampMidRunFragments(frags, prior []session.InitialContextFragment, runID string) {
+	atStart := make(map[reviewInstructionDigest]struct{}, len(prior))
+	for _, frag := range prior {
+		if !frag.Meta.IsNotice() && frag.Meta.DeliveredInRunID != runID && isPositiveInstructionProvenance(frag.Meta.Provenance) {
+			atStart[newReviewInstructionDigest(frag.Meta.Provenance, frag.Text)] = struct{}{}
+		}
+	}
+	for i := range frags {
+		prov := frags[i].Meta.Provenance
+		if frags[i].Meta.IsNotice() || !isPositiveInstructionProvenance(prov) {
+			continue
+		}
+		if _, ok := atStart[newReviewInstructionDigest(prov, frags[i].Text)]; !ok {
+			frags[i].Meta.DeliveredInRunID = runID
+		}
+	}
 }
 
 // reloadInitialContext re-assembles and freezes the turn-0 prefix after
@@ -3402,13 +3478,13 @@ func (e *Engine) reloadInitialContext(ctx context.Context, r *Run, sess *session
 		// Content first seen mid-run must stay advisory if this same run is
 		// resumed after a park or a cold restart.
 		for i := range frags {
-			prov := frags[i].Provenance
-			if !frags[i].Meta.IsNotice() && (prov == session.InstructionProvenanceProject || prov == session.InstructionProvenanceRules) && !r.positiveInstruction(prov, frags[i].Text) {
+			prov := frags[i].Meta.Provenance
+			if !frags[i].Meta.IsNotice() && isPositiveInstructionProvenance(prov) && !r.positiveInstruction(prov, frags[i].Text) {
 				frags[i].Meta.DeliveredInRunID = runID
 			}
 		}
 	}
-	ic := session.InitialContext{Fragments: frags, ProjectAdmitted: currentAdmitted, Frozen: true}
+	ic := session.InitialContext{Fragments: frags, ProjectAdmitted: currentAdmitted, Assembled: true}
 	if err := sess.ReplaceInitialContext(ic); err != nil {
 		r.diag.Log(ctx, port.LevelWarn, "initial instruction context could not be recorded", "error", err)
 		return
@@ -3445,19 +3521,22 @@ func (r *Run) setInitialFragments(frags []session.InitialContextFragment) {
 // RunID (DeliveredInRunID) is excluded, so resuming a parked run cannot elevate
 // guidance first seen mid-run.
 func (r *Run) positiveInstructionDigests(sess *session.Session) map[reviewInstructionDigest]struct{} {
-	digests := make(map[reviewInstructionDigest]struct{})
+	var digests map[reviewInstructionDigest]struct{}
 	runID := sess.RunID()
 	deliveredThisRun := func(meta session.InstructionMeta) bool {
 		return meta.DeliveredInRunID != "" && meta.DeliveredInRunID == runID
 	}
 	add := func(provenance, text string) {
-		if provenance == session.InstructionProvenanceProject || provenance == session.InstructionProvenanceRules {
+		if isPositiveInstructionProvenance(provenance) {
+			if digests == nil {
+				digests = make(map[reviewInstructionDigest]struct{})
+			}
 			digests[newReviewInstructionDigest(provenance, text)] = struct{}{}
 		}
 	}
 	for _, frag := range r.initialFragments {
 		if !frag.Meta.IsNotice() && !deliveredThisRun(frag.Meta) {
-			add(frag.Provenance, frag.Text)
+			add(frag.Meta.Provenance, frag.Text)
 		}
 	}
 	for _, m := range sess.Conversation.Messages {
@@ -3659,10 +3738,9 @@ func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *se
 // instructionNotice builds a source-less harness-authored instruction notice.
 func instructionNotice(text string, kind session.InstructionNoticeKind) prompt.RenderedInstruction {
 	return prompt.RenderedInstruction{
-		Text:       text,
-		Provenance: session.InstructionProvenanceProject,
-		TrustTier:  session.InstructionTrustTierUser,
-		Meta:       session.InstructionMeta{NoticeKind: kind, Provenance: session.InstructionProvenanceProject},
+		Text:      text,
+		TrustTier: session.InstructionTrustTierUser,
+		Meta:      session.InstructionMeta{NoticeKind: kind, Provenance: session.InstructionProvenanceProject},
 	}
 }
 
@@ -3684,7 +3762,7 @@ func instructionNoticeDelivered(messages []session.Message, meta session.Instruc
 func warnLimitedProjectFragments(ctx context.Context, r *Run) bool {
 	diagLimited, contentLimited := false, false
 	for _, frag := range r.initialFragments {
-		if frag.Provenance != prompt.InstructionProvenanceProject {
+		if frag.Meta.Provenance != prompt.InstructionProvenanceProject {
 			continue
 		}
 		if !frag.HasGuidance {
@@ -3761,7 +3839,7 @@ func instructionScopeWarnings(prior, snapshot session.InstructionSnapshot) (limi
 
 func instructionOmissionWarning(frags []session.InitialContextFragment) bool {
 	for _, frag := range frags {
-		if frag.Provenance == prompt.InstructionProvenanceProject && !frag.HasGuidance && frag.Meta.NoticeKind == session.InstructionNoticeContentBudget {
+		if frag.Meta.Provenance == prompt.InstructionProvenanceProject && !frag.HasGuidance && frag.Meta.NoticeKind == session.InstructionNoticeContentBudget {
 			return true
 		}
 	}
@@ -3770,7 +3848,7 @@ func instructionOmissionWarning(frags []session.InitialContextFragment) bool {
 
 func warnInstructionReplacement(r *Run, warn func(string), frags []session.InitialContextFragment) {
 	for _, frag := range frags {
-		if frag.Provenance != prompt.InstructionProvenanceProject || frag.HasGuidance {
+		if frag.Meta.Provenance != prompt.InstructionProvenanceProject || frag.HasGuidance {
 			continue
 		}
 		switch frag.Meta.NoticeKind {

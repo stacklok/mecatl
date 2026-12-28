@@ -49,8 +49,8 @@ const (
 // conversation stream unless a later delivery explicitly updates or replaces
 // it, in which case the latest delivery for that key wins.
 type InstructionKey struct {
-	// SourceID identifies the active instruction source binding (e.g.
-	// "ws" or a "binding:<hash>" digest).
+	// SourceID identifies the active instruction source (e.g. "ws",
+	// "local:<hash>", or "root:<hash>").
 	SourceID string `json:"source_id,omitempty"`
 	// Directory is the source-relative directory whose instruction file
 	// was examined. Using the directory keeps the key stable if a folder
@@ -111,18 +111,15 @@ const (
 	InstructionProvenanceUnknown   = "unknown"
 )
 
-// NormalizeInstructionProvenance preserves p when it is empty, a member of the
-// InstructionProvenance* vocabulary, or one of the three harness tier labels
-// ("user", "explicit", "driver") a composition-owned assembler may relabel
-// non-project turn-0 guidance with; it returns InstructionProvenanceUnknown
-// otherwise. The harness tier labels grant no trust but are preserved so
-// restored fragments compare equal to freshly assembled ones. Empty is
-// preserved because it already means unknown to every consumer.
+// NormalizeInstructionProvenance preserves p when it is empty or a member of
+// the InstructionProvenance* vocabulary and returns
+// InstructionProvenanceUnknown otherwise. Empty is preserved because it
+// already means unknown to every consumer.
 func NormalizeInstructionProvenance(p string) string {
 	switch p {
 	case "", InstructionProvenanceProject, InstructionProvenanceSoul, InstructionProvenanceMemory,
 		InstructionProvenanceRules, InstructionProvenanceUserModel, InstructionProvenanceCustom,
-		InstructionProvenanceUnknown, "user", "explicit", "driver":
+		InstructionProvenanceUnknown:
 		return p
 	}
 	return InstructionProvenanceUnknown
@@ -154,11 +151,11 @@ func NormalizeInstructionTrustTier(t InstructionTrustTier) InstructionTrustTier 
 	return InstructionTrustTierUnknown
 }
 
-// InitialContextFragment is one frozen, provider-ready turn-0 instruction
-// message together with the provenance and trust tier that admitted it.
+// InitialContextFragment is one assembled, provider-ready turn-0 instruction
+// message together with the trust tier that admitted it. Meta.Provenance is
+// its single provenance field.
 type InitialContextFragment struct {
 	Text        string               `json:"text"`
-	Provenance  string               `json:"provenance,omitempty"`
 	TrustTier   InstructionTrustTier `json:"trust_tier,omitempty"`
 	HasGuidance bool                 `json:"has_guidance,omitempty"`
 	Meta        InstructionMeta      `json:"meta,omitzero"`
@@ -166,16 +163,16 @@ type InitialContextFragment struct {
 
 // InitialContext is the session's persisted turn-0 instruction prefix. It is
 // sent ahead of Conversation.Messages on every request but is never part of
-// the conversation itself. Frozen fragments are reused verbatim across runs,
+// the conversation itself. Assembled fragments are reused verbatim across runs,
 // reopen, and cold restart until revoked or invalidated.
 type InitialContext struct {
 	Fragments []InitialContextFragment `json:"fragments,omitempty"`
 	// ProjectAdmitted records whether project ingestion was admitted when the
 	// fragments were assembled.
 	ProjectAdmitted bool `json:"project_admitted,omitempty"`
-	// Frozen is true once the fragments were assembled without error; false
-	// means the next run must (re)assemble them.
-	Frozen bool `json:"frozen,omitempty"`
+	// Assembled is true once the fragments were assembled without error;
+	// false means the next run must (re)assemble them.
+	Assembled bool `json:"assembled,omitempty"`
 }
 
 // Messages returns the fragments as user-role request messages, in order.
@@ -191,11 +188,11 @@ func (c InitialContext) Messages() []Message {
 }
 
 // EqualContent reports whether c and other carry the same fragments by Text,
-// Provenance, and TrustTier: the fields that shape the request prefix or its
+// Meta.Provenance, and TrustTier: the fields that shape the request prefix or its
 // admission.
 func (c InitialContext) EqualContent(other InitialContext) bool {
 	return slices.EqualFunc(c.Fragments, other.Fragments, func(a, b InitialContextFragment) bool {
-		return a.Text == b.Text && a.Provenance == b.Provenance && a.TrustTier == b.TrustTier
+		return a.Text == b.Text && a.Meta.Provenance == b.Meta.Provenance && a.TrustTier == b.TrustTier
 	})
 }
 
@@ -360,7 +357,7 @@ func (s *Session) InvalidateInitialContext() error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: InvalidateInitialContext from %q", ErrIllegalTransition, s.State)
 	}
-	s.initialContext.Frozen = false
+	s.initialContext.Assembled = false
 	maps.DeleteFunc(s.instructionSnapshot.Entries, func(key InstructionKey, _ InstructionEntry) bool {
 		return key.Scope == "."
 	})

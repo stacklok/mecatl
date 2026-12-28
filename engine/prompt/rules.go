@@ -55,7 +55,7 @@ func (a RulesAssembler) Assemble(ctx context.Context, _ *session.InstructionSnap
 	if text == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Provenance: InstructionProvenanceRules, TrustTier: a.TrustTier, Body: text, HasGuidance: true}}, nil
+	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceRules}, TrustTier: a.TrustTier, Body: text, HasGuidance: true}}, nil
 }
 
 func (a RulesAssembler) assembleRules(ctx context.Context) string {

@@ -4404,10 +4404,10 @@ func (t *SubagentTool) buildChildSession(callID session.ToolCallID, childID, par
 		}
 		// The inherited history's reasoning was produced under the parent's
 		// prefix. Install that prefix first so the aggregate clears reasoning
-		// whenever the child's prefix differs from it: either now, for a
-		// frozen inherited prefix, or (unfrozen) at the child's first-run
+		// whenever the child's prefix differs from it: either now, for an
+		// assembled inherited prefix, or (unassembled) at the child's first-run
 		// ReplaceInitialContext.
-		if forkInstructions.initial.Frozen {
+		if forkInstructions.initial.Assembled {
 			child.RestoreInitialContext(forkInstructions.parentInitial)
 			if err := child.ReplaceInitialContext(forkInstructions.initial); err != nil {
 				return nil, session.NewToolError(callID,
@@ -4415,7 +4415,7 @@ func (t *SubagentTool) buildChildSession(callID session.ToolCallID, childID, par
 			}
 		} else if len(forkInstructions.parentInitial.Fragments) > 0 {
 			parent := forkInstructions.parentInitial
-			parent.Frozen = false
+			parent.Assembled = false
 			child.RestoreInitialContext(parent)
 		}
 		child.ReplaceInstructionSnapshot(forkInstructions.snapshot)
@@ -4558,17 +4558,17 @@ func forkChildInstructions(ctx context.Context, child *Engine, env tool.Environm
 		// assembler knows which source-relative ancestors it covers.
 		return history, state
 	}
-	state.snapshot = forkChildSnapshot(caps.forkSession.InstructionSnapshot(), keepSource, keepInitial, droppedAny)
+	state.snapshot = forkChildSnapshot(caps.forkSession.InstructionSnapshot(), keepSource, keepRootFilter(instructions, childAdmitted), droppedAny)
 	return history, state
 }
 
 func forkChildInitialContext(ctx context.Context, child *Engine, instructions engineprompt.InstructionAssembler, parentIC session.InitialContext, childAdmitted bool, keepInitial func(session.InitialContextFragment) bool) session.InitialContext {
-	if !parentIC.Frozen || !childAdmitted {
+	if !parentIC.Assembled || !childAdmitted {
 		return session.InitialContext{}
 	}
 	var frags []session.InitialContextFragment
 	for _, frag := range parentIC.Fragments {
-		if frag.Provenance == session.InstructionProvenanceProject && (!frag.Meta.IsNotice() || frag.Meta.SourceID != "") &&
+		if frag.Meta.Provenance == session.InstructionProvenanceProject && (!frag.Meta.IsNotice() || frag.Meta.SourceID != "") &&
 			engineprompt.AdmitInitialInstruction(instructions, frag.Meta) {
 			frags = append(frags, frag)
 		}
@@ -4584,21 +4584,14 @@ func forkChildInitialContext(ctx context.Context, child *Engine, instructions en
 		return session.InitialContext{}
 	}
 	for _, ri := range rendered {
-		if ri.Provenance != session.InstructionProvenanceProject || ri.Meta.NoticeKind == session.InstructionNoticeUnmapped {
+		if ri.Meta.Provenance != session.InstructionProvenanceProject || ri.Meta.NoticeKind == session.InstructionNoticeUnmapped {
 			frags = append(frags, ri.InitialContextFragment())
 		}
 	}
-	return session.InitialContext{Fragments: filterInitialFragments(frags, keepInitial), ProjectAdmitted: childAdmitted, Frozen: true}
+	return session.InitialContext{Fragments: filterInitialFragments(frags, keepInitial), ProjectAdmitted: childAdmitted, Assembled: true}
 }
 
-func forkChildSnapshot(snapshot session.InstructionSnapshot, keepSource func(string) bool, keepInitial func(session.InitialContextFragment) bool, droppedAny bool) session.InstructionSnapshot {
-	keepRoot := func(sourceID string) bool {
-		return sourceID != "" && keepInitial(session.InitialContextFragment{
-			Provenance: session.InstructionProvenanceProject,
-			TrustTier:  session.InstructionTrustTierProject,
-			Meta:       session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: sourceID, Scope: "."}, Provenance: session.InstructionProvenanceProject},
-		})
-	}
+func forkChildSnapshot(snapshot session.InstructionSnapshot, keepSource, keepRoot func(string) bool, droppedAny bool) session.InstructionSnapshot {
 	// Prune resets VisitedScopes itself when it drops a nested entry.
 	if _, nestedPruned := snapshot.Prune(keepRoot, keepSource); droppedAny && !nestedPruned {
 		// Allow a scoped child with a different source to rediscover guidance

@@ -73,7 +73,7 @@
     method func (*Session).RestoreTokenUsage(usage map[UsageKind]TokenUsage)
     method func (*Session).RestoreWorkspaceEnrollmentBrokerKeys(keys []string, present bool) error
     method func (*Session).ResumeWith() (PendingAsk, error)
-    method func (*Session).RevokeProjectInstructions(keepNested func(sourceID string) bool, keepInitial func(InitialContextFragment) bool) (changed bool, initialChanged bool, err error)
+    method func (*Session).RevokeProjectInstructions(keepRoot func(sourceID string) bool, keepNested func(sourceID string) bool, keepInitial func(InitialContextFragment) bool) (changed bool, initialChanged bool, err error)
     method func (*Session).RunID() string
     method func (*Session).RunOwner() *Principal
     method func (*Session).SeedHistory(messages []Message) error
@@ -423,8 +423,8 @@ type GuardrailReviewPayload struct{ReviewID string; Job string; Assessment strin
 type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
-type InitialContext struct{Fragments []InitialContextFragment "json:\"fragments,omitempty\""; ProjectAdmitted bool "json:\"project_admitted,omitempty\""; Frozen bool "json:\"frozen,omitempty\""}
-type InitialContextFragment struct{Text string "json:\"text\""; Provenance string "json:\"provenance,omitempty\""; TrustTier InstructionTrustTier "json:\"trust_tier,omitempty\""; HasGuidance bool "json:\"has_guidance,omitempty\""; Meta InstructionMeta "json:\"meta,omitzero\""}
+type InitialContext struct{Fragments []InitialContextFragment "json:\"fragments,omitempty\""; ProjectAdmitted bool "json:\"project_admitted,omitempty\""; Assembled bool "json:\"assembled,omitempty\""}
+type InitialContextFragment struct{Text string "json:\"text\""; TrustTier InstructionTrustTier "json:\"trust_tier,omitempty\""; HasGuidance bool "json:\"has_guidance,omitempty\""; Meta InstructionMeta "json:\"meta,omitzero\""}
 type InstructionEntry struct{File SourcePath; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
 type InstructionKey struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""}
 type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""; DeliveredInRunID string "json:\"delivered_in_run_id,omitempty\""}

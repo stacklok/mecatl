@@ -62,7 +62,7 @@ func TestRulesAssemblerOneRuleUnconditional(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Provenance != prompt.InstructionProvenanceRules || msg.TrustTier != session.InstructionTrustTierUnknown || !msg.HasGuidance {
+	if msg.Meta.Provenance != prompt.InstructionProvenanceRules || msg.TrustTier != session.InstructionTrustTierUnknown || !msg.HasGuidance {
 		t.Errorf("item = %+v, want unstamped rules guidance", msg)
 	}
 	if !strings.Contains(msg.Body, "always use t.Run for subtests") {

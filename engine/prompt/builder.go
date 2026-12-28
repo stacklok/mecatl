@@ -397,7 +397,6 @@ func DiscoverInstructions(ctx context.Context, source tool.WorkspaceReader, dire
 	}
 	return []RenderedInstruction{{
 		Text:        renderProjectInstructions(string(meta.File), string(meta.Scope), false, false, text),
-		Provenance:  InstructionProvenanceProject,
 		TrustTier:   session.InstructionTrustTierProject,
 		HasGuidance: true,
 		Meta:        meta,

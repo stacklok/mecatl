@@ -21,25 +21,25 @@ API snapshots live in [`engine/api/`](./api/).
   `session.UserPromptPayload.Instruction`, `session.InstructionEntry.Bytes`,
   `session.InstructionEntry.ContentBytes`,
   `session.Session.RecordHarnessInstruction`,
-  `session.Session.RevokeProjectInstructions` (taking `keepNested` and
-  `keepInitial` predicates and returning `(changed, initialChanged, err)`), and
-  `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
+  `session.Session.RevokeProjectInstructions` (taking `keepRoot`, `keepNested`,
+  and `keepInitial` predicates and returning `(changed, initialChanged, err)`),
+  and `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
   Added (minor).
 - **Scoped instruction discovery and admission**: adds
-  `prompt.ScopedInstructionDiscoverer` (including
-  `AdmitPersistedInstruction(session.InstructionMeta) bool`),
+  `prompt.InstructionAdmitter` (`AdmitsInstruction(session.InstructionMeta) bool`),
+  `prompt.ScopedInstructionDiscoverer` (embedding `InstructionAdmitter`),
   `prompt.RunInstructionBinder`, `prompt.HasScopedDiscovery`, `prompt.BindRun`,
   `prompt.AdmitInstructionSource`, `prompt.AdmitPersistedInstruction`,
   `prompt.AdmitInitialInstruction`, `prompt.RootAssembler.DiscoverScopes`,
-  `prompt.RootAssembler.AdmitPersistedInstruction`,
+  `prompt.RootAssembler.AdmitsInstruction`,
   `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
-  `prompt.MultiAssembler.AdmitPersistedInstruction`. Added (minor).
+  `prompt.MultiAssembler.AdmitsInstruction`. Added (minor).
 - **Unified typed instruction delivery and persisted `InitialContext`**: adds
   `session.InstructionProvenance*` constants,
   `session.NormalizeInstructionProvenance`, `session.InstructionTrustTier`
   (`Unknown`, `User`, `Project`) and `session.NormalizeInstructionTrustTier`,
-  `session.InitialContextFragment`, `session.InitialContext` (`Messages`,
-  `EqualContent`, `Clone`), `session.InstructionSnapshot.ReplaceWinner`,
+  `session.InitialContextFragment`, `session.InitialContext` (`Assembled`,
+  `Messages`, `EqualContent`, `Clone`), `session.InstructionSnapshot.ReplaceWinner`,
   `Clone`, and `Prune`, `session.Session.InitialContext`,
   `session.Session.RestoreInitialContext`,
   `session.Session.ReplaceInitialContext`,
@@ -53,7 +53,7 @@ API snapshots live in [`engine/api/`](./api/).
 
 ### Changed
 
-- **Persisted frozen turn-0 `InitialContext` and `InstructionSnapshot` lifecycle**:
+- **Persisted turn-0 `InitialContext` and `InstructionSnapshot` lifecycle**:
   turn-0 fragments (`InitialContext`) and bounded discovery state
   (`InstructionSnapshot`, without transient `Unavailable` entries) are now
   persisted with the session via `sessnap` and reused verbatim across turns,

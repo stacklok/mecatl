@@ -777,10 +777,10 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 // RevokeProjectInstructions is the run-start revocation seam. It drops
 // persisted harness project-instruction messages whose source keepNested
 // rejects (see StripProjectInstructions), InitialContext fragments keepInitial
-// rejects, and the discovery entries and ReplaceWinner those predicates reject
-// (see InstructionSnapshot.Prune; a root entry is judged by keepInitial applied
-// to a project-tier root fragment carrying its key). A nil predicate rejects
-// everything it judges; both are memoized per unique sourceID. Reasoning is
+// rejects, and the discovery entries and ReplaceWinner that keepRoot (Scope "."
+// entries and ReplaceWinner) or keepNested (nested entries) reject (see
+// InstructionSnapshot.Prune). A nil predicate rejects everything it judges;
+// keepRoot and keepNested are memoized per unique sourceID. Reasoning is
 // cleared from the first dropped message, or from every message when the
 // initial context changed (initialChanged; see ReplaceInitialContext).
 //
@@ -789,15 +789,23 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 // pairing, so a parked dangling call stays exactly as parked. It is rejected
 // from terminal and authorizing states, and while a workspace enrollment is
 // pending, but only when there is something to drop.
-func (s *Session) RevokeProjectInstructions(keepNested func(sourceID string) bool, keepInitial func(InitialContextFragment) bool) (changed, initialChanged bool, err error) {
-	memoNested := memoizeKeepSource(keepNested)
-	memoRoot := memoizeKeepSource(func(sourceID string) bool {
-		return keepInitial != nil && keepInitial(InitialContextFragment{
-			Provenance: InstructionProvenanceProject,
-			TrustTier:  InstructionTrustTierProject,
-			Meta:       InstructionMeta{InstructionKey: InstructionKey{SourceID: sourceID, Scope: "."}, Provenance: InstructionProvenanceProject},
-		})
-	})
+func (s *Session) RevokeProjectInstructions(
+	keepRoot, keepNested func(sourceID string) bool,
+	keepInitial func(InitialContextFragment) bool,
+) (changed, initialChanged bool, err error) {
+	snapEmpty := len(s.instructionSnapshot.Entries) == 0 && s.instructionSnapshot.ReplaceWinner == ""
+	if len(s.Conversation.Messages) == 0 && len(s.initialContext.Fragments) == 0 && snapEmpty {
+		return false, false, nil
+	}
+	// With nothing for a predicate to judge, a nil one is equivalent and
+	// avoids allocating its memo.
+	var memoRoot, memoNested func(string) bool
+	if !snapEmpty {
+		memoRoot = memoizeKeepSource(keepRoot)
+	}
+	if len(s.Conversation.Messages) > 0 || len(s.instructionSnapshot.Entries) > 0 {
+		memoNested = memoizeKeepSource(keepNested)
+	}
 
 	stripped, messagesChanged := stripProjectInstructions(s.Conversation.Messages, memoNested)
 	fragments, initialChanged := filterInitialContextFragments(s.initialContext.Fragments, keepInitial)

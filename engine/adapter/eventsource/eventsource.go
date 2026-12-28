@@ -54,7 +54,7 @@
 // pre-compaction span recovered from EvCompactionArchive carries its user messages
 // verbatim. The reconstructed conversation is therefore COMPLETE except the
 // provider-private replay fields above. (Session.InitialContext and the
-// InstructionSnapshot are NOT event-carried: a folded session restores unfrozen
+// InstructionSnapshot are NOT event-carried: a folded session restores unassembled
 // and reassembles turn-0 guidance from the reattached environment on its next
 // run, so its prefix may differ from the original. See sessnap.)
 //

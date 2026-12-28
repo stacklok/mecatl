@@ -191,6 +191,20 @@ func TestHarnessInstructionBindingIdentitySeparatesSources(t *testing.T) {
 	if err != nil || len(rendered) != 2 || rendered[0].Meta.SourceID == rendered[1].Meta.SourceID {
 		t.Fatalf("two selected bindings must not share cached source scope: rendered=%v err=%v", rendered, err)
 	}
+	// SourceIDs are "<registration>:<hash>", or "root:<hash>" when unregistered.
+	for i, reg := range []string{"one", "two"} {
+		if id, ok := strings.CutPrefix(rendered[i].Meta.SourceID, reg+":"); !ok || len(id) != 32 {
+			t.Fatalf("registered SourceID = %q, want %s:<hash>", rendered[i].Meta.SourceID, reg)
+		}
+	}
+	unregistered, _ := bindInstructionRoots(prompt.RootAssembler{Source: one, SourceID: "shared", ExecPrefix: "."})
+	rendered, err = prompt.Assemble(t.Context(), unregistered, &session.InstructionSnapshot{}, 65536)
+	if err != nil || len(rendered) != 1 {
+		t.Fatalf("unregistered root: rendered=%v err=%v", rendered, err)
+	}
+	if id, ok := strings.CutPrefix(rendered[0].Meta.SourceID, "root:"); !ok || len(id) != 32 {
+		t.Fatalf("unregistered SourceID = %q, want root:<hash>", rendered[0].Meta.SourceID)
+	}
 	invalid, _ := bindInstructionRoots(prompt.RootAssembler{Source: one, ExecPrefix: "."})
 	if _, err := prompt.Assemble(t.Context(), invalid, &session.InstructionSnapshot{}, 65536); err == nil {
 		t.Fatal("binding minted a source ID for an unidentified source")
@@ -338,8 +352,15 @@ func TestChildUnmappedSourceDoesNotProjectScopedGuidance(t *testing.T) {
 	// Root guidance stays claimable for turn-0 admission; nested scopes never are.
 	root := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "source", Scope: "."}}
 	nested := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "source", Directory: "nested", Scope: "nested"}}
-	if !prompt.AdmitInitialInstruction(unmapped, root) || unmapped.AdmitPersistedInstruction(nested) || prompt.AdmitPersistedInstruction(unmapped, nested) {
+	if !prompt.AdmitInitialInstruction(unmapped, root) || unmapped.AdmitsInstruction(nested) || prompt.AdmitPersistedInstruction(unmapped, nested) {
 		t.Fatal("unmapped child must admit only its source's root guidance")
+	}
+	var assembler prompt.InstructionAssembler = unmapped
+	if _, ok := assembler.(prompt.ScopedInstructionDiscoverer); ok {
+		t.Fatal("unmapped child must not offer scoped discovery")
+	}
+	if _, ok := assembler.(prompt.InstructionAdmitter); !ok {
+		t.Fatal("unmapped child must admit its root guidance")
 	}
 }
 
@@ -373,7 +394,7 @@ func TestChildGenerationRetainsParentExecutionMapping(t *testing.T) {
 		t.Fatalf("shared-root child lost supported nested scope: messages=%v err=%v", shared, err)
 	}
 	for _, row := range shared {
-		if row.Provenance != prompt.InstructionProvenanceProject {
+		if row.Meta.Provenance != prompt.InstructionProvenanceProject {
 			t.Fatalf("shared-root child provenance: %v", shared)
 		}
 	}

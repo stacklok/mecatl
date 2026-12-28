@@ -2852,7 +2852,7 @@ func inheritInstructionState(dst, source *session.Session) bool {
 	ic, snap := source.InitialContext(), source.InstructionSnapshot()
 	dst.RestoreInitialContext(ic)
 	dst.ReplaceInstructionSnapshot(snap)
-	return ic.Frozen || len(ic.Fragments) > 0 || len(snap.Entries) > 0 || len(snap.VisitedScopes) > 0 || snap.DiscoveryExhausted || snap.ReplaceWinner != ""
+	return ic.Assembled || len(ic.Fragments) > 0 || len(snap.Entries) > 0 || len(snap.VisitedScopes) > 0 || snap.DiscoveryExhausted || snap.ReplaceWinner != ""
 }
 
 // createRequest is the immutable caller-controlled shape a retried explicit ID

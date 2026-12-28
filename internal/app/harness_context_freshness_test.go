@@ -86,7 +86,7 @@ func TestHarnessContext_ProjectInstructionsSessionRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rendered) != 1 || rendered[0].Provenance != prompt.InstructionProvenanceProject || rendered[0].TrustTier != session.InstructionTrustTierProject || !prompt.IsInjectedTurn0Fragment(rendered[0].Text) {
+	if len(rendered) != 1 || rendered[0].Meta.Provenance != prompt.InstructionProvenanceProject || rendered[0].TrustTier != session.InstructionTrustTierProject || !prompt.IsInjectedTurn0Fragment(rendered[0].Text) {
 		t.Fatalf("provenance/trust drift: %+v", rendered)
 	}
 }

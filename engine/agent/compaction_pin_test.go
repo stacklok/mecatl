@@ -236,7 +236,7 @@ type countingAssembler struct {
 
 func (a *countingAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
 	a.called++
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceCustom, Body: a.msg}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: a.msg}}, nil
 }
 
 func countInjected(sess *session.Session) int {
@@ -352,7 +352,7 @@ func TestNestedInstructionSurvivesAutoCompaction(t *testing.T) {
 				if sess, err = snap.Restore(); err != nil {
 					t.Fatal(err)
 				}
-				if len(sess.InstructionSnapshot().Entries) == 0 || !sess.InitialContext().Frozen {
+				if len(sess.InstructionSnapshot().Entries) == 0 || !sess.InitialContext().Assembled {
 					t.Fatal("instruction state not persisted")
 				}
 				// Emulate a legacy snapshot that carried no instruction state, so

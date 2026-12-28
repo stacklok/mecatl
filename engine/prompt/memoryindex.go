@@ -77,7 +77,7 @@ func (a MemoryIndexAssembler) Assemble(ctx context.Context, _ *session.Instructi
 	if text == "" {
 		return nil, nil
 	}
-	return []InstructionItem{{Provenance: InstructionProvenanceMemory, TrustTier: session.InstructionTrustTierUser, Body: text, HasGuidance: true}}, nil
+	return []InstructionItem{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser, Body: text, HasGuidance: true}}, nil
 }
 
 func (a MemoryIndexAssembler) maxEntries() int {

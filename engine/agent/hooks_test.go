@@ -389,7 +389,7 @@ type fakeAssembler struct {
 
 func (a *fakeAssembler) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.InstructionItem, error) {
 	a.called++
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceCustom, Body: a.msg}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: a.msg}}, nil
 }
 
 // TestLoopUsesInjectedAssembler asserts the loop calls the injected

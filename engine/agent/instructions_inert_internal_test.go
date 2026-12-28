@@ -14,7 +14,7 @@ import (
 type fixedInstructions struct{}
 
 func (fixedInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceCustom, Body: "global guidance"}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: "global guidance"}}, nil
 }
 
 func TestInertRootAssemblerDoesNotTrackScopesOrAddProtocol(t *testing.T) {
@@ -120,7 +120,7 @@ type countingGlobalInstructions struct{ calls *int }
 
 func (c countingGlobalInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
 	*c.calls++
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceSoul, Body: "global guidance", HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul}, Body: "global guidance", HasGuidance: true}}, nil
 }
 
 func TestInertRootInMultiKeepsGlobalContributor(t *testing.T) {

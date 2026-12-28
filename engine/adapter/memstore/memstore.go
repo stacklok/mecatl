@@ -277,7 +277,7 @@ func estimateSnapshotBytes(snap sessnap.Snapshot) int64 {
 	if ic := snap.InitialContext; ic != nil {
 		size += 48
 		for _, f := range ic.Fragments {
-			size += int64(128 + len(f.Text) + len(f.Provenance) + len(f.TrustTier) + len(f.Meta.SourceID) +
+			size += int64(128 + len(f.Text) + len(f.TrustTier) + len(f.Meta.SourceID) +
 				len(f.Meta.Directory) + len(f.Meta.Scope) + len(f.Meta.File) + len(f.Meta.NoticeKind) + len(f.Meta.Provenance))
 		}
 	}

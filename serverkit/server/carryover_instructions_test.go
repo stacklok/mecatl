@@ -80,7 +80,7 @@ func seedSourceWithPersistedInstructions(t *testing.T, store *memstore.Store, id
 	if err := sess.RecordHarnessInstruction(
 		`<project-instructions path="engine/AGENTS.md" scope="engine">WS-A-ENGINE-RULES</project-instructions>`,
 		session.InstructionMeta{
-			InstructionKey: session.InstructionKey{SourceID: "binding:shared", Directory: "engine", Scope: "engine"},
+			InstructionKey: session.InstructionKey{SourceID: "root:shared", Directory: "engine", Scope: "engine"},
 			File:           "engine/AGENTS.md",
 			Bytes:          17,
 		},
@@ -117,12 +117,12 @@ func seedSourceWithPersistedInstructions(t *testing.T, store *memstore.Store, id
 
 func sourceInitialContext() session.InitialContext {
 	return session.InitialContext{
-		Frozen:          true,
+		Assembled:       true,
 		ProjectAdmitted: true,
 		Fragments: []session.InitialContextFragment{
-			{Text: "WS-A-ROOT-PROJECT", Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject, HasGuidance: true},
-			{Text: "WS-A-RULES", Provenance: session.InstructionProvenanceRules, TrustTier: session.InstructionTrustTierProject, HasGuidance: true},
-			{Text: "WS-A-MEMORY-INDEX", Provenance: session.InstructionProvenanceMemory, TrustTier: session.InstructionTrustTierUser, HasGuidance: true},
+			{Text: "WS-A-ROOT-PROJECT", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject}, TrustTier: session.InstructionTrustTierProject, HasGuidance: true},
+			{Text: "WS-A-RULES", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules}, TrustTier: session.InstructionTrustTierProject, HasGuidance: true},
+			{Text: "WS-A-MEMORY-INDEX", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser, HasGuidance: true},
 		},
 	}
 }
@@ -131,12 +131,12 @@ func sourceInstructionSnapshot() session.InstructionSnapshot {
 	return session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{"engine": {}, "docs": {}},
 		Entries: map[session.InstructionKey]session.InstructionEntry{
-			{SourceID: "binding:shared", Directory: ".", Scope: "."}:           {File: "AGENTS.md", Examined: true, Bytes: 17},
-			{SourceID: "binding:shared", Directory: "engine", Scope: "engine"}: {File: "engine/AGENTS.md", Examined: true, Bytes: 17},
-			{SourceID: "binding:shared", Directory: "docs", Scope: "docs"}:     {Examined: true},
+			{SourceID: "root:shared", Directory: ".", Scope: "."}:           {File: "AGENTS.md", Examined: true, Bytes: 17},
+			{SourceID: "root:shared", Directory: "engine", Scope: "engine"}: {File: "engine/AGENTS.md", Examined: true, Bytes: 17},
+			{SourceID: "root:shared", Directory: "docs", Scope: "docs"}:     {Examined: true},
 		},
 		DiscoveryExhausted: true,
-		ReplaceWinner:      "binding:shared",
+		ReplaceWinner:      "root:shared",
 	}
 }
 
@@ -204,7 +204,7 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		t.Helper()
 		// The target workspace must assemble its own turn-0 context (project,
 		// rules, memory-index) and discovery state: nothing from ws-a leaks.
-		if ic := got.InitialContext(); ic.Frozen || len(ic.Fragments) != 0 || ic.ProjectAdmitted {
+		if ic := got.InitialContext(); ic.Assembled || len(ic.Fragments) != 0 || ic.ProjectAdmitted {
 			t.Fatalf("cross-env copy kept InitialContext: %+v", ic)
 		}
 		if snap := got.InstructionSnapshot(); len(snap.Entries) != 0 || len(snap.VisitedScopes) != 0 || snap.DiscoveryExhausted || snap.ReplaceWinner != "" {

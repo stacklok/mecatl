@@ -38,7 +38,7 @@ func TestMemoryIndexAssemblerRendersUserMessage(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Provenance != prompt.InstructionProvenanceMemory || msg.TrustTier != session.InstructionTrustTierUser || !msg.HasGuidance {
+	if msg.Meta.Provenance != prompt.InstructionProvenanceMemory || msg.TrustTier != session.InstructionTrustTierUser || !msg.HasGuidance {
 		t.Errorf("item = %+v, want user-tier memory guidance", msg)
 	}
 	for _, want := range []string{

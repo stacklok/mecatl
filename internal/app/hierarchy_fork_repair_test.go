@@ -82,14 +82,14 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 	bound, _ := bindInstructionRoots(root)
 	boundRoot := bound.(prompt.RootAssembler)
 	meta := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: boundRoot.SourceID, Directory: "nested", Scope: "nested"}}
-	if !parentGen.AdmitPersistedInstruction(meta) {
+	if !parentGen.AdmitsInstruction(meta) {
 		t.Fatal("active generation rejected its own bound SourceID")
 	}
 
 	// Retired generation must fail closed on both admission and assembly.
 	resolver.Retire("reused")
 	releaseParent()
-	if parentGen.AdmitPersistedInstruction(meta) {
+	if parentGen.AdmitsInstruction(meta) {
 		t.Fatal("retired generation admitted persisted instruction")
 	}
 	if _, err := prompt.Assemble(t.Context(), parentGen, &session.InstructionSnapshot{}, 65536); err == nil {
@@ -102,7 +102,7 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer releaseChild()
-	unmapped := session.InstructionKey{SourceID: "binding:unmapped", Directory: ".", Scope: "."}
+	unmapped := session.InstructionKey{SourceID: "root:unmapped", Directory: ".", Scope: "."}
 	state := &session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{".": {}},
 		Entries: map[session.InstructionKey]session.InstructionEntry{

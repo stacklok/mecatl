@@ -469,7 +469,7 @@ func (p projectInstructionFixture) Assemble(_ context.Context, _ *session.Instru
 	if provenance == "" {
 		provenance = prompt.InstructionProvenanceProject
 	}
-	return []prompt.InstructionItem{{Provenance: provenance, Body: p.text, HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: provenance}, Body: p.text, HasGuidance: true}}, nil
 }
 
 func TestHierarchyOddRemainingBudgetAndMalformedUTF8(t *testing.T) {

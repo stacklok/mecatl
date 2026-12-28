@@ -30,21 +30,20 @@ func limitOrDefault(n int) int {
 // is raw unframed UTF-8 content; for notices and non-project items, Body is the
 // contributor's rendered text under its own fence/cap.
 type InstructionItem struct {
-	Provenance  string
 	TrustTier   session.InstructionTrustTier
 	Body        string
 	HasGuidance bool
 	// Meta carries the item's key (SourceID, Directory, Scope), its
-	// execution-relative File, Bytes, Partial, Omitted, NoticeKind, and
-	// Provenance.
+	// execution-relative File, Bytes, Partial, Omitted, NoticeKind, and its
+	// single canonical Provenance.
 	Meta session.InstructionMeta
 }
 
 // RenderedInstruction is one finalized, provider-ready instruction message
-// produced by Assemble or DiscoverScopes.
+// produced by Assemble or DiscoverScopes. Meta.Provenance is its single
+// provenance field.
 type RenderedInstruction struct {
 	Text        string
-	Provenance  string
 	TrustTier   session.InstructionTrustTier
 	HasGuidance bool
 	Meta        session.InstructionMeta
@@ -54,7 +53,6 @@ type RenderedInstruction struct {
 func (r RenderedInstruction) InitialContextFragment() session.InitialContextFragment {
 	return session.InitialContextFragment{
 		Text:        r.Text,
-		Provenance:  r.Provenance,
 		TrustTier:   r.TrustTier,
 		HasGuidance: r.HasGuidance,
 		Meta:        r.Meta,
@@ -111,18 +109,25 @@ type InstructionAssembler interface {
 	Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]InstructionItem, error)
 }
 
+// InstructionAdmitter decides whether persisted instruction metadata still
+// belongs to an active admitted source. An empty meta.Provenance asks whether
+// an active source owns meta.SourceID regardless of provenance; a non-empty
+// meta.Provenance restricts admission to sources that may emit that provenance
+// tier (project vs non-project).
+type InstructionAdmitter interface {
+	AdmitsInstruction(meta session.InstructionMeta) bool
+}
+
 // ScopedInstructionDiscoverer is implemented by an assembler whose
 // contribution grows as the run touches nested target directories.
 // DiscoverScopes returns only the scopes and notices newly discovered by this
 // call, for append-only delivery, under the same item contract as
 // InstructionAssembler.
 type ScopedInstructionDiscoverer interface {
+	InstructionAdmitter
 	// TargetScoped reports whether later target directories can add guidance.
 	TargetScoped() bool
 	DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]InstructionItem, error)
-	// AdmitPersistedInstruction decides whether persisted instruction metadata
-	// still belongs to one of the discoverer's current sources.
-	AdmitPersistedInstruction(meta session.InstructionMeta) bool
 }
 
 // RunInstructionBinder is implemented by an assembler that keeps per-run
@@ -233,7 +238,7 @@ func finalizeInstructions(state *session.InstructionSnapshot, limit int, prior m
 			out = append(out, finalizeOther(item, true))
 			continue
 		}
-		if item.Provenance != InstructionProvenanceProject {
+		if item.Meta.Provenance != InstructionProvenanceProject {
 			out = append(out, finalizeOther(item, false))
 			continue
 		}
@@ -270,7 +275,6 @@ func finalizeInstructions(state *session.InstructionSnapshot, limit int, prior m
 		}
 		out = append(out, RenderedInstruction{
 			Text:        renderProjectInstructions(string(meta.File), string(meta.Scope), meta.Partial, meta.Omitted, body),
-			Provenance:  InstructionProvenanceProject,
 			TrustTier:   session.InstructionTrustTierProject,
 			HasGuidance: body != "",
 			Meta:        meta,
@@ -278,10 +282,9 @@ func finalizeInstructions(state *session.InstructionSnapshot, limit int, prior m
 	}
 	if overflowed && !budgetNoticed {
 		out = append(out, RenderedInstruction{
-			Text:       contentBudgetNotice,
-			Provenance: InstructionProvenanceProject,
-			TrustTier:  session.InstructionTrustTierUser,
-			Meta:       session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject},
+			Text:      contentBudgetNotice,
+			TrustTier: session.InstructionTrustTierUser,
+			Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject},
 		})
 	}
 	return out
@@ -291,11 +294,8 @@ func finalizeInstructions(state *session.InstructionSnapshot, limit int, prior m
 // fence and cap, normalizing UTF-8, provenance, and trust tier. A notice
 // without a tier is harness-authored and defaults to the user tier.
 func finalizeOther(item InstructionItem, notice bool) RenderedInstruction {
-	provenance := session.NormalizeInstructionProvenance(item.Provenance)
 	meta := item.Meta
-	if provenance != "" {
-		meta.Provenance = provenance
-	}
+	meta.Provenance = session.NormalizeInstructionProvenance(meta.Provenance)
 	tier := session.NormalizeInstructionTrustTier(item.TrustTier)
 	hasGuidance := item.HasGuidance
 	if notice {
@@ -306,7 +306,6 @@ func finalizeOther(item InstructionItem, notice bool) RenderedInstruction {
 	}
 	return RenderedInstruction{
 		Text:        strings.ToValidUTF8(item.Body, ""),
-		Provenance:  provenance,
 		TrustTier:   tier,
 		HasGuidance: hasGuidance,
 		Meta:        meta,
@@ -361,12 +360,12 @@ func BindRun(a InstructionAssembler) InstructionAssembler {
 }
 
 // AdmitInstructionSource is the scope-neutral source check combinators
-// delegate to: it asks a scoped discoverer whether one of its current sources
-// claims meta, regardless of TargetScoped or meta.Scope. Assemblers without
-// scoped discovery claim nothing.
+// delegate to: it asks an InstructionAdmitter whether one of its current
+// sources claims meta, regardless of TargetScoped or meta.Scope. Assemblers
+// that are not admitters claim nothing.
 func AdmitInstructionSource(a InstructionAssembler, meta session.InstructionMeta) bool {
-	d, ok := a.(ScopedInstructionDiscoverer)
-	return ok && d.AdmitPersistedInstruction(meta)
+	d, ok := a.(InstructionAdmitter)
+	return ok && d.AdmitsInstruction(meta)
 }
 
 // AdmitPersistedInstruction is the top-level gate for persisted nested
@@ -381,15 +380,15 @@ func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionM
 	if meta.IsNotice() && meta.SourceID == "" {
 		return true
 	}
-	return d.AdmitPersistedInstruction(meta)
+	return d.AdmitsInstruction(meta)
 }
 
 // AdmitInitialInstruction is the top-level gate for persisted turn-0
-// fragments. Source-less notices are kept whenever a exists. For a scoped
-// discoverer (which need not be TargetScoped), source-keyed metadata must be
-// claimed by a current source and source-less project guidance is rejected;
-// other source-less fragments (rules, soul, memory) are kept. A non-scoped
-// assembler has no sources, so only source-less fragments are kept.
+// fragments. Source-less notices are kept whenever a exists. For an
+// InstructionAdmitter (scoped or not), source-keyed metadata must be claimed
+// by a current source and source-less project guidance is rejected; other
+// source-less fragments (rules, soul, memory) are kept. A non-admitter has no
+// sources, so only source-less fragments are kept.
 func AdmitInitialInstruction(a InstructionAssembler, meta session.InstructionMeta) bool {
 	if a == nil {
 		return false
@@ -397,7 +396,7 @@ func AdmitInitialInstruction(a InstructionAssembler, meta session.InstructionMet
 	if meta.IsNotice() && meta.SourceID == "" {
 		return true
 	}
-	if _, ok := a.(ScopedInstructionDiscoverer); !ok {
+	if _, ok := a.(InstructionAdmitter); !ok {
 		return meta.SourceID == ""
 	}
 	if meta.SourceID == "" {

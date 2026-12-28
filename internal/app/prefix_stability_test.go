@@ -459,7 +459,7 @@ func TestInitialContextTrustFlipAcrossRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ic := sess.InitialContext(); !ic.Frozen || ic.ProjectAdmitted == startTrusted {
+			if ic := sess.InitialContext(); !ic.Assembled || ic.ProjectAdmitted == startTrusted {
 				t.Fatalf("flipped InitialContext not re-frozen under current admission: %+v", ic)
 			}
 			for _, m := range sess.Conversation.Messages {

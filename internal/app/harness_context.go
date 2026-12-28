@@ -42,8 +42,10 @@ const (
 )
 
 // HarnessProvenancePolicy constrains the admission tiers a source may produce.
-// Exactly one mode is required. Fixed stamps one of project, user, explicit, or
-// driver onto every contribution. PreserveAllowed retains only values from a
+// Exactly one mode is required. Fixed enforces one of project, user, explicit,
+// or driver on every contribution (for instructions, Fixed sets the trust tier
+// while preserving non-project content provenance and refusing project
+// provenance on non-project tiers). PreserveAllowed retains only values from a
 // nonempty subset of those tiers and is reserved for trusted compatibility
 // adapters with mixed origins; rules cannot preserve or use explicit.
 type HarnessProvenancePolicy struct {
@@ -355,6 +357,31 @@ type resolvedAgentSource struct{ defs []tool.AgentDef }
 
 func (s *resolvedAgentSource) ListAgentDefs(context.Context) ([]tool.AgentDef, error) {
 	return append([]tool.AgentDef(nil), s.defs...), nil
+}
+
+// allowsNonProjectTier reports whether the policy may emit any trust tier
+// other than project.
+func (p HarnessProvenancePolicy) allowsNonProjectTier() bool {
+	if p.Fixed != "" {
+		return p.Fixed != harnessProjectTier
+	}
+	for _, tier := range p.PreserveAllowed {
+		if tier != harnessProjectTier {
+			return true
+		}
+	}
+	return false
+}
+
+// isKnownNonProjectInstructionProvenance reports whether p is a recognized
+// non-project content provenance.
+func isKnownNonProjectInstructionProvenance(p string) bool {
+	switch p {
+	case prompt.InstructionProvenanceRules, prompt.InstructionProvenanceSoul, prompt.InstructionProvenanceMemory,
+		prompt.InstructionProvenanceUserModel, prompt.InstructionProvenanceCustom:
+		return true
+	}
+	return false
 }
 
 func tierAllowed(value string, allowed []string) bool {
@@ -1320,14 +1347,16 @@ func (a fixedInstructionAssembler) BindRun() prompt.InstructionAssembler {
 	return a
 }
 
-// AdmitPersistedInstruction claims persisted metadata of the inner source's
-// roots. Persisted deliveries are project-tier by construction, so excluded
-// project admission revokes them regardless of what the inner source claims;
-// nested scopes additionally require current scoped discovery, while root
-// (".") guidance does not.
-func (a fixedInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction claims persisted metadata of the inner source's roots.
+// This source's own root (".") guidance survives excluded project admission
+// only when the source may emit a non-project tier and the guidance is not
+// project provenance. Other persisted deliveries are project-tier by
+// construction, so excluded project admission revokes them regardless of what
+// the inner source claims; nested scopes additionally require current scoped
+// discovery, while root (".") guidance does not.
+func (a fixedInstructionAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	if meta.SourceID == a.itemSourceID() {
-		return meta.Scope == "." && (a.projectAdmitted || (a.provenance.Fixed != harnessProjectTier && meta.Provenance != prompt.InstructionProvenanceProject))
+		return meta.Scope == "." && (a.projectAdmitted || (a.provenance.allowsNonProjectTier() && meta.Provenance != prompt.InstructionProvenanceProject))
 	}
 	if !a.projectAdmitted || (meta.Scope != "." && !a.TargetScoped()) {
 		return false
@@ -1343,6 +1372,9 @@ func (a fixedInstructionAssembler) itemSourceID() string {
 }
 
 func (a fixedInstructionAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.InstructionItem, error) {
+	if a.projectTierBlocked() {
+		state = nil
+	}
 	return a.admit(prompt.AssembleItems(ctx, a.inner, state, maxContentBytes))
 }
 
@@ -1352,32 +1384,29 @@ func (a fixedInstructionAssembler) DiscoverScopes(ctx context.Context, directori
 
 // admit validates the inner source's provenance, drops project guidance that
 // project admission excludes, and stamps each item's trust tier: project for
-// project provenance, user for the configured non-project harness tiers and
-// for tier-less harness notices. Unkeyed root guidance is keyed to this source.
+// project provenance, user for everything else and for tier-less harness
+// notices. A fixed project tier forces project provenance; a fixed non-project
+// tier keeps the item's content provenance (never the harness tier name) and
+// refuses project provenance rather than relabelling it. Preserved provenance
+// must be a known content provenance whose trust tier the policy allows.
+// Unkeyed root guidance is keyed to this source.
 func (a fixedInstructionAssembler) admit(items []prompt.InstructionItem, err error) ([]prompt.InstructionItem, error) {
 	var out []prompt.InstructionItem
 	for _, item := range items {
-		if item.Provenance == prompt.InstructionProvenanceProject && !a.projectAdmitted {
+		prov, keep, provErr := a.admitProvenance(item.Meta.Provenance)
+		if provErr != nil {
+			return nil, provErr
+		}
+		if !keep {
 			continue
 		}
-		if a.provenance.Fixed != "" {
-			if item.Provenance == prompt.InstructionProvenanceProject && a.provenance.Fixed != harnessProjectTier {
-				return nil, fmt.Errorf("root instruction provenance must remain project")
-			}
-			item.Provenance = a.provenance.Fixed
-		} else if !tierAllowed(item.Provenance, a.provenance.PreserveAllowed) {
-			return nil, fmt.Errorf("instruction source emitted disallowed provenance")
-		}
-		if item.Provenance == harnessProjectTier && !a.projectAdmitted {
-			continue
-		}
-		item.Meta.Provenance = item.Provenance
+		item.Meta.Provenance = prov
 		if !item.Meta.IsNotice() && item.Meta.SourceID == "" && item.Meta.Directory == "" && (item.Meta.Scope == "" || item.Meta.Scope == ".") {
 			item.Meta.SourceID, item.Meta.Directory, item.Meta.Scope = a.itemSourceID(), ".", "."
 		}
 		switch {
 		case item.Meta.IsNotice() && item.TrustTier != "":
-		case item.Provenance == harnessProjectTier && !item.Meta.IsNotice():
+		case prov == prompt.InstructionProvenanceProject && !item.Meta.IsNotice():
 			item.TrustTier = session.InstructionTrustTierProject
 		default:
 			item.TrustTier = session.InstructionTrustTierUser
@@ -1385,6 +1414,36 @@ func (a fixedInstructionAssembler) admit(items []prompt.InstructionItem, err err
 		out = append(out, item)
 	}
 	return out, err
+}
+
+func (a fixedInstructionAssembler) admitProvenance(prov string) (string, bool, error) {
+	switch {
+	case a.provenance.Fixed == harnessProjectTier:
+		if !a.projectAdmitted {
+			return "", false, nil
+		}
+		return prompt.InstructionProvenanceProject, true, nil
+	case a.provenance.Fixed != "":
+		if prov == prompt.InstructionProvenanceProject {
+			return "", false, fmt.Errorf("root instruction provenance must remain project")
+		}
+		if prov == "" {
+			return prompt.InstructionProvenanceCustom, true, nil
+		}
+		return session.NormalizeInstructionProvenance(prov), true, nil
+	case prov == prompt.InstructionProvenanceProject:
+		if !tierAllowed(harnessProjectTier, a.provenance.PreserveAllowed) {
+			return "", false, fmt.Errorf("instruction source emitted disallowed provenance")
+		}
+		return prov, a.projectAdmitted, nil
+	case isKnownNonProjectInstructionProvenance(prov):
+		if !a.provenance.allowsNonProjectTier() {
+			return "", false, fmt.Errorf("instruction source emitted disallowed provenance")
+		}
+		return prov, true, nil
+	default:
+		return "", false, fmt.Errorf("instruction source emitted disallowed provenance")
+	}
 }
 
 type policyInstructionAssembler struct {
@@ -1438,7 +1497,7 @@ func (a policyInstructionAssembler) TargetScoped() bool {
 	return false
 }
 
-func (a policyInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+func (a policyInstructionAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	for _, source := range a.sources {
 		if prompt.AdmitInstructionSource(source, meta) {
 			return true
@@ -1598,10 +1657,9 @@ func (a policyInstructionAssembler) persistedWinner(state *session.InstructionSn
 
 func replacementNotice() prompt.InstructionItem {
 	return prompt.InstructionItem{
-		Provenance: prompt.InstructionProvenanceProject,
-		TrustTier:  session.InstructionTrustTierUser,
-		Body:       replacementIncompleteNotice,
-		Meta:       session.InstructionMeta{NoticeKind: session.InstructionNoticeReplacementIncomplete, Provenance: prompt.InstructionProvenanceProject},
+		TrustTier: session.InstructionTrustTierUser,
+		Body:      replacementIncompleteNotice,
+		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeReplacementIncomplete, Provenance: prompt.InstructionProvenanceProject},
 	}
 }
 

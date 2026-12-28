@@ -11,8 +11,8 @@ import (
 
 func withInstructionState(s *session.Session, text string) *session.Session {
 	s.RestoreInitialContext(session.InitialContext{
-		Fragments: []session.InitialContextFragment{{Text: text, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
-		Frozen:    true,
+		Fragments: []session.InitialContextFragment{{Text: text, TrustTier: session.InstructionTrustTierProject, Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject}}},
+		Assembled: true,
 	})
 	s.ReplaceInstructionSnapshot(session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{"engine": {}},
@@ -47,7 +47,7 @@ func TestInstructionStateRoundTripsWithoutAliasing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ic := got.InitialContext(); !ic.Frozen || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
+	if ic := got.InitialContext(); !ic.Assembled || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
 		t.Fatalf("InitialContext = %+v", ic)
 	}
 	snap := got.InstructionSnapshot()

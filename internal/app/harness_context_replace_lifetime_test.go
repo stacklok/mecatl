@@ -34,7 +34,7 @@ func (g *changingPolicyGlobal) Assemble(context.Context, *session.InstructionSna
 	if g.empty {
 		return nil, nil
 	}
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceCustom, Body: fmt.Sprintf("global-%d", g.reads), HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: fmt.Sprintf("global-%d", g.reads), HasGuidance: true}}, nil
 }
 
 func TestBuildReplacePolicyGlobalStableAcrossReadDiscovery(t *testing.T) {
@@ -377,6 +377,121 @@ func TestReplacePolicyColdRestartWinnerThroughEngine(t *testing.T) {
 	if strings.Contains(fmt.Sprint(restored.Conversation.Messages), "A-OTHER-RULES") {
 		t.Fatal("source a guidance entered the conversation after restart")
 	}
+}
+
+type funcInstructionAssembler func() []prompt.InstructionItem
+
+func (f funcInstructionAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
+	return f(), nil
+}
+
+// TestReplaceWinnerTrustFlip drives replace-mode runs through a
+// trusted → untrusted → trusted flip. A driver-tier winner is not project
+// guidance, so it survives the untrusted run and still wins once trust returns,
+// even though a higher-priority project source has since gained guidance. A
+// project-tier winner and its root entries are pruned while untrusted.
+func TestReplaceWinnerTrustFlip(t *testing.T) {
+	ref := session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/exec", Revision: "test"}
+	exec := memfs.NewWorkspace("/exec")
+	run := func(t *testing.T, sess *session.Session, sources func(admitted bool) []prompt.InstructionAssembler, admitted bool, text string) port.LLMRequest {
+		t.Helper()
+		var requests []port.LLMRequest
+		llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { requests = append(requests, r) })}, mockllm.TextTurn("done"))
+		policy := policyInstructionAssembler{mode: harnessModeReplace, sources: sources(admitted)}
+		engine := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil), Instructions: policy, ProjectIngestionDenied: !admitted})
+		var stop session.StopReason
+		for ev := range engine.Run(t.Context(), sess, tool.MustEnvironment(ref, exec, memledger.New(), nil), agent.RunRequest{Text: text}).Events() {
+			if ev.Type == session.EvResult && ev.Result != nil {
+				stop = ev.Result.Stop
+			}
+		}
+		if stop != session.StopEndTurn || len(requests) != 1 {
+			t.Fatalf("run %q stop=%q requests=%d", text, stop, len(requests))
+		}
+		if err := sess.Reopen(); err != nil {
+			t.Fatal(err)
+		}
+		return requests[0]
+	}
+	project := func(id string, ws *memfs.Workspace, admitted bool) prompt.InstructionAssembler {
+		return fixedInstructionAssembler{id: HarnessSourceID(id), inner: prompt.RootAssembler{Source: ws, SourceID: id, ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: harnessProjectTier}, projectAdmitted: admitted}
+	}
+
+	t.Run("driver winner survives", func(t *testing.T) {
+		s0 := memfs.NewWorkspace("/s0")
+		var higherUserBody string
+		higherUser := prompt.InstructionAssembler(funcInstructionAssembler(func() []prompt.InstructionItem {
+			if higherUserBody == "" {
+				return nil
+			}
+			return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Body: higherUserBody, HasGuidance: true}}
+		}))
+		global := &changingPolicyGlobal{}
+		sources := func(admitted bool) []prompt.InstructionAssembler {
+			return []prompt.InstructionAssembler{
+				project("s0", s0, admitted),
+				fixedInstructionAssembler{id: "user", inner: higherUser, provenance: HarnessProvenancePolicy{Fixed: harnessUserTier}, projectAdmitted: admitted},
+				fixedInstructionAssembler{id: "driver", inner: global, provenance: HarnessProvenancePolicy{Fixed: harnessDriverTier}, projectAdmitted: admitted},
+			}
+		}
+		sess := session.New("flip-driver", session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0))
+		if req := run(t, sess, sources, true, "one"); !strings.Contains(harnessRequestText(req), "global-1") {
+			t.Fatalf("run 1 did not select the driver source: %s", harnessRequestText(req))
+		}
+		if winner := sess.InstructionSnapshot().ReplaceWinner; winner != "harness:driver" {
+			t.Fatalf("run 1 recorded winner %q", winner)
+		}
+		// Both the higher-priority project source and the higher-priority user
+		// source gain guidance: if the untrusted run pruned harness:driver, the
+		// user source would win the untrusted rescan instead of driver.
+		if err := s0.Write(t.Context(), "AGENTS.md", []byte("S0-ROOT")); err != nil {
+			t.Fatal(err)
+		}
+		higherUserBody = "USER-HIGHER"
+		for i, admitted := range []bool{false, true} {
+			req := run(t, sess, sources, admitted, fmt.Sprintf("flip-%d", i))
+			if text := harnessRequestText(req); !strings.Contains(text, "global-") || strings.Contains(text, "S0-ROOT") || strings.Contains(text, "USER-HIGHER") {
+				t.Fatalf("admitted=%v: driver winner displaced: %s", admitted, text)
+			}
+			if winner := sess.InstructionSnapshot().ReplaceWinner; winner != "harness:driver" {
+				t.Fatalf("admitted=%v: sticky winner changed to %q", admitted, winner)
+			}
+		}
+	})
+
+	t.Run("project winner pruned", func(t *testing.T) {
+		s0, s1 := memfs.NewWorkspace("/s0"), memfs.NewWorkspace("/s1")
+		if err := s1.Write(t.Context(), "AGENTS.md", []byte("S1-ROOT")); err != nil {
+			t.Fatal(err)
+		}
+		sources := func(admitted bool) []prompt.InstructionAssembler {
+			return []prompt.InstructionAssembler{project("s0", s0, admitted), project("s1", s1, admitted)}
+		}
+		sess := session.New("flip-project", session.ModeDefault, ref, session.Limits{}, time.Unix(1, 0))
+		if req := run(t, sess, sources, true, "one"); !strings.Contains(harnessRequestText(req), "S1-ROOT") {
+			t.Fatalf("run 1 did not select s1: %s", harnessRequestText(req))
+		}
+		snap := sess.InstructionSnapshot()
+		if snap.ReplaceWinner != "s1" || len(snap.Entries) == 0 {
+			t.Fatalf("run 1 snapshot = %+v", snap)
+		}
+		req := run(t, sess, sources, false, "two")
+		snap = sess.InstructionSnapshot()
+		if snap.ReplaceWinner != "" || len(snap.Entries) != 0 || strings.Contains(harnessRequestText(req), "S1-ROOT") || strings.Contains(fmt.Sprint(sess.InitialContext()), "S1-ROOT") {
+			t.Fatalf("untrusted run kept project winner or root entries: snapshot=%+v request=%s", snap, harnessRequestText(req))
+		}
+		// s0 gains guidance while untrusted; with the winner pruned, the next
+		// trusted run rescans by priority.
+		if err := s0.Write(t.Context(), "AGENTS.md", []byte("S0-ROOT")); err != nil {
+			t.Fatal(err)
+		}
+		if req := run(t, sess, sources, true, "three"); !strings.Contains(harnessRequestText(req), "S0-ROOT") || strings.Contains(harnessRequestText(req), "S1-ROOT") {
+			t.Fatalf("trusted rescan after pruning: %s", harnessRequestText(req))
+		}
+		if winner := sess.InstructionSnapshot().ReplaceWinner; winner != "s0" {
+			t.Fatalf("rescan recorded winner %q", winner)
+		}
+	})
 }
 
 func TestReplacePolicyGlobalBodyStableAcrossNewDirectory(t *testing.T) {

@@ -548,7 +548,7 @@ func (a *failingRefreshInstructions) DiscoverScopes(context.Context, []session.E
 	return nil, errors.New("PRIVATE-SOURCE-FAILURE")
 }
 
-func (*failingRefreshInstructions) AdmitPersistedInstruction(session.InstructionMeta) bool {
+func (*failingRefreshInstructions) AdmitsInstruction(session.InstructionMeta) bool {
 	return false
 }
 
@@ -557,7 +557,7 @@ func (a *failingRefreshInstructions) Assemble(context.Context, *session.Instruct
 	if a.calls > 1 {
 		return nil, errors.New("PRIVATE-SOURCE-FAILURE")
 	}
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceProject, Body: "ADMITTED-CUSTOM-GUIDANCE", HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Body: "ADMITTED-CUSTOM-GUIDANCE", HasGuidance: true}}, nil
 }
 
 func TestHierarchyConfiguredNilRefreshRetainsGuidance(t *testing.T) {
@@ -899,7 +899,7 @@ func TestHierarchyWholeSourceReplacement(t *testing.T) {
 		t.Fatalf("turn 0: %v %v", first, err)
 	}
 	mixed, err := prompt.DiscoverScopes(context.Background(), run, []session.ExecPath{"website", "services"}, state, 65536)
-	if err != nil || len(mixed) != 1 || mixed[0].Provenance != prompt.InstructionProvenanceProject || !strings.Contains(mixed[0].Text, `scope="website"`) || !strings.Contains(mixed[0].Text, "WEBSITE-ONLY") || state.ReplaceWinner != "a" {
+	if err != nil || len(mixed) != 1 || mixed[0].Meta.Provenance != prompt.InstructionProvenanceProject || !strings.Contains(mixed[0].Text, `scope="website"`) || !strings.Contains(mixed[0].Text, "WEBSITE-ONLY") || state.ReplaceWinner != "a" {
 		t.Fatalf("mixed: %v winner=%q %v", mixed, state.ReplaceWinner, err)
 	}
 	later, err := prompt.DiscoverScopes(t.Context(), run, []session.ExecPath{"services"}, state, 65536)
@@ -936,8 +936,8 @@ func TestHierarchyPointerCompositionKeepsLeaves(t *testing.T) {
 		t.Fatalf("replaced pointer leaves incorrectly: %s", text)
 	}
 	for i, want := range []string{prompt.InstructionProvenanceProject, prompt.InstructionProvenanceCustom, prompt.InstructionProvenanceRules, prompt.InstructionProvenanceProject} {
-		if messages[i].Provenance != want {
-			t.Fatalf("row %d provenance=%q want=%q", i, messages[i].Provenance, want)
+		if messages[i].Meta.Provenance != want {
+			t.Fatalf("row %d provenance=%q want=%q", i, messages[i].Meta.Provenance, want)
 		}
 	}
 }

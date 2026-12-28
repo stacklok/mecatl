@@ -368,7 +368,7 @@ func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 	}
 	instructions := make([]ReviewPrincipalFact, 0, len(r.initialFragments))
 	for i, frag := range r.initialFragments {
-		provenance := cmp.Or(session.NormalizeInstructionProvenance(frag.Provenance), prompt.InstructionProvenanceUnknown)
+		provenance := cmp.Or(session.NormalizeInstructionProvenance(frag.Meta.Provenance), prompt.InstructionProvenanceUnknown)
 		positive := !frag.Meta.IsNotice() && r.positiveInstruction(provenance, frag.Text)
 		instructions = append(instructions, ReviewPrincipalFact{Kind: "admitted_" + provenance + "_instruction", Ref: fmt.Sprintf("instruction-%d", i), Statement: frag.Text, PositiveVerdict: positive})
 	}

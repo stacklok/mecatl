@@ -82,7 +82,7 @@ func TestProjectAdmissionRevocationStripsScopedInstructions(t *testing.T) {
 			if fixed.TargetScoped() {
 				t.Fatal("revoked project source still reports scoped discovery")
 			}
-			if fixed.AdmitPersistedInstruction(meta) {
+			if fixed.AdmitsInstruction(meta) {
 				t.Fatal("revoked project source admitted persisted instruction")
 			}
 			request, conversation := resumeWithPersistedInstructions(t, ws, fixed, map[string]session.InstructionMeta{"NESTED-RULES": meta})
@@ -107,8 +107,43 @@ func (a opaqueScopedAssembler) DiscoverScopes(ctx context.Context, directories [
 	return a.inner.DiscoverScopes(ctx, directories, state, maxContentBytes)
 }
 
-func (a opaqueScopedAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
-	return a.inner.AdmitPersistedInstruction(meta)
+func (a opaqueScopedAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.inner.AdmitsInstruction(meta)
+}
+
+func TestFixedInstructionAdmitsInstructionOwnSource(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		policy   HarnessProvenancePolicy
+		admitted bool
+		scope    session.ExecPath
+		prov     string
+		want     bool
+	}{
+		{"fixed project trusted root project", HarnessProvenancePolicy{Fixed: harnessProjectTier}, true, ".", prompt.InstructionProvenanceProject, true},
+		{"fixed project untrusted root custom", HarnessProvenancePolicy{Fixed: harnessProjectTier}, false, ".", prompt.InstructionProvenanceCustom, false},
+		{"fixed project untrusted root project", HarnessProvenancePolicy{Fixed: harnessProjectTier}, false, ".", prompt.InstructionProvenanceProject, false},
+		{"fixed driver untrusted root custom", HarnessProvenancePolicy{Fixed: harnessDriverTier}, false, ".", prompt.InstructionProvenanceCustom, true},
+		{"fixed driver untrusted root project rejected", HarnessProvenancePolicy{Fixed: harnessDriverTier}, false, ".", prompt.InstructionProvenanceProject, false},
+		{"fixed driver untrusted nested rejected", HarnessProvenancePolicy{Fixed: harnessDriverTier}, false, "sub", prompt.InstructionProvenanceCustom, false},
+		{"preserve project-only untrusted root custom rejected", HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier}}, false, ".", prompt.InstructionProvenanceCustom, false},
+		{"preserve project-only trusted root project", HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier}}, true, ".", prompt.InstructionProvenanceProject, true},
+		{"preserve user untrusted root custom", HarnessProvenancePolicy{PreserveAllowed: []string{harnessUserTier}}, false, ".", prompt.InstructionProvenanceCustom, true},
+		{"preserve user untrusted root project rejected", HarnessProvenancePolicy{PreserveAllowed: []string{harnessUserTier}}, false, ".", prompt.InstructionProvenanceProject, false},
+		{"preserve mixed untrusted root custom", HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier, harnessUserTier}}, false, ".", prompt.InstructionProvenanceCustom, true},
+		{"preserve mixed untrusted root project rejected", HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier, harnessUserTier}}, false, ".", prompt.InstructionProvenanceProject, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fixedInstructionAssembler{id: "src", provenance: tc.policy, projectAdmitted: tc.admitted}
+			meta := session.InstructionMeta{
+				InstructionKey: session.InstructionKey{SourceID: "harness:src", Directory: ".", Scope: tc.scope},
+				Provenance:     tc.prov,
+			}
+			if got := a.AdmitsInstruction(meta); got != tc.want {
+				t.Fatalf("AdmitsInstruction(%+v) = %v, want %v", meta, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T) {
@@ -119,7 +154,7 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 		inner:      opaqueScopedAssembler{inner: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}},
 		provenance: HarnessProvenancePolicy{PreserveAllowed: []string{harnessProjectTier}},
 	}
-	if fixed.AdmitPersistedInstruction(meta) {
+	if fixed.AdmitsInstruction(meta) {
 		t.Fatal("unadmitted project source admitted persisted instruction")
 	}
 	request, conversation := resumeWithPersistedInstructions(t, ws, fixed, map[string]session.InstructionMeta{"OPAQUE-RULES": meta})
@@ -133,7 +168,7 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 type unkeyedProjectAssembler struct{ body string }
 
 func (a unkeyedProjectAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceProject, Body: a.body, HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Body: a.body, HasGuidance: true}}, nil
 }
 
 // TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip pins that the root
@@ -156,7 +191,7 @@ func TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip(t *testing.T) {
 	}
 
 	sess := session.New("unkeyed", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindMem, ID: "/ws", Revision: "test"}, session.Limits{}, time.Unix(1, 0))
-	sess.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{rendered[0].InitialContextFragment()}, ProjectAdmitted: true, Frozen: true})
+	sess.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{rendered[0].InitialContextFragment()}, ProjectAdmitted: true, Assembled: true})
 	sess.ReplaceInstructionSnapshot(*state)
 	snap, err := sessnap.Of(sess)
 	if err != nil {
@@ -244,7 +279,7 @@ func TestGenerationInstructionsKeepStableSourceIDAfterRestart(t *testing.T) {
 		t.Fatalf("persisted instruction not admitted with stable SourceID (was %q)", meta.SourceID)
 	}
 	stale := meta
-	stale.SourceID = "binding:stale"
+	stale.SourceID = "root:stale"
 	if prompt.AdmitPersistedInstruction(run, stale) {
 		t.Fatal("unknown source admitted after restart")
 	}

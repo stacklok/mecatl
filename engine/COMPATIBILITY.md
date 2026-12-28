@@ -153,7 +153,7 @@ Unknown custom-store failures intentionally remain `port.SessionLoadFailureUnkno
 | identity labels: `Owner` (the verified caller) and `Authority` (Track C, inert) | **MUST** (supplied out-of-band) | provided by `eventsource.SessionMeta`; neither is inferred from event content |
 | identity label: `ExternalBinding` (opaque host runtime binding) | **MUST** (supplied out-of-band) when exact external-runtime reattachment is required; otherwise safe to omit on a pure fold | provided by `eventsource.SessionMeta.ExternalBinding`, restored by direct assignment exactly as `sessnap` does; the event annotation is log-only and the fold neither requires nor re-derives it, so an omitted field simply stays the zero value (**never** fabricated or backfilled) |
 | `Counters` (turns / tool calls / consecutive failures) | run-scoped — reflects the **latest run segment** (they reset on `Reopen`), derived from the latest run's events | `EvTurnStart` (turns), `EvToolResult` (tool calls / consecutive failures) |
-| `InitialContext` and `InstructionSnapshot` | snapshot-only — not event-carried; `sessnap` is the authoritative cold-restart store (a pure event fold leaves `InitialContext` unfrozen and re-seeds nested `InstructionSnapshot` entries from folded `Message.Instruction` metadata) | `sessnap.Snapshot` (`initial_context`, `instruction_state`) |
+| `InitialContext` and `InstructionSnapshot` | snapshot-only — not event-carried; `sessnap` is the authoritative cold-restart store (a pure event fold leaves `InitialContext` unassembled and re-seeds nested `InstructionSnapshot` entries from folded `Message.Instruction` metadata) | `sessnap.Snapshot` (`initial_context`, `instruction_state`) |
 | run plumbing (diagnostics binding, askID serials, ctx) | safe to lose — rebuilt fresh | n/a |
 
 **Creation metadata is not in events.** No event carries the session id, mode, limits,
@@ -174,7 +174,7 @@ user-message record site. So a fold reconstructs the
 user asked" gap. (Turn-0 instruction fragments and discovery state — `InitialContext` and
 `InstructionSnapshot` — are not event-carried; `sessnap` persists them for
 cold-restart stability, while a pure event fold leaves `InitialContext`
-unfrozen so the next run re-assembles it and re-seeds nested entries from
+unassembled so the next run re-assembles it and re-seeds nested entries from
 folded `Message.Instruction` metadata.) `Session.RevokeProjectInstructions` is not
 event-carried; the loop re-applies it fail-closed at run entry, so an event-sourced fold
 may retain revoked nested instruction messages until a run-entry revocation runs.

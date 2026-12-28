@@ -30,10 +30,13 @@ type discoveredEntry struct {
 // target.
 func (a RootAssembler) TargetScoped() bool { return a.Source != nil }
 
-// AdmitPersistedInstruction admits metadata recorded for this source by exact
-// SourceID match.
-func (a RootAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction admits project (or provenance-less) metadata recorded for
+// this source by exact SourceID match; it never claims non-project sources.
+func (a RootAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	if a.Source == nil || a.SourceID == "" {
+		return false
+	}
+	if meta.Provenance != "" && meta.Provenance != InstructionProvenanceProject {
 		return false
 	}
 	return meta.SourceID != "" && meta.SourceID == a.SourceID
@@ -125,8 +128,7 @@ func (a RootAssembler) DiscoverScopes(ctx context.Context, directories []session
 
 func (a RootAssembler) contentNoticeItem(state *session.InstructionSnapshot, maxContentBytes int) InstructionItem {
 	return InstructionItem{
-		Provenance: InstructionProvenanceProject,
-		Body:       a.contentNotice(state, maxContentBytes),
+		Body: a.contentNotice(state, maxContentBytes),
 		Meta: session.InstructionMeta{
 			InstructionKey: session.InstructionKey{SourceID: a.SourceID},
 			NoticeKind:     session.InstructionNoticeContentBudget,
@@ -138,9 +140,8 @@ func (a RootAssembler) contentNoticeItem(state *session.InstructionSnapshot, max
 // metadataNoticeItem is the source-less metadata-budget notice.
 func metadataNoticeItem() InstructionItem {
 	return InstructionItem{
-		Provenance: InstructionProvenanceProject,
-		Body:       metadataNotice,
-		Meta:       session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget},
+		Body: metadataNotice,
+		Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget, Provenance: InstructionProvenanceProject},
 	}
 }
 
@@ -241,7 +242,7 @@ func (a RootAssembler) item(d discoveredEntry) (InstructionItem, bool) {
 	meta := session.InstructionMeta{InstructionKey: d.key, Provenance: InstructionProvenanceProject}
 	if d.entry.Unavailable {
 		meta.NoticeKind = session.InstructionNoticeUnavailable
-		return InstructionItem{Provenance: InstructionProvenanceProject, Body: unavailableNotice, Meta: meta}, true
+		return InstructionItem{Body: unavailableNotice, Meta: meta}, true
 	}
 	if !d.entry.Omitted && d.text == "" {
 		return InstructionItem{}, false
@@ -251,7 +252,6 @@ func (a RootAssembler) item(d discoveredEntry) (InstructionItem, bool) {
 	}
 	meta.Bytes, meta.Partial, meta.Omitted = len(d.text), d.entry.Partial, d.entry.Omitted
 	return InstructionItem{
-		Provenance:  InstructionProvenanceProject,
 		TrustTier:   session.InstructionTrustTierProject,
 		Body:        d.text,
 		HasGuidance: d.text != "",

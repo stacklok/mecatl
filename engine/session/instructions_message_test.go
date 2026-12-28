@@ -178,10 +178,10 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 	if err := s.PauseForApproval(PendingAsk{AskID: "ask"}); err != nil {
 		t.Fatal(err)
 	}
-	if changed, _, err := s.RevokeProjectInstructions(func(string) bool { return true }, nil); changed || err != nil {
+	if changed, _, err := s.RevokeProjectInstructions(nil, func(string) bool { return true }, nil); changed || err != nil {
 		t.Fatalf("kept everything: changed=%v err=%v", changed, err)
 	}
-	changed, _, err := s.RevokeProjectInstructions(nil, nil)
+	changed, _, err := s.RevokeProjectInstructions(nil, nil, nil)
 	if !changed || err != nil || len(s.Conversation.Messages) != 1 || s.State != StateAwaiting {
 		t.Fatalf("awaiting revoke: changed=%v err=%v state=%q msgs=%+v", changed, err, s.State, s.Conversation.Messages)
 	}
@@ -195,7 +195,7 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 		t.Fatal(err)
 	}
 	done.State = StateCompleted
-	if changed, _, err := done.RevokeProjectInstructions(nil, nil); changed || err == nil || len(done.Conversation.Messages) != 1 {
+	if changed, _, err := done.RevokeProjectInstructions(nil, nil, nil); changed || err == nil || len(done.Conversation.Messages) != 1 {
 		t.Fatalf("terminal revoke: changed=%v err=%v", changed, err)
 	}
 }
@@ -220,7 +220,7 @@ func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t 
 				t.Fatal(err)
 			}
 			s.instructionSnapshot.VisitedScopes = maps.Clone(tc.dirs)
-			if changed, _, err := s.RevokeProjectInstructions(nil, nil); !changed || err != nil {
+			if changed, _, err := s.RevokeProjectInstructions(nil, nil, nil); !changed || err != nil {
 				t.Fatalf("changed=%v err=%v, want a drop", changed, err)
 			}
 			if got := s.instructionSnapshot.VisitedScopes; !maps.Equal(got, tc.want) || (tc.want == nil) != (got == nil) {
@@ -246,12 +246,12 @@ func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t 
 		}
 		calls, rootCalls := map[string]int{}, map[string]int{}
 		changed, _, err := s.RevokeProjectInstructions(func(sourceID string) bool {
+			rootCalls[sourceID]++
+			return false
+		}, func(sourceID string) bool {
 			calls[sourceID]++
 			return sourceID == "keep"
-		}, func(f InitialContextFragment) bool {
-			rootCalls[f.Meta.SourceID]++
-			return false
-		})
+		}, nil)
 		if !changed || err != nil {
 			t.Fatalf("changed=%v err=%v", changed, err)
 		}
@@ -262,7 +262,7 @@ func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t 
 			t.Fatalf("kept entry missing: %+v", s.instructionSnapshot.Entries)
 		}
 		if calls["keep"] != 1 || calls["old"] != 1 || calls["only-snap"] != 0 || rootCalls["only-snap"] != 1 || len(rootCalls) != 1 {
-			t.Fatalf("keepNested calls = %v, keepInitial calls = %v, want once per unique sourceID by scope", calls, rootCalls)
+			t.Fatalf("keepNested calls = %v, keepRoot calls = %v, want once per unique sourceID by scope", calls, rootCalls)
 		}
 	})
 }

@@ -24,7 +24,7 @@ import (
 type hcAssembler string
 
 func (a hcAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
-	return []prompt.InstructionItem{{Provenance: prompt.InstructionProvenanceCustom, TrustTier: session.InstructionTrustTierUser, Body: string(a), HasGuidance: true}}, nil
+	return []prompt.InstructionItem{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, TrustTier: session.InstructionTrustTierUser, Body: string(a), HasGuidance: true}}, nil
 }
 
 type hcCommands struct {

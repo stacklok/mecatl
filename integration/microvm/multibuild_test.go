@@ -382,8 +382,10 @@ func TestMicroVMTwoBuildsSeparatePlacementsSurvivePeerClose(t *testing.T) {
 					assertRequestMarkers(t, request, []string{"SOURCE-A", "FRESH-A-COMMAND"}, []string{"FRESH-A-INSTRUCTION", "SOURCE-B", "COMMAND-B"})
 				}
 
-				// Reopening must load current guidance from A's exact placement,
-				// not its old live snapshot or the host checkout now containing B.
+				// Reopening keeps A's persisted turn-0 guidance rather than
+				// reloading AGENTS.md or reading the host checkout now
+				// containing B, while command expansion still reads live
+				// commands from A's exact placement.
 				first.Close()
 				reopened, _, reopenedRequests := fixture.build(ctx, t, fixture.repository, storeDir,
 					mockllm.ToolCallTurn(session.ToolCall{ID: "read-reopened-a", Name: "Read", Args: []byte(`{"path":"tracked.txt"}`)}),
@@ -401,7 +403,7 @@ func TestMicroVMTwoBuildsSeparatePlacementsSurvivePeerClose(t *testing.T) {
 					t.Fatalf("reopened A requests = %d, want tool and completion", len(*reopenedRequests))
 				}
 				for _, request := range *reopenedRequests {
-					assertRequestMarkers(t, request, []string{"FRESH-A-INSTRUCTION", "FRESH-A-COMMAND"}, []string{"SOURCE-A", "SOURCE-B", "COMMAND-B"})
+					assertRequestMarkers(t, request, []string{"SOURCE-A", "FRESH-A-COMMAND"}, []string{"FRESH-A-INSTRUCTION", "SOURCE-B", "COMMAND-B"})
 				}
 				return
 			}

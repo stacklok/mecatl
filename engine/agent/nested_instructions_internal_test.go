@@ -161,9 +161,18 @@ func TestForkChildStrippingClearsDeeperVisitedDirectories(t *testing.T) {
 	}
 }
 
+// anyProvenanceRoot is a RootAssembler whose source also claims non-project
+// provenance, so every provenance can reach the review principal.
+type anyProvenanceRoot struct{ prompt.RootAssembler }
+
+func (a anyProvenanceRoot) AdmitsInstruction(meta session.InstructionMeta) bool {
+	meta.Provenance = ""
+	return a.RootAssembler.AdmitsInstruction(meta)
+}
+
 func TestReviewPrincipalFollowsPersistedInstructionProvenance(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
-	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}})
+	e := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: anyProvenanceRoot{prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}}})
 	sess := session.New("review", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	record := func(text, dir, sourceID, provenance string) {
 		t.Helper()
@@ -307,7 +316,7 @@ func TestInstructionWarningsRouteByNoticeKindNotText(t *testing.T) {
 	const arbitrary = "arbitrary text"
 	const canonical = "Some project instruction files were omitted because the content budget was reached."
 	row := func(text string, kind session.InstructionNoticeKind) []session.InitialContextFragment {
-		return []session.InitialContextFragment{{Text: text, Provenance: prompt.InstructionProvenanceProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: kind}}}
+		return []session.InitialContextFragment{{Text: text, Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: kind}}}
 	}
 	warnings := func(text string, kind session.InstructionNoticeKind) []string {
 		r := &Run{events: make(chan session.Event, 8)}
@@ -359,8 +368,7 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 	}
 	for _, kind := range []session.InstructionNoticeKind{session.InstructionNoticeContentBudget, session.InstructionNoticeMetadataBudget} {
 		warned, contentLimited := runCheck("arbitrary text", session.InitialContextFragment{
-			Provenance: prompt.InstructionProvenanceProject,
-			Meta:       session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: kind},
+			Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: kind},
 		})
 		if !warned || contentLimited {
 			t.Fatalf("notice kind %q: warned=%v contentLimited=%v, want true/false", kind, warned, contentLimited)
@@ -374,9 +382,8 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 		{"omitted", false, true},
 	} {
 		warned, contentLimited := runCheck("guidance", session.InitialContextFragment{
-			Provenance:  prompt.InstructionProvenanceProject,
 			HasGuidance: true,
-			Meta:        session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}, Partial: tc.partial, Omitted: tc.omitted},
+			Meta:        session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}, Partial: tc.partial, Omitted: tc.omitted},
 		})
 		if !warned || !contentLimited {
 			t.Fatalf("%s guidance row: warned=%v contentLimited=%v, want true/true", tc.name, warned, contentLimited)
@@ -384,13 +391,13 @@ func TestWarnLimitedProjectFragmentsByManifestNotText(t *testing.T) {
 	}
 	if warned, contentLimited := runCheck(
 		"Some project instruction files were omitted because the content budget was reached.",
-		session.InitialContextFragment{Provenance: prompt.InstructionProvenanceProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws"}}},
+		session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}}},
 	); warned || contentLimited {
 		t.Fatalf("canonical English text with no NoticeKind: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
 	}
 	if warned, contentLimited := runCheck(
 		"soul",
-		session.InitialContextFragment{Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true, Meta: session.InstructionMeta{Partial: true}},
+		session.InitialContextFragment{HasGuidance: true, Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul, Partial: true}},
 	); warned || contentLimited {
 		t.Fatalf("non-project partial row: warned=%v contentLimited=%v, want false/false", warned, contentLimited)
 	}
@@ -401,9 +408,9 @@ type countingInstructionAdmitter struct {
 	calls map[string]int
 }
 
-func (c *countingInstructionAdmitter) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+func (c *countingInstructionAdmitter) AdmitsInstruction(meta session.InstructionMeta) bool {
 	c.calls[meta.SourceID]++
-	return c.RootAssembler.AdmitPersistedInstruction(meta)
+	return c.RootAssembler.AdmitsInstruction(meta)
 }
 
 func TestInstructionSourceFilterMemoizesAndAdmitsGlobalNotices(t *testing.T) {

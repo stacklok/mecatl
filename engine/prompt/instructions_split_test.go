@@ -263,7 +263,7 @@ func (plainScoped) TargetScoped() bool { return true }
 func (plainScoped) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]prompt.InstructionItem, error) {
 	return nil, nil
 }
-func (plainScoped) AdmitPersistedInstruction(session.InstructionMeta) bool { return false }
+func (plainScoped) AdmitsInstruction(session.InstructionMeta) bool { return false }
 
 func TestAdmitPersistedInstructionFailsClosed(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")

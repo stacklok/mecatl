@@ -15,7 +15,6 @@ func newInitialContextSession(t *testing.T) *Session {
 func rootFragment(source, text string) InitialContextFragment {
 	return InitialContextFragment{
 		Text:        text,
-		Provenance:  InstructionProvenanceProject,
 		TrustTier:   InstructionTrustTierProject,
 		HasGuidance: true,
 		Meta:        InstructionMeta{InstructionKey: InstructionKey{SourceID: source, Directory: ".", Scope: "."}, Provenance: InstructionProvenanceProject},
@@ -23,7 +22,7 @@ func rootFragment(source, text string) InitialContextFragment {
 }
 
 func userFragment(text string) InitialContextFragment {
-	return InitialContextFragment{Text: text, Provenance: InstructionProvenanceSoul, TrustTier: InstructionTrustTierUser, HasGuidance: true}
+	return InitialContextFragment{Text: text, TrustTier: InstructionTrustTierUser, HasGuidance: true, Meta: InstructionMeta{Provenance: InstructionProvenanceSoul}}
 }
 
 // reasoningHistory returns a fresh history whose messages all carry provider
@@ -62,7 +61,7 @@ func assertReasoning(t *testing.T, msgs []Message, wantCleared func(i int) bool)
 }
 
 func TestInitialContextValueMethods(t *testing.T) {
-	ic := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root"), userFragment("soul")}, Frozen: true}
+	ic := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root"), userFragment("soul")}, Assembled: true}
 	msgs := ic.Messages()
 	if len(msgs) != 2 {
 		t.Fatalf("Messages = %+v", msgs)
@@ -88,15 +87,16 @@ func TestInitialContextValueMethods(t *testing.T) {
 	}
 
 	same := ic.Clone()
-	same.Frozen, same.ProjectAdmitted = false, true
+	same.Assembled, same.ProjectAdmitted = false, true
 	same.Fragments[0].HasGuidance = false
 	same.Fragments[0].Meta.Bytes = 99
+	same.Fragments[0].Meta.SourceID = "other"
 	if !ic.EqualContent(same) {
-		t.Fatal("EqualContent must ignore Frozen, ProjectAdmitted, HasGuidance, and Meta")
+		t.Fatal("EqualContent must ignore Assembled, ProjectAdmitted, HasGuidance, and Meta other than Provenance")
 	}
 	for name, mutate := range map[string]func(*InitialContext){
 		"text":       func(c *InitialContext) { c.Fragments[1].Text = "x" },
-		"provenance": func(c *InitialContext) { c.Fragments[1].Provenance = InstructionProvenanceMemory },
+		"provenance": func(c *InitialContext) { c.Fragments[1].Meta.Provenance = InstructionProvenanceMemory },
 		"trust tier": func(c *InitialContext) { c.Fragments[1].TrustTier = InstructionTrustTierProject },
 		"count":      func(c *InitialContext) { c.Fragments = c.Fragments[:1] },
 	} {
@@ -109,13 +109,15 @@ func TestInitialContextValueMethods(t *testing.T) {
 }
 
 func TestNormalizeInstructionVocabulary(t *testing.T) {
-	for _, p := range []string{"", "project", "soul", "memory", "rules", "user_model", "custom", "unknown", "user", "explicit", "driver"} {
+	for _, p := range []string{"", "project", "soul", "memory", "rules", "user_model", "custom", "unknown"} {
 		if got := NormalizeInstructionProvenance(p); got != p {
 			t.Fatalf("NormalizeInstructionProvenance(%q) = %q, want preserved", p, got)
 		}
 	}
-	if got := NormalizeInstructionProvenance("principal"); got != InstructionProvenanceUnknown {
-		t.Fatalf("unrecognized provenance = %q, want unknown", got)
+	for _, p := range []string{"principal", "user", "explicit", "driver", "Project"} {
+		if got := NormalizeInstructionProvenance(p); got != InstructionProvenanceUnknown {
+			t.Fatalf("NormalizeInstructionProvenance(%q) = %q, want unknown", p, got)
+		}
 	}
 	for in, want := range map[InstructionTrustTier]InstructionTrustTier{
 		"": "", "user": "user", "project": "project", "operator": "", "Project": "",
@@ -128,7 +130,7 @@ func TestNormalizeInstructionVocabulary(t *testing.T) {
 
 func TestSessionInitialContextIsDetached(t *testing.T) {
 	s := newInitialContextSession(t)
-	ic := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Frozen: true}
+	ic := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Assembled: true}
 	s.RestoreInitialContext(ic)
 	ic.Fragments[0].Text = "caller mutation"
 	got := s.InitialContext()
@@ -142,14 +144,14 @@ func TestSessionInitialContextIsDetached(t *testing.T) {
 }
 
 func TestReplaceInitialContextStateGuards(t *testing.T) {
-	ic := InitialContext{Fragments: []InitialContextFragment{userFragment("x")}, Frozen: true}
+	ic := InitialContext{Fragments: []InitialContextFragment{userFragment("x")}, Assembled: true}
 	for _, state := range []State{StateIdle, StateRunning, StateAwaiting} {
 		s := newInitialContextSession(t)
 		s.State = state
 		if err := s.ReplaceInitialContext(ic); err != nil {
 			t.Fatalf("%s: %v", state, err)
 		}
-		if !s.InitialContext().EqualContent(ic) || !s.InitialContext().Frozen {
+		if !s.InitialContext().EqualContent(ic) || !s.InitialContext().Assembled {
 			t.Fatalf("%s: not installed", state)
 		}
 	}
@@ -171,7 +173,7 @@ func TestReplaceInitialContextStateGuards(t *testing.T) {
 }
 
 func TestReplaceInitialContextClearsReasoningOnlyOnContentChange(t *testing.T) {
-	base := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Frozen: true}
+	base := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Assembled: true}
 
 	t.Run("equal content keeps reasoning", func(t *testing.T) {
 		s := newInitialContextSession(t)
@@ -190,7 +192,7 @@ func TestReplaceInitialContextClearsReasoningOnlyOnContentChange(t *testing.T) {
 		s.RestoreInitialContext(base)
 		history := reasoningHistory()
 		s.Conversation.Messages = history
-		changed := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "edited")}, Frozen: true}
+		changed := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "edited")}, Assembled: true}
 		if err := s.ReplaceInitialContext(changed); err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +217,7 @@ func TestInvalidateInitialContext(t *testing.T) {
 	seed := func(t *testing.T, state State) *Session {
 		t.Helper()
 		s := newInitialContextSession(t)
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, ProjectAdmitted: true, Frozen: true})
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, ProjectAdmitted: true, Assembled: true})
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{
 			VisitedScopes: map[ExecPath]struct{}{".": {}, "engine": {}},
 			Entries: map[InstructionKey]InstructionEntry{
@@ -235,8 +237,8 @@ func TestInvalidateInitialContext(t *testing.T) {
 			t.Fatalf("%s: %v", state, err)
 		}
 		ic := s.InitialContext()
-		if ic.Frozen || !ic.ProjectAdmitted || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
-			t.Fatalf("%s: InitialContext = %+v, want unfrozen with fragments retained", state, ic)
+		if ic.Assembled || !ic.ProjectAdmitted || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
+			t.Fatalf("%s: InitialContext = %+v, want unassembled with fragments retained", state, ic)
 		}
 		snap := s.InstructionSnapshot()
 		if len(snap.Entries) != 1 || snap.ReplaceWinner != "ws" || !snap.DiscoveryExhausted || len(snap.VisitedScopes) != 2 {
@@ -249,7 +251,7 @@ func TestInvalidateInitialContext(t *testing.T) {
 			// The retained fragments let the next run's replace keep reasoning
 			// when the reassembled content is unchanged.
 			s.Conversation.Messages = reasoningHistory()
-			if err := s.ReplaceInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Frozen: true}); err != nil {
+			if err := s.ReplaceInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Assembled: true}); err != nil {
 				t.Fatal(err)
 			}
 			assertReasoning(t, s.Conversation.Messages, func(int) bool { return false })
@@ -260,7 +262,7 @@ func TestInvalidateInitialContext(t *testing.T) {
 		if err := s.InvalidateInitialContext(); !errors.Is(err, ErrIllegalTransition) {
 			t.Fatalf("%s: err = %v, want ErrIllegalTransition", state, err)
 		}
-		if !s.InitialContext().Frozen || len(s.InstructionSnapshot().Entries) != 3 {
+		if !s.InitialContext().Assembled || len(s.InstructionSnapshot().Entries) != 3 {
 			t.Fatalf("%s: rejected invalidate mutated state", state)
 		}
 	}
@@ -271,23 +273,24 @@ func TestInvalidateInitialContext(t *testing.T) {
 	}
 }
 
-func keepAllNested(string) bool { return true }
+func keepAllSources(string) bool { return true }
 
 func keepAllInitial(InitialContextFragment) bool { return true }
 
 func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 	rootKey := InstructionKey{SourceID: "gone", Directory: ".", Scope: "."}
 	rejectGone := func(f InitialContextFragment) bool { return f.Meta.SourceID != "gone" }
+	rejectGoneSource := func(id string) bool { return id != "gone" }
 
 	t.Run("only initial context", func(t *testing.T) {
 		s := newInitialContextSession(t)
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root"), userFragment("soul")}, Frozen: true})
-		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllNested, rejectGone)
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root"), userFragment("soul")}, Assembled: true})
+		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, keepAllSources, rejectGone)
 		if !changed || !initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
 		ic := s.InitialContext()
-		if len(ic.Fragments) != 1 || ic.Fragments[0].Text != "soul" || !ic.Frozen {
+		if len(ic.Fragments) != 1 || ic.Fragments[0].Text != "soul" || !ic.Assembled {
 			t.Fatalf("InitialContext = %+v", ic)
 		}
 	})
@@ -298,7 +301,7 @@ func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 			VisitedScopes: map[ExecPath]struct{}{".": {}, "engine": {}},
 			Entries:       map[InstructionKey]InstructionEntry{rootKey: {Bytes: 3, Examined: true}},
 		})
-		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllNested, rejectGone)
+		changed, initialChanged, err := s.RevokeProjectInstructions(rejectGoneSource, keepAllSources, keepAllInitial)
 		if !changed || initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
@@ -314,7 +317,7 @@ func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 			VisitedScopes: map[ExecPath]struct{}{".": {}, "engine": {}},
 			Entries:       map[InstructionKey]InstructionEntry{{SourceID: "gone", Directory: "engine", Scope: "engine"}: {Examined: true}},
 		})
-		changed, initialChanged, err := s.RevokeProjectInstructions(func(id string) bool { return id != "gone" }, keepAllInitial)
+		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, rejectGoneSource, keepAllInitial)
 		if !changed || initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
@@ -327,37 +330,58 @@ func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 	t.Run("only replace winner", func(t *testing.T) {
 		s := newInitialContextSession(t)
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{ReplaceWinner: "gone"})
-		var seen InitialContextFragment
-		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllNested, func(f InitialContextFragment) bool {
-			seen = f
-			return rejectGone(f)
-		})
+		changed, initialChanged, err := s.RevokeProjectInstructions(rejectGoneSource, keepAllSources, keepAllInitial)
 		if !changed || initialChanged || err != nil || s.InstructionSnapshot().ReplaceWinner != "" {
 			t.Fatalf("changed=%v initialChanged=%v err=%v winner=%q", changed, initialChanged, err, s.InstructionSnapshot().ReplaceWinner)
 		}
-		if seen.Provenance != InstructionProvenanceProject || seen.TrustTier != InstructionTrustTierProject || seen.Meta.Scope != "." || seen.Meta.SourceID != "gone" {
-			t.Fatalf("winner probe = %+v, want a project-tier root fragment", seen)
+	})
+
+	t.Run("non-project replace winner kept by keepRoot survives dropped project fragments", func(t *testing.T) {
+		s := newInitialContextSession(t)
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root"), userFragment("soul")}, Assembled: true})
+		s.ReplaceInstructionSnapshot(InstructionSnapshot{ReplaceWinner: "custom-src"})
+		dropProject := func(f InitialContextFragment) bool { return f.Meta.Provenance != InstructionProvenanceProject }
+		changed, initialChanged, err := s.RevokeProjectInstructions(func(id string) bool { return id == "custom-src" }, keepAllSources, dropProject)
+		if !changed || !initialChanged || err != nil {
+			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
+		}
+		if w := s.InstructionSnapshot().ReplaceWinner; w != "custom-src" {
+			t.Fatalf("ReplaceWinner = %q, want custom-src kept", w)
+		}
+		if ic := s.InitialContext(); len(ic.Fragments) != 1 || ic.Fragments[0].Text != "soul" {
+			t.Fatalf("InitialContext = %+v, want only the soul fragment", ic)
+		}
+	})
+
+	t.Run("empty session is a no-op without consulting predicates", func(t *testing.T) {
+		s := newInitialContextSession(t)
+		s.State = StateCompleted
+		called := false
+		probe := func(string) bool { called = true; return false }
+		changed, initialChanged, err := s.RevokeProjectInstructions(probe, probe, func(InitialContextFragment) bool { called = true; return false })
+		if changed || initialChanged || err != nil || called {
+			t.Fatalf("changed=%v initialChanged=%v err=%v called=%v", changed, initialChanged, err, called)
 		}
 	})
 
 	t.Run("nothing to drop is a no-op even when terminal", func(t *testing.T) {
 		s := newInitialContextSession(t)
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Frozen: true})
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Assembled: true})
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{
 			Entries:       map[InstructionKey]InstructionEntry{{SourceID: "ws", Directory: ".", Scope: "."}: {Examined: true}},
 			ReplaceWinner: "ws",
 		})
 		s.State = StateCompleted
-		if changed, initialChanged, err := s.RevokeProjectInstructions(keepAllNested, keepAllInitial); changed || initialChanged || err != nil {
+		if changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, keepAllSources, keepAllInitial); changed || initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
 	})
 
 	t.Run("initial change rejected when terminal", func(t *testing.T) {
 		s := newInitialContextSession(t)
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root")}, Frozen: true})
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root")}, Assembled: true})
 		s.State = StateFailed
-		if changed, _, err := s.RevokeProjectInstructions(keepAllNested, rejectGone); changed || !errors.Is(err, ErrIllegalTransition) {
+		if changed, _, err := s.RevokeProjectInstructions(keepAllSources, keepAllSources, rejectGone); changed || !errors.Is(err, ErrIllegalTransition) {
 			t.Fatalf("changed=%v err=%v", changed, err)
 		}
 		if len(s.InitialContext().Fragments) != 1 {
@@ -365,14 +389,14 @@ func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 		}
 	})
 
-	t.Run("nil keepInitial drops every fragment and root entry", func(t *testing.T) {
+	t.Run("nil keepRoot and keepInitial drop every fragment, root entry, and winner", func(t *testing.T) {
 		s := newInitialContextSession(t)
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{userFragment("soul")}, Frozen: true})
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{userFragment("soul")}, Assembled: true})
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{
 			Entries:       map[InstructionKey]InstructionEntry{{SourceID: "ws", Directory: ".", Scope: "."}: {Examined: true}},
 			ReplaceWinner: "ws",
 		})
-		if changed, initialChanged, err := s.RevokeProjectInstructions(keepAllNested, nil); !changed || !initialChanged || err != nil {
+		if changed, initialChanged, err := s.RevokeProjectInstructions(nil, keepAllSources, nil); !changed || !initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
 		snap := s.InstructionSnapshot()
@@ -395,7 +419,7 @@ func TestRevokeProjectInstructionsReasoningBoundary(t *testing.T) {
 	t.Run("nested drop clears from the first dropped message", func(t *testing.T) {
 		s := newInitialContextSession(t)
 		s.Conversation.Messages = history(t)
-		changed, initialChanged, err := s.RevokeProjectInstructions(func(id string) bool { return id != "gone" }, keepAllInitial)
+		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, func(id string) bool { return id != "gone" }, keepAllInitial)
 		if !changed || initialChanged || err != nil || len(s.Conversation.Messages) != 3 {
 			t.Fatalf("changed=%v initialChanged=%v err=%v msgs=%d", changed, initialChanged, err, len(s.Conversation.Messages))
 		}
@@ -406,8 +430,8 @@ func TestRevokeProjectInstructionsReasoningBoundary(t *testing.T) {
 		s := newInitialContextSession(t)
 		original := history(t)
 		s.Conversation.Messages = original
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root")}, Frozen: true})
-		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllNested, func(f InitialContextFragment) bool { return f.Meta.SourceID != "gone" })
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root")}, Assembled: true})
+		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, keepAllSources, func(f InitialContextFragment) bool { return f.Meta.SourceID != "gone" })
 		if !changed || !initialChanged || err != nil || len(s.Conversation.Messages) != 4 {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
@@ -419,7 +443,7 @@ func TestRevokeProjectInstructionsReasoningBoundary(t *testing.T) {
 		s := newInitialContextSession(t)
 		s.Conversation.Messages = history(t)
 		rootKey := InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, ProjectAdmitted: true, Frozen: true})
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, ProjectAdmitted: true, Assembled: true})
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{
 			VisitedScopes: map[ExecPath]struct{}{".": {}, "engine": {}},
 			Entries: map[InstructionKey]InstructionEntry{
@@ -428,7 +452,7 @@ func TestRevokeProjectInstructionsReasoningBoundary(t *testing.T) {
 			},
 			ReplaceWinner: "ws",
 		})
-		changed, initialChanged, err := s.RevokeProjectInstructions(nil, keepAllInitial)
+		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, nil, keepAllInitial)
 		if !changed || initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}
@@ -445,7 +469,7 @@ func TestRehomeClearsInstructionStateOnEnvironmentChange(t *testing.T) {
 	seed := func(t *testing.T) *Session {
 		t.Helper()
 		s := newInitialContextSession(t)
-		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Frozen: true})
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, Assembled: true})
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{ReplaceWinner: "ws", DiscoveryExhausted: true})
 		return s
 	}
@@ -453,14 +477,14 @@ func TestRehomeClearsInstructionStateOnEnvironmentChange(t *testing.T) {
 	if err := s.Rehome(s.EnvironmentRef); err != nil {
 		t.Fatal(err)
 	}
-	if !s.InitialContext().Frozen || s.InstructionSnapshot().ReplaceWinner != "ws" {
+	if !s.InitialContext().Assembled || s.InstructionSnapshot().ReplaceWinner != "ws" {
 		t.Fatal("rehome to the same ref must keep instruction state")
 	}
 	s = seed(t)
 	if err := s.Rehome(EnvironmentRef{Kind: EnvKindLocal, ID: "/ws", Revision: "v2"}); err != nil {
 		t.Fatal(err)
 	}
-	if ic := s.InitialContext(); ic.Frozen || len(ic.Fragments) != 0 {
+	if ic := s.InitialContext(); ic.Assembled || len(ic.Fragments) != 0 {
 		t.Fatalf("InitialContext = %+v, want cleared", ic)
 	}
 	if snap := s.InstructionSnapshot(); snap.ReplaceWinner != "" || snap.DiscoveryExhausted {

@@ -121,7 +121,6 @@ func TestAssembleItemsIsRawAndAssembleFinalizesOnce(t *testing.T) {
 	a := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "proj", ExecPrefix: "."})
 	items, err := prompt.AssembleItems(t.Context(), a, &session.InstructionSnapshot{}, 0)
 	want := []prompt.InstructionItem{{
-		Provenance:  prompt.InstructionProvenanceProject,
 		TrustTier:   session.InstructionTrustTierProject,
 		Body:        "byte-stable instructions",
 		HasGuidance: true,
@@ -146,7 +145,7 @@ func TestAssembleItemsIsRawAndAssembleFinalizesOnce(t *testing.T) {
 		t.Fatalf("entry=%+v", entry)
 	}
 	frag := got[0].InitialContextFragment()
-	if frag.Text != got[0].Text || frag.Meta != got[0].Meta || frag.TrustTier != got[0].TrustTier || frag.Provenance != got[0].Provenance || !frag.HasGuidance {
+	if frag.Text != got[0].Text || frag.Meta != got[0].Meta || frag.TrustTier != got[0].TrustTier || !frag.HasGuidance {
 		t.Fatalf("fragment=%+v", frag)
 	}
 	msg := got[0].Message()

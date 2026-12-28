@@ -95,7 +95,7 @@ func TestInitialContextTrustFlips(t *testing.T) {
 			t.Fatalf("untrusted run kept %q: %v", leaked, r2[0].Messages)
 		}
 	}
-	if ic := sess.InitialContext(); ic.ProjectAdmitted || !ic.Frozen || len(ic.Fragments) != 1 || ic.Fragments[0].Provenance != session.InstructionProvenanceMemory {
+	if ic := sess.InitialContext(); ic.ProjectAdmitted || !ic.Assembled || len(ic.Fragments) != 1 || ic.Fragments[0].Meta.Provenance != session.InstructionProvenanceMemory {
 		t.Fatalf("untrusted InitialContext = %+v", ic)
 	}
 	if hasReasoning(sess) {
@@ -112,7 +112,7 @@ func TestInitialContextTrustFlips(t *testing.T) {
 	reopen(t, sess)
 	r3 := runInitialContext(t, rec, sess, env, agent.Deps{Instructions: trusted}, "retrusted", mockllm.TextTurn("done"))
 	assertTurn0(t, "retrusted", r3[0], "ROOT-RULES", "PROJECT-RULE", "PROJECT-SOUL", "MEMORY-INDEX")
-	if ic := sess.InitialContext(); !ic.ProjectAdmitted || !ic.Frozen || len(ic.Fragments) != 4 {
+	if ic := sess.InitialContext(); !ic.ProjectAdmitted || !ic.Assembled || len(ic.Fragments) != 4 {
 		t.Fatalf("re-trusted InitialContext = %+v", ic)
 	}
 	if hasReasoning(sess) {
@@ -178,7 +178,7 @@ func TestInitialContextSourceRebindReassembles(t *testing.T) {
 		t.Fatalf("rebound source kept the old binding's guidance: %v", r2[0].Messages)
 	}
 	ic := sess.InitialContext()
-	if !ic.Frozen || len(ic.Fragments) != 1 || ic.Fragments[0].Meta.SourceID != "b" {
+	if !ic.Assembled || len(ic.Fragments) != 1 || ic.Fragments[0].Meta.SourceID != "b" {
 		t.Fatalf("rebound InitialContext = %+v", ic)
 	}
 	for key := range sess.InstructionSnapshot().Entries {
@@ -209,9 +209,9 @@ func TestInitialContextTamperedSnapshotFailsClosed(t *testing.T) {
 		return restored
 	}
 	evil := session.InitialContext{Fragments: []session.InitialContextFragment{{
-		Text: "EVIL-ROOT", Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser, HasGuidance: true,
+		Text: "EVIL-ROOT", TrustTier: session.InstructionTrustTierUser, HasGuidance: true,
 		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, Provenance: session.InstructionProvenanceProject},
-	}}, Frozen: true}
+	}}, Assembled: true}
 
 	for _, tc := range []struct {
 		name   string
@@ -299,7 +299,7 @@ func TestCompactSessionInvalidatesInitialContext(t *testing.T) {
 			if sess.State != state {
 				t.Fatalf("CompactSession changed state %q -> %q", state, sess.State)
 			}
-			if ic := sess.InitialContext(); ic.Frozen || len(ic.Fragments) == 0 {
+			if ic := sess.InitialContext(); ic.Assembled || len(ic.Fragments) == 0 {
 				t.Fatalf("InitialContext not invalidated (fragments retained for comparison): %+v", ic)
 			}
 			for key := range sess.InstructionSnapshot().Entries {
@@ -315,7 +315,7 @@ func TestCompactSessionInvalidatesInitialContext(t *testing.T) {
 			if countRequestText(r2[len(r2)-1], "ENGINE-RULES") != 1 {
 				t.Fatalf("carried-forward nested guidance lost or re-delivered: %v", r2[len(r2)-1].Messages)
 			}
-			if ic := sess.InitialContext(); !ic.Frozen {
+			if ic := sess.InitialContext(); !ic.Assembled {
 				t.Fatalf("next run did not freeze the reloaded InitialContext: %+v", ic)
 			}
 		})
@@ -410,7 +410,7 @@ func TestFailedTurn0AssemblyStaysUnfrozen(t *testing.T) {
 	if countRequestText(r1[0], "ROOT-RULES") != 0 {
 		t.Fatalf("failed assembly delivered guidance: %v", r1[0].Messages)
 	}
-	if ic := sess.InitialContext(); ic.Frozen {
+	if ic := sess.InitialContext(); ic.Assembled {
 		t.Fatalf("failed assembly froze InitialContext: %+v", ic)
 	}
 
@@ -418,7 +418,7 @@ func TestFailedTurn0AssemblyStaysUnfrozen(t *testing.T) {
 	reopen(t, sess)
 	r2 := runInitialContext(t, rec, sess, env, deps, "retry", mockllm.TextTurn("done"))
 	assertTurn0(t, "retry", r2[0], "ROOT-RULES")
-	if ic := sess.InitialContext(); !ic.Frozen || len(ic.Fragments) != 1 {
+	if ic := sess.InitialContext(); !ic.Assembled || len(ic.Fragments) != 1 {
 		t.Fatalf("retried InitialContext = %+v", ic)
 	}
 }
@@ -462,7 +462,7 @@ func TestPersistedNestedBytesDoNotStarveRootReassembly(t *testing.T) {
 		t.Fatalf("root re-assembly truncated by persisted nested bytes: %q", r2[0].Messages[0].Text)
 	}
 	ic := sess.InitialContext()
-	if !ic.Frozen || len(ic.Fragments) == 0 || ic.Fragments[0].Meta.Partial || ic.Fragments[0].Meta.Bytes != len(rootV2) {
+	if !ic.Assembled || len(ic.Fragments) == 0 || ic.Fragments[0].Meta.Partial || ic.Fragments[0].Meta.Bytes != len(rootV2) {
 		t.Fatalf("re-assembled InitialContext = %+v", ic)
 	}
 }

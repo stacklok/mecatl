@@ -34,9 +34,9 @@ func (m MultiAssembler) BindRun() InstructionAssembler {
 	return MultiAssembler{Assemblers: bound}
 }
 
-// AdmitPersistedInstruction admits metadata claimed by any contributor's
-// sources, scope-neutrally.
-func (m MultiAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction admits metadata claimed by any contributor's sources,
+// scope-neutrally.
+func (m MultiAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	for _, child := range m.Assemblers {
 		if AdmitInstructionSource(child, meta) {
 			return true
@@ -101,9 +101,8 @@ func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBy
 	}
 	if global || remaining < 0 {
 		notices = []InstructionItem{{
-			Provenance: InstructionProvenanceProject,
-			Body:       instructionBudgetNotice,
-			Meta:       session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget},
+			Body: instructionBudgetNotice,
+			Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject},
 		}}
 	}
 	return append(kept, notices...), firstErr
