@@ -904,7 +904,7 @@ func TestCommitRetryRunEveryStage(t *testing.T) {
 		p.h.commitClock.Advance(50 * time.Millisecond)
 
 		out := receive(t, done)
-		if out.err != nil || out.res.EndReason != session.RunEndedCompleted || out.res.ModelSteps != 2 || out.res.ToolCalls != 2 {
+		if out.err != nil || out.res.EndReason != session.RunEndedCompleted || out.res.Turns != 2 || out.res.ToolCalls != 2 {
 			t.Fatalf("run = %+v, %v", out.res, out.err)
 		}
 		if statusDuringInvoke.Load() {
@@ -932,13 +932,13 @@ func TestCommitRetryRunEveryStage(t *testing.T) {
 	})
 
 	t.Run("bulk closeout and capture-failed closeout retry", func(t *testing.T) {
-		// Bulk closeout (MaxModelSteps: 1 on response requesting tools):
+		// Bulk closeout (MaxTurns: 1 on response requesting tools):
 		// appends: 1=req1, 2=out1, 3=bulk closeout fail, 4=bulk closeout ok.
 		inv, _ := turns(oneCall())
 		p := newPrepared(t, inv, func(c *sessionruntime.Config) { c.CommitRetry = policy })
 		p.store.setHook(failNthAppends(failAppend, 3))
 		in := userRun("limit")
-		in.MaxModelSteps = 1
+		in.MaxTurns = 1
 		run := startRun(t, p.rt, in)
 		done := waitAsync(context.Background(), run)
 		p.h.commitClock.WaitForDeadline(t, p.h.commitClock.Now().Add(50*time.Millisecond))

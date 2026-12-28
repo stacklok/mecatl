@@ -93,12 +93,12 @@ type RunInput struct {
 	// UsagePurpose optionally labels UsageReport records; defaults to
 	// session.UsagePurposeMain.
 	UsagePurpose string
-	// MaxModelSteps optionally bounds the run's accepted model requests. Zero
-	// is unbounded; a negative value is invalid. When the response to request
-	// MaxModelSteps asks for tools and is a normal response, the run ends with
+	// MaxTurns optionally bounds the run's accepted model turns. Zero is
+	// unbounded; a negative value is invalid. When the response to turn
+	// MaxTurns asks for tools and is a normal response, the run ends with
 	// session.RunEndedLimit and a bulk tool closeout, without preparing or
 	// invoking those tools. A non-normal response's own ending takes precedence.
-	MaxModelSteps int
+	MaxTurns int
 }
 
 // RunResult reports a run's progress. Every call returns a detached copy.
@@ -119,8 +119,8 @@ type RunResult struct {
 	RunID session.RunID
 	// UserInputID is the authored user submission, or zero without one.
 	UserInputID session.UserInputID
-	// ModelSteps counts the run's accepted model requests.
-	ModelSteps int
+	// Turns counts the run's accepted model turns (accepted model requests).
+	Turns int
 	// ToolCalls counts the run's tool calls whose disposition commit was
 	// accepted by tool execution, excluding calls settled by a closeout.
 	ToolCalls int
@@ -271,7 +271,7 @@ type Run struct {
 	// it is the current model turn's interaction.
 	it *modelexec.Interaction
 	// turnRequestCounted reports that the current turn's accepted request was
-	// counted in res.ModelSteps, so retried later commits never recount it.
+	// counted in res.Turns, so retried later commits never recount it.
 	turnRequestCounted bool
 	// pendingCalls holds the current response's unsettled calls in response
 	// order between afterOutcome and toolBatch creation.
@@ -428,7 +428,7 @@ func (run *Run) Cancel() error {
 // Config.ToolExecutor via toolexec.Batch (or settle them unavailable when nil)
 // before the next turn. The run closes out on a normal response with no tools,
 // a non-normal terminal response, an InvocationFailure, hitting
-// in.MaxModelSteps, cancellation, Shutdown, or an unrecoverable error.
+// in.MaxTurns, cancellation, Shutdown, or an unrecoverable error.
 //
 // Uncertain commits (session.ErrAcceptanceUnknown) retry automatically when
 // Config.CommitRetry is enabled and otherwise pause for Run.RetryCommit; a
@@ -443,7 +443,7 @@ func (run *Run) Cancel() error {
 // uncapturable outcomes end with session.RunEndedCaptureFailed.
 //
 // Synchronous refusals return resourcegroup.ErrInvalid (nil/zero receiver or
-// negative MaxModelSteps), ErrNoInvoker (nil Config.Invoker), codec validation
+// negative MaxTurns), ErrNoInvoker (nil Config.Invoker), codec validation
 // errors, resourcegroup.ErrGroupShuttingDown (or the ownership error), or
 // sessiongate.ErrBusy. A foreign active run in accepted history fails the
 // launched run's first request commit with session.ErrTransition.
@@ -571,10 +571,10 @@ func runStage(s modelexec.Stage) RunStage {
 // oversized input fails without unbounded allocation. Checked copies carry
 // placeholder ordinals because persisted validation requires them.
 func (in RunInput) detach(limits codec.Limits) (RunInput, error) {
-	if in.MaxModelSteps < 0 {
+	if in.MaxTurns < 0 {
 		return RunInput{}, resourcegroup.ErrInvalid
 	}
-	out := RunInput{UsagePurpose: cmp.Or(in.UsagePurpose, session.UsagePurposeMain), MaxModelSteps: in.MaxModelSteps}
+	out := RunInput{UsagePurpose: cmp.Or(in.UsagePurpose, session.UsagePurposeMain), MaxTurns: in.MaxTurns}
 	if in.UserInput != nil {
 		probe := *in.UserInput
 		if probe.RunID != 0 || probe.ID != 0 {
@@ -655,7 +655,7 @@ func (run *Run) absorb(m modelexec.Result) {
 		}
 	}
 	if m.RequestCommit.Accepted && !run.turnRequestCounted {
-		res.ModelSteps++
+		res.Turns++
 		run.turnRequestCounted = true
 	}
 	res.RequestCommit, res.Invoked = m.RequestCommit, m.Invoked
@@ -939,7 +939,7 @@ func (r *SessionRuntime) afterOutcome(run *Run, m modelexec.Result) (cont, pause
 		return halt(r.closeRun(run, reason, nil, nil, nil))
 	case len(m.RequestedCalls) == 0:
 		return halt(r.closeRun(run, session.RunEndedCompleted, nil, nil, nil))
-	case run.input.MaxModelSteps > 0 && run.res.ModelSteps >= run.input.MaxModelSteps:
+	case run.input.MaxTurns > 0 && run.res.Turns >= run.input.MaxTurns:
 		return halt(r.closeRunBulk(run, session.RunEndedLimit, nil))
 	}
 	run.pendingCalls = append([]session.RequestedCallID(nil), m.RequestedCalls...)

@@ -593,7 +593,7 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 	in.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
 	res, err := runWait(p.rt, in)
 	if err != nil || res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCompleted ||
-		res.ModelSteps != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
+		res.Turns != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	s := p.loaded(t, p.sid)
@@ -640,10 +640,10 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 		return modelexec.Outcome{Response: resp, Usage: usage}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	// One model step keeps the run to Turn 1, so the retried outcome's calls
-	// close the run under the step limit and only Turn 1 could be invoked.
+	// One turn keeps the run to Turn 1, so the retried outcome's calls
+	// close the run under the turn limit and only Turn 1 could be invoked.
 	in := userRun("hello")
-	in.MaxModelSteps = 1
+	in.MaxTurns = 1
 	run := startRun(t, p.rt, in)
 	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageOutcomeCommit || !paused.Invoked ||
@@ -664,13 +664,13 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 	usage.Buckets[0].SelectedRoute = nil
 	p.store.setHook(nil)
 	res, err := retryWait(t, run)
-	if err != nil || res.EndReason != session.RunEndedLimit || inv.calls.Load() != 1 || res.ModelSteps != 1 || res.ToolCalls != 0 ||
+	if err != nil || res.EndReason != session.RunEndedLimit || inv.calls.Load() != 1 || res.Turns != 1 || res.ToolCalls != 0 ||
 		res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || res.UsageID == (session.UsageID{}) || len(res.RequestedCalls) != 3 {
 		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	for _, s := range []session.Snapshot{p.snapshot(t), p.loaded(t, p.sid)} {
 		if end := requireEnded(t, s, res.RunID, session.RunEndedLimit); !end.BulkToolCloseout() {
-			t.Fatal("step-limit ending is not a bulk tool closeout")
+			t.Fatal("turn-limit ending is not a bulk tool closeout")
 		}
 		requireResponse(t, s, res.RequestID, wantResp)
 		if !lastUsage(t, s).Report().MutableClone().Equal(wantUsage) {

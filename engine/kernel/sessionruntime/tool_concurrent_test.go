@@ -212,7 +212,7 @@ func TestToolConcurrentReadOverlapIndependentPublicationAndCanonicalProjection(t
 	// Unblock R1 and wait for multi-turn completion.
 	releaseOnce.Do(func() { close(releaseR1) })
 	res, err := run.Wait(context.Background())
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 2 {
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 2 {
 		t.Fatalf("Run.Wait() = %+v, %v", res, err)
 	}
 
@@ -319,7 +319,7 @@ func TestToolConcurrentMixedWavesBarriersAndArgClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := run.Wait(context.Background())
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.ToolCalls != 5 || res.ModelSteps != 2 {
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.ToolCalls != 5 || res.Turns != 2 {
 		t.Fatalf("Run.Wait() = %+v, %v", res, err)
 	}
 	if !m3SawReads.Load() {
@@ -701,7 +701,7 @@ func TestToolConcurrentPauseRetryStoppingAndShutdown(t *testing.T) {
 			t.Fatalf("RetryCommit() = %v", err)
 		}
 		res, err := run.Wait(context.Background())
-		if err != nil || res.EndReason != session.RunEndedCompleted || res.ToolCalls != 3 || res.ModelSteps != 2 {
+		if err != nil || res.EndReason != session.RunEndedCompleted || res.ToolCalls != 3 || res.Turns != 2 {
 			t.Fatalf("Wait() after RetryCommit = %+v, %v", res, err)
 		}
 		loaded := p.loaded(t, p.sid)

@@ -418,7 +418,7 @@ func TestSettlementUncanceledWorkIsNeverAbandoned(t *testing.T) {
 	releaseExec()
 
 	res, err := run.Wait(context.Background())
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 1 {
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 1 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	for _, ev := range eventsThroughRunEnded(t, sub) {

@@ -184,7 +184,7 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		case sessionruntime.EventRunStage:
 			check(e, "run-stage stage="+e.RunStage.Stage.String()+" request="+req1)
 		case sessionruntime.EventRunEnded:
-			check(e, "run-ended result-stage=completed model-steps=1 tool-calls=0 end-reason=completed terminal=normal run="+run1)
+			check(e, "run-ended result-stage=completed turns=1 tool-calls=0 end-reason=completed terminal=normal run="+run1)
 		default:
 			assertEventSummarySafe(t, e.Summary())
 		}
@@ -198,11 +198,11 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	reqID, _ := session.NewModelRequestID(runID, 1)
 	paused := sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{RunID: runID,
 		Stage: sessionruntime.RunStageOutcomeCommit, Err: errors.New(evErr), Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageOutcomeCommit,
-			RunID: runID, ModelSteps: 2, ToolCalls: 3, ResponseTerminal: session.ResponseTerminalNormal, ReloadRequired: true}}}
-	check(paused, "run-paused stage=outcome-commit result-stage=outcome-commit model-steps=2 tool-calls=3 terminal=normal reload-required=true err=true run="+run1)
+			RunID: runID, Turns: 2, ToolCalls: 3, ResponseTerminal: session.ResponseTerminalNormal, ReloadRequired: true}}}
+	check(paused, "run-paused stage=outcome-commit result-stage=outcome-commit turns=2 tool-calls=3 terminal=normal reload-required=true err=true run="+run1)
 	failed := sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{Err: errors.New(evErr),
 		Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCloseout, EndReason: session.RunEndedError, FailureClass: session.InvocationFailureTransport}}}
-	check(failed, "run-ended result-stage=closeout model-steps=0 tool-calls=0 end-reason=error failure-class=transport err=true")
+	check(failed, "run-ended result-stage=closeout turns=0 tool-calls=0 end-reason=error failure-class=transport err=true")
 	check(sessionruntime.Event{Kind: sessionruntime.EventProvisionalTruncated, ProvisionalTruncated: &sessionruntime.ProvisionalTruncatedEvent{RunID: runID, RequestID: reqID}},
 		"provisional-truncated request="+req1)
 	check(sessionruntime.Event{Kind: sessionruntime.EventProvisionalDiscarded, ProvisionalDiscarded: &sessionruntime.ProvisionalDiscardedEvent{RunID: runID, RequestID: reqID}},

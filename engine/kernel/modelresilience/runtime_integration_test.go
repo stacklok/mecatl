@@ -582,7 +582,7 @@ func TestRuntimeRetryRecoversWithinOneRequest(t *testing.T) {
 	}
 	inner.finish(t, modelexec.Outcome{Response: textResponse("hello"), Usage: activeUsage(bucket("attempt-2", 22))})
 	res, err := wait(t, run)
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 1 || res.FailureClass != "" ||
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 1 || res.FailureClass != "" ||
 		res.FailureMetadata != nil || res.UsageID == (session.UsageID{}) || res.UsageErr != nil {
 		t.Fatalf("run = %+v, %v", res, err)
 	}

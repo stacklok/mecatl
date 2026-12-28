@@ -481,8 +481,8 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}()
 
 	run, err := rt.StartRun(sessionruntime.RunInput{
-		UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("Look up topic kernel-smoke.")}}},
-		MaxModelSteps: 4,
+		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("Look up topic kernel-smoke.")}}},
+		MaxTurns:  4,
 	})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
@@ -494,8 +494,8 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	<-subDone
 	sub.Close()
 
-	if res.ModelSteps != 2 || res.ToolCalls != 1 {
-		t.Fatalf("ModelSteps=%d ToolCalls=%d, want 2 and 1", res.ModelSteps, res.ToolCalls)
+	if res.Turns != 2 || res.ToolCalls != 1 {
+		t.Fatalf("Turns=%d ToolCalls=%d, want 2 and 1", res.Turns, res.ToolCalls)
 	}
 	if exec.prepareCount.Load() != 1 || exec.execCount.Load() != 1 {
 		t.Fatalf("prepare=%d exec=%d, want 1 and 1", exec.prepareCount.Load(), exec.execCount.Load())
@@ -1068,8 +1068,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}})
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("StartRun: %v", err)
@@ -1131,8 +1131,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}})
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("StartRun: %v", err)
@@ -1141,8 +1141,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
-		if res.ModelSteps != 1 || res.ToolCalls != 0 {
-			t.Fatalf("ModelSteps=%d ToolCalls=%d, want 1 and 0", res.ModelSteps, res.ToolCalls)
+		if res.Turns != 1 || res.ToolCalls != 0 {
+			t.Fatalf("Turns=%d ToolCalls=%d, want 1 and 0", res.Turns, res.ToolCalls)
 		}
 		if exec.execCount.Load() != 0 {
 			t.Fatalf("truncated call was executed %d times, want 0", exec.execCount.Load())
@@ -1232,8 +1232,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}})
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("StartRun: %v", err)
@@ -1246,9 +1246,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("retained call must not run: prepare=%d exec=%d", exec.prepareCount.Load(), exec.execCount.Load())
 		}
 		if res.EndReason != session.RunEndedLimit || res.ResponseTerminal != session.ResponseTerminalLimit ||
-			res.ModelSteps != 1 || res.ToolCalls != 0 || len(res.RequestedCalls) != 1 {
-			t.Fatalf("EndReason=%q ResponseTerminal=%q ModelSteps=%d ToolCalls=%d RequestedCalls=%d, want limit/limit/1/0/1",
-				res.EndReason, res.ResponseTerminal, res.ModelSteps, res.ToolCalls, len(res.RequestedCalls))
+			res.Turns != 1 || res.ToolCalls != 0 || len(res.RequestedCalls) != 1 {
+			t.Fatalf("EndReason=%q ResponseTerminal=%q Turns=%d ToolCalls=%d RequestedCalls=%d, want limit/limit/1/0/1",
+				res.EndReason, res.ResponseTerminal, res.Turns, res.ToolCalls, len(res.RequestedCalls))
 		}
 
 		snap, err := rt.Snapshot()
@@ -1274,8 +1274,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		// A follow-up run on the same session replays the retained call with a
 		// not-invoked result and never replays the truncated call.
 		run2, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("again")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("again")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("follow-up StartRun: %v", err)
@@ -1479,8 +1479,8 @@ func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
 	for _, route := range routes {
 		setupSession(ctx, t, rt, session.ModelBinding{Route: route, APIFlavor: APIFlavor, Model: "gpt-4.1-mini"}, "", nil)
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 1,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  1,
 		})
 		if err != nil {
 			t.Fatalf("StartRun(%s): %v", route, err)
@@ -1677,8 +1677,8 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	}()
 
 	run, err := rt.StartRun(sessionruntime.RunInput{
-		UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
-		MaxModelSteps: 1,
+		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
+		MaxTurns:  1,
 	})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
@@ -1690,8 +1690,8 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	<-subDone
 	sub.Close()
 
-	if res.ModelSteps != 1 {
-		t.Fatalf("ModelSteps = %d, want 1 (retry must stay inside one ModelRequest)", res.ModelSteps)
+	if res.Turns != 1 {
+		t.Fatalf("Turns = %d, want 1 (retry must stay inside one ModelRequest)", res.Turns)
 	}
 	if attempts.Load() != 2 {
 		t.Fatalf("HTTP attempts = %d, want 2", attempts.Load())

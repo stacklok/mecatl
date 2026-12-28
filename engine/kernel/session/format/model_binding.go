@@ -14,9 +14,10 @@ import (
 //dtogen:validate validateLocal
 //dtogen:include
 type ModelBinding struct {
-	// Route is a required nonempty exact UTF-8 logical provider/route name interpreted
-	// relative to the preparing harness's configuration, not a global provider
-	// identity or an observed upstream endpoint. Loading does not resolve it.
+	// Route is a required nonempty exact UTF-8 logical route name interpreted
+	// relative to the preparing harness's configuration (corresponding to a host
+	// registry/config path to a provider), not an external provider identity,
+	// concrete URL, or observed upstream endpoint. Loading does not resolve it.
 	Route string `cbor:"r"`
 	// APIFlavor is the required nonempty exact UTF-8 declared API flavor label
 	// (for example "openai-responses"), not a concrete endpoint or compatibility

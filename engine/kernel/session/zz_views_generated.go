@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: e873832d52b1148399df6f04c12022c242a306b32bcf9013aba154e32e315abd.
+// Selected view layouts, source policy and documentation fingerprint: b3e7c68c0b7286875625b24f5aaa246482501705c23298f7b314d55c8418d083.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -925,9 +925,10 @@ func (v ModelBindingView) MutableClone() dtogenType0.ModelBinding {
 // Clone detaches them. Zero is invalid. Session identity is omitted here and
 // restored from the root history envelope at the domain conversion boundary.
 //
-// Route is a required nonempty exact UTF-8 logical provider/route name interpreted
-// relative to the preparing harness's configuration, not a global provider
-// identity or an observed upstream endpoint. Loading does not resolve it.
+// Route is a required nonempty exact UTF-8 logical route name interpreted
+// relative to the preparing harness's configuration (corresponding to a host
+// registry/config path to a provider), not an external provider identity,
+// concrete URL, or observed upstream endpoint. Loading does not resolve it.
 func (v ModelBindingView) Route() string {
 	if v.value == nil {
 		return *new(string)

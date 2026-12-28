@@ -437,7 +437,7 @@ func TestToolCycleMultiTurnAndColdReplay(t *testing.T) {
 	p := newToolRuntime(t, inv, exec)
 	res, err := runWait(p.rt, userRun("hello"))
 	if err != nil || res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCompleted ||
-		res.ModelSteps != 3 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 3 {
+		res.Turns != 3 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 3 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	if exec.prepares.Load() != 3 || exec.executes.Load() != 2 {
@@ -579,7 +579,7 @@ func TestToolCycleDetachesBuffersAcrossPausedToolCommits(t *testing.T) {
 	*diag = "MUTATED"
 
 	res, err = retryWait(t, run)
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 1 ||
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 1 ||
 		exec.prepares.Load() != 1 || exec.executes.Load() != 1 || inv.calls.Load() != 2 {
 		t.Fatalf("retried run = %+v, %v", res, err)
 	}
@@ -637,7 +637,7 @@ func TestToolCycleRetriesEveryCommitKindWithoutReexecution(t *testing.T) {
 			}
 
 			res, err := retryWait(t, run)
-			if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 1 ||
+			if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 1 ||
 				exec.prepares.Load() != 1 || exec.executes.Load() != 1 || inv.calls.Load() != 2 {
 				t.Fatalf("retried run = %+v, %v (prepares %d, executes %d, invokes %d)", res, err,
 					exec.prepares.Load(), exec.executes.Load(), inv.calls.Load())
@@ -705,7 +705,7 @@ func TestToolCycleNextTurnRequestCorrelation(t *testing.T) {
 
 	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageRequestCommit ||
-		paused.RunID != runID || paused.ModelSteps != 1 || paused.ToolCalls != 1 || inv.calls.Load() != 1 {
+		paused.RunID != runID || paused.Turns != 1 || paused.ToolCalls != 1 || inv.calls.Load() != 1 {
 		t.Fatalf("paused = %+v, %v", paused, err)
 	}
 	if ev := nextOfKind(t, sub, sessionruntime.EventRunPaused).RunPaused; ev.RunID != runID || ev.Result.RunID != runID {
@@ -716,7 +716,7 @@ func TestToolCycleNextTurnRequestCorrelation(t *testing.T) {
 	}
 
 	res, err := retryWait(t, run)
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.RunID != runID || res.ModelSteps != 2 ||
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.RunID != runID || res.Turns != 2 ||
 		res.RequestID == turn1 || res.RequestID.RunID() != runID || inv.calls.Load() != 2 {
 		t.Fatalf("retried run = %+v, %v", res, err)
 	}
@@ -863,7 +863,7 @@ func TestToolCycleToolErrors(t *testing.T) {
 		}}
 		p := newToolRuntime(t, inv, exec)
 		res, err := runWait(p.rt, userRun("hello"))
-		if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 1 || inv.calls.Load() != 2 {
+		if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 1 || inv.calls.Load() != 2 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		if exec.executes.Load() != 0 {
@@ -972,7 +972,7 @@ func TestToolCycleCancellation(t *testing.T) {
 		p := newToolRuntime(t, inv, exec)
 		p.store.setHook(onAppends(map[int32]appendHook{appendDisposition: afterAppend(cancelActive(t, p))}))
 		res, err := runWait(p.rt, userRun("hello"))
-		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.ModelSteps != 1 ||
+		if !cancelledErr(err) || res.EndReason != session.RunEndedCancelled || res.Turns != 1 ||
 			res.ToolCalls != 1 || inv.calls.Load() != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -1103,7 +1103,7 @@ func TestToolCycleCaptureFailures(t *testing.T) {
 		}}
 		p := newToolRuntime(t, inv, exec)
 		res, err := runWait(p.rt, userRun("hello"))
-		if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 1 {
+		if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		s := p.loaded(t, p.sid)
@@ -1117,13 +1117,13 @@ func TestToolCycleCaptureFailures(t *testing.T) {
 	})
 }
 
-func TestToolCycleMaxModelSteps(t *testing.T) {
+func TestToolCycleMaxTurns(t *testing.T) {
 	t.Run("negative is invalid", func(t *testing.T) {
 		inv, _ := turns()
 		p := newToolRuntime(t, inv, &toolExec{})
 		appends := p.store.appends.Load()
 		in := userRun("hello")
-		in.MaxModelSteps = -1
+		in.MaxTurns = -1
 		if run, err := p.rt.StartRun(in); !errors.Is(err, resourcegroup.ErrInvalid) || run != nil {
 			t.Fatalf("StartRun() = %v, %v", run, err)
 		}
@@ -1137,10 +1137,10 @@ func TestToolCycleMaxModelSteps(t *testing.T) {
 		exec := &toolExec{}
 		p := newToolRuntime(t, inv, exec)
 		in := userRun("hello")
-		in.MaxModelSteps = 2
+		in.MaxTurns = 2
 		res, err := runWait(p.rt, in)
 		if err != nil || res.EndReason != session.RunEndedLimit || res.Stage != sessionruntime.RunStageCompleted ||
-			res.ModelSteps != 2 || res.ToolCalls != 1 || len(res.RequestedCalls) != 1 || inv.calls.Load() != 2 {
+			res.Turns != 2 || res.ToolCalls != 1 || len(res.RequestedCalls) != 1 || inv.calls.Load() != 2 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		// Turn 2's call is neither prepared nor executed.
@@ -1149,7 +1149,7 @@ func TestToolCycleMaxModelSteps(t *testing.T) {
 		}
 		s := p.loaded(t, p.sid)
 		if end := requireEnded(t, s, res.RunID, session.RunEndedLimit); !end.BulkToolCloseout() {
-			t.Fatal("step limit is not a bulk tool closeout")
+			t.Fatal("turn limit is not a bulk tool closeout")
 		}
 		limited := requestedCalls(s)[1][0]
 		if _, ok := dispositionOf(s, limited); ok || settlementOf(t, s, limited) != session.ToolSettlementNotInvoked {
@@ -1161,9 +1161,9 @@ func TestToolCycleMaxModelSteps(t *testing.T) {
 		inv, _ := turns(textResponse("done"))
 		p := newToolRuntime(t, inv, &toolExec{})
 		in := userRun("hello")
-		in.MaxModelSteps = 1
+		in.MaxTurns = 1
 		res, err := runWait(p.rt, in)
-		if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 1 {
+		if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		requireEnded(t, p.loaded(t, p.sid), res.RunID, session.RunEndedCompleted)
@@ -1206,7 +1206,7 @@ func TestToolCycleRefusedNextTurnRequestClosesRun(t *testing.T) {
 			p := newToolRuntime(t, inv, exec)
 			res, err := runWait(p.rt, userRun("hello"))
 			if err == nil || errors.Is(err, session.ErrAcceptanceUnknown) || (tc.err != nil && !errors.Is(err, tc.err)) ||
-				res.EndReason != tc.reason || res.Stage != sessionruntime.RunStageCompleted || res.ModelSteps != 1 ||
+				res.EndReason != tc.reason || res.Stage != sessionruntime.RunStageCompleted || res.Turns != 1 ||
 				res.RunID == (session.RunID{}) || res.UserInputID == (session.UserInputID{}) || inv.calls.Load() != 1 {
 				t.Fatalf("run = %+v, %v", res, err)
 			}
@@ -1357,7 +1357,7 @@ func TestToolCycleSubscriptionsObserveEveryTurn(t *testing.T) {
 	sc.finish(t, modelexec.Outcome{Response: textResponse("done")}, nil)
 	tail := requireEvents(t, sub, runResolved...)
 	end := tail[4].RunEnded
-	if end.RunID != runID || end.Result.RequestID != turn2 || end.Result.ModelSteps != 2 || end.Result.ToolCalls != 1 || end.Err != nil {
+	if end.RunID != runID || end.Result.RequestID != turn2 || end.Result.Turns != 2 || end.Result.ToolCalls != 1 || end.Err != nil {
 		t.Fatalf("ended = %+v", end)
 	}
 	if requireChain(t, st.Snapshot.Head(), slices.Concat(evs, turnEvents, tail)) != p.snapshot(t).Head() {

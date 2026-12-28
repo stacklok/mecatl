@@ -130,7 +130,7 @@ func TestRunFailureStateAcrossTurnsAndSubsequentRuns(t *testing.T) {
 	p := newToolRuntime(t, inv, exec)
 
 	res1, err := runWait(p.rt, userRun("first"))
-	if err != nil || res1.EndReason != session.RunEndedError || res1.ModelSteps != 2 || res1.ToolCalls != 1 {
+	if err != nil || res1.EndReason != session.RunEndedError || res1.Turns != 2 || res1.ToolCalls != 1 {
 		t.Fatalf("first run = %+v, %v", res1, err)
 	}
 	if res1.ResponseTerminal != "" || res1.FailureClass != session.InvocationFailureUpstream || res1.FailureMetadata == nil || res1.FailureMetadata.HTTPStatus != 503 {

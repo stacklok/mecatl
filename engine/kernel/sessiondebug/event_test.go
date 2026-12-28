@@ -176,15 +176,15 @@ func TestEventRunKinds(t *testing.T) {
 		{"run stage scoped ids", sessionruntime.Event{Kind: sessionruntime.EventRunStage, RunStage: &sessionruntime.RunStageEvent{RunID: runID, RequestID: reqID, Stage: sessionruntime.RunStageInvoke}},
 			"run-stage stage=invoke request=run:1:req:2"},
 		{"run paused", sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{RunID: runID, Stage: sessionruntime.RunStageOutcomeCommit, Err: boom}},
-			`run-paused stage=outcome-commit result-stage=initial model-steps=0 tool-calls=0 err=true run=run:1 error="boom\nbad"`},
+			`run-paused stage=outcome-commit result-stage=initial turns=0 tool-calls=0 err=true run=run:1 error="boom\nbad"`},
 		{"run paused without error", sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{Stage: sessionruntime.RunStageOutcomeCommit}},
-			`run-paused stage=outcome-commit result-stage=initial model-steps=0 tool-calls=0`},
+			`run-paused stage=outcome-commit result-stage=initial turns=0 tool-calls=0`},
 		{"run ended", sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{RunID: runID,
-			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, ModelSteps: 2, ToolCalls: 1}, Err: boom}},
-			`run-ended result-stage=completed model-steps=2 tool-calls=1 err=true run=run:1 error="boom\nbad"`},
+			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, Turns: 2, ToolCalls: 1}, Err: boom}},
+			`run-ended result-stage=completed turns=2 tool-calls=1 err=true run=run:1 error="boom\nbad"`},
 		{"run ended without error", sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{
-			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, ModelSteps: 2, ToolCalls: 1}}},
-			`run-ended result-stage=completed model-steps=2 tool-calls=1`},
+			Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCompleted, Turns: 2, ToolCalls: 1}}},
+			`run-ended result-stage=completed turns=2 tool-calls=1`},
 		{"commit status run request", sessionruntime.Event{Kind: sessionruntime.EventCommitStatus, CommitStatus: &sessionruntime.CommitStatusEvent{
 			Source: sessionruntime.CommitSourceRun, RunID: runID, RequestID: reqID, Stage: sessionruntime.RunStageOutcomeCommit,
 			Status: sessionruntime.CommitStatus{

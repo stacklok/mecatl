@@ -495,7 +495,7 @@ func summarizeRunEndedEvent(w *summaryfmt.Writer, r *RunEndedEvent) {
 // reload flag. Request contents, commit results and error text are omitted.
 func summarizeRunResult(w *summaryfmt.Writer, r RunResult) {
 	w.Token("result-stage", r.Stage.String())
-	w.Count("model-steps", r.ModelSteps)
+	w.Count("turns", r.Turns)
 	w.Count("tool-calls", r.ToolCalls)
 	if r.EndReason != "" {
 		w.Token("end-reason", string(r.EndReason))

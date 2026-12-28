@@ -994,14 +994,14 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 	opts := sessionruntime.SubscribeOptions{Buffer: 32}
 	_, a := subscribe(t, p.rt, opts)
 	_, b := subscribe(t, p.rt, opts)
-	// A one-step limit ends runs whose response requests tools after Turn 1,
+	// A one-turn limit ends runs whose response requests tools after Turn 1,
 	// so results keep their requested calls without scripting more turns.
-	oneStep := func(text string) sessionruntime.RunInput {
+	oneTurn := func(text string) sessionruntime.RunInput {
 		in := userRun(text)
-		in.MaxModelSteps = 1
+		in.MaxTurns = 1
 		return in
 	}
-	run := startRun(t, p.rt, oneStep("hello"))
+	run := startRun(t, p.rt, oneTurn("hello"))
 	for _, s := range []*sessionruntime.Subscription{a, b} {
 		requireEvents(t, s, runStart...)
 	}
@@ -1064,7 +1064,7 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 
 	// A paused result is detached per subscriber too.
 	p.store.setHook(nth(3, lostAckAppend)) // the closeout's ack is lost
-	third := oneStep("third")
+	third := oneTurn("third")
 	third.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
 	pausing := startRun(t, p.rt, third)
 	sc.finish(t, modelexec.Outcome{Response: richResponse()}, nil)

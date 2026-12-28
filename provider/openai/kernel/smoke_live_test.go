@@ -182,7 +182,7 @@ func TestLiveSmoke(t *testing.T) {
 		UserInput: &session.UserInput{Parts: []session.ContentPart{{
 			Text: new(`Call lookup_codeword with topic "kernel-smoke" and reply with the exact codeword returned.`),
 		}}},
-		MaxModelSteps: 4,
+		MaxTurns: 4,
 	})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
@@ -200,8 +200,8 @@ func TestLiveSmoke(t *testing.T) {
 	<-subDone
 	sub.Close()
 
-	if res.ModelSteps < 2 || res.ModelSteps > 4 {
-		t.Fatalf("ModelSteps = %d, want in [2, 4]", res.ModelSteps)
+	if res.Turns < 2 || res.Turns > 4 {
+		t.Fatalf("Turns = %d, want in [2, 4]", res.Turns)
 	}
 	if exec.execCount.Load() < 1 || exec.execCount.Load() > 4 {
 		t.Fatalf("tool execCount = %d, want in [1, 4]", exec.execCount.Load())
