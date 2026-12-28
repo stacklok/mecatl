@@ -490820,6 +490820,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798325654770,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "56e61e0dc01b3eecdfec1c926dcb7cb43c0520a9",
+          "message": "fix(authn/oidc): refuse redirects on JWKS and discovery fetches (#3456)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-28T11:23:49-08:00",
+          "tree_id": "c0459c1341cb077d535649e6e079a8e42e83ce5f",
+          "url": "https://github.com/stacklok/mecatl/commit/56e61e0dc01b3eecdfec1c926dcb7cb43c0520a9"
+        },
+        "date": 1798486649919,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -706818,6 +706852,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798486644099,
+  "lastUpdate": 1798486650744,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
