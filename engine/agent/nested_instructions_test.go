@@ -351,7 +351,7 @@ func TestProjectInstructionGuidanceAcrossDiscoveryModes(t *testing.T) {
 	}{
 		{"scoped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, agent.EnvForWS(ws, nil), session.EnvKindLocal, true},
 		{"no instructions", nil, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
-		{"custom unscoped", projectInstructionFixture{text: "custom"}, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
+		{"custom unscoped", projectInstructionFixture{text: "<project-instructions scope=\".\">\ncustom\n</project-instructions>"}, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
 		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, session.EnvKindNoFS, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -2,6 +2,8 @@ package prompt_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -13,23 +15,36 @@ import (
 )
 
 // customRendered is a custom (non-built-in) assembler returning pre-rendered items.
-type customRendered struct{ items []prompt.RenderedInstruction }
+type customRendered struct {
+	items []prompt.RenderedInstruction
+	err   error
+}
 
 func (c customRendered) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
-	return c.items, nil
+	return c.items, c.err
 }
 
 // customScoped is a custom scoped discoverer owning one source.
 type customScoped struct {
 	customRendered
-	nested   []prompt.RenderedInstruction
-	source   string
-	targeted bool
+	nested    []prompt.RenderedInstruction
+	nestedErr error
+	markVisit bool
+	source    string
+	targeted  bool
 }
 
 func (c customScoped) TargetScoped() bool { return c.targeted }
-func (c customScoped) DiscoverScopes(context.Context, []session.ExecPath, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
-	return c.nested, nil
+func (c customScoped) DiscoverScopes(_ context.Context, dirs []session.ExecPath, state *session.InstructionSnapshot, _ int) ([]prompt.RenderedInstruction, error) {
+	if c.markVisit && state != nil {
+		if state.VisitedScopes == nil {
+			state.VisitedScopes = make(map[session.ExecPath]struct{}, len(dirs))
+		}
+		for _, dir := range dirs {
+			state.VisitedScopes[dir] = struct{}{}
+		}
+	}
+	return c.nested, c.nestedErr
 }
 func (c customScoped) AdmitsInstruction(meta session.InstructionMeta) bool {
 	return meta.SourceID != "" && meta.SourceID == c.source
@@ -123,11 +138,13 @@ func TestAssembleInitialAndDiscoverScopesNormalizeWithoutReframing(t *testing.T)
 		t.Fatalf("normalized notice: %+v", got[1])
 	}
 
+	framedNested := "<project-instructions path=\"pkg/AGENTS.md\" scope=\"pkg\">\nnested\xffbody\n</project-instructions>"
+	wantNested := "<project-instructions path=\"pkg/AGENTS.md\" scope=\"pkg\">\nnestedbody\n</project-instructions>"
 	d := customScoped{
 		source:   "c@1",
 		targeted: true,
 		nested: []prompt.RenderedInstruction{
-			{Text: "nested\xffbody", TrustTier: session.InstructionTrustTierProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: "pkg", Scope: "pkg"}, File: "pkg/AGENTS.md", Provenance: prompt.InstructionProvenanceProject}},
+			{Text: framedNested, TrustTier: session.InstructionTrustTierProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: "pkg", Scope: "pkg"}, File: "pkg/AGENTS.md", Provenance: prompt.InstructionProvenanceProject}},
 			{Text: "custom budget notice", Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1"}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}},
 		},
 	}
@@ -135,7 +152,7 @@ func TestAssembleInitialAndDiscoverScopesNormalizeWithoutReframing(t *testing.T)
 	if err != nil || len(nested) != 2 {
 		t.Fatalf("nested=%+v err=%v", nested, err)
 	}
-	if nested[0].Text != "nestedbody" || !nested[0].HasGuidance() || strings.Contains(nested[0].Text, prompt.ProjectInstructionTagPrefix) {
+	if nested[0].Text != wantNested || !nested[0].HasGuidance() || strings.Count(nested[0].Text, prompt.ProjectInstructionTagPrefix) != 1 {
 		t.Fatalf("nested[0] altered: %+v", nested[0])
 	}
 	if nested[1].TrustTier != session.InstructionTrustTierUser || nested[1].HasGuidance() {
@@ -144,6 +161,100 @@ func TestAssembleInitialAndDiscoverScopesNormalizeWithoutReframing(t *testing.T)
 	msg := nested[0].Message()
 	if msg.UserPromptProvenance != session.UserPromptProvenanceHarness || msg.Instruction == nil || *msg.Instruction != nested[0].Meta {
 		t.Fatalf("message: %+v", msg)
+	}
+}
+
+func TestAssembleInitialAndDiscoverScopesRejectUnframedProjectInstructions(t *testing.T) {
+	projectMeta := session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: ".", Scope: "."},
+		Provenance:     prompt.InstructionProvenanceProject,
+	}
+	framed := prompt.RenderedInstruction{
+		Text:      "<project-instructions scope=\".\">\nok\n</project-instructions>",
+		TrustTier: session.InstructionTrustTierProject,
+		Meta:      projectMeta,
+	}
+	omitted := prompt.RenderedInstruction{
+		Text:      `<project-instructions scope="." truncated="true" omitted="true"></project-instructions>`,
+		TrustTier: session.InstructionTrustTierProject,
+		Meta: session.InstructionMeta{
+			InstructionKey: projectMeta.InstructionKey,
+			Provenance:     prompt.InstructionProvenanceProject,
+			Partial:        true,
+			Omitted:        true,
+		},
+	}
+
+	for _, tc := range []struct {
+		name      string
+		items     []prompt.RenderedInstruction
+		innerErr  error
+		wantErr   bool
+		wantInner bool
+	}{
+		{name: "valid framed", items: []prompt.RenderedInstruction{framed}},
+		{name: "valid omitted placeholder", items: []prompt.RenderedInstruction{omitted}},
+		{name: "valid framed with partial error", items: []prompt.RenderedInstruction{framed}, innerErr: fs.ErrPermission, wantErr: true, wantInner: true},
+		{name: "project notice unframed allowed", items: []prompt.RenderedInstruction{{Text: "notice", Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}}}},
+		{name: "non-project unframed allowed", items: []prompt.RenderedInstruction{{Text: "plain custom", Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}}}},
+		{name: "raw text rejected", items: []prompt.RenderedInstruction{{Text: "raw project text", Meta: projectMeta}}, wantErr: true},
+		{name: "empty text rejected", items: []prompt.RenderedInstruction{{Text: "", Meta: projectMeta}}, wantErr: true},
+		{name: "prefix only rejected", items: []prompt.RenderedInstruction{{Text: `<project-instructions scope=".">unclosed`, Meta: projectMeta}}, wantErr: true},
+		{name: "suffix only rejected", items: []prompt.RenderedInstruction{{Text: "unopened</project-instructions>", Meta: projectMeta}}, wantErr: true},
+		{name: "partial error with unframed fails closed", items: []prompt.RenderedInstruction{framed, {Text: "raw", Meta: projectMeta}}, innerErr: fs.ErrPermission, wantErr: true},
+	} {
+		t.Run("initial/"+tc.name, func(t *testing.T) {
+			got, err := prompt.AssembleInitial(t.Context(), customRendered{items: tc.items, err: tc.innerErr}, &session.InstructionSnapshot{}, 64)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v items=%+v", err, tc.wantErr, got)
+			}
+			if tc.wantErr {
+				if errors.Is(err, fs.ErrPermission) != tc.wantInner {
+					t.Fatalf("err=%v wantInner=%v", err, tc.wantInner)
+				}
+				if !tc.wantInner && len(got) != 0 {
+					t.Fatalf("unframed rejection leaked items: %+v", got)
+				}
+			} else if len(got) != len(tc.items) {
+				t.Fatalf("got=%+v want %d items", got, len(tc.items))
+			}
+		})
+	}
+
+	// DiscoverScopes fails closed on unframed project items and unmarks visited
+	// directories even when the inner discoverer returned nil error.
+	for _, tc := range []struct {
+		name     string
+		innerErr error
+	}{
+		{name: "nil inner error"},
+		{name: "partial inner error", innerErr: fs.ErrPermission},
+	} {
+		t.Run("discover/"+tc.name, func(t *testing.T) {
+			state := &session.InstructionSnapshot{
+				VisitedScopes: map[session.ExecPath]struct{}{"pkg": {}},
+			}
+			d := customScoped{
+				source:    "c@1",
+				targeted:  true,
+				markVisit: true,
+				nested: []prompt.RenderedInstruction{
+					framed,
+					{Text: "raw nested", Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: "pkg", Scope: "pkg"}, Provenance: prompt.InstructionProvenanceProject}},
+				},
+				nestedErr: tc.innerErr,
+			}
+			got, err := prompt.DiscoverScopes(t.Context(), d, []session.ExecPath{"pkg/"}, state, 64)
+			if err == nil || errors.Is(err, fs.ErrPermission) || len(got) != 0 {
+				t.Fatalf("got=%+v err=%v", got, err)
+			}
+			if _, ok := state.VisitedScopes["pkg/"]; ok {
+				t.Fatalf("raw dir remained visited: %+v", state.VisitedScopes)
+			}
+			if _, ok := state.VisitedScopes["pkg"]; ok {
+				t.Fatalf("cleaned dir remained visited: %+v", state.VisitedScopes)
+			}
+		})
 	}
 }
 

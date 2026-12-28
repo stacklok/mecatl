@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path"
 	"slices"
@@ -28,7 +29,8 @@ func limitOrDefault(n int) int {
 
 // RenderedInstruction is one provider-ready instruction message produced by an
 // InstructionAssembler or ScopedInstructionDiscoverer. Each assembler owns its
-// own fencing and framing.
+// own fencing and framing; non-notice project-provenance items must be framed
+// as <project-instructions ...>...</project-instructions>.
 type RenderedInstruction struct {
 	Text      string
 	TrustTier session.InstructionTrustTier
@@ -63,6 +65,10 @@ func (r RenderedInstruction) Message() session.Message {
 // ProjectInstructionTagPrefix is the canonical opening-tag prefix of a
 // rendered project-instruction block.
 const ProjectInstructionTagPrefix = "<project-instructions "
+
+const projectInstructionCloseTag = "</project-instructions>"
+
+var errUnframedProjectInstruction = errors.New("project instruction must be framed as <project-instructions>")
 
 // InstructionKind labels injected instruction components in the request prompt
 // manifest, both turn-0 guidance and mid-run nested deliveries.
@@ -122,25 +128,36 @@ type RunInstructionBinder interface {
 }
 
 // AssembleInitial nil-safely runs a's turn-0 assembly with a positive content
-// limit and normalizes returned items (UTF-8, provenance, trust tier) without
-// re-framing. Items returned alongside an error are normalized too.
+// limit, normalizes returned items (UTF-8, provenance, trust tier) without
+// re-framing, and fails closed if any non-notice project-provenance item is not
+// framed as <project-instructions ...>...</project-instructions>.
 func AssembleInitial(ctx context.Context, a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
 	if a == nil {
 		return nil, nil
 	}
 	items, err := a.AssembleInitial(ctx, state, limitOrDefault(maxContentBytes))
-	return normalizeRendered(items), err
+	normalized, vErr := normalizeRendered(items)
+	if vErr != nil {
+		return nil, vErr
+	}
+	return normalized, err
 }
 
 // DiscoverScopes nil-safely runs a's nested discovery when a currently has
-// scoped discovery and normalizes returned items without re-framing. On error
-// it unmarks directories as visited so a later run retries them.
+// scoped discovery, normalizes returned items without re-framing, and fails
+// closed on unframed non-notice project-provenance items. On error it unmarks
+// directories as visited so a later run retries them.
 func DiscoverScopes(ctx context.Context, a InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
 	d, ok := a.(ScopedInstructionDiscoverer)
 	if !ok || !d.TargetScoped() {
 		return nil, nil
 	}
 	items, err := d.DiscoverScopes(ctx, directories, state, limitOrDefault(maxContentBytes))
+	normalized, vErr := normalizeRendered(items)
+	if vErr != nil {
+		err = vErr
+		normalized = nil
+	}
 	if err != nil && state != nil {
 		// Unavailable entries are transient and never persisted; a target left
 		// visited would never be re-walked, so a later run could not retry it.
@@ -151,18 +168,22 @@ func DiscoverScopes(ctx context.Context, a InstructionAssembler, directories []s
 			}
 		}
 	}
-	return normalizeRendered(items), err
+	return normalized, err
 }
 
-// normalizeRendered enforces valid UTF-8, canonical provenance, and canonical
-// trust tiers on rendered items without altering their framing or mutating the
-// caller's slice. A notice without a tier is harness-authored and defaults to
-// the user tier.
-func normalizeRendered(items []RenderedInstruction) []RenderedInstruction {
+// normalizeRendered enforces valid UTF-8, canonical provenance, canonical trust
+// tiers, and <project-instructions> framing on non-notice project items without
+// altering their framing or mutating the caller's slice. A notice without a
+// tier is harness-authored and defaults to the user tier.
+func normalizeRendered(items []RenderedInstruction) ([]RenderedInstruction, error) {
 	var out []RenderedInstruction
 	for i, item := range items {
 		text := strings.ToValidUTF8(item.Text, "")
 		prov := session.NormalizeInstructionProvenance(item.Meta.Provenance)
+		if !item.Meta.IsNotice() && prov == InstructionProvenanceProject &&
+			(!strings.HasPrefix(text, ProjectInstructionTagPrefix) || !strings.HasSuffix(text, projectInstructionCloseTag)) {
+			return nil, errUnframedProjectInstruction
+		}
 		tier := session.NormalizeInstructionTrustTier(item.TrustTier)
 		if item.Meta.IsNotice() && tier == session.InstructionTrustTierUnknown {
 			tier = session.InstructionTrustTierUser
@@ -178,9 +199,9 @@ func normalizeRendered(items []RenderedInstruction) []RenderedInstruction {
 		out[i].TrustTier = tier
 	}
 	if out != nil {
-		return out
+		return out, nil
 	}
-	return items
+	return items, nil
 }
 
 // addBytes adds two non-negative byte counts, saturating at math.MaxInt.
@@ -291,7 +312,7 @@ func renderProjectInstructions(file, scope string, partial, omitted bool, body s
 			b.WriteString("\n")
 		}
 	}
-	b.WriteString("</project-instructions>")
+	b.WriteString(projectInstructionCloseTag)
 	return b.String()
 }
 

@@ -76,8 +76,10 @@ API snapshots live in [`engine/api/`](./api/).
   `([]session.Message, []prompt.InstructionManifest, error)`. Each assembler
   owns its own fencing, content-budget enforcement, and snapshot accounting;
   `prompt.AssembleInitial` and `prompt.DiscoverScopes` normalize UTF-8,
-  provenance, and trust tier without re-framing. Changed (breaking, pre-v1
-  minor).
+  provenance, and trust tier without re-framing, and fail closed if any
+  non-notice project-provenance item is not framed as
+  `<project-instructions ...>...</project-instructions>`. Changed (breaking,
+  pre-v1 minor).
 - **Typed instruction path coordinates and map-backed discovery snapshot**:
   `session.InstructionScope` is renamed to `session.InstructionEntry` (with
   `File session.SourcePath`, and without retained `Text`),

@@ -168,7 +168,7 @@ func TestProjectAdmissionRevocationStripsOpaqueWrapperInstructions(t *testing.T)
 type unkeyedProjectAssembler struct{ body string }
 
 func (a unkeyedProjectAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
-	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Text: a.body}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Text: "<project-instructions scope=\".\">\n" + a.body + "\n</project-instructions>"}}, nil
 }
 
 // TestUnkeyedSourceRootEntrySurvivesSnapshotRoundTrip pins that the root key

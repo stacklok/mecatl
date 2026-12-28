@@ -557,7 +557,7 @@ func (a *failingRefreshInstructions) AssembleInitial(context.Context, *session.I
 	if a.calls > 1 {
 		return nil, errors.New("PRIVATE-SOURCE-FAILURE")
 	}
-	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Text: "ADMITTED-CUSTOM-GUIDANCE"}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}, Text: "<project-instructions scope=\".\">\nADMITTED-CUSTOM-GUIDANCE\n</project-instructions>"}}, nil
 }
 
 func TestHierarchyConfiguredNilRefreshRetainsGuidance(t *testing.T) {
@@ -681,7 +681,7 @@ func TestHierarchyConfiguredFactoryPartialRefresh(t *testing.T) {
 				cfg.AllowAllTools, cfg.NoSoul, cfg.NoShell, cfg.GuardrailsDisabled = true, true, true, true
 				cfg.HarnessInstructionSources = []HarnessSourceRegistration[prompt.InstructionAssembler]{
 					{ID: "fault", Provenance: HarnessProvenancePolicy{Fixed: "project"}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
-						return prompt.NewMultiAssembler(prompt.RootAssembler{Source: fault, SourceID: "fault", ExecPrefix: "."}, hcAssembler("FAULT-GLOBAL")), nil, nil
+						return prompt.NewMultiAssembler(prompt.RootAssembler{Source: fault, SourceID: "fault", ExecPrefix: "."}, hcAssembler("<project-instructions scope=\".\">\nFAULT-GLOBAL\n</project-instructions>")), nil, nil
 					}},
 					{ID: "other", Provenance: HarnessProvenancePolicy{Fixed: "project"}, Bind: func(context.Context, HarnessSourceScope) (prompt.InstructionAssembler, func() error, error) {
 						return prompt.RootAssembler{Source: other, SourceID: "other", ExecPrefix: "."}, nil, nil

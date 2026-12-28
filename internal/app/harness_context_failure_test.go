@@ -56,6 +56,7 @@ func (p partialHarnessInstructions) AssembleInitial(context.Context, *session.In
 }
 
 func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
+	const framedPartial = "<project-instructions scope=\".\">\nPARTIAL-GUIDANCE\n</project-instructions>"
 	for _, tc := range []struct {
 		name, prov, wantProv                     string
 		policy                                   HarnessProvenancePolicy
@@ -84,17 +85,41 @@ func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
 		{name: "preserve user denies tier name", prov: "user", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: tc.prov}, Text: "PARTIAL-GUIDANCE"}}}
+			text := "PARTIAL-GUIDANCE"
+			if tc.prov == "project" || tc.policy.Fixed == "project" {
+				text = framedPartial
+			}
+			inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: tc.prov}, Text: text}}}
 			a := fixedInstructionAssembler{inner: inner, provenance: tc.policy, projectAdmitted: tc.admitted}
-			items, err := a.AssembleInitial(t.Context(), &session.InstructionSnapshot{}, 65536)
+			items, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
 			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || (len(items) == 1) != tc.wantMessage {
 				t.Fatalf("partial admission: items=%v err=%v", items, err)
 			}
-			if tc.wantMessage && (items[0].Text != "PARTIAL-GUIDANCE" || items[0].TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
+			if tc.wantMessage && (items[0].Text != text || items[0].TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
 				t.Fatalf("partial contribution changed: %+v", items)
 			}
 		})
 	}
+
+	// Unframed custom text coerced to project provenance by Fixed: "project"
+	// fails closed at prompt.AssembleInitial when admitted, and is dropped
+	// silently when project admission is disabled.
+	t.Run("fixed project rejects unframed coerced output when admitted", func(t *testing.T) {
+		inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: "custom"}, Text: "UNFRAMED"}}}
+		a := fixedInstructionAssembler{inner: inner, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}
+		items, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
+		if err == nil || errors.Is(err, fs.ErrPermission) || len(items) != 0 {
+			t.Fatalf("unframed coerced project: items=%v err=%v", items, err)
+		}
+	})
+	t.Run("fixed project drops unframed coerced output when untrusted", func(t *testing.T) {
+		inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: "custom"}, Text: "UNFRAMED"}}}
+		a := fixedInstructionAssembler{inner: inner, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: false}
+		items, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
+		if !errors.Is(err, fs.ErrPermission) || len(items) != 0 {
+			t.Fatalf("untrusted unframed coerced project: items=%v err=%v", items, err)
+		}
+	})
 }
 
 type inconsistentHarnessCommands struct {
