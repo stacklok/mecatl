@@ -21,9 +21,9 @@ const (
 )
 
 // ModelOptions are the typed OpenAI Responses controls carried in
-// session.ModelSettings.Options for bindings whose API is API. The zero value
-// omits every control. Use Map to author settings and ParseModelOptions to read
-// them; callers never hand-build option keys.
+// session.ModelSettings.Options for bindings whose APIFlavor is APIFlavor. The
+// zero value omits every control. Use Map to author settings and
+// ParseModelOptions to read them; callers never hand-build option keys.
 //
 // Provisional: the option set grows with adapter support during #2667.
 type ModelOptions struct {

@@ -91,10 +91,10 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 	usage := UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(1)), CacheRead: new(int64(2)), CacheWrite: new(int64(3)), Reasoning: new(int64(4))}, SelectedModel: new("model")}, {SelectedRoute: new("route")}}}
 	expectedUsage := usage.Clone()
 	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Evidence: &ObservedEvidence{Detail: new(""), Correlation: new("opaque")}, Items: []ResponseItem{
-		{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Text: new("  exact\n")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/unknown", Source: MediaSourceInline, InlineData: []byte{0xff, 0}}}}}, Private: &OpaqueProviderData{Producer: "p", Format: "unknown", Version: 19, Data: []byte{0xff, 0, 1}}},
+		{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Text: new("  exact\n")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/unknown", Source: MediaSourceInline, InlineData: []byte{0xff, 0}}}}}, Private: &OpaqueProviderData{Adapter: "a", Kind: "unknown", Version: 19, Data: []byte{0xff, 0, 1}}},
 		{Call: &RequestedCall{Name: "tool", Arguments: []byte{}}},
-		{Content: &ResponseContent{Kind: ResponseContentReasoning}, Private: &OpaqueProviderData{Producer: "p", Format: "reasoning", Version: 1, Data: []byte{2}}},
-		{Call: &RequestedCall{Name: "unknown", Arguments: []byte{0xff, 0, '{'}}, Private: &OpaqueProviderData{Producer: "p", Format: "call", Version: 2, Data: []byte{}}},
+		{Content: &ResponseContent{Kind: ResponseContentReasoning}, Private: &OpaqueProviderData{Adapter: "a", Kind: "reasoning", Version: 1, Data: []byte{2}}},
+		{Call: &RequestedCall{Name: "unknown", Arguments: []byte{0xff, 0, '{'}}, Private: &OpaqueProviderData{Adapter: "a", Kind: "call", Version: 2, Data: []byte{}}},
 		{Content: &ResponseContent{Kind: ResponseContentRefusal, Parts: []ContentPart{}}},
 	}}
 	expected := response.Clone()
@@ -112,7 +112,7 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 	response.Items[3].Call.Arguments[0] = 0
 	response.Items[0].Private.Data[0] = 0
 	response.Items[2].Private.Data[0] = 0
-	response.Items[3].Private.Producer = "changed"
+	response.Items[3].Private.Adapter = "changed"
 	counters := usage.Buckets[0].Counters
 	for _, p := range []*int64{counters.Input, counters.Output, counters.CacheRead, counters.CacheWrite, counters.Reasoning} {
 		*p = 99
@@ -164,7 +164,7 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 			panic("missing correlation")
 		}
 		private, ok := view.Items().At(0).Private()
-		if !ok || private.Producer() != "p" || private.Format() != "unknown" || private.Version() != 19 {
+		if !ok || private.Adapter() != "a" || private.Kind() != "unknown" || private.Version() != 19 {
 			panic("missing private")
 		}
 	}); n != 0 {
@@ -200,7 +200,7 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 		t.Fatal("usage changed")
 	}
 	private, _ := view.Items().At(0).Private()
-	if private.Producer() != "p" || private.Format() != "unknown" || private.Version() != 19 || !bytes.Equal(private.Data().Copy(), expected.Items[0].Private.Data) {
+	if private.Adapter() != "a" || private.Kind() != "unknown" || private.Version() != 19 || !bytes.Equal(private.Data().Copy(), expected.Items[0].Private.Data) {
 		t.Fatal("private changed")
 	}
 	exportedUsage := usageReport.MutableClone()
@@ -233,8 +233,8 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 	}
 	reasoning, _ := view.Items().At(2).Private()
 	callPrivate, _ := view.Items().At(3).Private()
-	if reasoning.Format() != "reasoning" || !bytes.Equal(reasoning.Data().Copy(), []byte{2}) ||
-		callPrivate.Producer() != "p" || callPrivate.Format() != "call" || callPrivate.Version() != 2 || callPrivate.Data().Copy() == nil || callPrivate.Data().Len() != 0 {
+	if reasoning.Kind() != "reasoning" || !bytes.Equal(reasoning.Data().Copy(), []byte{2}) ||
+		callPrivate.Adapter() != "a" || callPrivate.Kind() != "call" || callPrivate.Version() != 2 || callPrivate.Data().Copy() == nil || callPrivate.Data().Len() != 0 {
 		t.Fatal("per-item private changed or collapsed")
 	}
 	clear(reasoning.Data().Copy())
@@ -248,12 +248,12 @@ func TestModelResponseViewRepresentationOwnershipAndShortCircuit(t *testing.T) {
 		t.Fatal("MutableClone lost per-item private")
 	}
 	clear(owned.Items[0].Private.Data)
-	owned.Items[3].Private.Producer = "mutated"
+	owned.Items[3].Private.Adapter = "mutated"
 	itemOwned := view.Items().At(2).MutableClone()
 	clear(itemOwned.Private.Data)
 	for i, want := range []*OpaqueProviderData{expected.Items[0].Private, nil, expected.Items[2].Private, expected.Items[3].Private, nil} {
 		got, ok := view.Items().At(i).Private()
-		if ok != (want != nil) || (ok && (got.Producer() != want.Producer || !bytes.Equal(got.Data().Copy(), want.Data))) {
+		if ok != (want != nil) || (ok && (got.Adapter() != want.Adapter || !bytes.Equal(got.Data().Copy(), want.Data))) {
 			t.Fatalf("MutableClone mutation changed retained private %d", i)
 		}
 	}

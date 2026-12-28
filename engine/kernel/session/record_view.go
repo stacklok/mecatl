@@ -147,7 +147,7 @@ func (v RecordView) Summary() string {
 		w.Write("model-binding")
 		w.Field("session", binding.SessionID().String())
 		w.Label("route", binding.Route())
-		w.Label("api", binding.API())
+		w.Label("api-flavor", binding.APIFlavor())
 		w.Label("model", binding.Model())
 	case sessionformat.KindEffectiveInput:
 		effective, _ := v.EffectiveInput()

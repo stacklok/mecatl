@@ -101,7 +101,7 @@ func newFixture(t testing.TB) fixture {
 		must(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: []session.ToolDefinition{
 			{Name: "read_file", Description: sentToolDesc, ArgumentSchema: []byte(`{"description":"` + sentToolSchema + `"}`)},
 			{Name: "exec", Description: "multi\nline", ArgumentSchema: []byte("true")}}}))
-		must(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", API: "responses", Model: "model"}))
+		must(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", APIFlavor: "responses", Model: "model"}))
 	})
 	var run session.RunID
 	submit(func(b *session.SessionCommit) {
@@ -136,7 +136,7 @@ func newFixture(t testing.TB) fixture {
 		}
 		// Opaque provider data is per item and attached to both branches.
 		private := func() *session.OpaqueProviderData {
-			return &session.OpaqueProviderData{Producer: "provider", Format: "fmt", Version: 1, Data: []byte(sentOpaque)}
+			return &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte(sentOpaque)}
 		}
 		reasoning := content(session.ResponseContentReasoning, sentReasoning)
 		reasoning.Private = private()

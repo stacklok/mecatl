@@ -29,7 +29,7 @@ func TestOccurrenceIDDecompositionAndReconstruction(t *testing.T) {
 	mustBatch(t, err)
 	allocatedInput, err := b.AddUserInput(allocatedRun, session.UserInput{})
 	mustBatch(t, err)
-	mustBatch(t, b.ReplaceModelBinding(allocatedRun.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(allocatedRun.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	submitBatch(t, s, b)
 	b = beginBatch(t, s)
 	requestID, err := b.AddModelRequest(allocatedRun, captureCommit(t, b), session.ModelRequest{Recipe: session.ConstructionRecipe{Algorithm: "fixture", Version: 1, Check: []byte{1}}})

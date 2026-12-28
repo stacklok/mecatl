@@ -170,7 +170,7 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	sc.finish(t, modelexec.Outcome{Response: &session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop"),
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new(evReasoning)}}},
-				Private: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte(evOpaque)}},
+				Private: &session.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte(evOpaque)}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new(evModelText)}}}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: []session.ContentPart{{Text: new(evRefusal)}}}}},
 		Evidence: &session.ObservedEvidence{Detail: new(evEvidence)}}}, nil)

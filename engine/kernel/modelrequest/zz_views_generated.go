@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/engine/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 2fe1a85515cdad2efb406820d9f1455bb2285992753e231625193dd984022028.
+// Selected view layouts, source policy and documentation fingerprint: 399890a3de026597d8de14bd5e2861200f0b8f27c8ece4bd6fa8d659634555a6.
 // Backing contract for AssistantItemView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -673,8 +673,8 @@ func (v ModelSettingsView) MaxOutputTokens() (int64, bool) {
 // retained settings. Options keys and values follow value.Map's contracts.
 //
 // Options are explicit adapter-owned controls for the enclosing
-// ModelBinding.API, retained without interpreting keys or values. At most 256
-// immediate entries; nil and empty are equivalent.
+// ModelBinding.APIFlavor, retained without interpreting keys or values. At most
+// 256 immediate entries; nil and empty are equivalent.
 func (v ModelSettingsView) Options() dtogenType3.MapView {
 	if v.value == nil {
 		return dtogenType3.MapView{}
@@ -685,24 +685,25 @@ func (v ModelSettingsView) Options() dtogenType3.MapView {
 // Backing contract for OpaqueProviderDataView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// OpaqueProviderData retains producer-owned bytes without interpreting their schema.
-// Producer, Format, and Version identify the producer's format revision; they do not
-// make the bytes executable, safe to disclose, or replayable. Data may be nil or
+// OpaqueProviderData retains adapter-owned bytes without interpreting their
+// schema. Adapter, Kind, and Version identify the adapter's payload revision;
+// Kind and Version are meaningful only for a specific Adapter. They do not make
+// the bytes executable, safe to disclose, or replayable. Data may be nil or
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Provisional: exact cross-adapter naming and versioning semantics for Producer,
-// Format, and Version may be revisited as additional adapters adopt this type.
+// Provisional: exact cross-adapter naming and versioning semantics for Adapter,
+// Kind, and Version may be revisited as additional adapters adopt this type.
 // dtogenViewOpaqueProviderDataView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewOpaqueProviderDataView(value *dtogenType1.OpaqueProviderData) OpaqueProviderDataView {
 	return OpaqueProviderDataView{value: value}
 }
 
 var _ = (*struct {
-	Producer string "cbor:\"p\""
-	Format   string "cbor:\"f\""
-	Version  int64  "cbor:\"v\""
-	Data     []byte "cbor:\"d\""
+	Adapter string "cbor:\"a\""
+	Kind    string "cbor:\"k\""
+	Version int64  "cbor:\"v\""
+	Data    []byte "cbor:\"d\""
 })((*dtogenType1.OpaqueProviderData)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -715,52 +716,54 @@ func (v OpaqueProviderDataView) MutableClone() dtogenType1.OpaqueProviderData {
 	return v.value.Clone()
 }
 
-// Producer reads Producer in O(1) without copying sibling payloads.
+// Adapter reads Adapter in O(1) without copying sibling payloads.
 // A zero view returns zero.
 // The receiver retains stable backing for its lifetime.
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// OpaqueProviderData retains producer-owned bytes without interpreting their schema.
-// Producer, Format, and Version identify the producer's format revision; they do not
-// make the bytes executable, safe to disclose, or replayable. Data may be nil or
+// OpaqueProviderData retains adapter-owned bytes without interpreting their
+// schema. Adapter, Kind, and Version identify the adapter's payload revision;
+// Kind and Version are meaningful only for a specific Adapter. They do not make
+// the bytes executable, safe to disclose, or replayable. Data may be nil or
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Provisional: exact cross-adapter naming and versioning semantics for Producer,
-// Format, and Version may be revisited as additional adapters adopt this type.
+// Provisional: exact cross-adapter naming and versioning semantics for Adapter,
+// Kind, and Version may be revisited as additional adapters adopt this type.
 //
-// Producer is the required nonempty UTF-8 producer identifier selected by the
-// producer that owns Data. It is not a kernel identity or authority.
-func (v OpaqueProviderDataView) Producer() string {
+// Adapter is the required nonempty UTF-8 local adapter identifier that owns
+// Data. It is not a kernel identity, upstream route, or authority.
+func (v OpaqueProviderDataView) Adapter() string {
 	if v.value == nil {
 		return *new(string)
 	}
-	return v.value.Producer
+	return v.value.Adapter
 }
 
-// Format reads Format in O(1) without copying sibling payloads.
+// Kind reads Kind in O(1) without copying sibling payloads.
 // A zero view returns zero.
 // The receiver retains stable backing for its lifetime.
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// OpaqueProviderData retains producer-owned bytes without interpreting their schema.
-// Producer, Format, and Version identify the producer's format revision; they do not
-// make the bytes executable, safe to disclose, or replayable. Data may be nil or
+// OpaqueProviderData retains adapter-owned bytes without interpreting their
+// schema. Adapter, Kind, and Version identify the adapter's payload revision;
+// Kind and Version are meaningful only for a specific Adapter. They do not make
+// the bytes executable, safe to disclose, or replayable. Data may be nil or
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Provisional: exact cross-adapter naming and versioning semantics for Producer,
-// Format, and Version may be revisited as additional adapters adopt this type.
+// Provisional: exact cross-adapter naming and versioning semantics for Adapter,
+// Kind, and Version may be revisited as additional adapters adopt this type.
 //
-// Format is the required nonempty UTF-8 name of the producer-owned Data schema.
-// The kernel does not validate or interpret that schema.
-func (v OpaqueProviderDataView) Format() string {
+// Kind is the required nonempty UTF-8 adapter-owned payload discriminator.
+// The kernel does not validate or interpret Data.
+func (v OpaqueProviderDataView) Kind() string {
 	if v.value == nil {
 		return *new(string)
 	}
-	return v.value.Format
+	return v.value.Kind
 }
 
 // Version reads Version in O(1) without copying sibling payloads.
@@ -769,16 +772,17 @@ func (v OpaqueProviderDataView) Format() string {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// OpaqueProviderData retains producer-owned bytes without interpreting their schema.
-// Producer, Format, and Version identify the producer's format revision; they do not
-// make the bytes executable, safe to disclose, or replayable. Data may be nil or
+// OpaqueProviderData retains adapter-owned bytes without interpreting their
+// schema. Adapter, Kind, and Version identify the adapter's payload revision;
+// Kind and Version are meaningful only for a specific Adapter. They do not make
+// the bytes executable, safe to disclose, or replayable. Data may be nil or
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Provisional: exact cross-adapter naming and versioning semantics for Producer,
-// Format, and Version may be revisited as additional adapters adopt this type.
+// Provisional: exact cross-adapter naming and versioning semantics for Adapter,
+// Kind, and Version may be revisited as additional adapters adopt this type.
 //
-// Version is the required positive producer-defined revision of Format. It is
+// Version is the required positive adapter-defined revision of Kind. It is
 // not the enclosing session payload schema version.
 func (v OpaqueProviderDataView) Version() int64 {
 	if v.value == nil {
@@ -793,16 +797,17 @@ func (v OpaqueProviderDataView) Version() int64 {
 // Access neither freezes nor synchronizes backing.
 //
 // Source contract (DTO semantics, not a mutable accessor):
-// OpaqueProviderData retains producer-owned bytes without interpreting their schema.
-// Producer, Format, and Version identify the producer's format revision; they do not
-// make the bytes executable, safe to disclose, or replayable. Data may be nil or
+// OpaqueProviderData retains adapter-owned bytes without interpreting their
+// schema. Adapter, Kind, and Version identify the adapter's payload revision;
+// Kind and Version are meaningful only for a specific Adapter. They do not make
+// the bytes executable, safe to disclose, or replayable. Data may be nil or
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Provisional: exact cross-adapter naming and versioning semantics for Producer,
-// Format, and Version may be revisited as additional adapters adopt this type.
+// Provisional: exact cross-adapter naming and versioning semantics for Adapter,
+// Kind, and Version may be revisited as additional adapters adopt this type.
 //
-// Data is retained opaque producer-owned payload bytes. Nil and empty are
+// Data is retained opaque adapter-owned payload bytes. Nil and empty are
 // equivalent empty bytes; validation does not inspect their schema or content.
 func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 	if v.value == nil {
@@ -823,7 +828,7 @@ func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 // mid-session updates append to Conversation. Wire cache controls belong on
 // Invoker construction options, not on RequestV1 or ParametersV1.
 var _ = (*struct {
-	API              string                         "cbor:\"a\""
+	APIFlavor        string                         "cbor:\"a\""
 	Model            string                         "cbor:\"m\""
 	Settings         dtogenType1.ModelSettings      "cbor:\"s\""
 	RootInstructions []dtogenType0.ContentBlock     "cbor:\"r\""
@@ -842,7 +847,7 @@ func (v Request) MutableClone() dtogenType0.RequestV1 {
 	return v.value.Clone()
 }
 
-// API reads API in O(1) without copying sibling payloads.
+// APIFlavor reads APIFlavor in O(1) without copying sibling payloads.
 // A zero view returns zero.
 // The receiver retains stable backing for its lifetime.
 // Access neither freezes nor synchronizes backing.
@@ -857,12 +862,13 @@ func (v Request) MutableClone() dtogenType0.RequestV1 {
 // mid-session updates append to Conversation. Wire cache controls belong on
 // Invoker construction options, not on RequestV1 or ParametersV1.
 //
-// API is the required nonempty exact UTF-8 target API label, not credentials.
-func (v Request) API() string {
+// APIFlavor is the required nonempty exact UTF-8 target API flavor label, not
+// credentials or a concrete endpoint.
+func (v Request) APIFlavor() string {
 	if v.value == nil {
 		return *new(string)
 	}
-	return v.value.API
+	return v.value.APIFlavor
 }
 
 // Model reads Model in O(1) without copying sibling payloads.

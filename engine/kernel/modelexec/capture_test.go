@@ -18,7 +18,7 @@ import (
 // oversizedPrivate attaches private data admissible as a payload but over the
 // commit's byte-string limit, so it fails only commit preflight.
 func oversizedPrivate(r *session.ModelResponse, n int) *session.ModelResponse {
-	r.Items[0].Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(n)}
+	r.Items[0].Private = &session.OpaqueProviderData{Adapter: "test", Kind: "blob", Version: 1, Data: bigBytes(n)}
 	return r
 }
 

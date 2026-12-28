@@ -48,7 +48,7 @@ func TestAssistantItemUnion(t *testing.T) {
 
 func TestAssistantItemReasoningAndPrivate(t *testing.T) {
 	private := func() *sessionformat.OpaqueProviderData {
-		return &sessionformat.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}
+		return &sessionformat.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte{1, 2}}
 	}
 	text := func(s string) sessionformat.ContentPart { return sessionformat.ContentPart{Text: &s} }
 	cases := map[string]format.AssistantItem{
@@ -56,7 +56,7 @@ func TestAssistantItemReasoningAndPrivate(t *testing.T) {
 		"empty parts+priv":   {Reasoning: &format.ContentBlock{}, Private: private()},
 		"parts":              {Reasoning: &format.ContentBlock{Parts: []sessionformat.ContentPart{text("a"), text(""), text("b")}}},
 		"parts+priv":         {Reasoning: &format.ContentBlock{Parts: []sessionformat.ContentPart{text("a")}}, Private: private()},
-		"present-empty priv": {Output: &format.ContentBlock{}, Private: &sessionformat.OpaqueProviderData{Producer: "p", Format: "f", Version: 1}},
+		"present-empty priv": {Output: &format.ContentBlock{}, Private: &sessionformat.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1}},
 		"call+priv":          {Call: &format.ToolCall{Name: "t"}, Private: private()},
 		"refusal+priv":       {Refusal: &format.ContentBlock{}, Private: private()},
 	}

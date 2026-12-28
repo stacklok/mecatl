@@ -77,7 +77,7 @@ func TestConstructCoalescesWithinContentSequences(t *testing.T) {
 			}
 			built := f.build(format.ParametersV1{})
 			block := format.ContentBlock{Parts: textParts("ab")}
-			want := format.RequestV1{API: "api", Model: "model",
+			want := format.RequestV1{APIFlavor: "api", Model: "model",
 				RootInstructions: []format.ContentBlock{block, block}, UserInstructions: []format.ContentBlock{block, block},
 				Conversation: []format.ConversationItem{
 					{User: &format.UserMessage{Parts: []session.ContentPart{textPart("ab"), media, textPart("ab")}}},

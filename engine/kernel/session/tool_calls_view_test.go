@@ -29,7 +29,7 @@ func toolCallViewSession(t testing.TB) *Session {
 		interactionCheck(t, b.Create())
 		_, err := b.StartRun()
 		interactionCheck(t, err)
-		interactionCheck(t, b.ReplaceModelBinding(id, ModelBinding{Route: "r", API: "a", Model: "m"}))
+		interactionCheck(t, b.ReplaceModelBinding(id, ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	})
 	return s
 }

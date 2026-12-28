@@ -13,12 +13,12 @@ import (
 	"github.com/stacklok/mecatl/provider/ssefilter"
 )
 
-// API is the canonical logical modelrequest.Request.API value handled by this
-// adapter. It matches the repository's existing api_flavor identifier for the
-// OpenAI Responses wire protocol.
+// APIFlavor is the canonical logical modelrequest.Request.APIFlavor value
+// handled by this adapter. It matches the repository's existing api_flavor
+// identifier for the OpenAI Responses wire protocol.
 //
 // Provisional: revisit naming and multi-provider registration during #2667.
-const API = "openai-responses"
+const APIFlavor = "openai-responses"
 
 // Invoker implements modelexec.Invoker over the OpenAI Responses streaming SSE
 // wire protocol. Construct it with New; a zero Invoker is not usable. Invoker
@@ -149,8 +149,7 @@ func New(opts ...Option) *Invoker {
 // Invoke implements modelexec.Invoker: it validates req locally, executes at
 // most one streaming Responses API call, emits display-only Progress
 // sequentially via emit (if non-nil), and returns a detached canonical Outcome
-// or ctx.Err() on caller cancellation. Usage buckets leave SelectedRoute nil
-// for modelexec.Interaction to attribute to the request's active route.
+// or ctx.Err() on caller cancellation.
 func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return modelexec.Outcome{}, err

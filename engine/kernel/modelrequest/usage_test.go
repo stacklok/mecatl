@@ -32,12 +32,12 @@ func TestUsageExcludedFromConstructionAndReconstruction(t *testing.T) {
 			requireConstruction(t, err)
 			f.submit()
 			// Only the response's small private payload may enter the logical request.
-			private := &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte("response-private")}
+			private := &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte("response-private")}
 			requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: private}}}))
 			if !sameBatch {
 				f.submit()
 			}
-			parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
+			parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1}}}
 			limits := testLimits()
 			limits.MaxBytes, limits.MaxByteStringBytes = 4096, 128
 			baseline, err := Construct(f.view(), parameters, limits)

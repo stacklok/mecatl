@@ -4297,7 +4297,7 @@ func (h dtogen) read35(r *dtogenCodec.Reader, d, cap int) (v *ObservedEvidence, 
 func (h dtogen) clone36(v ModelBinding) ModelBinding {
 	out := v
 	out.Route = h.clone5(v.Route)
-	out.API = h.clone5(v.API)
+	out.APIFlavor = h.clone5(v.APIFlavor)
 	out.Model = h.clone5(v.Model)
 	out.Settings = h.clone37(v.Settings)
 	return out
@@ -4306,7 +4306,7 @@ func (h dtogen) equal36(v, w ModelBinding) bool {
 	if !h.equal5(v.Route, w.Route) {
 		return false
 	}
-	if !h.equal5(v.API, w.API) {
+	if !h.equal5(v.APIFlavor, w.APIFlavor) {
 		return false
 	}
 	if !h.equal5(v.Model, w.Model) {
@@ -4328,10 +4328,10 @@ func (h dtogen) check36(v ModelBinding, b *dtogenCodec.Budget, d, cap int) (err 
 		return err
 	}
 	if err := b.CheckString("a", d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("API: %w", err)
+		return dtogenFmt.Errorf("APIFlavor: %w", err)
 	}
-	if err := h.check5(v.API, b, d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("API: %w", err)
+	if err := h.check5(v.APIFlavor, b, d+1, int(^uint(0)>>1)); err != nil {
+		return dtogenFmt.Errorf("APIFlavor: %w", err)
 	}
 	if err := b.CheckString("m", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Model: %w", err)
@@ -4357,7 +4357,7 @@ func (h dtogen) append36(out []byte, v ModelBinding) []byte {
 	count := 4
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
 	out = dtogenCBOR.AppendText(out, "a")
-	out = h.append5(out, v.API)
+	out = h.append5(out, v.APIFlavor)
 	out = dtogenCBOR.AppendText(out, "m")
 	out = h.append5(out, v.Model)
 	out = dtogenCBOR.AppendText(out, "r")
@@ -4391,9 +4391,9 @@ func (h dtogen) read36(r *dtogenCodec.Reader, d, cap int) (v ModelBinding, err e
 		switch key {
 		case "a":
 			seen[0] = true
-			v.API, err = h.read5(r, d+1, int(^uint(0)>>1))
+			v.APIFlavor, err = h.read5(r, d+1, int(^uint(0)>>1))
 			if err != nil {
-				return v, dtogenFmt.Errorf("API: %w", err)
+				return v, dtogenFmt.Errorf("APIFlavor: %w", err)
 			}
 		case "m":
 			seen[1] = true
@@ -5867,17 +5867,17 @@ func (h dtogen) read58(r *dtogenCodec.Reader, d, cap int) (v *OpaqueProviderData
 // Helpers 59: OpaqueProviderData.
 func (h dtogen) clone59(v OpaqueProviderData) OpaqueProviderData {
 	out := v
-	out.Producer = h.clone5(v.Producer)
-	out.Format = h.clone5(v.Format)
+	out.Adapter = h.clone5(v.Adapter)
+	out.Kind = h.clone5(v.Kind)
 	out.Version = h.clone8(v.Version)
 	out.Data = h.clone60(v.Data)
 	return out
 }
 func (h dtogen) equal59(v, w OpaqueProviderData) bool {
-	if !h.equal5(v.Producer, w.Producer) {
+	if !h.equal5(v.Adapter, w.Adapter) {
 		return false
 	}
-	if !h.equal5(v.Format, w.Format) {
+	if !h.equal5(v.Kind, w.Kind) {
 		return false
 	}
 	if !h.equal8(v.Version, w.Version) {
@@ -5898,23 +5898,23 @@ func (h dtogen) check59(v OpaqueProviderData, b *dtogenCodec.Budget, d, cap int)
 	if err := b.CheckMap(count, d, cap); err != nil {
 		return err
 	}
+	if err := b.CheckString("a", d+1, int(^uint(0)>>1)); err != nil {
+		return dtogenFmt.Errorf("Adapter: %w", err)
+	}
+	if err := h.check5(v.Adapter, b, d+1, int(^uint(0)>>1)); err != nil {
+		return dtogenFmt.Errorf("Adapter: %w", err)
+	}
 	if err := b.CheckString("d", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Data: %w", err)
 	}
 	if err := h.check60(v.Data, b, d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Data: %w", err)
 	}
-	if err := b.CheckString("f", d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("Format: %w", err)
+	if err := b.CheckString("k", d+1, int(^uint(0)>>1)); err != nil {
+		return dtogenFmt.Errorf("Kind: %w", err)
 	}
-	if err := h.check5(v.Format, b, d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("Format: %w", err)
-	}
-	if err := b.CheckString("p", d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("Producer: %w", err)
-	}
-	if err := h.check5(v.Producer, b, d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("Producer: %w", err)
+	if err := h.check5(v.Kind, b, d+1, int(^uint(0)>>1)); err != nil {
+		return dtogenFmt.Errorf("Kind: %w", err)
 	}
 	if err := b.CheckString("v", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Version: %w", err)
@@ -5927,12 +5927,12 @@ func (h dtogen) check59(v OpaqueProviderData, b *dtogenCodec.Budget, d, cap int)
 func (h dtogen) append59(out []byte, v OpaqueProviderData) []byte {
 	count := 4
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
+	out = dtogenCBOR.AppendText(out, "a")
+	out = h.append5(out, v.Adapter)
 	out = dtogenCBOR.AppendText(out, "d")
 	out = h.append60(out, v.Data)
-	out = dtogenCBOR.AppendText(out, "f")
-	out = h.append5(out, v.Format)
-	out = dtogenCBOR.AppendText(out, "p")
-	out = h.append5(out, v.Producer)
+	out = dtogenCBOR.AppendText(out, "k")
+	out = h.append5(out, v.Kind)
 	out = dtogenCBOR.AppendText(out, "v")
 	out = h.append8(out, v.Version)
 	return out
@@ -5960,23 +5960,23 @@ func (h dtogen) read59(r *dtogenCodec.Reader, d, cap int) (v OpaqueProviderData,
 		}
 		previous = key
 		switch key {
-		case "d":
+		case "a":
 			seen[0] = true
+			v.Adapter, err = h.read5(r, d+1, int(^uint(0)>>1))
+			if err != nil {
+				return v, dtogenFmt.Errorf("Adapter: %w", err)
+			}
+		case "d":
+			seen[1] = true
 			v.Data, err = h.read60(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Data: %w", err)
 			}
-		case "f":
-			seen[1] = true
-			v.Format, err = h.read5(r, d+1, int(^uint(0)>>1))
-			if err != nil {
-				return v, dtogenFmt.Errorf("Format: %w", err)
-			}
-		case "p":
+		case "k":
 			seen[2] = true
-			v.Producer, err = h.read5(r, d+1, int(^uint(0)>>1))
+			v.Kind, err = h.read5(r, d+1, int(^uint(0)>>1))
 			if err != nil {
-				return v, dtogenFmt.Errorf("Producer: %w", err)
+				return v, dtogenFmt.Errorf("Kind: %w", err)
 			}
 		case "v":
 			seen[3] = true

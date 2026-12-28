@@ -20,7 +20,7 @@ func TestInteractionResponsePayloadPolicyBoundaries(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/short=%t/%s", name, short, path), func(t *testing.T) {
 					s := interactionFixture(t, "pending")
 					id := s.state.view.lifecycle.pending
-					response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(string(make([]byte, 120))), Evidence: &ObservedEvidence{Detail: new(""), Correlation: new("")}, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/x", Source: MediaSourceInline, InlineData: make([]byte, 128)}}}}, Private: &OpaqueProviderData{Producer: "p", Format: "private", Version: 1, Data: make([]byte, 128)}}}}
+					response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(string(make([]byte, 120))), Evidence: &ObservedEvidence{Detail: new(""), Correlation: new("")}, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new("")}, {Media: &Media{Kind: MediaKindImage, MIMEType: "image/x", Source: MediaSourceInline, InlineData: make([]byte, 128)}}}}, Private: &OpaqueProviderData{Adapter: "a", Kind: "private", Version: 1, Data: make([]byte, 128)}}}}
 					for range 8 {
 						response.Items = append(response.Items, ResponseItem{Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}})
 					}
@@ -93,7 +93,7 @@ func TestInteractionOutcomePolicyBoundaries(t *testing.T) {
 					// count policy rejects the candidate, not its prefix.
 					interactionSubmit(t, s, func(b *SessionCommit) { interactionCheck(t, b.Create()) })
 					interactionSubmit(t, s, func(b *SessionCommit) {
-						interactionCheck(t, b.ReplaceModelBinding(s.Snapshot().SessionID(), ModelBinding{Route: "r", API: "a", Model: "m"}))
+						interactionCheck(t, b.ReplaceModelBinding(s.Snapshot().SessionID(), ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 					})
 					interactionSubmit(t, s, func(b *SessionCommit) { _, err := b.StartRun(); interactionCheck(t, err) })
 					request := interactionRequest(s, 1)
@@ -102,7 +102,7 @@ func TestInteractionOutcomePolicyBoundaries(t *testing.T) {
 					})
 					id := s.state.view.lifecycle.pending
 					records := []*materializedRecord{
-						interactionRecord(t)(newModelResponseRecord(ModelResponse{Terminal: ResponseTerminalNormal, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput}, Private: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{0xff}}}}}, id, s.policy.PayloadLimits)),
+						interactionRecord(t)(newModelResponseRecord(ModelResponse{Terminal: ResponseTerminalNormal, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput}, Private: &OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte{0xff}}}}}, id, s.policy.PayloadLimits)),
 						interactionRecord(t)(newRunEndedRecord(RunEnded{Reason: RunEndedCompleted}, id.runID, s.policy.PayloadLimits)),
 					}
 					c := interactionCommit(t, s, records)

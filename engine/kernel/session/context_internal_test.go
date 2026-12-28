@@ -30,7 +30,7 @@ func TestRichConstructorsBudgetBeforeEncoding(t *testing.T) {
 	items := make([]InputItem, oversizeElements)
 	settings := make([]byte, oversizeBytes)
 	oversizeText := string(make([]byte, oversizeBytes))
-	oversizeBinding := ModelBinding{Route: "r", API: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: &oversizeText}}
+	oversizeBinding := ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: &oversizeText}}
 	nestedInput := identifiedInput{ID: input, UserInput: UserInput{Parts: []ContentPart{{Text: new(oversizeText)}}}}
 	nestedMedia := identifiedInput{ID: input, UserInput: UserInput{Parts: []ContentPart{{Media: &Media{Kind: MediaKind(oversizeText)}}}}}
 	nestedActor := EffectiveInput{Inputs: []InputItem{{Inline: &AttributedInput{Actor: Actor(oversizeText)}}}}
@@ -121,7 +121,7 @@ func TestNewRecordMaterializationAndGeneratedLimitsAgree(t *testing.T) {
 	authored := identifiedInput{ID: input, UserInput: UserInput{Parts: content}}
 	instructions := RootInstructions{Blocks: []InstructionBlock{{Key: "harness/core", Parts: content, Source: source}}}
 	catalog := ToolCatalog{Tools: []ToolDefinition{{Name: "read", ArgumentSchema: []byte(" true ")}}}
-	binding := ModelBinding{Route: "r", API: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: new(" exact "), MaxOutputTokens: new(int64(42)), Options: value.Map{"k": value.String(" exact "), "on": value.Bool(true)}}}
+	binding := ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: new(" exact "), MaxOutputTokens: new(int64(42)), Options: value.Map{"k": value.String(" exact "), "on": value.Bool(true)}}}
 	effective := EffectiveInput{Inputs: []InputItem{{UserInputID: new(input.ordinal)}, {Inline: &AttributedInput{Actor: "harness", Purpose: PromptContext, Parts: []ContentPart{{Text: new("supplement")}}, Source: source}}}}
 	manyInputs := EffectiveInput{Inputs: make([]InputItem, limits.MaxArrayElements)}
 	for i := range manyInputs.Inputs {
@@ -134,7 +134,7 @@ func TestNewRecordMaterializationAndGeneratedLimitsAgree(t *testing.T) {
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
 	request := identifiedRequest{ID: requestID, ModelRequest: ModelRequest{Source: &SourceHead{Sequence: 1, CID: contentid.Sum([]byte("source"))}, Recipe: ConstructionRecipe{Algorithm: "a", Version: 1, Parameters: []byte{0xff}, Check: []byte{0}}, RetryOf: new(requestID.RunRelative())}}
 	usage := sessionformat.Usage{ID: 1, Definition: &UsageDefinition{Purpose: UsagePurposeMain}, Report: UsageReport{State: UsageReportActive, Buckets: []UsageBucket{{SelectedRoute: new(" route "), SelectedModel: new("model"), Counters: UsageCounters{Input: new(int64(0)), Output: new(int64(3))}}, {}}}}
-	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: content}}, {Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}, Private: &OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{0xff}}}}, Evidence: &ObservedEvidence{Correlation: new("")}}
+	response := ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: new(""), Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: content}}, {Call: &RequestedCall{Name: "tool", Arguments: []byte{0xff}}, Private: &OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte{0xff}}}}, Evidence: &ObservedEvidence{Correlation: new("")}}
 	failure := InvocationFailure{Class: InvocationFailureTransport, Evidence: response.Evidence, Explanation: new("")}
 	ending := RunEnded{Reason: RunEndedCaptureFailed, Capture: &CaptureFailureEvidence{RequestID: requestID.RunRelative(), Evidence: response.Evidence}}
 	storedRequest := request.ModelRequest
@@ -306,7 +306,7 @@ func TestContextApplyStagesSelectionsAndSourceBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalCatalog := ToolCatalog{Tools: []ToolDefinition{{Name: "original", ArgumentSchema: []byte("true")}}}
-	originalBinding := ModelBinding{Route: "original", API: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: new("original")}}
+	originalBinding := ModelBinding{Route: "original", APIFlavor: "a", Model: "m", Settings: ModelSettings{ReasoningEffort: new("original")}}
 	if err := b.ReplaceToolCatalog(scope, originalCatalog); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestContextApplyStagesSelectionsAndSourceBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := newModelBindingRecord(ModelBinding{Route: "r", API: "a", Model: "m"}, limits)
+	binding, err := newModelBindingRecord(ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestContextApplyStagesSelectionsAndSourceBounds(t *testing.T) {
 	if tv, ok := s.Snapshot().ToolCatalog(); !ok || tv.SessionID() != scope || tv.Tools().Len() != 1 || tv.Tools().At(0).Name() != "original" || string(tv.Tools().At(0).ArgumentSchema().Copy()) != "true" {
 		t.Fatal("catalog partially published")
 	}
-	if mv, ok := s.Snapshot().ModelBinding(); !ok || mv.SessionID() != scope || mv.Route() != "original" || mv.API() != "a" || mv.Model() != "m" || func() bool { effort, ok := mv.Settings().ReasoningEffort(); return !ok || effort != "original" }() {
+	if mv, ok := s.Snapshot().ModelBinding(); !ok || mv.SessionID() != scope || mv.Route() != "original" || mv.APIFlavor() != "a" || mv.Model() != "m" || func() bool { effort, ok := mv.Settings().ReasoningEffort(); return !ok || effort != "original" }() {
 		t.Fatal("binding partially published")
 	}
 	user, err := makeInputRecord(identifiedInput{ID: input}, limits)

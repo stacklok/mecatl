@@ -72,7 +72,7 @@ func buildModelResponse(resp responses.Response, respID string, incomplete bool)
 
 // mapUsage maps an authoritative Responses usage block into a detached
 // session.UsageReport. Absent usage returns nil; absent individual counters stay
-// nil (unknown != zero). SelectedRoute is left nil for modelexec.Interaction.
+// nil (unknown != zero).
 func mapUsage(resp responses.Response, model string) *session.UsageReport {
 	if !resp.JSON.Usage.Valid() {
 		return nil

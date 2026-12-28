@@ -50,7 +50,7 @@ func ExampleConstruct_andReconstruct() {
 		fmt.Println(err)
 		return
 	}
-	if err := commit.ReplaceModelBinding(sessionID, session.ModelBinding{Route: "example", API: "example-api", Model: "example-model"}); err != nil {
+	if err := commit.ReplaceModelBinding(sessionID, session.ModelBinding{Route: "example", APIFlavor: "example-api", Model: "example-model"}); err != nil {
 		fmt.Println(err)
 		return
 	}

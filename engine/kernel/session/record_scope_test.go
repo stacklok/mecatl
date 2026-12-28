@@ -84,7 +84,7 @@ func TestIdleContextReplacementHistoryScope(t *testing.T) {
 				func(scope sessionid.SessionID) error { return b.ReplaceRootInstructions(scope, RootInstructions{}) },
 				func(scope sessionid.SessionID) error { return b.ReplaceToolCatalog(scope, ToolCatalog{}) },
 				func(scope sessionid.SessionID) error {
-					return b.ReplaceModelBinding(scope, ModelBinding{Route: "r", API: "a", Model: "m"})
+					return b.ReplaceModelBinding(scope, ModelBinding{Route: "r", APIFlavor: "a", Model: "m"})
 				},
 			} {
 				count, admission := len(b.records), b.admission
@@ -297,7 +297,7 @@ func TestPublicOwnerCheckPrecedesOversizedPayload(t *testing.T) {
 			return b.ReplaceToolCatalog(scope, ToolCatalog{})
 		},
 		"binding": func(b *SessionCommit, scope sessionid.SessionID) error {
-			return b.ReplaceModelBinding(scope, ModelBinding{Route: "r", API: "a", Model: "m"})
+			return b.ReplaceModelBinding(scope, ModelBinding{Route: "r", APIFlavor: "a", Model: "m"})
 		},
 		"effective": func(b *SessionCommit, scope sessionid.SessionID) error {
 			return b.AddEffectiveInput(RunID{sessionID: scope, ordinal: 1}, EffectiveInput{})

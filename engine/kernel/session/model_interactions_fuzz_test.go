@@ -26,7 +26,7 @@ func FuzzModelInteractionConstructors(f *testing.F) {
 		case 0:
 			r, err = makeRequestRecord(identifiedRequest{ID: id, ModelRequest: ModelRequest{Source: &SourceHead{Sequence: version, CID: contentid.Sum([]byte("source"))}, Recipe: ConstructionRecipe{Algorithm: name, Version: version, Parameters: data, Check: data}, RetryOf: new(id.RunRelative())}}, limits)
 		case 1:
-			r, err = newModelResponseRecord(ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: &name, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: &name}}}}, {Call: &RequestedCall{Name: name, Arguments: data}, Private: &OpaqueProviderData{Producer: name, Format: "unknown", Version: version, Data: data}}}, Evidence: evidence}, id, limits)
+			r, err = newModelResponseRecord(ModelResponse{Terminal: ResponseTerminalOther, ProviderStopReason: &name, Items: []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: &name}}}}, {Call: &RequestedCall{Name: name, Arguments: data}, Private: &OpaqueProviderData{Adapter: name, Kind: "unknown", Version: version, Data: data}}}, Evidence: evidence}, id, limits)
 		case 2:
 			r, err = newInvocationFailureRecord(InvocationFailure{Class: InvocationFailureOther, Explanation: &name, Evidence: evidence}, id, limits)
 		case 4:

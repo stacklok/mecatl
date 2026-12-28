@@ -18,11 +18,11 @@ func TestParametersRejectExtraFields(t *testing.T) {
 	}{
 		{"parameters", []byte{0xa1, 0x61, 'p', 0x80}, []byte{0xa2, 0x61, 'p', 0x80, 0x61, 'x', 0x00}},
 		{"selector", []byte{0xa1, 0x61, 'p', 0x81, 0xa6,
-			0x61, 'a', 0x61, 'a', 0x61, 'f', 0x61, 'f', 0x61, 'm', 0x61, 'm',
-			0x61, 'p', 0x61, 'p', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01},
+			0x61, 'a', 0x61, 'a', 0x61, 'd', 0x61, 'd', 0x61, 'k', 0x61, 'k',
+			0x61, 'm', 0x61, 'm', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01},
 			[]byte{0xa1, 0x61, 'p', 0x81, 0xa7,
-				0x61, 'a', 0x61, 'a', 0x61, 'f', 0x61, 'f', 0x61, 'm', 0x61, 'm',
-				0x61, 'p', 0x61, 'p', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01, 0x61, 'x', 0x00}},
+				0x61, 'a', 0x61, 'a', 0x61, 'd', 0x61, 'd', 0x61, 'k', 0x61, 'k',
+				0x61, 'm', 0x61, 'm', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01, 0x61, 'x', 0x00}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := codec.Decode[format.ParametersV1](tc.valid, limits()); err != nil {
@@ -45,7 +45,7 @@ func TestParametersCanonical(t *testing.T) {
 	if err != nil || !bytes.Equal(nilWire, emptyWire) || !bytes.Equal(nilWire, []byte{0xa1, 0x61, 'p', 0x80}) {
 		t.Fatalf("empty parameters: %x %v", nilWire, err)
 	}
-	selector := format.PrivateReplaySelector{SourceRoute: "r", SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}
+	selector := format.PrivateReplaySelector{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1}
 	v := format.ParametersV1{OmitUnmatchedPrivate: true, PrivateReplay: []format.PrivateReplaySelector{selector, selector}}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
@@ -66,7 +66,7 @@ func TestParametersCanonical(t *testing.T) {
 		t.Fatal("Equal ignored OmitUnmatchedPrivate")
 	}
 	clone := v.Clone()
-	v.PrivateReplay[0].SourceAPI = "changed"
+	v.PrivateReplay[0].SourceAPIFlavor = "changed"
 	if !got.Equal(clone) {
 		t.Fatal("clone aliases selectors")
 	}
@@ -77,15 +77,15 @@ func TestParametersCanonical(t *testing.T) {
 		}
 	}
 	for _, bad := range []format.PrivateReplaySelector{
-		{SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1},
-		{SourceRoute: "", SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1},
-		{SourceRoute: string([]byte{0xff}), SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1},
-		{SourceRoute: "r", SourceModel: "m", Producer: "p", Format: "f", Version: 1},
-		{SourceRoute: "r", SourceAPI: "a", Producer: "p", Format: "f", Version: 1},
-		{SourceRoute: "r", SourceAPI: "a", SourceModel: "m", Format: "f", Version: 1},
-		{SourceRoute: "r", SourceAPI: "a", SourceModel: "m", Producer: "p", Version: 1},
-		{SourceRoute: "r", SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f"},
-		{SourceRoute: "r", SourceAPI: string([]byte{0xff}), SourceModel: "m", Producer: "p", Format: "f", Version: 1},
+		{SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1},
+		{SourceRoute: "", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1},
+		{SourceRoute: string([]byte{0xff}), SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1},
+		{SourceRoute: "r", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1},
+		{SourceRoute: "r", SourceAPIFlavor: "a", Adapter: "d", Kind: "k", Version: 1},
+		{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Kind: "k", Version: 1},
+		{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Version: 1},
+		{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k"},
+		{SourceRoute: "r", SourceAPIFlavor: string([]byte{0xff}), SourceModel: "m", Adapter: "d", Kind: "k", Version: 1},
 	} {
 		v := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{bad}}
 		if v.Validate() == nil {
@@ -100,12 +100,12 @@ func TestParametersCanonical(t *testing.T) {
 func TestPrivateReplaySelectorRequiresSourceRoute(t *testing.T) {
 	// A selector wire form without the route key is malformed, not a wildcard.
 	missing := []byte{0xa1, 0x61, 'p', 0x81, 0xa5,
-		0x61, 'a', 0x61, 'a', 0x61, 'f', 0x61, 'f', 0x61, 'm', 0x61, 'm',
-		0x61, 'p', 0x61, 'p', 0x61, 'v', 0x01}
+		0x61, 'a', 0x61, 'a', 0x61, 'd', 0x61, 'd', 0x61, 'k', 0x61, 'k',
+		0x61, 'm', 0x61, 'm', 0x61, 'v', 0x01}
 	if got, err := codec.Decode[format.ParametersV1](missing, limits()); !errors.Is(err, codec.ErrInvalidData) || !reflect.DeepEqual(got, format.ParametersV1{}) {
 		t.Fatalf("selector without route: %v", err)
 	}
-	a := format.PrivateReplaySelector{SourceRoute: "r1", SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}
+	a := format.PrivateReplaySelector{SourceRoute: "r1", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1}
 	b := a
 	b.SourceRoute = "r2"
 	if a.Equal(b) || !a.Equal(a.Clone()) {

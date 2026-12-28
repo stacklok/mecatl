@@ -40,7 +40,7 @@ func TestContextValuesIntegrationAndPinnedViews(t *testing.T) {
 	source := session.ContentSource{Description: "adopted workspace instructions", WorkspaceFile: &session.WorkspaceFileSource{Path: "AGENTS.md"}}
 	instructions := session.RootInstructions{Blocks: []session.InstructionBlock{{Key: "workspace/root-guidance", Parts: []session.ContentPart{{Text: new("root\n")}}, Source: source}}}
 	catalog := session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "read", Description: "read file", ArgumentSchema: []byte(" {\"type\": \"object\"} ")}, {Name: "noop", ArgumentSchema: []byte("true")}}}
-	binding := session.ModelBinding{Route: "route", API: "dialect/v1", Model: "alias", Settings: session.ModelSettings{ReasoningEffort: new(" exact "), MaxOutputTokens: new(int64(42))}}
+	binding := session.ModelBinding{Route: "route", APIFlavor: "dialect/v1", Model: "alias", Settings: session.ModelSettings{ReasoningEffort: new(" exact "), MaxOutputTokens: new(int64(42))}}
 	wantI, wantT, wantM := instructions.Clone(), catalog.Clone(), binding.Clone()
 	if instructions.Validate() != nil || catalog.Validate() != nil || binding.Validate() != nil {
 		t.Fatal("valid context values")
@@ -507,7 +507,7 @@ func TestNewRecordExactVersionsAndZeroViews(t *testing.T) {
 	for _, r := range []fixtureRecord{
 		encodeFixture(t, sessionformat.KindRootInstructions, sessionformat.RootInstructions{}),
 		encodeFixture(t, sessionformat.KindToolCatalog, sessionformat.ToolCatalog{}),
-		encodeFixture(t, sessionformat.KindModelBinding, sessionformat.ModelBinding{Route: "r", API: "a", Model: "m"}),
+		encodeFixture(t, sessionformat.KindModelBinding, sessionformat.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}),
 		effectiveReferenceRecord(t, 1),
 		encodeFixture(t, sessionformat.KindUserInput, sessionformat.UserInput{RunID: 1, ID: 1}),
 	} {
@@ -528,7 +528,7 @@ func TestNewRecordExactVersionsAndZeroViews(t *testing.T) {
 	if v, ok := r.ToolCatalog(); ok || v.SessionID() != (sessionid.SessionID{}) || v.Tools().Len() != 0 {
 		t.Fatal("zero catalog")
 	}
-	if v, ok := r.ModelBinding(); ok || v.SessionID() != (sessionid.SessionID{}) || v.Route() != "" || v.API() != "" || v.Model() != "" || v.Settings() != (session.ModelSettingsView{}) {
+	if v, ok := r.ModelBinding(); ok || v.SessionID() != (sessionid.SessionID{}) || v.Route() != "" || v.APIFlavor() != "" || v.Model() != "" || v.Settings() != (session.ModelSettingsView{}) {
 		t.Fatal("zero binding")
 	}
 	if v, ok := r.EffectiveInput(); ok || v.RunID() != (session.RunID{}) || v.Inputs().Len() != 0 {

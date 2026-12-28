@@ -93,7 +93,7 @@ func summaryFixture(t testing.TB) summaryFixtureState {
 		mustBatch(t, b.ReplaceRootInstructions(scope, session.RootInstructions{Blocks: []session.InstructionBlock{{Key: "root", Parts: text(sentRootInstr), Source: source}}}))
 		mustBatch(t, b.ReplaceUserInstructions(scope, session.UserInstructions{Blocks: []session.InstructionBlock{{Key: "a", Parts: text(sentUserInstr), Source: source}, {Key: "b", Parts: text(sentUserInstr), Source: source}}}))
 		mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: tools}))
-		mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route\nline", API: "api", Model: strings.Repeat("m", 100),
+		mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route\nline", APIFlavor: "api", Model: strings.Repeat("m", 100),
 			Settings: session.ModelSettings{ReasoningEffort: new(sentSettings), Options: value.Map{"k": value.String(sentSettings)}}}))
 	})
 	var run session.RunID
@@ -128,7 +128,7 @@ func summaryFixture(t testing.TB) summaryFixtureState {
 			return session.ResponseItem{Content: &session.ResponseContent{Kind: kind, Parts: text(v)}}
 		}
 		withPrivate := func(item session.ResponseItem) session.ResponseItem {
-			item.Private = &session.OpaqueProviderData{Producer: "provider", Format: "fmt", Version: 1, Data: []byte(sentOpaque)}
+			item.Private = &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte(sentOpaque)}
 			return item
 		}
 		call := func(name string) session.ResponseItem {
@@ -214,7 +214,7 @@ func TestRecordViewSummaryAllKinds(t *testing.T) {
 		"root-instructions session=" + sid + " blocks=1",
 		"user-instructions session=" + sid + " blocks=2",
 		"tool-catalog session=" + sid + ` tools=10 names=["read\nfile" "tool-a" "tool-b" "tool-c" "tool-d" "tool-e" "tool-f" "tool-g" +2]`,
-		"model-binding session=" + sid + ` route="route\nline" api="api" model="` + strings.Repeat("m", 64) + `"...`,
+		"model-binding session=" + sid + ` route="route\nline" api-flavor="api" model="` + strings.Repeat("m", 64) + `"...`,
 		"run-started id=" + run1,
 		"user-input id=" + run1 + ":input:1 parts=3",
 		"effective-input run=" + run1 + " inputs=2",
@@ -264,7 +264,7 @@ func TestModelResponseSummaryOmitsAbsentStopReasonAndTools(t *testing.T) {
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	run := batchRun(t, b)
-	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	submitBatch(t, s, b)
 	request := addInteractionRequest(t, s, run, nil, nil)
 	b = beginBatch(t, s)

@@ -323,7 +323,7 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 		if err := b.Create(); err != nil {
 			return err
 		}
-		return b.ReplaceModelBinding(f.sid, session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"})
+		return b.ReplaceModelBinding(f.sid, session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"})
 	}); err != nil {
 		t.Fatalf("setup Commit() = %v", err)
 	}

@@ -314,7 +314,7 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 		if o.noBinding {
 			return nil
 		}
-		return b.ReplaceModelBinding(f.sid, session.ModelBinding{Route: o.route, API: "test-api", Model: "test-model"})
+		return b.ReplaceModelBinding(f.sid, session.ModelBinding{Route: o.route, APIFlavor: "test-api", Model: "test-model"})
 	}); err != nil {
 		t.Fatalf("setup Commit() = %v", err)
 	}
@@ -508,7 +508,7 @@ func richResponse() *session.ModelResponse {
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("calling tools")}}}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-a", Name: "read", Arguments: []byte(`{"path":"a"}`)}},
-			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}, Private: &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: []byte("private-bytes")}},
+			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}, Private: &session.OpaqueProviderData{Adapter: "test", Kind: "blob", Version: 1, Data: []byte("private-bytes")}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-b", Name: "write", Arguments: []byte(`{"path":"b"}`)}},
 			{Call: &session.RequestedCall{ProviderCallID: "call-c", Name: "list", Arguments: []byte(`{}`)}},
 		},

@@ -145,9 +145,9 @@ func TestLiveSmoke(t *testing.T) {
 	}
 
 	setupSession(ctx, t, rt, session.ModelBinding{
-		Route: target.route,
-		API:   API,
-		Model: target.model,
+		Route:     target.route,
+		APIFlavor: APIFlavor,
+		Model:     target.model,
 		Settings: session.ModelSettings{
 			MaxOutputTokens: new(int64(256)),
 		},

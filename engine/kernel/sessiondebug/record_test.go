@@ -119,7 +119,7 @@ func TestRecordJSONArgumentsAndFallback(t *testing.T) {
 	}
 	submit(func(b *session.SessionCommit) {
 		must(t, b.Create())
-		must(t, b.ReplaceModelBinding(sid, session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+		must(t, b.ReplaceModelBinding(sid, session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	})
 	var run session.RunID
 	submit(func(b *session.SessionCommit) {

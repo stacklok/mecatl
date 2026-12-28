@@ -14,7 +14,7 @@ func TestModelBinding(t *testing.T) {
 		{}, {ReasoningEffort: new(" exact target/尾 ")}, {MaxOutputTokens: new(int64(1))},
 		{ReasoningEffort: new("high"), MaxOutputTokens: new(int64(9223372036854775807))},
 	} {
-		v := format.ModelBinding{Route: " route ", API: "dialect/v1", Model: "opaque alias", Settings: settings}
+		v := format.ModelBinding{Route: " route ", APIFlavor: "dialect/v1", Model: "opaque alias", Settings: settings}
 		before := v.Clone()
 		wire, err := codec.Encode(v, limits())
 		if err != nil {
@@ -38,14 +38,14 @@ func TestModelBinding(t *testing.T) {
 }
 
 func TestModelBindingMalformed(t *testing.T) {
-	valid := format.ModelBinding{Route: "r", API: "a", Model: "m"}
-	for _, field := range []string{"route", "api", "model", "empty effort", "bad effort", "zero tokens", "negative tokens", "bad UTF-8"} {
+	valid := format.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}
+	for _, field := range []string{"route", "api_flavor", "model", "empty effort", "bad effort", "zero tokens", "negative tokens", "bad UTF-8"} {
 		v := valid.Clone()
 		switch field {
 		case "route":
 			v.Route = ""
-		case "api":
-			v.API = ""
+		case "api_flavor":
+			v.APIFlavor = ""
 		case "model":
 			v.Model = ""
 		case "empty effort":

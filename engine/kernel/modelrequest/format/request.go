@@ -19,8 +19,9 @@ import (
 //dtogen:include
 //dtogen:validate validateLocal
 type RequestV1 struct {
-	// API is the required nonempty exact UTF-8 target API label, not credentials.
-	API string `cbor:"a"`
+	// APIFlavor is the required nonempty exact UTF-8 target API flavor label, not
+	// credentials or a concrete endpoint.
+	APIFlavor string `cbor:"a"`
 	// Model is the required nonempty exact UTF-8 target model label.
 	Model string `cbor:"m"`
 	// Settings contains explicit prepared controls. Nil controls mean omission,
@@ -72,8 +73,8 @@ func (v RequestV1) Validate() error {
 
 // validateLocal checks cross-child invariants only after bounded codec traversal.
 func (v RequestV1) validateLocal() error {
-	if v.API == "" || v.Model == "" || !utf8.ValidString(v.API) || !utf8.ValidString(v.Model) {
-		return errors.New("request requires nonempty UTF-8 API and model")
+	if v.APIFlavor == "" || v.Model == "" || !utf8.ValidString(v.APIFlavor) || !utf8.ValidString(v.Model) {
+		return errors.New("request requires nonempty UTF-8 API flavor and model")
 	}
 	seen := make(map[string]struct{}, len(v.Tools))
 	for _, t := range v.Tools {

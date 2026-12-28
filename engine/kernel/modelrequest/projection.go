@@ -14,7 +14,7 @@ import (
 // Final encoding validates the complete request and enforces codec limits.
 func (s *chronologicalSelection) project() (format.RequestV1, error) {
 	out := format.RequestV1{
-		API:              s.binding.API(),
+		APIFlavor:        s.binding.APIFlavor(),
 		Model:            s.binding.Model(),
 		Settings:         s.binding.Settings().MutableClone(),
 		RootInstructions: projectBlocks(s.root.Blocks()),
@@ -127,7 +127,7 @@ func (s *chronologicalSelection) conversation() ([]format.ConversationItem, erro
 }
 
 // assistant projects a response item by item, resolving each item's envelope
-// independently; reasoning is projected verbatim, only with a matched envelope.
+// independently.
 func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format.AssistantMessage, error) {
 	out := &format.AssistantMessage{}
 	for i := 0; i < v.Items().Len(); i++ {

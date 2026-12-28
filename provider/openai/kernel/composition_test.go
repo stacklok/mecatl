@@ -429,9 +429,9 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}
 
 	setupSession(ctx, t, rt, session.ModelBinding{
-		Route: "loopback-smoke",
-		API:   API,
-		Model: "gpt-4.1-mini",
+		Route:     "loopback-smoke",
+		APIFlavor: APIFlavor,
+		Model:     "gpt-4.1-mini",
 		Settings: session.ModelSettings{
 			MaxOutputTokens: new(int64(256)),
 		},
@@ -758,9 +758,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "wrong-api",
-			API:   "anthropic-messages",
-			Model: "claude-sonnet-4-6",
+			Route:     "wrong-api",
+			APIFlavor: "anthropic-messages",
+			Model:     "claude-sonnet-4-6",
 		}, "", nil)
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
@@ -818,9 +818,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "err-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "err-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", nil)
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
@@ -949,9 +949,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 					t.Fatalf("Create: %v", err)
 				}
 				setupSession(ctx, t, rt, session.ModelBinding{
-					Route: "fail-route",
-					API:   API,
-					Model: "gpt-4.1-mini",
+					Route:     "fail-route",
+					APIFlavor: APIFlavor,
+					Model:     "gpt-4.1-mini",
 				}, "", nil)
 
 				run, err := rt.StartRun(sessionruntime.RunInput{
@@ -1059,9 +1059,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "empty-cid-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "empty-cid-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", []session.ToolDefinition{{
 			Name:           lookupToolName,
 			ArgumentSchema: []byte(lookupToolSchema),
@@ -1122,9 +1122,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "inc-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "inc-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", []session.ToolDefinition{{
 			Name:           lookupToolName,
 			ArgumentSchema: []byte(lookupToolSchema),
@@ -1223,9 +1223,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "inc-calls-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "inc-calls-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", []session.ToolDefinition{{
 			Name:           lookupToolName,
 			ArgumentSchema: []byte(lookupToolSchema),
@@ -1361,9 +1361,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "cancel-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "cancel-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", nil)
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
@@ -1477,7 +1477,7 @@ func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
 
 	routes := []string{"route-a", "route-b"}
 	for _, route := range routes {
-		setupSession(ctx, t, rt, session.ModelBinding{Route: route, API: API, Model: "gpt-4.1-mini"}, "", nil)
+		setupSession(ctx, t, rt, session.ModelBinding{Route: route, APIFlavor: APIFlavor, Model: "gpt-4.1-mini"}, "", nil)
 		run, err := rt.StartRun(sessionruntime.RunInput{
 			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
 			MaxModelSteps: 1,
@@ -1634,9 +1634,9 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 		t.Fatalf("sessionruntime.Create: %v", err)
 	}
 	setupSession(opCtx, t, rt, session.ModelBinding{
-		Route: "loopback-retry",
-		API:   API,
-		Model: "gpt-4.1-mini",
+		Route:     "loopback-retry",
+		APIFlavor: APIFlavor,
+		Model:     "gpt-4.1-mini",
 	}, "", nil)
 
 	_, sub, err := rt.Subscribe(sessionruntime.SubscribeOptions{Buffer: 128})

@@ -22,16 +22,16 @@ func requestFixture() format.RequestV1 {
 	media := sessionformat.ContentPart{Media: &sessionformat.Media{Kind: sessionformat.MediaKindImage, Source: sessionformat.MediaSourceInline, MIMEType: "image/png", InlineData: []byte{1, 2, 3}}}
 	block := format.ContentBlock{Parts: []sessionformat.ContentPart{text, media}}
 	return format.RequestV1{
-		API: "api", Model: "model", Settings: sessionformat.ModelSettings{ReasoningEffort: new(" target effort "), MaxOutputTokens: new(int64(17))},
+		APIFlavor: "api", Model: "model", Settings: sessionformat.ModelSettings{ReasoningEffort: new(" target effort "), MaxOutputTokens: new(int64(17))},
 		RootInstructions: []format.ContentBlock{block.Clone()}, UserInstructions: []format.ContentBlock{block.Clone()},
 		Tools: []sessionformat.ToolDefinition{{Name: "tool", Description: "desc", ArgumentSchema: []byte("true")}},
 		Conversation: []format.ConversationItem{
 			{User: &format.UserMessage{Parts: block.Clone().Parts}},
 			{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
-				{Output: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{7, 8, 9}}},
+				{Output: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte{7, 8, 9}}},
 				{Call: &format.ToolCall{Name: "tool", ProviderCallID: "original", Arguments: []byte{0xff, '{'}}},
 				{Refusal: new(block.Clone())},
-				{Reasoning: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{4, 5}}},
+				{Reasoning: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte{4, 5}}},
 			}}},
 			{ToolResult: &format.ToolResult{ProviderCallID: "original", Outcome: format.ToolOutcomeIndeterminate, Parts: block.Clone().Parts}},
 		},
@@ -41,7 +41,7 @@ func requestFixture() format.RequestV1 {
 func TestFinalizationOwnershipAndIdentity(t *testing.T) {
 	input := requestFixture()
 	before := input.Clone()
-	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
+	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1}}}
 	built, err := finalizeConstruction(input, parameters, testLimits())
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestFinalizationOwnershipAndIdentity(t *testing.T) {
 	detached.Conversation[1].Assistant.Items[3].Reasoning.Parts = nil
 	detached.Conversation[1].Assistant.Items[3].Private.Data[0] = 0
 	detached.Conversation[2].ToolResult.Parts = nil
-	parameters.PrivateReplay[0].SourceAPI = "changed"
+	parameters.PrivateReplay[0].SourceAPIFlavor = "changed"
 	clear(recipe.Check)
 	clear(recipe.Parameters)
 	if !built.Request().MutableClone().Equal(before) {
@@ -116,7 +116,7 @@ func TestRequestNestedViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if request.API() != input.API || request.Model() != input.Model {
+	if request.APIFlavor() != input.APIFlavor || request.Model() != input.Model {
 		t.Fatal("target")
 	}
 	if effort, ok := request.Settings().ReasoningEffort(); !ok || effort != *input.Settings.ReasoningEffort {
@@ -186,7 +186,7 @@ func TestRequestNestedViews(t *testing.T) {
 		t.Fatal("arguments copy aliases")
 	}
 	private, ok := assistant.Items().At(0).Private()
-	if !ok || private.Producer() != "producer" || private.Format() != "format" || private.Version() != 1 {
+	if !ok || private.Adapter() != "adapter" || private.Kind() != "kind" || private.Version() != 1 {
 		t.Fatal("private metadata")
 	}
 	data := private.Data().Copy()
@@ -228,7 +228,7 @@ func TestRequestNestedViews(t *testing.T) {
 
 func TestRequestZeroViews(t *testing.T) {
 	var request Request
-	if !request.IsZero() || request.CID() != (contentid.CID{}) || request.API() != "" || request.Model() != "" || !reflect.DeepEqual(request.MutableClone(), format.RequestV1{}) {
+	if !request.IsZero() || request.CID() != (contentid.CID{}) || request.APIFlavor() != "" || request.Model() != "" || !reflect.DeepEqual(request.MutableClone(), format.RequestV1{}) {
 		t.Fatal("zero request")
 	}
 	if request.RootInstructions().Len() != 0 || request.UserInstructions().Len() != 0 || request.Tools().Len() != 0 || request.Conversation().Len() != 0 {

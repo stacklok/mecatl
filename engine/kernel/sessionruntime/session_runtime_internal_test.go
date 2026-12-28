@@ -341,7 +341,7 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 			calls []session.RequestedCallID
 		)
 		if _, err := rt.gate.Commit(func(b *session.SessionCommit) error {
-			if err := b.ReplaceModelBinding(sid, session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"}); err != nil {
+			if err := b.ReplaceModelBinding(sid, session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"}); err != nil {
 				return err
 			}
 			started, err := b.StartRun()
@@ -625,7 +625,7 @@ func newToolCallRuntime(t *testing.T, invoked bool) (*SessionRuntime, session.Ru
 		calls []session.RequestedCallID
 	)
 	if _, err := rt.gate.Commit(func(b *session.SessionCommit) error {
-		if err := b.ReplaceModelBinding(sid, session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"}); err != nil {
+		if err := b.ReplaceModelBinding(sid, session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"}); err != nil {
 			return err
 		}
 		started, err := b.StartRun()

@@ -11,12 +11,12 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/value"
 )
 
-func opaque(producer, kind string, data string) *session.OpaqueProviderData {
-	return &session.OpaqueProviderData{Producer: producer, Format: kind, Version: 1, Data: []byte(data)}
+func opaque(adapter, kind string, data string) *session.OpaqueProviderData {
+	return &session.OpaqueProviderData{Adapter: adapter, Kind: kind, Version: 1, Data: []byte(data)}
 }
 
-func selectorFor(route, api, model string, p *session.OpaqueProviderData) format.PrivateReplaySelector {
-	return format.PrivateReplaySelector{SourceRoute: route, SourceAPI: api, SourceModel: model, Producer: p.Producer, Format: p.Format, Version: p.Version}
+func selectorFor(route, apiFlavor, model string, p *session.OpaqueProviderData) format.PrivateReplaySelector {
+	return format.PrivateReplaySelector{SourceRoute: route, SourceAPIFlavor: apiFlavor, SourceModel: model, Adapter: p.Adapter, Kind: p.Kind, Version: p.Version}
 }
 
 func content(kind session.ResponseContentKind, private *session.OpaqueProviderData, parts ...string) session.ResponseItem {
@@ -101,7 +101,7 @@ func TestPrivateReplayInterleavedProviderShapesRoundTrip(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newConstructionFixture(t)
-			requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: tc.route, API: tc.api, Model: tc.model}))
+			requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: tc.route, APIFlavor: tc.api, Model: tc.model}))
 			response := f.response(tc.items)
 			settleCalls(t, f, response)
 			var params format.ParametersV1
@@ -145,7 +145,7 @@ func TestPrivateReplayRouteIsolation(t *testing.T) {
 	settleCalls(t, f, response)
 	var other, same format.ParametersV1
 	for _, p := range []*session.OpaqueProviderData{reasoning, output, refusal, call} {
-		// Same API, model, producer, format and version; only the route differs.
+		// Same API flavor, model, adapter, kind, and version; only the route differs.
 		other.PrivateReplay = append(other.PrivateReplay, selectorFor("other route", "api", "model", p))
 		same.PrivateReplay = append(same.PrivateReplay, selectorFor("route", "api", "model", p))
 	}
@@ -195,7 +195,7 @@ func TestConstructionResultRouteAndRouteIndependentCID(t *testing.T) {
 	f := newConstructionFixture(t)
 	requireConstruction(t, f.b.AddEffectiveInput(f.run, session.EffectiveInput{Inputs: []session.InputItem{inline(session.PromptContext, "hello")}}))
 	before := f.build(format.ParametersV1{})
-	requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "replacement route", API: "api", Model: "model"}))
+	requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "replacement route", APIFlavor: "api", Model: "model"}))
 	after := f.build(format.ParametersV1{})
 	if before.Route() != "route" || after.Route() != "replacement route" {
 		t.Fatalf("routes = %q, %q", before.Route(), after.Route())
@@ -215,7 +215,7 @@ func TestModelSettingsOptionsParticipateInRequestIdentity(t *testing.T) {
 	f := newConstructionFixture(t)
 	bind := func(options value.Map) ConstructionResult {
 		t.Helper()
-		requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "route", API: "api", Model: "model", Settings: session.ModelSettings{Options: options}}))
+		requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "route", APIFlavor: "api", Model: "model", Settings: session.ModelSettings{Options: options}}))
 		return f.build(format.ParametersV1{})
 	}
 	empty := bind(nil)

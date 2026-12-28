@@ -21,9 +21,8 @@ type Map map[string]Value
 // It uses Value.MarshalJSON's traversal, cost, failure and stable-backing contract.
 func (m Map) MarshalJSON() ([]byte, error) { return BorrowMap(m).MarshalJSON() }
 
-// Validate checks structural validity (UTF-8 keys, initialized UTF-8 descendants,
-// and local depth at most 128, including cycles) without applying operational
-// codec limits. Nil and empty maps are valid. Inputs must remain stable.
+// Validate checks structural validity, including UTF-8 keys, as Value.Validate
+// does for an object value. Nil and empty maps are valid.
 func (m Map) Validate() error { return m.validate(0) }
 
 // Admit validates m before detaching all mutable descendants and publishing an

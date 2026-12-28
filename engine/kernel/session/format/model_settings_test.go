@@ -24,7 +24,7 @@ func richModelBinding() format.ModelBinding {
 }
 
 func richModelBindingWith(nested value.Map) format.ModelBinding {
-	return format.ModelBinding{Route: "r", API: "a", Model: "m", Settings: format.ModelSettings{
+	return format.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: format.ModelSettings{
 		ReasoningEffort: new("high"),
 		Options:         value.Map{"flag": value.Bool(true), "nested": value.Object(nested)},
 	}}
@@ -63,7 +63,7 @@ func TestModelSettingsOptionsNilEmptyEquivalence(t *testing.T) {
 	}
 	var wires [][]byte
 	for _, opts := range []value.Map{nil, {}} {
-		v := format.ModelBinding{Route: "r", API: "a", Model: "m", Settings: format.ModelSettings{Options: opts}}
+		v := format.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: format.ModelSettings{Options: opts}}
 		wire, err := codec.Encode(v, optionsLimits())
 		if err != nil {
 			t.Fatal(err)
@@ -167,7 +167,7 @@ func TestModelSettingsOptionsCodecLimitsAndSharedBudget(t *testing.T) {
 		{"shared nodes", value.Map{"p": value.Array([]value.Value{value.Null(), value.Null()})}, func(l *codec.Limits) { l.MaxNodes = 12 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			v := format.ModelBinding{Route: "r", API: "a", Model: "m", Settings: format.ModelSettings{Options: tc.opts}}
+			v := format.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: format.ModelSettings{Options: tc.opts}}
 			if err := v.Validate(); err != nil {
 				t.Fatal("structural validation imposed operational policy", err)
 			}

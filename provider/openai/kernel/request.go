@@ -23,8 +23,8 @@ func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *sessio
 	if req.IsZero() {
 		return responses.ResponseNewParams{}, localFailure("openai-responses request is unset")
 	}
-	if req.API() != API {
-		return responses.ResponseNewParams{}, localFailure("openai-responses request API mismatch")
+	if req.APIFlavor() != APIFlavor {
+		return responses.ResponseNewParams{}, localFailure("openai-responses request API flavor mismatch")
 	}
 	if req.Model() == "" {
 		return responses.ResponseNewParams{}, localFailure("openai-responses request model is empty")

@@ -12,7 +12,7 @@ import (
 
 func privateItems() []format.ResponseItem {
 	private := func(b byte) *format.OpaqueProviderData {
-		return &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{b, 0xff}}
+		return &format.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte{b, 0xff}}
 	}
 	return []format.ResponseItem{
 		{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: new("out")}}}, Private: private(1)},

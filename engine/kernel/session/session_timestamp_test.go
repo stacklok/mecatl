@@ -47,7 +47,9 @@ func TestSessionRecordTimestampsAndSampling(t *testing.T) {
 	admit(func() error { return b.ReplaceRootInstructions(scope, RootInstructions{}) })
 	admit(func() error { return b.ReplaceUserInstructions(scope, UserInstructions{}) })
 	admit(func() error { return b.ReplaceToolCatalog(scope, ToolCatalog{}) })
-	admit(func() error { return b.ReplaceModelBinding(scope, ModelBinding{Route: "r", API: "a", Model: "m"}) })
+	admit(func() error {
+		return b.ReplaceModelBinding(scope, ModelBinding{Route: "r", APIFlavor: "a", Model: "m"})
+	})
 	admit(func() error { _, err := b.AddUserInput(run, UserInput{}); return err })
 	admit(func() error { return b.AddEffectiveInput(run, EffectiveInput{}) })
 	capture := captureCommit(t, b)

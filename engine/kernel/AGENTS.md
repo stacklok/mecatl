@@ -75,6 +75,8 @@ These conventions apply to `engine/kernel/` and kernel-specific changes in
   and zero/empty behavior where not self-evident. Keep `Provisional:` notes
   to what is provisional and when to revisit. `docs/drafts/` is historical
   rationale, not a spec.
+- Use the canonical terms in [README.md#terminology](README.md#terminology)
+  across identifiers, Godoc, and tests.
 
 ## Contract and implementation discipline
 

@@ -142,7 +142,7 @@ func TestSnapshotRunByIDEndedAndPendingModelRequest(t *testing.T) {
 	// Start run 1 with model binding and input, before any request.
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	run1 := batchRun(t, b)
 	batchInput(t, b, run1, []byte("hello"))
 	submitBatch(t, s, b)
@@ -200,7 +200,7 @@ func TestSnapshotRunByIDEndedAndPendingModelRequest(t *testing.T) {
 
 	b = beginBatch(t, s)
 	mustBatch(t, b.AddRunEnded(run1, session.RunEnded{Reason: session.RunEndedInterrupted, Explanation: new("stopped")}))
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "r2", API: "a", Model: "m2"}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "r2", APIFlavor: "a", Model: "m2"}))
 	submitBatch(t, s, b)
 	postEndSnap := s.Snapshot()
 

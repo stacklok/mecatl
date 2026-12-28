@@ -108,6 +108,26 @@ Diagnostic history metadata is documented in the
 [session contract](session/doc.go) and the
 [history envelope format](history/format/doc.go).
 
+## Terminology
+
+| Term | Meaning in `engine/kernel` | Not to be confused with |
+| --- | --- | --- |
+| `Route` | Logical provider/route name interpreted against harness config (`ModelBinding.Route`, `ConstructionResult.Route()`). Excluded from `RequestV1` and its CID. | Concrete URL, vendor name, or observed upstream endpoint. |
+| `APIFlavor` | Declared wire-protocol dialect (`ModelBinding.APIFlavor`, `RequestV1.APIFlavor`, e.g. `"openai-responses"`), matching operator config `api_flavor`. | Concrete HTTP endpoint or replay-compatibility proof. |
+| `Model` | Declared target model label (`ModelBinding.Model`, `RequestV1.Model`). | Observed upstream model snapshot returned after a call. |
+| `ModelBinding` | Session context record combining `Route`, `APIFlavor`, `Model`, and explicit prepared `ModelSettings` (including adapter-owned `Options`). | Live client handle or inherited default config. |
+| `Adapter` | Local software component that minted an `OpaqueProviderData` payload (`OpaqueProviderData.Adapter`, `PrivateReplaySelector.Adapter`). | Upstream `Route`, `APIFlavor`, or model vendor. |
+| `Kind` / `Version` | Adapter-owned payload discriminator and positive revision on `OpaqueProviderData` / `PrivateReplaySelector`; meaningful only for a specific `Adapter`. | Session record `Kind`/`KindVersion` or wire encoding format. |
+| `Selected*` vs. `Observed*` | Declared preparation choices (e.g. `UsageBucket.SelectedRoute`/`SelectedModel` from `ModelBinding`) vs. runtime adapter/transport observations (e.g. `ObservedEvidence`). | Treating declared binding labels as verified upstream facts. |
+| `ModelRequest` | Accepted session commitment referencing a source head and `ConstructionRecipe` that reconstructs a logical `modelrequest.Request` (`RequestV1`). | SDK wire bytes, an HTTP attempt, or a tool call. |
+| `RequestedCall` | One tool-call request emitted inside a `ModelResponse` (`ProviderCallID`, `Name`, raw `Arguments`). | Local execution intent (`ToolInvocation`) or a model request. |
+| `ToolInvocation` | Committed local execution intent prepared for a `RequestedCall` before running it, with optional `Prerequisites`. | The model's `RequestedCall` or the execution outcome. |
+| `ToolDisposition` | Final settlement of a `RequestedCall`: `Returned`, `NotInvoked`, or `Indeterminate`. | Transient tool progress or `InvocationFailure` (model call failure). |
+| `Run` | One persisted execution lifecycle (`RunStarted` → `RunEnded`) containing one or more model/tool steps; at most one active run per session. | A single model call or HTTP retry attempt. |
+| `Step` (model step) | One `ModelRequest` → `ModelResponse` (plus any resulting tool batch) iteration within a `Run` (bounded by `RunInput.MaxModelSteps`). | Colloquial "turn" (ambiguous between `Run` and model `Step`; prefer `Run` or `Step`). |
+| `DTO` | Mutable persistence struct in `*/format` with generated CBOR codecs and payload-local `Validate()`; assignment shares nested storage until `Clone()`. | Immutable `View` handles or lifecycle-validated acceptance. |
+| `View` | Zero-safe immutable handle (`*View`, `*List`, `views.Bytes`) borrowing accepted/finalized backing in O(1); `MutableClone()` / `Copy()` detaches owned data. | Mutable `DTO` or proof of storage acceptance (proposed `CommitView` records are unaccepted). |
+
 ## DTO generation
 
 `dtogen` generates codecs, whole-value operations, and view accessors. See the

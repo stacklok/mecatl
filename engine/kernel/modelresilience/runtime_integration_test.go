@@ -193,7 +193,7 @@ func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.Sessi
 		t.Fatalf("Create() = %v", err)
 	}
 	if _, err := rt.Commit(context.Background(), func(a *sessionruntime.Authoring) error {
-		if err := a.ReplaceModelBinding(session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"}); err != nil {
+		if err := a.ReplaceModelBinding(session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"}); err != nil {
 			return err
 		}
 		return a.ReplaceRootInstructions(session.RootInstructions{Blocks: []session.InstructionBlock{{

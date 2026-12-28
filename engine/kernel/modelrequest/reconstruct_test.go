@@ -44,7 +44,7 @@ func TestReconstructOriginalPrefixAndRun(t *testing.T) {
 			if position == "middle" {
 				requireConstruction(t, f.b.ReplaceRootInstructions(scope, session.RootInstructions{Blocks: []session.InstructionBlock{instruction("same-commit root")}}))
 				requireConstruction(t, f.b.ReplaceUserInstructions(scope, session.UserInstructions{Blocks: []session.InstructionBlock{instruction("same-commit prefix")}}))
-				requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "original", API: "same-commit API", Model: "same-commit model"}))
+				requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "original", APIFlavor: "same-commit API", Model: "same-commit model"}))
 				requireConstruction(t, f.b.AddEffectiveInput(f.run, session.EffectiveInput{Inputs: []session.InputItem{inline(session.PromptContext, "same-commit input")}}))
 			}
 			before := f.s.Snapshot()
@@ -57,7 +57,7 @@ func TestReconstructOriginalPrefixAndRun(t *testing.T) {
 			// Later facts in this very commit must not enter the original prefix.
 			requireConstruction(t, f.b.ReplaceRootInstructions(scope, session.RootInstructions{Blocks: []session.InstructionBlock{instruction("later root")}}))
 			requireConstruction(t, f.b.ReplaceUserInstructions(scope, session.UserInstructions{}))
-			requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "later", API: "later API", Model: "later model"}))
+			requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "later", APIFlavor: "later API", Model: "later model"}))
 			f.submit()
 			accepted := f.s.Snapshot()
 			assertReconstructed(t, accepted, id, built.Request())
@@ -80,7 +80,7 @@ func TestReconstructOriginalPrefixAndRun(t *testing.T) {
 			requireConstruction(t, err)
 			requireConstruction(t, f.b.ReplaceRootInstructions(scope, session.RootInstructions{}))
 			requireConstruction(t, f.b.ReplaceUserInstructions(scope, session.UserInstructions{Blocks: []session.InstructionBlock{instruction("next run prefix")}}))
-			requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "next run", API: "next API", Model: "next model"}))
+			requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "next run", APIFlavor: "next API", Model: "next model"}))
 			requireConstruction(t, f.b.AddEffectiveInput(f.run, session.EffectiveInput{Inputs: []session.InputItem{inline(session.PromptContext, "next run input")}}))
 			f.submit()
 			if f.s.Snapshot().ActiveRun() == id.RunID() {
@@ -191,10 +191,10 @@ func TestReconstructSameCommitOutcomeAndPrivateReplay(t *testing.T) {
 	firstID, err := f.b.AddModelRequest(f.run, capture, session.ModelRequest{Recipe: first.Recipe()})
 	requireConstruction(t, err)
 	f.submit()
-	requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{0xff, 0, 7}}}}}))
+	requireConstruction(t, f.b.AddModelResponse(firstID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte{0xff, 0, 7}}}}}))
 	// Private matching uses the first request's binding, not this new one.
-	requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "next", API: "next API", Model: "next model"}))
-	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}}
+	requireConstruction(t, f.b.ReplaceModelBinding(f.run.SessionID(), session.ModelBinding{Route: "next", APIFlavor: "next API", Model: "next model"}))
+	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1}}}
 	capture = f.view()
 	built, err := Construct(capture, parameters, testLimits())
 	requireConstruction(t, err)
@@ -226,8 +226,8 @@ func TestReconstructRejectsRetainedRecipe(t *testing.T) {
 		}, codec.ErrInvalidData},
 		{"extra-selector-field", func(v *session.ConstructionRecipe) {
 			v.Parameters = []byte{0xa1, 0x61, 'p', 0x81, 0xa7,
-				0x61, 'a', 0x61, 'a', 0x61, 'f', 0x61, 'f', 0x61, 'm', 0x61, 'm',
-				0x61, 'p', 0x61, 'p', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01, 0x61, 'x', 0x00}
+				0x61, 'a', 0x61, 'a', 0x61, 'd', 0x61, 'd', 0x61, 'k', 0x61, 'k',
+				0x61, 'm', 0x61, 'm', 0x61, 'r', 0x61, 'r', 0x61, 'v', 0x01, 0x61, 'x', 0x00}
 		}, codec.ErrInvalidData},
 		{"wrong-parameter-type", func(v *session.ConstructionRecipe) { v.Parameters = []byte{0xa1, 0x61, 'p', 0x01} }, codec.ErrInvalidData},
 		{"truncated-parameters", func(v *session.ConstructionRecipe) { v.Parameters = []byte{0xa1, 0x61, 'p'} }, codec.ErrInvalidData},
@@ -241,7 +241,7 @@ func TestReconstructRejectsRetainedRecipe(t *testing.T) {
 		{"mismatch", func(v *session.ConstructionRecipe) { v.Check[35] ^= 1 }, contentid.ErrMismatch},
 		{"changed-experimental-v1", func(v *session.ConstructionRecipe) {
 			// A valid CID for older v1 rendering is still a mismatch, not waived.
-			old, err := codec.Encode(format.RequestV1{API: "api", Model: "old v1 rendering"}, testLimits())
+			old, err := codec.Encode(format.RequestV1{APIFlavor: "api", Model: "old v1 rendering"}, testLimits())
 			requireConstruction(t, err)
 			check := contentid.Sum(old).Binary()
 			v.Check = check[:]
@@ -321,11 +321,11 @@ func TestReconstructCIDIgnoresHistoryRouteAndIrrelevantSelectors(t *testing.T) {
 			requireConstruction(t, f.b.Create())
 			f.run, err = f.b.StartRun()
 			requireConstruction(t, err)
-			requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "different route", API: "api", Model: "model"}))
+			requireConstruction(t, f.b.ReplaceModelBinding(scope, session.ModelBinding{Route: "different route", APIFlavor: "api", Model: "model"}))
 		}
 		parameters := format.ParametersV1{}
 		if i != 0 {
-			parameters.PrivateReplay = []format.PrivateReplaySelector{{SourceRoute: "unused", SourceAPI: "unused", SourceModel: "unused", Producer: "unused", Format: "unused", Version: 1}}
+			parameters.PrivateReplay = []format.PrivateReplaySelector{{SourceRoute: "unused", SourceAPIFlavor: "unused", SourceModel: "unused", Adapter: "unused", Kind: "unused", Version: 1}}
 		}
 		capture := f.view()
 		built, err := Construct(capture, parameters, testLimits())

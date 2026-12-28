@@ -14,7 +14,7 @@ user-instructions session=SES1111111111111111111111 blocks=1
 tool-catalog session=SES1111111111111111111111 tools=2
   tool "read_file": "TOOL_DESC_SENTINEL"
   tool "exec": "multi\nline"
-model-binding session=SES1111111111111111111111 route="route" api="responses" model="model"
+model-binding session=SES1111111111111111111111 route="route" api-flavor="responses" model="model"
 run-started id=run:1
 user-input id=run:1:input:1 parts=3
   part[0]: "USER_TEXT_SENTINEL"

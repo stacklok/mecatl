@@ -62,7 +62,7 @@ func allocationViewFixture(t *testing.T, fieldBytes, siblingBytes, count int) ma
 	items[0] = session.InputItem{UserInputID: new(input.RunRelative())}
 	mustBatch(t, b.ReplaceRootInstructions(scope, session.RootInstructions{Blocks: blocks}))
 	mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: tools}))
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: strings.Repeat("r", siblingBytes), API: "dialect/v1", Model: "alias", Settings: session.ModelSettings{ReasoningEffort: new(strings.Repeat("v", fieldBytes))}}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: strings.Repeat("r", siblingBytes), APIFlavor: "dialect/v1", Model: "alias", Settings: session.ModelSettings{ReasoningEffort: new(strings.Repeat("v", fieldBytes))}}))
 	mustBatch(t, b.AddEffectiveInput(run, session.EffectiveInput{Inputs: items}))
 	submitBatch(t, s, b)
 
@@ -142,7 +142,7 @@ func TestViewNavigationAllocations(t *testing.T) {
 						definition = catalog.Tools().At(catalog.Tools().Len() - 1)
 						count = inputs.Len() + inline.Parts().Len() + input.Parts().Len() + instructions.Blocks().Len() + block.Parts().Len() + catalog.Tools().Len()
 						text = string(inline.Actor())
-						if !instructionMediaOK || instructionMedia.Filename() != "notes.bin" || media.Kind() != session.MediaKindDocument || inline.Purpose() != session.PromptContext || inline.Source().Description() != "prepared reference" || file.Path() != "docs/design.md" || block.Source().Description() != "prepared reference" || media.MIMEType() != "application/octet-stream" || media.FormatHint() != "raw" || media.Filename() != "notes.bin" || media.Source() != session.MediaSourceInline || definition.Name() == "" || definition.Description() == "" || binding.Route() == "" || binding.API() != "dialect/v1" || binding.Model() != "alias" {
+						if !instructionMediaOK || instructionMedia.Filename() != "notes.bin" || media.Kind() != session.MediaKindDocument || inline.Purpose() != session.PromptContext || inline.Source().Description() != "prepared reference" || file.Path() != "docs/design.md" || block.Source().Description() != "prepared reference" || media.MIMEType() != "application/octet-stream" || media.FormatHint() != "raw" || media.Filename() != "notes.bin" || media.Source() != session.MediaSourceInline || definition.Name() == "" || definition.Description() == "" || binding.Route() == "" || binding.APIFlavor() != "dialect/v1" || binding.Model() != "alias" {
 							t.Fatal("lost nested metadata")
 						}
 					}
@@ -302,7 +302,7 @@ func TestViewPinnedReferenceChildrenAcrossReplacement(t *testing.T) {
 		mustBatch(t, err)
 		mustBatch(t, b.ReplaceRootInstructions(old.SessionID(), session.RootInstructions{}))
 		mustBatch(t, b.ReplaceToolCatalog(old.SessionID(), session.ToolCatalog{}))
-		mustBatch(t, b.ReplaceModelBinding(old.SessionID(), session.ModelBinding{Route: "replacement", API: "a", Model: "m"}))
+		mustBatch(t, b.ReplaceModelBinding(old.SessionID(), session.ModelBinding{Route: "replacement", APIFlavor: "a", Model: "m"}))
 		mustBatch(t, b.AddEffectiveInput(old.ActiveRun(), session.EffectiveInput{}))
 		submitBatch(t, s, b)
 	}

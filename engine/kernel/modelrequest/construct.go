@@ -108,8 +108,8 @@ func (s *chronologicalSelection) inputParts(v session.InputItemView) (session.Co
 }
 
 // privateItem resolves one item's envelope against the selectors using the
-// originating request's route, API and model; ok=false with nil error means none
-// or authorized omission.
+// originating ModelBinding's route, API flavor, and model; ok=false with nil
+// error means none or authorized omission.
 func (s *chronologicalSelection) privateItem(request session.ModelRequestID, item session.ResponseItemView) (session.OpaqueProviderDataView, bool, error) {
 	p, ok := item.Private()
 	if !ok {
@@ -117,7 +117,7 @@ func (s *chronologicalSelection) privateItem(request session.ModelRequestID, ite
 	}
 	origin := s.origins[request]
 	for _, selector := range s.parameters.PrivateReplay {
-		if selector.SourceRoute == origin.Route() && selector.SourceAPI == origin.API() && selector.SourceModel == origin.Model() && selector.Producer == p.Producer() && selector.Format == p.Format() && selector.Version == p.Version() {
+		if selector.SourceRoute == origin.Route() && selector.SourceAPIFlavor == origin.APIFlavor() && selector.SourceModel == origin.Model() && selector.Adapter == p.Adapter() && selector.Kind == p.Kind() && selector.Version == p.Version() {
 			return p, true, nil
 		}
 	}
@@ -175,7 +175,7 @@ func selectChronological(source Source, parameters format.ParametersV1) (chronol
 			}
 		}
 	}
-	if len(pending) != 0 || s.binding.API() == "" || s.binding.Model() == "" {
+	if len(pending) != 0 || s.binding.APIFlavor() == "" || s.binding.Model() == "" {
 		return chronologicalSelection{}, errors.New("model request source is pending or has no binding")
 	}
 	return s, nil

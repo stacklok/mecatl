@@ -97,7 +97,7 @@ func TestHistoryMetadataExcludedFromLogicalRequest(t *testing.T) {
 			request, err := b.AddModelRequest(run, fresh, session.ModelRequest{Recipe: current.Recipe()})
 			requireConstruction(t, err)
 			// Reconstruction must use the captured prefix, not later same-batch facts.
-			requireConstruction(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "later", API: "later", Model: "later"}))
+			requireConstruction(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "later", APIFlavor: "later", Model: "later"}))
 			_, err = s.SubmitCommit(t.Context(), b)
 			requireConstruction(t, err)
 			forbidden = true

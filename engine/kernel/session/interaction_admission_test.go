@@ -50,7 +50,7 @@ func interactionFixture(t testing.TB, stage string) *Session {
 			_, err := b.StartRun()
 			interactionCheck(t, err)
 			if stage != "unbound" {
-				interactionCheck(t, b.ReplaceModelBinding(s.Snapshot().SessionID(), ModelBinding{Route: "r", API: "a", Model: "m"}))
+				interactionCheck(t, b.ReplaceModelBinding(s.Snapshot().SessionID(), ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 			}
 		}
 	})
@@ -290,7 +290,7 @@ func TestInteractionAdmissionAllPaths(t *testing.T) {
 		return interactionRecord(t)(newEffectiveInputRecord(v, interactionRequest(s, 1).ID.runID, s.policy.PayloadLimits))
 	}
 	contextRecord := func(s *Session) *materializedRecord {
-		return interactionRecord(t)(newModelBindingRecord(ModelBinding{Route: "new", API: "a", Model: "new"}, s.policy.PayloadLimits))
+		return interactionRecord(t)(newModelBindingRecord(ModelBinding{Route: "new", APIFlavor: "a", Model: "new"}, s.policy.PayloadLimits))
 	}
 	cases := []testCase{
 		{"valid request", "active", func(s *Session) []*materializedRecord { return []*materializedRecord{request(s)} }, nil},

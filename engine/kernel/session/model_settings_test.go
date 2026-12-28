@@ -18,7 +18,7 @@ func TestModelSettingsOptionsSubmitLoadOwnershipAndAdmission(t *testing.T) {
 	scope := s.Snapshot().SessionID()
 	items := []value.Value{value.String("original"), value.Null()}
 	nested := value.Map{"items": value.Array(items)}
-	binding := session.ModelBinding{Route: "r", API: "a", Model: "m", Settings: session.ModelSettings{
+	binding := session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: session.ModelSettings{
 		ReasoningEffort: new("high"),
 		Options:         value.Map{"flag": value.Bool(true), "nested": value.Object(nested), "empty": value.Object(nil)},
 	}}
@@ -129,7 +129,7 @@ func TestModelSettingsSubmitLoadExactOwnershipAndOmission(t *testing.T) {
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	scope := s.Snapshot().SessionID()
-	binding := session.ModelBinding{Route: "r", API: "a", Model: "m", Settings: session.ModelSettings{
+	binding := session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: session.ModelSettings{
 		ReasoningEffort: new(" target-native/尾 \n"), MaxOutputTokens: new(int64(9223372036854775807)),
 	}}
 	want := binding.Clone()

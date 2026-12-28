@@ -30,7 +30,7 @@ func TestUsageAuthoringPrefixAndReplacements(t *testing.T) {
 	run := batchRun(t, b)
 	input := batchInput(t, b, run, []byte("input"))
 	mustBatch(t, b.AddEffectiveInput(run, EffectiveInput{Inputs: []InputItem{{UserInputID: new(input.RunRelative())}}}))
-	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	request, err := b.AddModelRequest(run, captureCommit(t, b), ModelRequest{Recipe: ConstructionRecipe{Algorithm: "a", Version: 1, Check: []byte{1}}})
 	mustBatch(t, err)
 	execution := b.admission.candidate
@@ -526,7 +526,7 @@ func TestUsageRejectsForwardSameBatchCorrelation(t *testing.T) {
 		records := []*materializedRecord{}
 		if correlation == "request" {
 			definition.RequestID = new(uint64(1))
-			records = append(records, start, interactionRecord(t)(newModelBindingRecord(ModelBinding{Route: "r", API: "a", Model: "m"}, s.policy.PayloadLimits)))
+			records = append(records, start, interactionRecord(t)(newModelBindingRecord(ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}, s.policy.PayloadLimits)))
 		}
 		records = append(records, interactionRecord(t)(newUsageRecord(sessionformat.Usage{ID: 1, Definition: definition, Report: UsageReport{State: UsageReportActive}}, s.policy.PayloadLimits)))
 		if correlation == "run" {

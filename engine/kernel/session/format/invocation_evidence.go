@@ -5,28 +5,29 @@ import (
 	"unicode/utf8"
 )
 
-// OpaqueProviderData retains producer-owned bytes without interpreting their schema.
-// Producer, Format, and Version identify the producer's format revision; they do not
-// make the bytes executable, safe to disclose, or replayable. Data may be nil or
+// OpaqueProviderData retains adapter-owned bytes without interpreting their
+// schema. Adapter, Kind, and Version identify the adapter's payload revision;
+// Kind and Version are meaningful only for a specific Adapter. They do not make
+// the bytes executable, safe to disclose, or replayable. Data may be nil or
 // empty; both encode as equivalent empty bytes. Assignment shares Data; Clone
 // detaches it.
 //
-// Provisional: exact cross-adapter naming and versioning semantics for Producer,
-// Format, and Version may be revisited as additional adapters adopt this type.
+// Provisional: exact cross-adapter naming and versioning semantics for Adapter,
+// Kind, and Version may be revisited as additional adapters adopt this type.
 //
 //dtogen:validate Validate
 //dtogen:include
 type OpaqueProviderData struct {
-	// Producer is the required nonempty UTF-8 producer identifier selected by the
-	// producer that owns Data. It is not a kernel identity or authority.
-	Producer string `cbor:"p"`
-	// Format is the required nonempty UTF-8 name of the producer-owned Data schema.
-	// The kernel does not validate or interpret that schema.
-	Format string `cbor:"f"`
-	// Version is the required positive producer-defined revision of Format. It is
+	// Adapter is the required nonempty UTF-8 local adapter identifier that owns
+	// Data. It is not a kernel identity, upstream route, or authority.
+	Adapter string `cbor:"a"`
+	// Kind is the required nonempty UTF-8 adapter-owned payload discriminator.
+	// The kernel does not validate or interpret Data.
+	Kind string `cbor:"k"`
+	// Version is the required positive adapter-defined revision of Kind. It is
 	// not the enclosing session payload schema version.
 	Version int64 `cbor:"v"`
-	// Data is retained opaque producer-owned payload bytes. Nil and empty are
+	// Data is retained opaque adapter-owned payload bytes. Nil and empty are
 	// equivalent empty bytes; validation does not inspect their schema or content.
 	Data []byte `cbor:"d"`
 }
@@ -34,8 +35,8 @@ type OpaqueProviderData struct {
 // Validate checks required metadata syntax and version, not Data semantics or an
 // adapter's ownership of the declared metadata.
 func (v OpaqueProviderData) Validate() error {
-	if v.Producer == "" || v.Format == "" || !utf8.ValidString(v.Producer) || !utf8.ValidString(v.Format) || v.Version <= 0 {
-		return errors.New("opaque provider data requires UTF-8 producer, format, and positive version")
+	if v.Adapter == "" || v.Kind == "" || !utf8.ValidString(v.Adapter) || !utf8.ValidString(v.Kind) || v.Version <= 0 {
+		return errors.New("opaque provider data requires UTF-8 adapter, kind, and positive version")
 	}
 	return nil
 }

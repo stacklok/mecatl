@@ -23,8 +23,8 @@ type ModelSettings struct {
 	// omits the control; zero and negative values are invalid when present.
 	MaxOutputTokens *int64 `cbor:"m,omitempty"`
 	// Options are explicit adapter-owned controls for the enclosing
-	// ModelBinding.API, retained without interpreting keys or values. At most 256
-	// immediate entries; nil and empty are equivalent.
+	// ModelBinding.APIFlavor, retained without interpreting keys or values. At most
+	// 256 immediate entries; nil and empty are equivalent.
 	Options value.Map `cbor:"o" cborlimit:"items=256"`
 }
 

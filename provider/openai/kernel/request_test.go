@@ -88,17 +88,17 @@ func buildTestRequest(t *testing.T, cfg requestFixtureConfig) modelrequest.Reque
 	}
 	api := cfg.api
 	if api == "" {
-		api = API
+		api = APIFlavor
 	}
 	model := cfg.model
 	if model == "" {
 		model = "gpt-4.1-mini"
 	}
 	if err := b.ReplaceModelBinding(sid, session.ModelBinding{
-		Route:    "test-route",
-		API:      api,
-		Model:    model,
-		Settings: cfg.settings,
+		Route:     "test-route",
+		APIFlavor: api,
+		Model:     model,
+		Settings:  cfg.settings,
 	}); err != nil {
 		t.Fatalf("ReplaceModelBinding: %v", err)
 	}
@@ -238,12 +238,12 @@ func buildTestRequest(t *testing.T, cfg requestFixtureConfig) modelrequest.Reque
 			continue
 		}
 		sel := modelrequestformat.PrivateReplaySelector{
-			SourceRoute: "test-route",
-			SourceAPI:   api,
-			SourceModel: model,
-			Producer:    item.Private.Producer,
-			Format:      item.Private.Format,
-			Version:     item.Private.Version,
+			SourceRoute:     "test-route",
+			SourceAPIFlavor: api,
+			SourceModel:     model,
+			Adapter:         item.Private.Adapter,
+			Kind:            item.Private.Kind,
+			Version:         item.Private.Version,
 		}
 		if !slices.Contains(paramsV1.PrivateReplay, sel) {
 			paramsV1.PrivateReplay = append(paramsV1.PrivateReplay, sel)
@@ -552,7 +552,7 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 		},
 	}
 
-	private := &session.OpaqueProviderData{Producer: "openai-responses", Format: "item", Version: 1, Data: []byte("opaque")}
+	private := &session.OpaqueProviderData{Adapter: "openai-responses", Kind: "item", Version: 1, Data: []byte("opaque")}
 	replayed := func(item session.ResponseItem, outcomes ...session.ToolDisposition) func(t *testing.T) modelrequest.Request {
 		return func(t *testing.T) modelrequest.Request {
 			return buildTestRequest(t, requestFixtureConfig{

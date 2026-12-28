@@ -48,7 +48,7 @@ func TestModelInteractionUnknownAcceptanceFreezesExactProposal(t *testing.T) {
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
 			run := batchRun(t, b)
-			mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+			mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 			submitBatch(t, s, b)
 			head := s.Snapshot().Head()
 			b = beginBatch(t, s)
@@ -364,7 +364,7 @@ func TestInteractionNestedAggregatePresence(t *testing.T) {
 				b := beginBatch(t, s)
 				mustBatch(t, b.Create())
 				run := batchRun(t, b)
-				mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+				mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 				submitBatch(t, s, b)
 				id := addInteractionRequest(t, s, run, nil, nil)
 				var usage *session.UsageReport
@@ -483,12 +483,12 @@ func TestInteractionEmptyOpaqueProviderDataPresenceAcrossSubmitAndLoad(t *testin
 			b := beginBatch(t, s)
 			mustBatch(t, b.Create())
 			run := batchRun(t, b)
-			mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+			mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 			submitBatch(t, s, b)
 			id := addInteractionRequest(t, s, run, nil, nil)
 			b = beginBatch(t, s)
 			mustBatch(t, b.AddModelResponse(id, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
-				{Call: &session.RequestedCall{Name: "tool", Arguments: input}, Private: &session.OpaqueProviderData{Producer: "private", Format: "envelope", Version: 4, Data: input}},
+				{Call: &session.RequestedCall{Name: "tool", Arguments: input}, Private: &session.OpaqueProviderData{Adapter: "private", Kind: "envelope", Version: 4, Data: input}},
 				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: input}}}}},
 			}}))
 			submitBatch(t, s, b)
@@ -506,7 +506,7 @@ func TestInteractionEmptyOpaqueProviderDataPresenceAcrossSubmitAndLoad(t *testin
 					}
 					inline.All()(func(int, byte) bool { t.Fatal("empty inline bytes yielded"); return true })
 					private, privatePresent := response.Items().At(0).Private()
-					if !privatePresent || private.Producer() != "private" || private.Format() != "envelope" || private.Version() != 4 || len(private.Data().Copy()) != 0 || !bytes.Equal(private.Data().Copy(), input) {
+					if !privatePresent || private.Adapter() != "private" || private.Kind() != "envelope" || private.Version() != 4 || len(private.Data().Copy()) != 0 || !bytes.Equal(private.Data().Copy(), input) {
 						t.Fatal("empty private presence or fields")
 					}
 				})
@@ -555,7 +555,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	// All reusable context is legal in create/idle batches, not just active runs.
 	mustBatch(t, b.ReplaceRootInstructions(scope, session.RootInstructions{}))
 	mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{}))
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", API: "api", Model: "model"}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", APIFlavor: "api", Model: "model"}))
 	submitBatch(t, s, b)
 	b = beginBatch(t, s)
 	run := batchRun(t, b)
@@ -616,7 +616,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 	}
 	response := session.ModelResponse{Terminal: session.ResponseTerminalError, ProviderStopReason: new("unknown/provider/reason"),
 		Items: []session.ResponseItem{
-			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("")}, {Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: []byte{0xff, 0}}}}}, Private: &session.OpaqueProviderData{Producer: "future/provider", Format: "relations", Version: 7, Data: []byte{0, 0xff}}},
+			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("")}, {Media: &session.Media{Kind: session.MediaKindImage, MIMEType: "image/example", Source: session.MediaSourceInline, InlineData: []byte{0xff, 0}}}}}, Private: &session.OpaqueProviderData{Adapter: "future/adapter", Kind: "relations", Version: 7, Data: []byte{0, 0xff}}},
 			{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("not JSON")}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal}},
 			{Call: &session.RequestedCall{Name: "unknown", Arguments: []byte{}}},
@@ -711,7 +711,7 @@ func TestModelInteractionAcceptedViewsAndReplay(t *testing.T) {
 		t.Fatal("successor did not reset request counter")
 	}
 	b = beginBatch(t, s)
-	mustBatch(t, b.AddModelResponse(third, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1}}}}))
+	mustBatch(t, b.AddModelResponse(third, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput}, Private: &session.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1}}}}))
 	mustBatch(t, b.EndRun(session.RunEndedCompleted))
 	submitBatch(t, s, b)
 	wg.Wait()

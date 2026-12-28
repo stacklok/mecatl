@@ -769,7 +769,7 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	p := newPrepared(t, inv, nil)
 	in := userRun("original")
 	in.EffectiveInput = &session.EffectiveInput{Inputs: []session.InputItem{{UserInputID: new(uint64(1))}, inlineInput("inline")}}
-	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceRoute: "r", SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}}}
+	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1}}}
 	wantUser, wantEffective := in.UserInput.Clone(), in.EffectiveInput.Clone()
 	run := startRun(t, p.rt, in)
 	b.await(t)
@@ -777,7 +777,7 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	in.UserInput.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[1].Inline.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[0].UserInputID = new(uint64(9))
-	in.Parameters.PrivateReplay[0].SourceAPI = "mutated"
+	in.Parameters.PrivateReplay[0].SourceAPIFlavor = "mutated"
 	b.open()
 	res, err := run.Wait(context.Background())
 	requireCompleted(t, p, inv, res, err)
@@ -863,7 +863,7 @@ func TestRunUsageIsBestEffort(t *testing.T) {
 func TestRunCaptureFailureClosesRun(t *testing.T) {
 	oversized := func() *session.ModelResponse {
 		r := textResponse("x")
-		r.Items[0].Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(5000)}
+		r.Items[0].Private = &session.OpaqueProviderData{Adapter: "test", Kind: "blob", Version: 1, Data: bigBytes(5000)}
 		return r
 	}
 	cases := map[string]struct {

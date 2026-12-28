@@ -107,7 +107,7 @@ func TestInteractionClosedVocabularies(t *testing.T) {
 
 func TestModelResponseCodecPreservesEmpty(t *testing.T) {
 	empty := ""
-	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "tool", Arguments: []byte("invalid JSON")}, Private: &format.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte{1, 2}}}}}
+	v := format.ModelResponse{RunID: 1, RequestID: 2, Terminal: format.ResponseTerminalNormal, ProviderStopReason: &empty, Items: []format.ResponseItem{{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: &empty}}}}, {Call: &format.RequestedCall{Name: "tool", Arguments: []byte("invalid JSON")}, Private: &format.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte{1, 2}}}}}
 	wire, err := codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestModelResponseCodecRejectsInvalidOpaqueVersions(t *testing.T) {
 			RunID:     1,
 			RequestID: 1,
 			Terminal:  format.ResponseTerminalNormal,
-			Items:     []format.ResponseItem{{Call: &format.RequestedCall{Name: "tool"}, Private: &format.OpaqueProviderData{Producer: "provider", Format: "response", Version: 1}}},
+			Items:     []format.ResponseItem{{Call: &format.RequestedCall{Name: "tool"}, Private: &format.OpaqueProviderData{Adapter: "adapter", Kind: "response", Version: 1}}},
 		}
 	}
 	if wire, err := codec.Encode(valid(), limits()); err != nil || wire == nil {

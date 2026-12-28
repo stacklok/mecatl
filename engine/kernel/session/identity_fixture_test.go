@@ -57,7 +57,7 @@ func allocatedInput(t testing.TB, run session.RunID, count uint64) session.UserI
 func allocatedRequest(t testing.TB, run session.RunID, count uint64) session.ModelRequestID {
 	t.Helper()
 	s, b := allocationBatch(t, run)
-	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	submitBatch(t, s, b)
 	var id session.ModelRequestID
 	for range count {
