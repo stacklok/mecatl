@@ -57,6 +57,9 @@ func (r *SessionRuntime) closeRunCancelled(run *Run, invoked, uninvoked []sessio
 // rejection it retries without settlement diagnostics, then falls back to the
 // minimal reserved-room bulk RunEndedLimit closeout.
 func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, primary error, invoked, uninvoked []session.RequestedCallID) (bool, error) {
+	if r.drainExpired() {
+		return false, resourcegroup.ErrGroupShuttingDown
+	}
 	runID := r.beginCloseout(run, reason, primary)
 	// explanation is non-nil whenever any call was abandoned, so it alone says
 	// whether the detailed closeout differs from the plain one.
@@ -106,6 +109,9 @@ func (r *SessionRuntime) closeRun(run *Run, reason session.RunEndedReason, prima
 // Pre-append limit rejection drops any settlement explanation, then
 // non-reserved reasons fall back to minimal bulk RunEndedLimit.
 func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, primary error) (bool, error) {
+	if r.drainExpired() {
+		return false, resourcegroup.ErrGroupShuttingDown
+	}
 	runID := r.beginCloseout(run, reason, primary)
 	explanation, _ := r.settlementAbandonment(run)
 	res, err := run.gate.Commit(func(b *session.SessionCommit) error {
@@ -129,6 +135,9 @@ func (r *SessionRuntime) closeRunBulk(run *Run, reason session.RunEndedReason, p
 // closeCaptureFailed commits a RunEndedCaptureFailed ending, falling back on
 // pre-append limit rejection: evidence + usage -> evidence -> minimal bulk.
 func (r *SessionRuntime) closeCaptureFailed(run *Run, m modelexec.Result) (bool, error) {
+	if r.drainExpired() {
+		return false, resourcegroup.ErrGroupShuttingDown
+	}
 	runID := r.beginCloseout(run, session.RunEndedCaptureFailed, modelexec.ErrCaptureFailed)
 	request := run.res.RequestID
 	purpose := run.input.UsagePurpose

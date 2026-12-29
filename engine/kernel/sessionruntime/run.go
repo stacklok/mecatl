@@ -838,7 +838,7 @@ func (r *SessionRuntime) driveStep(run *Run, st *runStep, retry bool) {
 func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 	if retry && run.closingOut {
 		r.enterRunStage(run, RunStageCloseout)
-		res, err := r.gate.Retry()
+		res, err := run.gate.Retry()
 		return r.afterCloseout(run, res, err)
 	}
 	resumeModel := retry
@@ -1041,10 +1041,11 @@ func (r *SessionRuntime) finishToolBatch(run *Run, bRes toolexec.BatchResult, er
 		}
 		run.it = it
 		return true, false, nil
-	case errors.Is(err, resourcegroup.ErrGroupShuttingDown) && r.gate.ShuttingDown():
-		// This runtime's gate already shut down, so no closeout commit can
-		// succeed. An Executor error matching ErrGroupShuttingDown while the
-		// gate is still open falls through to closeUnsettledToolBatch.
+	case errors.Is(err, resourcegroup.ErrGroupShuttingDown) && (r.gate.ShuttingDown() || r.drainExpired()):
+		// This runtime's gate already shut down or Shutdown's drain already
+		// ended, so no closeout commit should start. An Executor error matching
+		// ErrGroupShuttingDown while the gate is open and draining falls
+		// through to closeUnsettledToolBatch.
 		run.dropBatch()
 		return false, false, err
 	default:

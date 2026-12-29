@@ -267,12 +267,13 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 // Afterward, subscriptions close (their Next drains queued events then returns
 // resourcegroup.ErrGroupShuttingDown), the gate shuts down with drainCtx, and
 // Shutdown waits up to drainCtx for abandoned calls (see
-// Config.SettlementTimeout) to return. When drainCtx ends, active commit-retry
-// backoff aborts immediately and calls still waiting out their settlement grace
-// period are abandoned with AbandonShutdownDrain. If drainCtx ends with
-// unresolved or still-running abandoned work, Shutdown returns an error
-// matching sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming
-// that work or external effects stopped.
+// Config.SettlementTimeout) to return. When drainCtx ends, no new commits or
+// admissions start, active commit-retry backoff aborts immediately, and calls
+// still waiting out their settlement grace period are abandoned with
+// AbandonShutdownDrain. If drainCtx ends with unresolved or still-running
+// abandoned work, Shutdown returns an error matching
+// sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming that work
+// or external effects stopped.
 //
 // Shutdown is idempotent and returns nil on nil/zero receivers; a nil drainCtx
 // returns resourcegroup.ErrInvalid. Captured snapshots remain readable.
@@ -382,6 +383,16 @@ func (r *SessionRuntime) claimLocked() error {
 		return sessiongate.ErrBusy
 	}
 	return nil
+}
+
+// drainExpired reports whether Shutdown's drain context has already ended.
+func (r *SessionRuntime) drainExpired() bool {
+	select {
+	case <-r.drainStop:
+		return true
+	default:
+		return false
+	}
 }
 
 // --- File-private helpers ---

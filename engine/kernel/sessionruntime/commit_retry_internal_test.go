@@ -288,3 +288,27 @@ func TestFinishCommitClearsStatusOnErrAcceptedApply(t *testing.T) {
 		t.Fatalf("CommitStatusEvent = %+v; want cleared out-of-band zero metadata", ev.CommitStatus)
 	}
 }
+
+func TestDrainGateRefusesAfterDrainStop(t *testing.T) {
+	ch := make(chan struct{})
+	close(ch)
+	g := drainGate{r: &SessionRuntime{drainStop: ch}}
+
+	if _, err := g.Snapshot(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+		t.Fatalf("Snapshot() = %v; want ErrGroupShuttingDown", err)
+	}
+	authored := false
+	res, err := g.Commit(func(*session.SessionCommit) error {
+		authored = true
+		return nil
+	})
+	if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || res != (session.CommitResult{}) || authored {
+		t.Fatalf("Commit() = %+v, %v (authored=%v); want zero result, ErrGroupShuttingDown, no author call", res, err, authored)
+	}
+	if res, err := g.Retry(); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || res != (session.CommitResult{}) {
+		t.Fatalf("Retry() = %+v, %v; want zero result, ErrGroupShuttingDown", res, err)
+	}
+	if adm, err := g.Admit(context.Background()); !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || adm != nil {
+		t.Fatalf("Admit() = %v, %v; want nil, ErrGroupShuttingDown", adm, err)
+	}
+}

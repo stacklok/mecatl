@@ -1175,17 +1175,120 @@ func TestSettlementShutdownRace(t *testing.T) {
 		clock.WaitForDeadline(t, cancelAt.Add(settlementTimeout))
 		cancelDrain()
 
-		// The closeout races the gate's shutdown, so only ErrGroupShuttingDown
-		// is guaranteed: a refused closeout or a closed gate drops
-		// context.Canceled.
+		// Once the drain ends, no closeout commit starts, so the run stops
+		// done with ErrGroupShuttingDown and no CloseoutCommit or EndReason.
 		res, err := run.Wait(context.Background())
-		if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) || errors.Is(err, sessionruntime.ErrSettlementTimeout) || errors.Is(err, toolexec.ErrWorkAbandoned) {
+		if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) ||
+			errors.Is(err, session.ErrAcceptanceUnknown) ||
+			errors.Is(err, sessionruntime.ErrSettlementTimeout) ||
+			errors.Is(err, toolexec.ErrWorkAbandoned) ||
+			res.CloseoutCommit != (session.CommitResult{}) ||
+			res.EndReason != "" {
 			t.Fatalf("run = %+v, %v", res, err)
+		}
+		if st := run.Status(); st.State != sessionruntime.RunStateDone {
+			t.Fatalf("Status = %+v, want RunStateDone", st)
 		}
 		if err := receive(t, shut); !errors.Is(err, sessiongate.ErrUnresolvedWork) || !errors.Is(err, context.Canceled) {
 			t.Fatalf("Shutdown() = %v", err)
 		}
-		calls := requestedCalls(p.loaded(t, p.sid))[0]
+		s := p.loaded(t, p.sid)
+		if s.ActiveRun() != res.RunID {
+			t.Fatalf("ActiveRun() = %v, want %v (no closeout after drain expiry)", s.ActiveRun(), res.RunID)
+		}
+		calls := requestedCalls(s)[0]
+		requireWork(t, obs.await(t, false, 1), p, calls[0].RequestID().RunID(), calls[0].RequestID(), calls[0],
+			sessionruntime.AbandonedWorkTool, sessionruntime.AbandonShutdownDrain, 0)
+		zombie.open()
+		obs.await(t, true, 1)
+	})
+
+	t.Run("drain ends before model settlement timeout", func(t *testing.T) {
+		obs := newObserverLog()
+		zombie := newStuckCall()
+		p := newSettlementRuntime(t, stuckInvoker(zombie), nil, obs, nil)
+		releaseAtCleanup(t, obs, zombie.open)
+		clock := p.h.commitClock
+		run := startRun(t, p.rt, userRun("hello"))
+		waitSignal(t, zombie.entered, "Invoke entry")
+		drainCtx, cancelDrain := context.WithCancel(context.Background())
+		defer cancelDrain()
+		cancelAt := clock.Now()
+		shut := make(chan error, 1)
+		go func() { shut <- p.rt.Shutdown(drainCtx) }()
+		waitSignal(t, zombie.canceled, "Invoke cancellation")
+		clock.WaitForDeadline(t, cancelAt.Add(settlementTimeout))
+		cancelDrain()
+
+		res, err := run.Wait(context.Background())
+		if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) ||
+			errors.Is(err, session.ErrAcceptanceUnknown) ||
+			errors.Is(err, sessionruntime.ErrSettlementTimeout) ||
+			res.CloseoutCommit != (session.CommitResult{}) ||
+			res.EndReason != "" {
+			t.Fatalf("run = %+v, %v", res, err)
+		}
+		if st := run.Status(); st.State != sessionruntime.RunStateDone {
+			t.Fatalf("Status = %+v, want RunStateDone", st)
+		}
+		if err := receive(t, shut); !errors.Is(err, sessiongate.ErrUnresolvedWork) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("Shutdown() = %v", err)
+		}
+		s := p.loaded(t, p.sid)
+		if s.ActiveRun() != res.RunID {
+			t.Fatalf("ActiveRun() = %v, want %v (no closeout after drain expiry)", s.ActiveRun(), res.RunID)
+		}
+		requireWork(t, obs.await(t, false, 1), p, res.RunID, res.RequestID, session.RequestedCallID{},
+			sessionruntime.AbandonedWorkModel, sessionruntime.AbandonShutdownDrain, 0)
+		zombie.open()
+		obs.await(t, true, 1)
+	})
+
+	t.Run("cancel then drain ends before settlement timeout", func(t *testing.T) {
+		obs := newObserverLog()
+		zombie := newStuckCall()
+		inv, _ := turns(twoCalls())
+		p := newSettlementRuntime(t, inv, stuckExec(zombie), obs, nil)
+		releaseAtCleanup(t, obs, zombie.open)
+		clock := p.h.commitClock
+		run := startRun(t, p.rt, userRun("hello"))
+		waitSignal(t, zombie.entered, "Execute entry")
+		cancelAt := clock.Now()
+		if err := run.Cancel(); err != nil {
+			t.Fatalf("Cancel() = %v", err)
+		}
+		waitSignal(t, zombie.canceled, "Execute cancellation")
+		clock.WaitForDeadline(t, cancelAt.Add(settlementTimeout))
+
+		drainCtx, cancelDrain := context.WithCancel(context.Background())
+		defer cancelDrain()
+		shut := make(chan error, 1)
+		go func() { shut <- p.rt.Shutdown(drainCtx) }()
+		if err := awaitClosing(p.rt); err != nil {
+			t.Fatal(err)
+		}
+		cancelDrain()
+
+		res, err := run.Wait(context.Background())
+		if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) ||
+			errors.Is(err, session.ErrAcceptanceUnknown) ||
+			errors.Is(err, sessionruntime.ErrSettlementTimeout) ||
+			errors.Is(err, toolexec.ErrWorkAbandoned) ||
+			res.CloseoutCommit != (session.CommitResult{}) ||
+			res.EndReason != "" {
+			t.Fatalf("run = %+v, %v", res, err)
+		}
+		if st := run.Status(); st.State != sessionruntime.RunStateDone {
+			t.Fatalf("Status = %+v, want RunStateDone", st)
+		}
+		if err := receive(t, shut); !errors.Is(err, sessiongate.ErrUnresolvedWork) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("Shutdown() = %v", err)
+		}
+		s := p.loaded(t, p.sid)
+		if s.ActiveRun() != res.RunID {
+			t.Fatalf("ActiveRun() = %v, want %v (no closeout after drain expiry)", s.ActiveRun(), res.RunID)
+		}
+		calls := requestedCalls(s)[0]
 		requireWork(t, obs.await(t, false, 1), p, calls[0].RequestID().RunID(), calls[0].RequestID(), calls[0],
 			sessionruntime.AbandonedWorkTool, sessionruntime.AbandonShutdownDrain, 0)
 		zombie.open()

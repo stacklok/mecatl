@@ -206,13 +206,14 @@ func (e CommitStatusEvent) clone() CommitStatusEvent {
 }
 
 // commitOpGate returns the sessiongate.Access for a modeCommit operation,
-// wrapping r.gate with automatic retry when Config.CommitRetry is enabled.
+// wrapping r.gate with drain-expiry refusal and optional automatic retry.
 func (r *SessionRuntime) commitOpGate(op *commitOp) sessiongate.Access {
+	base := drainGate{r: r}
 	if !r.cfg.CommitRetry.enabled() {
-		return r.gate
+		return base
 	}
 	return &retryingGate{
-		base:         r.gate,
+		base:         base,
 		policy:       r.cfg.CommitRetry,
 		clock:        r.cfg.Clock,
 		ownerCtx:     r.handle.Context(),
@@ -225,13 +226,14 @@ func (r *SessionRuntime) commitOpGate(op *commitOp) sessiongate.Access {
 }
 
 // runGate returns the sessiongate.Access for one Run, wrapping r.gate with
-// automatic retry when Config.CommitRetry is enabled.
+// drain-expiry refusal and optional automatic retry.
 func (r *SessionRuntime) runGate(run *Run) sessiongate.Access {
+	base := drainGate{r: r}
 	if !r.cfg.CommitRetry.enabled() {
-		return r.gate
+		return base
 	}
 	return &retryingGate{
-		base:         r.gate,
+		base:         base,
 		policy:       r.cfg.CommitRetry,
 		clock:        r.cfg.Clock,
 		ownerCtx:     r.handle.Context(),
@@ -250,6 +252,43 @@ func (r *SessionRuntime) runGate(run *Run) sessiongate.Access {
 }
 
 // --- File-private retryingGate decorator and helpers ---
+
+// drainGate wraps SessionRuntime.gate so no new snapshot, admission, commit, or
+// retry starts once Shutdown's drain context has ended, preventing work woken
+// by drainStop from starting storage appends that race Gate.Shutdown.
+type drainGate struct {
+	r *SessionRuntime
+}
+
+var _ sessiongate.Access = drainGate{}
+
+func (g drainGate) Snapshot() (session.Snapshot, error) {
+	if g.r.drainExpired() {
+		return session.Snapshot{}, resourcegroup.ErrGroupShuttingDown
+	}
+	return g.r.gate.Snapshot()
+}
+
+func (g drainGate) Commit(author func(*session.SessionCommit) error) (session.CommitResult, error) {
+	if g.r.drainExpired() {
+		return session.CommitResult{}, resourcegroup.ErrGroupShuttingDown
+	}
+	return g.r.gate.Commit(author)
+}
+
+func (g drainGate) Retry() (session.CommitResult, error) {
+	if g.r.drainExpired() {
+		return session.CommitResult{}, resourcegroup.ErrGroupShuttingDown
+	}
+	return g.r.gate.Retry()
+}
+
+func (g drainGate) Admit(opCtx context.Context) (*sessiongate.Admission, error) {
+	if g.r.drainExpired() {
+		return nil, resourcegroup.ErrGroupShuttingDown
+	}
+	return g.r.gate.Admit(opCtx)
+}
 
 // enabled reports whether p activates automatic commit retries.
 func (p CommitRetryPolicy) enabled() bool { return p.BaseBackoff > 0 }
