@@ -283,25 +283,22 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	if drainCtx == nil {
 		return resourcegroup.ErrInvalid
 	}
-	// drainStop must close on drainCtx expiry in every phase, including while
-	// a paused batch's admitted workers drain with no active driver.
-	stop := context.AfterFunc(drainCtx, r.closeDrainStop)
-	defer stop()
 	r.mu.Lock()
+	drainLive := drainCtx.Err() == nil
 	if !r.closing {
 		r.closing = true
-		close(r.shutdownWake)
+		if drainLive {
+			close(r.shutdownWake)
+		}
 	}
-	if r.mode == modeRun && r.run != nil {
-		r.run.cancel(errRunShutdown)
+	if drainLive {
+		r.cancelRunLocked()
 	}
 	r.broadcastLocked()
 	unresolved := false
 	for r.activeLocked() {
 		if drainCtx.Err() != nil {
 			unresolved = true
-			// Close synchronously so drainStop is closed before subscriptions.
-			r.closeDrainStopLocked()
 			break
 		}
 		ch := r.stateChanged
@@ -320,9 +317,18 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	gateErr := r.gate.Shutdown(drainCtx)
 
 	r.mu.Lock()
+	// Close drainStop and cancel any still-live run only after r.gate.Shutdown
+	// has closed the gate under its lock, so work woken from settlement
+	// abandonment, retry backoff, or run cancellation cannot start a new commit
+	// that races Gate.Shutdown.
+	if drainCtx.Err() != nil {
+		r.closeDrainStopLocked()
+		r.cancelRunLocked()
+	}
 	for r.abandonedCount > 0 {
 		if drainCtx.Err() != nil {
 			unresolved = true
+			r.closeDrainStopLocked()
 			break
 		}
 		ch := r.stateChanged
@@ -454,11 +460,11 @@ func validGroup(g *resourcegroup.Group) bool {
 	return g != nil && g.GroupID() != (groupid.GroupID{})
 }
 
-// closeDrainStop closes drainStop once; it runs when Shutdown's drainCtx ends.
-func (r *SessionRuntime) closeDrainStop() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.closeDrainStopLocked()
+// cancelRunLocked cancels any run owned by r for Shutdown. r.mu must be held.
+func (r *SessionRuntime) cancelRunLocked() {
+	if r.mode == modeRun && r.run != nil {
+		r.run.cancel(errRunShutdown)
+	}
 }
 
 // closeDrainStopLocked closes drainStop once. r.mu must be held.
