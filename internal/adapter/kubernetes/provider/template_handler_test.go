@@ -20,7 +20,7 @@ import (
 )
 
 func TestAuthenticatedTemplateCatalogAndBinding(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	registry, _ := templateFixture(t, map[string]TemplateRevision{revision: {Execution: spec, Display: TemplateDisplay{Name: "Docs"}}}, revision)
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
@@ -86,7 +86,11 @@ func TestEnsureTemplateStatusConflictExhaustionPreservesWireCodeAndSafeDiagnosti
 		NewStore(dyn, "ns", profiles),
 	)
 	_, err := h.EnsureTemplate(authenticatedContext(clientID), &executionv1.EnsureTemplateRequest{
-		BindingId: "binding", Template: &executionv1.TemplateSelector{Id: "go", Revision: profiles.defaultRevision["go"]},
+		BindingId: "binding",
+		Template: &executionv1.TemplateSelector{
+			Id:       "go",
+			Revision: profiles.DefaultRevision("go"),
+		},
 		Owner: &executionv1.Owner{Issuer: "issuer", Subject: "alice"}, OperationId: "op",
 	})
 	st := status.Convert(err)
@@ -120,7 +124,11 @@ func TestEnsureTemplateUnknownBackendErrorDiagnosticIsBounded(t *testing.T) {
 		NewStore(dyn, "ns", profiles),
 	)
 	_, err := h.EnsureTemplate(authenticatedContext(clientID), &executionv1.EnsureTemplateRequest{
-		BindingId: "binding", Template: &executionv1.TemplateSelector{Id: "go", Revision: profiles.defaultRevision["go"]},
+		BindingId: "binding",
+		Template: &executionv1.TemplateSelector{
+			Id:       "go",
+			Revision: profiles.DefaultRevision("go"),
+		},
 		Owner: &executionv1.Owner{Issuer: "issuer", Subject: "alice"}, OperationId: "op",
 	})
 	if status.Code(err) != codes.Internal || len(diagnostics.records) != 1 || fmt.Sprint(diagnostics.records[0].attrs) != "[operation ensure_template reason other]" || strings.Contains(fmt.Sprint(diagnostics.records), sentinel) {

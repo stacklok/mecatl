@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,11 +18,7 @@ func TestKeepaliveGraceOutlastsTheLongestCommand(t *testing.T) {
 	}
 }
 
-func TestProviderStartupRejectsLegacyProfileConfiguration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "profiles.yaml")
-	if err := os.WriteFile(path, []byte("profiles:\n  go: {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func TestProviderStartupRequiresTheTemplatesConfigMap(t *testing.T) {
 	oldFlags, oldArgs := flag.CommandLine, os.Args
 	t.Cleanup(func() { flag.CommandLine, os.Args = oldFlags, oldArgs })
 	flag.CommandLine = flag.NewFlagSet("execution-provider-test", flag.ContinueOnError)
@@ -32,14 +27,13 @@ func TestProviderStartupRejectsLegacyProfileConfiguration(t *testing.T) {
 		"--namespace=ns",
 		"--executor-service-account=executor",
 		"--security-manifest-configmap=security-manifest",
-		"--templates=" + path,
 		"--executor-client-uri=spiffe://mecatl.test/provider",
 		"--executor-ca-secret=roots",
 		"--executor-trust-configmap=trust",
 		"--executor-image=" + testExecutorImage,
 	}
-	if err := run(); err == nil || !strings.Contains(err.Error(), "decode execution templates") {
-		t.Fatalf("legacy operator config was accepted or reached Kubernetes: %v", err)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "required identity") {
+		t.Fatalf("provider started without a templates ConfigMap: %v", err)
 	}
 }
 
@@ -74,7 +68,7 @@ func TestProviderPolicyRecheckInterval(t *testing.T) {
 			"--namespace=ns",
 			"--executor-service-account=executor",
 			"--security-manifest-configmap=security-manifest",
-			"--templates=" + filepath.Join(t.TempDir(), "missing.yaml"),
+			"--templates-configmap=templates",
 			"--executor-client-uri=spiffe://mecatl.test/provider",
 			"--executor-ca-secret=roots",
 			"--executor-trust-configmap=trust",

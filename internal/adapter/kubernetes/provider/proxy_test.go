@@ -122,7 +122,7 @@ func executorRequest(rc *executionv1.RequestContext) *executorv1.RequestContext 
 
 func proxyProfiles(opts proxyOptions) *Profiles {
 	profiles := testProfiles()
-	profile := profiles.byName["go"]
+	profile := profiles.current().byName["go"]
 	if opts.maxFileBytes > 0 {
 		profile.Spec.MaxFileBytes = opts.maxFileBytes
 	}
@@ -134,10 +134,10 @@ func proxyProfiles(opts proxyOptions) *Profiles {
 		panic(err)
 	}
 	profile.Digest = templateDigest(revision)
-	profiles.revisions["go"] = map[string]resolvedProfile{revision: profile}
-	profiles.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
-	profiles.retention["go"] = map[string]WorkspaceRetention{revision: WorkspaceRetain}
-	profiles.defaultRevision["go"], profiles.byName["go"] = revision, profile
+	profiles.current().revisions["go"] = map[string]resolvedProfile{revision: profile}
+	profiles.current().eligibility["go"] = map[string]TemplatePolicy{revision: {}}
+	profiles.current().retention["go"] = map[string]WorkspaceRetention{revision: WorkspaceRetain}
+	profiles.current().defaultRevision["go"], profiles.current().byName["go"] = revision, profile
 	return profiles
 }
 
@@ -162,7 +162,7 @@ func newProxyFixture(t *testing.T, opts proxyOptions) *proxyFixture {
 		PodUID:      pin.PodUID,
 	})
 	profiles := proxyProfiles(opts)
-	setTestRecipe(env, profiles.byName["go"].Spec)
+	setTestRecipe(env, profiles.current().byName["go"].Spec)
 	if opts.mutate != nil {
 		opts.mutate(env)
 	}

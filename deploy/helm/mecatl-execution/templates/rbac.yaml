@@ -27,6 +27,10 @@ rules:
   resources: ["configmaps"]
   resourceNames: [{{ include "mecatl-execution.securityManifestConfigMap" . | quote }}]
   verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: [{{ printf "%s-templates" (include "mecatl-execution.fullname" .) | quote }}]
+  verbs: ["get", "list", "watch"]
 {{- /* Legacy capacity ledgers, read and deleted once migrated to slot Leases. */}}
 - apiGroups: [""]
   resources: ["configmaps"]

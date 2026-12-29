@@ -64,7 +64,7 @@ func newRetireFixture(t *testing.T, profiles *Profiles, ready bool) *retireFixtu
 		owner,
 		"binding",
 		"go",
-		profiles.defaultRevision["go"],
+		profiles.DefaultRevision("go"),
 		"fp",
 		"create",
 		nil,
@@ -380,10 +380,10 @@ func unreferencedReconciler(
 func TestUnreferencedRetirementBlockers(t *testing.T) {
 	now := time.Now().UTC()
 	revoked := retentionProfiles(WorkspaceDelete)
-	revoked.eligibility["go"][revoked.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	revokeDefault(revoked)
 	missing := retentionProfiles(WorkspaceDelete)
-	delete(missing.revisions, "go")
-	missing.retention = nil
+	delete(missing.current().revisions, "go")
+	missing.current().retention = nil
 	deleting := retentionProfiles(WorkspaceDelete)
 	fenced := func(o *unstructured.Unstructured) {
 		_ = unstructured.SetNestedField(o.Object, fenceUnknown, "status", "fenceState")

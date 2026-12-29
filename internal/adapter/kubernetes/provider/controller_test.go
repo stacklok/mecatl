@@ -101,9 +101,9 @@ func TestExecutorAppliesAndValidatesProfileScheduling(t *testing.T) {
 	profile.Spec.Tolerations = []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpEqual, Value: "build", Effect: corev1.TaintEffectNoSchedule}, {Key: "drain", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoExecute, TolerationSeconds: &seconds}}
 	revision := fixtureRevision(t, profile.Spec)
 	profile.Digest = "sha256:" + revision[3:]
-	profiles.revisions["go"] = map[string]resolvedProfile{revision: profile}
-	profiles.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
-	profiles.defaultRevision["go"] = revision
+	profiles.current().revisions["go"] = map[string]resolvedProfile{revision: profile}
+	profiles.current().eligibility["go"] = map[string]TemplatePolicy{revision: {}}
+	profiles.current().defaultRevision["go"] = revision
 	setTestRecipe(env, profile.Spec)
 	k := kubefake.NewSimpleClientset()
 	r := NewReconciler(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env), k, "ns", profiles)
@@ -214,9 +214,9 @@ func TestExecutorPullIdentity(t *testing.T) {
 	profile.Spec.ImagePullSecrets = []string{"registry-one", "registry.two"}
 	revision := fixtureRevision(t, profile.Spec)
 	profile.Digest = "sha256:" + revision[3:]
-	profiles.revisions["go"] = map[string]resolvedProfile{revision: profile}
-	profiles.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
-	profiles.defaultRevision["go"] = revision
+	profiles.current().revisions["go"] = map[string]resolvedProfile{revision: profile}
+	profiles.current().eligibility["go"] = map[string]TemplatePolicy{revision: {}}
+	profiles.current().defaultRevision["go"] = revision
 	setTestRecipe(env, profile.Spec)
 	d := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 	k := kubefake.NewSimpleClientset()
@@ -296,7 +296,13 @@ func TestExecutorPullTemplateRevisionMismatchDoesNotAllocate(t *testing.T) {
 			}
 			env := testEnvironment()
 			env.SetFinalizers([]string{environmentFinalizer})
-			if err := unstructured.SetNestedField(env.Object, original.defaultRevision["go"], "spec", "templateRevision"); err != nil {
+			err := unstructured.SetNestedField(
+				env.Object,
+				original.DefaultRevision("go"),
+				"spec",
+				"templateRevision",
+			)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if err := unstructured.SetNestedField(env.Object, old.Digest, "spec", "templateDigest"); err != nil {
@@ -308,7 +314,11 @@ func TestExecutorPullTemplateRevisionMismatchDoesNotAllocate(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := d.Resource(ExecutionEnvironmentGVR).Namespace("ns").Get(t.Context(), env.GetName(), metav1.GetOptions{})
-			if err != nil || conditionTrue(got, "Ready") || textNested(got.Object, "status", "pod", "uid") != "" || textNested(got.Object, "spec", "templateDigest") != old.Digest || textNested(got.Object, "spec", "templateRevision") != original.defaultRevision["go"] {
+			if err != nil || conditionTrue(got, "Ready") ||
+				textNested(got.Object, "status", "pod", "uid") != "" ||
+				textNested(got.Object, "spec", "templateDigest") != old.Digest ||
+				textNested(got.Object, "spec", "templateRevision") !=
+					original.DefaultRevision("go") {
 				t.Fatalf("old profile was adopted or changed: %v: %v", got, err)
 			}
 			pods, err := k.CoreV1().Pods("ns").List(t.Context(), metav1.ListOptions{})
@@ -663,12 +673,12 @@ func TestStartupIgnoresLegacyOperationLease(t *testing.T) {
 }
 func TestProfilePreflightSkipsUnusedHistoricalClass(t *testing.T) {
 	registry := testProfiles()
-	revision := registry.defaultRevision["go"]
-	historical := registry.revisions["go"][revision]
+	revision := registry.DefaultRevision("go")
+	historical := registry.current().revisions["go"][revision]
 	historical.Spec.RuntimeClassName = "retired-runtime"
 	historical.Spec.StorageClass = "retired-storage"
-	registry.revisions["go"]["historical"] = historical
-	registry.eligibility["go"]["historical"] = TemplatePolicy{Deprecated: true}
+	registry.current().revisions["go"]["historical"] = historical
+	registry.current().eligibility["go"]["historical"] = TemplatePolicy{Deprecated: true}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{ExecutionEnvironmentGVR: "ExecutionEnvironmentList"})
 	if err := NewReconciler(client, profileResourceClient(), "ns", registry).preflightProfiles(t.Context()); err != nil {
 		t.Fatalf("unused history prevented startup: %v", err)
@@ -685,11 +695,11 @@ func TestProfilePreflightDeduplicatesClassesAfterValidatingEveryAllocation(t *te
 	for _, failure := range []string{"", "runtimeclasses", "storageclasses", "templateDigest"} {
 		t.Run("failure="+failure, func(t *testing.T) {
 			registry := testProfiles()
-			historical := registry.byName["go"]
+			historical := registry.current().byName["go"]
 			historical.Spec.RuntimeClassName = "retired-runtime"
 			historical.Spec.StorageClass = "retired-storage"
-			registry.revisions["go"]["historical"] = historical
-			registry.eligibility["go"]["historical"] = TemplatePolicy{Deprecated: true}
+			registry.current().revisions["go"]["historical"] = historical
+			registry.current().eligibility["go"]["historical"] = TemplatePolicy{Deprecated: true}
 			objects := make([]runtime.Object, 1000)
 			for i := range objects {
 				env := testEnvironment()
@@ -793,7 +803,7 @@ func TestRevokedTemplateStopsExecutorWithoutDeletingRetainedPVC(t *testing.T) {
 	env := testEnvironment()
 	env.SetFinalizers([]string{environmentFinalizer})
 	registry := testProfiles()
-	registry.eligibility["go"][registry.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+	revokeDefault(registry)
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "executor-test", Namespace: "ns", UID: types.UID("pod-uid"), OwnerReferences: []metav1.OwnerReference{{APIVersion: env.GetAPIVersion(), Kind: env.GetKind(), Name: env.GetName(), UID: env.GetUID(), Controller: new(true)}}}}
 	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "workspace-test", Namespace: "ns"}}
 	if err := unstructured.SetNestedField(env.Object, "pod-uid", "status", "pod", "uid"); err != nil {
@@ -833,19 +843,20 @@ func testProfiles() *Profiles {
 	}
 	profile.Spec = spec
 	profile.Digest = "sha256:" + strings.TrimPrefix(revision, "v1-")
-	return &Profiles{
-		byName:                 map[string]resolvedProfile{"go": profile},
-		defaultRevision:        map[string]string{"go": revision},
-		revisions:              map[string]map[string]resolvedProfile{"go": {revision: profile}},
-		eligibility:            map[string]map[string]TemplatePolicy{"go": {revision: {}}},
-		capacityLimit:          map[string]int{"go": 100},
-		executorServiceAccount: "test-mecatl-execution-executor",
-		executorTrust:          testExecutorTrust(),
-		executorImage:          testExecutorImage,
+	p := newProfiles(&templateCatalog{
+		byName:          map[string]resolvedProfile{"go": profile},
+		defaultRevision: map[string]string{"go": revision},
+		revisions:       map[string]map[string]resolvedProfile{"go": {revision: profile}},
+		eligibility:     map[string]map[string]TemplatePolicy{"go": {revision: {}}},
+		capacityLimit:   map[string]int{"go": 100},
 		retention: map[string]map[string]WorkspaceRetention{
 			"go": {revision: WorkspaceRetain},
 		},
-	}
+	})
+	p.executorServiceAccount = "test-mecatl-execution-executor"
+	p.executorTrust = testExecutorTrust()
+	p.executorImage = testExecutorImage
+	return p
 }
 
 const testExecutorImage = "registry.test/mecatl-executor@sha256:" +
@@ -876,7 +887,7 @@ func testPodInputs(profiles *Profiles, pod *corev1.Pod) executorPodInputs {
 }
 func testEnvironment() *unstructured.Unstructured {
 	registry := testProfiles()
-	revision := registry.defaultRevision["go"]
+	revision := registry.DefaultRevision("go")
 	return &unstructured.Unstructured{
 		Object: map[string]any{
 			"apiVersion": "execution.mecatl.dev/v1alpha1",
@@ -890,10 +901,10 @@ func testEnvironment() *unstructured.Unstructured {
 				"schemaVersion":    int64(3),
 				"templateID":       "go",
 				"templateRevision": revision,
-				"templateDigest":   registry.byName["go"].Digest,
+				"templateDigest":   registry.current().byName["go"].Digest,
 				"revision":         "rev",
 				"desired":          "Active",
-			}, registry.byName["go"].Spec),
+			}, registry.current().byName["go"].Spec),
 			"status": map[string]any{
 				"schemaVersion": int64(3),
 				"epoch":         int64(1),
@@ -902,4 +913,9 @@ func testEnvironment() *unstructured.Unstructured {
 			},
 		},
 	}
+}
+
+func revokeDefault(p *Profiles) {
+	c := p.current()
+	c.eligibility["go"][c.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
 }

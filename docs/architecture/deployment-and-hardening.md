@@ -101,7 +101,11 @@ state; the provider migrates legacy `slots.json` ledgers at startup and fails
 closed on a malformed one. Namespace
 ResourceQuota budgets are explicit operator configuration, or operator-owned
 when `resourceGovernance.enabled` is false. The combined template/history
-ConfigMap has a Kubernetes 1 MiB data limit. The selectable catalog remains
+ConfigMap has a Kubernetes 1 MiB data limit. Providers read and watch it
+through the API and swap in each valid version atomically, so replicas converge
+within seconds; an invalid or deleted ConfigMap keeps the last valid snapshot.
+A revision missing from a replica's snapshot is refused for validation and
+creation with a retryable error. The selectable catalog remains
 bounded to 64 items while retained-only history is bounded by storage bytes.
 Each environment snapshots its recipe in immutable `spec.recipe`; the provider
 rehashes it against `templateDigest` before every use and fences a mismatch. A

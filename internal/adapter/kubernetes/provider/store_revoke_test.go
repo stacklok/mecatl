@@ -78,9 +78,9 @@ func TestProfileEnvironmentAdmissionLimit(t *testing.T) {
 	env := lifecycleEnvironment(time.Now().UTC())
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{ExecutionEnvironmentGVR: "ExecutionEnvironmentList"}, env)
 	profiles := testProfiles()
-	profile := profiles.byName["go"]
-	profiles.capacityLimit["go"] = 1
-	profiles.revisions["go"][profiles.defaultRevision["go"]] = profile
+	profile := profiles.current().byName["go"]
+	profiles.current().capacityLimit["go"] = 1
+	profiles.current().revisions["go"][profiles.DefaultRevision("go")] = profile
 	store := NewStore(client, "ns", profiles).WithKubeClient(
 		kubernetesfake.NewSimpleClientset(),
 	)
@@ -92,7 +92,7 @@ func TestProfileEnvironmentAdmissionLimit(t *testing.T) {
 		owner,
 		"new-binding",
 		"go",
-		profiles.defaultRevision["go"],
+		profiles.DefaultRevision("go"),
 		"new-fingerprint",
 		"new-operation",
 		nil,
@@ -130,7 +130,7 @@ func unpinnedRunFixture(epoch, generation uint64) *unstructured.Unstructured {
 				"clientHash":    hashText("client"),
 				"templateID":    "go",
 				"desired":       "Active",
-			}, testProfiles().byName["go"].Spec),
+			}, testProfiles().current().byName["go"].Spec),
 			"status": map[string]any{
 				"schemaVersion":   int64(3),
 				"epoch":           int64(epoch),

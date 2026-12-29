@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -220,11 +219,9 @@ func specRevoked(env *unstructured.Unstructured) bool {
 
 // catalogRevokes reports the operator's revocation; a missing revision is not one.
 func (p *Profiles) catalogRevokes(env *unstructured.Unstructured) bool {
-	if p == nil {
-		return false
-	}
 	id := textNested(env.Object, "spec", "templateID")
-	return p.eligibility[id][textNested(env.Object, "spec", "templateRevision")].Revoked
+	revision := textNested(env.Object, "spec", "templateRevision")
+	return p.current().eligibility[id][revision].Revoked
 }
 
 // revoked is sticky: the catalog issues revocation and spec.revoked keeps it.
@@ -267,10 +264,11 @@ func (p *Profiles) usableRecipe(env *unstructured.Unstructured) (resolvedProfile
 func (p *Profiles) workspaceRetention(env *unstructured.Unstructured) WorkspaceRetention {
 	id := textNested(env.Object, "spec", "templateID")
 	revision := textNested(env.Object, "spec", "templateRevision")
-	if _, ok := p.getRevision(id, revision); !ok || p.retention[id][revision] == "" {
+	c := p.current()
+	if _, ok := c.getRevision(id, revision); !ok || c.retention[id][revision] == "" {
 		return WorkspaceRetain
 	}
-	return p.retention[id][revision]
+	return c.retention[id][revision]
 }
 
 func (p *Profiles) declaresWorkspaceDelete(env *unstructured.Unstructured) bool {
@@ -286,20 +284,16 @@ type templateHistory struct {
 	Definitions map[string]map[string]ProfileSpec `yaml:"definitions"`
 }
 
-// LoadHistory reads the chart's retained lifetime.json so environments created
-// without spec.recipe can be backfilled once. Every entry must match its key;
-// validation is deferred to use, so a tightened release still starts.
-func (p *Profiles) LoadHistory(path string) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("read execution template history: %w", err)
-	}
+// parseHistory lets environments created without spec.recipe be backfilled
+// once. Every entry must match its key; validation is deferred to use, so a
+// tightened release still starts.
+func parseHistory(b []byte) (map[string]map[string]ProfileSpec, error) {
 	if len(b) > 1<<20 {
-		return errors.New("execution template history exceeds 1 MiB")
+		return nil, errors.New("execution template history exceeds 1 MiB")
 	}
 	var h templateHistory
 	if err := yaml.Unmarshal(b, &h); err != nil {
-		return fmt.Errorf("decode execution template history: %w", err)
+		return nil, fmt.Errorf("decode execution template history: %w", err)
 	}
 	history := make(map[string]map[string]ProfileSpec, len(h.Definitions))
 	for id, revisions := range h.Definitions {
@@ -307,21 +301,21 @@ func (p *Profiles) LoadHistory(path string) error {
 		for revision, spec := range revisions {
 			want, err := CanonicalTemplateRevision(spec)
 			if err != nil || want != revision {
-				return fmt.Errorf("execution template history %q has a non-canonical revision", id)
+				return nil, fmt.Errorf(
+					"execution template history %q has a non-canonical revision",
+					id,
+				)
 			}
 			history[id][revision] = spec
 		}
 	}
-	p.history = history
-	return nil
+	return history, nil
 }
 
 func (p *Profiles) historyRecipe(env *unstructured.Unstructured) (ProfileSpec, bool) {
-	if p == nil {
-		return ProfileSpec{}, false
-	}
 	revision := textNested(env.Object, "spec", "templateRevision")
-	spec, ok := p.history[textNested(env.Object, "spec", "templateID")][revision]
+	id := textNested(env.Object, "spec", "templateID")
+	spec, ok := p.current().history[id][revision]
 	return spec, ok && templateDigest(revision) == textNested(env.Object, "spec", "templateDigest")
 }
 

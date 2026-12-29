@@ -92,7 +92,7 @@ func requireExhausted(t *testing.T, err error) {
 func ensureBinding(store *Store, profiles *Profiles, binding, id, revision string) error {
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
 	if revision == "" {
-		revision = profiles.defaultRevision[id]
+		revision = profiles.current().defaultRevision[id]
 	}
 	_, err := store.EnsurePendingOwnedRevision(
 		context.Background(),
@@ -287,13 +287,14 @@ func TestAmbiguousEnvironmentCreateFailureRetainsProfileSlot(t *testing.T) {
 func TestCompetingTemplateBindingReleasesLosingReservation(t *testing.T) {
 	profiles := testProfiles()
 	const other = "python"
-	profiles.revisions[other] = map[string]resolvedProfile{
-		profiles.defaultRevision["go"]: profiles.byName["go"],
+	profiles.current().revisions[other] = map[string]resolvedProfile{
+		profiles.DefaultRevision("go"): profiles.current().byName["go"],
 	}
-	profiles.eligibility[other] = map[string]TemplatePolicy{profiles.defaultRevision["go"]: {}}
-	profiles.byName[other] = profiles.byName["go"]
-	profiles.defaultRevision[other] = profiles.defaultRevision["go"]
-	profiles.capacityLimit["go"], profiles.capacityLimit[other] = 1, 1
+	catalog := profiles.current()
+	catalog.eligibility[other] = map[string]TemplatePolicy{profiles.DefaultRevision("go"): {}}
+	profiles.current().byName[other] = profiles.current().byName["go"]
+	profiles.current().defaultRevision[other] = profiles.DefaultRevision("go")
+	profiles.current().capacityLimit["go"], profiles.current().capacityLimit[other] = 1, 1
 	d := environmentClient()
 	kube := kubefake.NewSimpleClientset()
 	store := NewStore(d, "ns", profiles).WithKubeClient(kube)
@@ -330,9 +331,9 @@ func TestConcurrentProfileReservationsEnforceHardLimit(t *testing.T) {
 	d := environmentClient()
 	kube := kubefake.NewSimpleClientset()
 	profiles := testProfiles()
-	profiles.capacityLimit["go"] = 1
-	profiles.revisions["go"]["v1-other-revision"] = profiles.byName["go"]
-	profiles.eligibility["go"]["v1-other-revision"] = TemplatePolicy{}
+	profiles.current().capacityLimit["go"] = 1
+	profiles.current().revisions["go"]["v1-other-revision"] = profiles.current().byName["go"]
+	profiles.current().eligibility["go"]["v1-other-revision"] = TemplatePolicy{}
 	results := make(chan error, 2)
 	for i, revision := range []string{"", "v1-other-revision"} {
 		store := NewStore(d, "ns", profiles).WithKubeClient(kube)

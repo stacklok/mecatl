@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -511,4 +512,12 @@ func TestExecutorCAKeyMaterialWarnsWithoutBlockingThePod(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (d *recordedDiagnostics) logged(fragment string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.ContainsFunc(d.records, func(r string) bool {
+		return strings.Contains(r, fragment)
+	})
 }

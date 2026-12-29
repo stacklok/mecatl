@@ -90,14 +90,14 @@ func TestExecutionEnvironmentSchemaAdmission(t *testing.T) {
 			o["spec"].(map[string]any)["admittedCapabilities"] = []any{"filesystem", "shell"}
 		}, false},
 		{"recipe", func(o map[string]any) {
-			spec, seconds := testProfiles().byName["go"].Spec, int64(5)
+			spec, seconds := testProfiles().current().byName["go"].Spec, int64(5)
 			scheduled(&spec, &seconds)
 			recipe, _ := recipeObject(spec)
 			o["spec"].(map[string]any)[recipeField] = recipe
 			o["spec"].(map[string]any)[revokedField] = true
 		}, true},
 		{"recipe-missing-field", func(o map[string]any) {
-			recipe, _ := recipeObject(testProfiles().byName["go"].Spec)
+			recipe, _ := recipeObject(testProfiles().current().byName["go"].Spec)
 			delete(recipe, "image")
 			o["spec"].(map[string]any)[recipeField] = recipe
 		}, false},
@@ -316,11 +316,11 @@ func TestExecutionEnvironmentRecipeAndRevocationTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	validator := cel.NewValidator(structural, true, 1_000_000)
-	recipe, err := recipeObject(testProfiles().byName["go"].Spec)
+	recipe, err := recipeObject(testProfiles().current().byName["go"].Spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, _ := recipeObject(testProfiles().byName["go"].Spec)
+	changed, _ := recipeObject(testProfiles().current().byName["go"].Spec)
 	changed["storageSize"] = "2Gi"
 	object := func(recipe map[string]any, revoked any) map[string]any {
 		spec := map[string]any{"desired": "Active"}

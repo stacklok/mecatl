@@ -758,8 +758,8 @@ func setRotationServerSource(t *testing.T, ctx context.Context, kubeconfig, secr
 	if secret != "execution-security" && secret != "execution-security-rotation" {
 		t.Fatal("unexpected rotation Secret")
 	}
-	patch := `[{"op":"test","path":"/spec/template/spec/volumes/1/name","value":"security"},` +
-		`{"op":"replace","path":"/spec/template/spec/volumes/1/projected/sources/0/secret/name",` +
+	patch := `[{"op":"test","path":"/spec/template/spec/volumes/0/name","value":"security"},` +
+		`{"op":"replace","path":"/spec/template/spec/volumes/0/projected/sources/0/secret/name",` +
 		`"value":"` + secret + `"}]`
 	runKubectl(t, ctx, kubeconfig, "patch", "deployment/mecatl-execution", "-n", namespace, "--type=json", "-p", patch)
 	runKubectl(t, ctx, kubeconfig, "rollout", "status", "deployment/mecatl-execution", "-n", namespace, "--timeout=240s")

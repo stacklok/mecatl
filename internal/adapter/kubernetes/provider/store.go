@@ -31,7 +31,8 @@ const (
 	environmentNotFoundMessage = "environment not found"
 	currentSchemaVersion       = int64(3)
 	transitioningMessage       = "environment is transitioning"
-	templateRevokedMessage     = "execution template revoked or missing"
+	templateRevokedMessage     = "execution template revoked"
+	templateUnknownMessage     = "execution template revision is not in this provider's catalog yet"
 	operationIDField           = "operationID"
 	activeDesired              = "Active"
 )
@@ -150,9 +151,10 @@ func (s *Store) ensurePending(
 	if !apierrors.IsNotFound(err) {
 		return Allocation{}, fmt.Errorf("get execution environment: %w", err)
 	}
-	p, ok := s.profiles.selectRevision(profile, templateRevision)
-	if !ok {
-		return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: "execution template not found"}
+	catalog := s.profiles.current()
+	p, err := catalog.selectable(profile, templateRevision)
+	if err != nil {
+		return Allocation{}, err
 	}
 	admitted, err := admitCapabilities(requested, p.Spec.Capabilities)
 	if err != nil {
@@ -166,7 +168,7 @@ func (s *Store) ensurePending(
 	if err != nil {
 		return Allocation{}, err
 	}
-	limit := s.profiles.capacity(profile)
+	limit := catalog.capacityLimit[profile]
 	if s.kube != nil {
 		if err := s.slots().reserve(ctx, profile, name, limit); err != nil {
 			return Allocation{}, err

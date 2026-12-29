@@ -33,7 +33,7 @@ func TestAcquireRunAndRevokeUseResourceVersionCAS(t *testing.T) {
 				"clientHash":    hashText("client"),
 				"templateID":    "go",
 				"desired":       "Active",
-			}, testProfiles().byName["go"].Spec),
+			}, testProfiles().current().byName["go"].Spec),
 			"status": map[string]any{
 				"schemaVersion":   int64(3),
 				"epoch":           int64(1),

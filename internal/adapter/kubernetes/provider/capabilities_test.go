@@ -18,7 +18,7 @@ import (
 var bothCapabilities = []string{CapabilityFilesystem, CapabilityForegroundCommand}
 
 func TestTemplateCapabilitiesCanonicalRevision(t *testing.T) {
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	canonical, err := json.Marshal(spec)
 	const encoded = `"capabilities":["filesystem","foreground-command"]`
 	if err != nil || !strings.Contains(string(canonical), encoded) {
@@ -65,7 +65,8 @@ func TestLoadTemplatesValidatesCapabilities(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := p.byName["go"].Spec.Capabilities; !slices.Equal(got, bothCapabilities) {
+			got := p.current().byName["go"].Spec.Capabilities
+			if !slices.Equal(got, bothCapabilities) {
 				t.Fatalf("capabilities %v", got)
 			}
 		})
@@ -74,7 +75,7 @@ func TestLoadTemplatesValidatesCapabilities(t *testing.T) {
 
 func loadDeclaredCapabilities(t *testing.T, declared any) (*Profiles, error) {
 	t.Helper()
-	spec := testProfiles().byName["go"].Spec
+	spec := testProfiles().current().byName["go"].Spec
 	revision := fixtureRevision(t, spec)
 	spec.Capabilities = nil
 	encoded, err := yaml.Marshal(spec)
@@ -108,7 +109,7 @@ func loadDeclaredCapabilities(t *testing.T, declared any) (*Profiles, error) {
 func TestTemplateEndpointsReportDeclaredCapabilities(t *testing.T) {
 	const clientID = "spiffe://cluster/ns/allowed"
 	profiles := testProfiles()
-	revision := profiles.defaultRevision["go"]
+	revision := profiles.DefaultRevision("go")
 	h := NewHandler(HandlerConfig{Clients: map[string]ClientPolicy{
 		clientID: {MayAttestOwner: true, ExecutionTemplates: []string{"go"}},
 	}}, NewStore(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), "ns", profiles))
@@ -128,8 +129,8 @@ func TestTemplateEndpointsReportDeclaredCapabilities(t *testing.T) {
 	}
 	check(bothCapabilities)
 	// Bypasses load validation to prove both endpoints read the declared field.
-	resolved := profiles.revisions["go"][revision]
+	resolved := profiles.current().revisions["go"][revision]
 	resolved.Spec.Capabilities = []string{CapabilityFilesystem}
-	profiles.revisions["go"][revision] = resolved
+	profiles.current().revisions["go"][revision] = resolved
 	check([]string{CapabilityFilesystem})
 }

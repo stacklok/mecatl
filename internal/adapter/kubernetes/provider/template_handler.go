@@ -39,13 +39,14 @@ func templateAllowed(c authenticatedClient, id string) bool {
 // CatalogTemplates returns all selectable template revisions.
 func (s *Store) CatalogTemplates() []*executionv1.TemplateCatalogItem {
 	var items []*executionv1.TemplateCatalogItem
-	for id, revisions := range s.profiles.revisions {
+	catalog := s.profiles.current()
+	for id, revisions := range catalog.revisions {
 		for revision := range revisions {
-			profile, ok := s.profiles.selectRevision(id, revision)
+			profile, ok := catalog.selectRevision(id, revision)
 			if !ok {
 				continue
 			}
-			display := s.profiles.catalog[id][revision]
+			display := catalog.display[id][revision]
 			raw, _ := json.Marshal(display) // validated at load, JSON encoding cannot fail
 			sum := sha256.Sum256(raw)
 			extensions := make(map[string]string)
@@ -75,9 +76,9 @@ func (s *Store) CatalogTemplates() []*executionv1.TemplateCatalogItem {
 
 // ValidateTemplate resolves one exact selectable template revision.
 func (s *Store) ValidateTemplate(_ context.Context, id, revision string) (Profile, error) {
-	p, ok := s.profiles.selectRevision(id, revision)
-	if !ok {
-		return Profile{}, &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: "execution template not found"}
+	p, err := s.profiles.current().selectable(id, revision)
+	if err != nil {
+		return Profile{}, err
 	}
 	return Profile{
 		Name:               id,

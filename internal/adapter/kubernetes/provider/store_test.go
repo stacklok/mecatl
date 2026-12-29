@@ -123,7 +123,7 @@ func TestRenewRunRejectsExpiredClaimAtBoundary(t *testing.T) {
 				"clientHash":    hashText("client"),
 				"templateID":    "go",
 				"desired":       "Active",
-			}, testProfiles().byName["go"].Spec),
+			}, testProfiles().current().byName["go"].Spec),
 			"status": map[string]any{
 				"schemaVersion":   int64(3),
 				"epoch":           int64(7),
@@ -174,7 +174,7 @@ func TestRenewRunReplaysExactOperationWithoutExtendingLease(t *testing.T) {
 				"clientHash":    hashText("client"),
 				"templateID":    "go",
 				"desired":       "Active",
-			}, testProfiles().byName["go"].Spec),
+			}, testProfiles().current().byName["go"].Spec),
 			"status": map[string]any{
 				"schemaVersion":   int64(3),
 				"epoch":           int64(7),
@@ -224,13 +224,13 @@ func TestRenewRunReplaysExactOperationWithoutExtendingLease(t *testing.T) {
 func TestStoreEnsureUsesStableLookupAndRejectsFingerprintDrift(t *testing.T) {
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	profiles := testProfiles()
-	other := profiles.byName["go"]
+	other := profiles.current().byName["go"]
 	other.Spec.Image = "example@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	otherRevision := fixtureRevision(t, other.Spec)
 	other.Digest = "sha256:" + otherRevision[3:]
-	profiles.revisions["other"] = map[string]resolvedProfile{otherRevision: other}
-	profiles.eligibility["other"] = map[string]TemplatePolicy{otherRevision: {}}
-	profiles.defaultRevision["other"] = otherRevision
+	profiles.current().revisions["other"] = map[string]resolvedProfile{otherRevision: other}
+	profiles.current().eligibility["other"] = map[string]TemplatePolicy{otherRevision: {}}
+	profiles.current().defaultRevision["other"] = otherRevision
 	s := NewStore(client, "ns", profiles)
 	ctx := context.Background()
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
@@ -241,7 +241,7 @@ func TestStoreEnsureUsesStableLookupAndRejectsFingerprintDrift(t *testing.T) {
 		owner,
 		"binding",
 		"go",
-		profiles.defaultRevision["go"],
+		profiles.DefaultRevision("go"),
 		"fp1",
 		"op",
 		nil,
@@ -256,7 +256,7 @@ func TestStoreEnsureUsesStableLookupAndRejectsFingerprintDrift(t *testing.T) {
 		owner,
 		"binding",
 		"go",
-		profiles.defaultRevision["go"],
+		profiles.DefaultRevision("go"),
 		"fp1",
 		"op",
 		nil,

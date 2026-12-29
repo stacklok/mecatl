@@ -139,6 +139,14 @@ func (r *Reconciler) preflightProfiles(ctx context.Context) error {
 		runtimeClasses = append(runtimeClasses, spec.RuntimeClassName)
 		storageClasses = append(storageClasses, spec.StorageClass)
 	}
+	return r.checkClusterResources(ctx, runtimeClasses, storageClasses)
+}
+
+func (r *Reconciler) checkClusterResources(
+	ctx context.Context,
+	runtimeClasses []string,
+	storageClasses []string,
+) error {
 	slices.Sort(runtimeClasses)
 	slices.Sort(storageClasses)
 	for _, name := range slices.Compact(runtimeClasses) {
@@ -196,6 +204,40 @@ func (r *Reconciler) ReadinessReason() string {
 		return "controller-cache-unavailable"
 	}
 	return "controller-starting"
+}
+
+const catalogClassCheckTimeout = 10 * time.Second
+
+// EnqueueAll requeues every cached environment so a catalog change reaches
+// revocation and workspace retention without waiting for another event.
+func (r *Reconciler) EnqueueAll() {
+	if !r.ready.Load() {
+		return
+	}
+	for _, obj := range r.upgrades.environments.List() {
+		r.enqueue(obj)
+	}
+}
+
+// CatalogChanged requeues every environment, then warns about classes the new
+// catalog names that the cluster lacks. Startup preflight stays the hard gate.
+func (r *Reconciler) CatalogChanged(ctx context.Context) {
+	if !r.ready.Load() {
+		return
+	}
+	r.EnqueueAll()
+	ctx, cancel := context.WithTimeout(ctx, catalogClassCheckTimeout)
+	defer cancel()
+	runtimeClasses, storageClasses := r.profiles.clusterResources()
+	if err := r.checkClusterResources(ctx, runtimeClasses, storageClasses); err != nil {
+		r.diagnostics.Log(
+			ctx,
+			port.LevelWarn,
+			"execution template catalog names unavailable cluster classes",
+			"error",
+			err,
+		)
+	}
 }
 
 // Run initializes the reconciler and blocks until shutdown.
