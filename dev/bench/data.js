@@ -491178,6 +491178,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798486649919,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a2216d19223f6d4a9552fa7c6684e7a709f71385",
+          "message": "feat(kernel): settle per-item private replay, route attribution, and ModelSettings.Options (#3375) (#3461)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-29T00:04:31Z",
+          "tree_id": "9475897ac8eec0b5aafde469a51b851daa17d151",
+          "url": "https://github.com/stacklok/mecatl/commit/a2216d19223f6d4a9552fa7c6684e7a709f71385"
+        },
+        "date": 1798503436628,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -707329,6 +707363,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798503429934,
+  "lastUpdate": 1798503437734,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
