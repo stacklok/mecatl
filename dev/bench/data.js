@@ -544419,6 +544419,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798486657430,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a2216d19223f6d4a9552fa7c6684e7a709f71385",
+          "message": "feat(kernel): settle per-item private replay, route attribution, and ModelSettings.Options (#3375) (#3461)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-29T00:04:31Z",
+          "tree_id": "9475897ac8eec0b5aafde469a51b851daa17d151",
+          "url": "https://github.com/stacklok/mecatl/commit/a2216d19223f6d4a9552fa7c6684e7a709f71385"
+        },
+        "date": 1798503444355,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13199.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 681,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -707363,6 +707402,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798503437734,
+  "lastUpdate": 1798503445305,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
