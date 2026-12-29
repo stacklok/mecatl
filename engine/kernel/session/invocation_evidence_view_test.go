@@ -101,7 +101,7 @@ func TestInvocationEvidenceViewsAbsentAndZero(t *testing.T) {
 	if text, ok := evidence.Correlation(); ok || text != "" {
 		t.Fatal("zero correlation")
 	}
-	if raw.Producer() != "" || raw.Format() != "" || raw.Version() != 0 || raw.Data().Copy() != nil {
+	if raw.Adapter() != "" || raw.Kind() != "" || raw.Version() != 0 || raw.Data().Copy() != nil {
 		t.Fatal("zero opaque")
 	}
 	s := interactionFixture(t, "pending")

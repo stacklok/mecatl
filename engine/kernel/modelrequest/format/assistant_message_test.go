@@ -1,15 +1,17 @@
 package format_test
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
+	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
 
 func TestAssistantItemUnion(t *testing.T) {
-	for mask := 0; mask < 8; mask++ {
+	for mask := 0; mask < 16; mask++ {
 		v := format.AssistantItem{}
 		if mask&1 != 0 {
 			v.Output = &format.ContentBlock{}
@@ -20,7 +22,10 @@ func TestAssistantItemUnion(t *testing.T) {
 		if mask&4 != 0 {
 			v.Call = &format.ToolCall{Name: "tool"}
 		}
-		valid := mask == 1 || mask == 2 || mask == 4
+		if mask&8 != 0 {
+			v.Reasoning = &format.ContentBlock{}
+		}
+		valid := mask == 1 || mask == 2 || mask == 4 || mask == 8
 		wire, err := codec.Encode(v, limits())
 		if valid {
 			if err != nil || v.Validate() != nil {
@@ -38,6 +43,71 @@ func TestAssistantItemUnion(t *testing.T) {
 				t.Fatalf("mask %d decoded: %v", mask, err)
 			}
 		}
+	}
+}
+
+func TestAssistantItemReasoningAndPrivate(t *testing.T) {
+	private := func() *sessionformat.OpaqueProviderData {
+		return &sessionformat.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte{1, 2}}
+	}
+	text := func(s string) sessionformat.ContentPart { return sessionformat.ContentPart{Text: &s} }
+	cases := map[string]format.AssistantItem{
+		"empty parts":        {Reasoning: &format.ContentBlock{}},
+		"empty parts+priv":   {Reasoning: &format.ContentBlock{}, Private: private()},
+		"parts":              {Reasoning: &format.ContentBlock{Parts: []sessionformat.ContentPart{text("a"), text(""), text("b")}}},
+		"parts+priv":         {Reasoning: &format.ContentBlock{Parts: []sessionformat.ContentPart{text("a")}}, Private: private()},
+		"present-empty priv": {Output: &format.ContentBlock{}, Private: &sessionformat.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1}},
+		"call+priv":          {Call: &format.ToolCall{Name: "t"}, Private: private()},
+		"refusal+priv":       {Refusal: &format.ContentBlock{}, Private: private()},
+	}
+	wires := map[string][]byte{}
+	for name, v := range cases {
+		wire, err := codec.Encode(v, limits())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		wires[name] = wire
+		decoded, err := codec.Decode[format.AssistantItem](wire, limits())
+		if err != nil || !decoded.Equal(v) {
+			t.Fatalf("%s roundtrip: %v", name, err)
+		}
+		clone := v.Clone()
+		if !clone.Equal(v) {
+			t.Fatalf("%s clone differs", name)
+		}
+		if clone.Private != nil && len(clone.Private.Data) != 0 {
+			clone.Private.Data[0] = 9
+			if clone.Equal(v) || v.Private.Data[0] == 9 {
+				t.Fatalf("%s clone aliases private", name)
+			}
+		}
+		if (clone.Reasoning != nil) != (v.Reasoning != nil) {
+			t.Fatalf("%s clone lost reasoning", name)
+		}
+	}
+	// Empty reasoning parts and absent reasoning are distinct; so are text boundaries.
+	if bytes.Equal(wires["parts"], wires["empty parts"]) {
+		t.Fatal("reasoning parts collapsed")
+	}
+	joined := format.AssistantItem{Reasoning: &format.ContentBlock{Parts: []sessionformat.ContentPart{text("ab")}}}
+	if joined.Equal(cases["parts"]) {
+		t.Fatal("Equal ignores reasoning part boundaries")
+	}
+	// Reasoning is validated, and so is a present private envelope.
+	badBlock := format.AssistantItem{Reasoning: &format.ContentBlock{Parts: []sessionformat.ContentPart{{}}}}
+	if badBlock.Validate() == nil {
+		t.Fatal("invalid reasoning part accepted")
+	}
+	badPrivate := format.AssistantItem{Reasoning: &format.ContentBlock{}, Private: &sessionformat.OpaqueProviderData{}}
+	if badPrivate.Validate() == nil {
+		t.Fatal("invalid private envelope accepted")
+	}
+	if wire, err := codec.Encode(badPrivate, limits()); wire != nil || !errors.Is(err, codec.ErrInvalidData) {
+		t.Fatalf("encode invalid private: %v", err)
+	}
+	// Private alone is not a branch.
+	if (format.AssistantItem{Private: private()}).Validate() == nil {
+		t.Fatal("private-only item accepted")
 	}
 }
 

@@ -410,17 +410,17 @@ type InvocationFailureClass string
 type Media struct{Kind MediaKind "cbor:\"k\""; Source MediaSourceKind "cbor:\"s\""; InlineData []byte "cbor:\"d\""; RemoteURI string "cbor:\"u\""; ProviderName string "cbor:\"p\""; ProviderScope string "cbor:\"o\""; ProviderReferenceID string "cbor:\"r\""; MIMEType string "cbor:\"m\""; FormatHint string "cbor:\"f\""; Filename string "cbor:\"n\""; Title string "cbor:\"t\""}
 type MediaKind string
 type MediaSourceKind string
-type ModelBinding struct{Route string "cbor:\"r\""; API string "cbor:\"a\""; Model string "cbor:\"m\""; Settings ModelSettings "cbor:\"s\""}
+type ModelBinding struct{Route string "cbor:\"r\""; APIFlavor string "cbor:\"a\""; Model string "cbor:\"m\""; Settings ModelSettings "cbor:\"s\""}
 type ModelRequest struct{RunID uint64 "cbor:\"r\" view:\"-\""; ID uint64 "cbor:\"o\" view:\"manual\""; Source *SourceHead "cbor:\"s,omitempty\""; Recipe ConstructionRecipe "cbor:\"c\""; RetryOf *uint64 "cbor:\"x,omitempty\" view:\"manual\""}
-type ModelResponse struct{RunID uint64 "cbor:\"r\" view:\"-\""; RequestID uint64 "cbor:\"q\" view:\"manual\""; Terminal ResponseTerminalClass "cbor:\"t\""; ProviderStopReason *string "cbor:\"p,omitempty\""; Items []ResponseItem "cbor:\"i\""; Evidence *ObservedEvidence "cbor:\"e,omitempty\""; Private *OpaqueProviderData "cbor:\"x,omitempty\""}
-type ModelSettings struct{ReasoningEffort *string "cbor:\"r,omitempty\""; MaxOutputTokens *int64 "cbor:\"m,omitempty\""}
+type ModelResponse struct{RunID uint64 "cbor:\"r\" view:\"-\""; RequestID uint64 "cbor:\"q\" view:\"manual\""; Terminal ResponseTerminalClass "cbor:\"t\""; ProviderStopReason *string "cbor:\"p,omitempty\""; Items []ResponseItem "cbor:\"i\""; Evidence *ObservedEvidence "cbor:\"e,omitempty\""}
+type ModelSettings struct{ReasoningEffort *string "cbor:\"r,omitempty\""; MaxOutputTokens *int64 "cbor:\"m,omitempty\""; Options value.Map "cbor:\"o\" cborlimit:\"items=256\""}
 type ObservedEvidence struct{Detail *string "cbor:\"d,omitempty\""; Correlation *string "cbor:\"c,omitempty\""}
-type OpaqueProviderData struct{Producer string "cbor:\"p\""; Format string "cbor:\"f\""; Version int64 "cbor:\"v\""; Data []byte "cbor:\"d\""}
+type OpaqueProviderData struct{Adapter string "cbor:\"a\""; Kind string "cbor:\"k\""; Version int64 "cbor:\"v\""; Data []byte "cbor:\"d\""}
 type PromptPurpose string
 type RequestedCall struct{ProviderCallID string "cbor:\"i\""; Name string "cbor:\"n\""; Arguments []byte "cbor:\"a\""}
 type ResponseContent struct{Kind ResponseContentKind "cbor:\"k\""; Parts []ContentPart "cbor:\"p\""}
 type ResponseContentKind string
-type ResponseItem struct{Content *ResponseContent "cbor:\"c,omitempty\""; Call *RequestedCall "cbor:\"a,omitempty\""}
+type ResponseItem struct{Content *ResponseContent "cbor:\"c,omitempty\""; Call *RequestedCall "cbor:\"a,omitempty\""; Private *OpaqueProviderData "cbor:\"x,omitempty\""}
 type ResponseTerminalClass string
 type RootInstructions struct{Blocks []InstructionBlock "cbor:\"b\""}
 type RunEnded struct{RunID uint64 "cbor:\"r\" view:\"manual\""; Reason RunEndedReason "cbor:\"e\""; BulkToolCloseout bool "cbor:\"b,omitempty\""; Explanation *string "cbor:\"x,omitempty\""; Capture *CaptureFailureEvidence "cbor:\"c,omitempty\" view:\"manual\""}

@@ -33,7 +33,7 @@ func TestContextIndependentReplacementsAndFixtureFreeLoad(t *testing.T) {
 	}
 	instructions := session.RootInstructions{Blocks: []session.InstructionBlock{{Key: "workspace/root-guidance", Parts: []session.ContentPart{{Text: new(prepared[1])}}, Source: session.ContentSource{Description: "caller adopted root", WorkspaceFile: &session.WorkspaceFileSource{Path: paths[1]}}}}}
 	catalog := session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "second", ArgumentSchema: []byte(" {\"z\":1.00, \"a\":true} ")}, {Name: "first", ArgumentSchema: []byte("false")}}}
-	binding := session.ModelBinding{Route: "route", API: "dialect/v1", Model: "alias", Settings: session.ModelSettings{ReasoningEffort: new(prepared[2])}}
+	binding := session.ModelBinding{Route: "route", APIFlavor: "dialect/v1", Model: "alias", Settings: session.ModelSettings{ReasoningEffort: new(prepared[2])}}
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	run := batchRun(t, b)

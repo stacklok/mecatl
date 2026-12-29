@@ -14,13 +14,15 @@ import (
 //dtogen:validate validateLocal
 //dtogen:include
 type ModelBinding struct {
-	// Route is a required nonempty exact UTF-8 logical provider/route name interpreted
-	// relative to the preparing harness's configuration, not a global provider
-	// identity or an observed upstream endpoint. Loading does not resolve it.
+	// Route is a required nonempty exact UTF-8 logical route name interpreted
+	// relative to the preparing harness's configuration (corresponding to a host
+	// registry/config path to a provider), not an external provider identity,
+	// concrete URL, or observed upstream endpoint. Loading does not resolve it.
 	Route string `cbor:"r"`
-	// API is the required nonempty exact UTF-8 declared API name, not a compatibility
+	// APIFlavor is the required nonempty exact UTF-8 declared API flavor label
+	// (for example "openai-responses"), not a concrete endpoint or compatibility
 	// assertion. Validate checks syntax only, without provider interpretation.
-	API string `cbor:"a"`
+	APIFlavor string `cbor:"a"`
 	// Model is the required nonempty exact UTF-8 declared model name, not an observed
 	// upstream model identity. Loading does not resolve or verify it.
 	Model string `cbor:"m"`
@@ -41,8 +43,8 @@ func (v ModelBinding) Validate() error {
 
 // validateLocal checks identifiers after codec traversal validates Settings.
 func (v ModelBinding) validateLocal() error {
-	if v.Route == "" || v.API == "" || v.Model == "" ||
-		!utf8.ValidString(v.Route) || !utf8.ValidString(v.API) || !utf8.ValidString(v.Model) {
+	if v.Route == "" || v.APIFlavor == "" || v.Model == "" ||
+		!utf8.ValidString(v.Route) || !utf8.ValidString(v.APIFlavor) || !utf8.ValidString(v.Model) {
 		return errors.New("model binding requires nonempty UTF-8 logical identifiers")
 	}
 	return nil

@@ -81,7 +81,7 @@ func TestRecursiveViewsPresenceBytesAndBounds(t *testing.T) {
 		{Key: "harness/empty", Source: session.ContentSource{Description: "empty block"}},
 	}}))
 	mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "tool", ArgumentSchema: []byte(" false ")}}}))
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", API: "api", Model: "model", Settings: session.ModelSettings{ReasoningEffort: new(" exact ")}}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", APIFlavor: "api", Model: "model", Settings: session.ModelSettings{ReasoningEffort: new(" exact ")}}))
 	mustBatch(t, b.AddEffectiveInput(run, session.EffectiveInput{Inputs: []session.InputItem{
 		{UserInputID: new(id.RunRelative())},
 		{Inline: &session.AttributedInput{Actor: " actor/尾\n ", Purpose: session.PromptContext, Source: session.ContentSource{Description: "present empty"}}},

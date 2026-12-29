@@ -193,7 +193,7 @@ func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.Sessi
 		t.Fatalf("Create() = %v", err)
 	}
 	if _, err := rt.Commit(context.Background(), func(a *sessionruntime.Authoring) error {
-		if err := a.ReplaceModelBinding(session.ModelBinding{Route: "test", API: "test-api", Model: "test-model"}); err != nil {
+		if err := a.ReplaceModelBinding(session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"}); err != nil {
 			return err
 		}
 		return a.ReplaceRootInstructions(session.RootInstructions{Blocks: []session.InstructionBlock{{
@@ -582,7 +582,7 @@ func TestRuntimeRetryRecoversWithinOneRequest(t *testing.T) {
 	}
 	inner.finish(t, modelexec.Outcome{Response: textResponse("hello"), Usage: activeUsage(bucket("attempt-2", 22))})
 	res, err := wait(t, run)
-	if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 1 || res.FailureClass != "" ||
+	if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 1 || res.FailureClass != "" ||
 		res.FailureMetadata != nil || res.UsageID == (session.UsageID{}) || res.UsageErr != nil {
 		t.Fatalf("run = %+v, %v", res, err)
 	}

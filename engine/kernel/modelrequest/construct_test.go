@@ -57,7 +57,7 @@ func newConstructionFixtureWithConfig(t *testing.T, config session.Config) *cons
 	requireConstruction(t, b.Create())
 	run, err := b.StartRun()
 	requireConstruction(t, err)
-	requireConstruction(t, b.ReplaceModelBinding(id, session.ModelBinding{Route: "route", API: "api", Model: "model"}))
+	requireConstruction(t, b.ReplaceModelBinding(id, session.ModelBinding{Route: "route", APIFlavor: "api", Model: "model"}))
 	return &constructionFixture{t: t, h: h, s: s, b: b, run: run, policy: policy}
 }
 
@@ -80,7 +80,7 @@ func (f *constructionFixture) build(parameters format.ParametersV1) Construction
 	requireConstruction(f.t, err)
 	return built
 }
-func (f *constructionFixture) response(items []session.ResponseItem, private *session.OpaqueProviderData) session.ModelResponseView {
+func (f *constructionFixture) response(items []session.ResponseItem) session.ModelResponseView {
 	f.t.Helper()
 	v := f.view()
 	built, err := Construct(v, format.ParametersV1{}, testLimits())
@@ -89,7 +89,7 @@ func (f *constructionFixture) response(items []session.ResponseItem, private *se
 	requireConstruction(f.t, err)
 	f.submit()
 	assertConstructionFailure(f.t, f.view(), testLimits(), nil)
-	requireConstruction(f.t, f.b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: items, Private: private}))
+	requireConstruction(f.t, f.b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: items}))
 	f.submit()
 	response, _ := f.s.Snapshot().RecordAt(f.s.Snapshot().RecordCount() - 1).ModelResponse()
 	return response
@@ -206,7 +206,7 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 		{User: &format.UserMessage{Parts: append(textParts(" \n"+inputSentinel), media)}},
 		{User: &format.UserMessage{Parts: textParts("<supplemental-context>\n \n</supplemental-context>")}},
 	}
-	initial := format.RequestV1{API: "api", Model: "model", RootInstructions: []format.ContentBlock{{Parts: textParts("old root")}}, UserInstructions: []format.ContentBlock{{Parts: textParts("prefix")}}, Tools: []session.ToolDefinition{{Name: "tool", Description: "description", ArgumentSchema: []byte(" true ")}}, Conversation: wantUsers}
+	initial := format.RequestV1{APIFlavor: "api", Model: "model", RootInstructions: []format.ContentBlock{{Parts: textParts("old root")}}, UserInstructions: []format.ContentBlock{{Parts: textParts("prefix")}}, Tools: []session.ToolDefinition{{Name: "tool", Description: "description", ArgumentSchema: []byte(" true ")}}, Conversation: wantUsers}
 	if !first.Request().MutableClone().Equal(initial) {
 		t.Fatalf("initial projection mismatch: %#v", first.Request().MutableClone())
 	}
@@ -217,12 +217,13 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	requireConstruction(t, err)
 	f.submit()
 	requireConstruction(t, f.b.AddModelResponse(originID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
-		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("", "output")}},
+		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("", "output")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
 		{Call: &session.RequestedCall{ProviderCallID: "provider/一", Name: "tool", Arguments: []byte{0xff, '{', 0}}},
-		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("private reasoning")}},
+		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("private ", "", "reasoning")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
+		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("display only")}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: textParts("refusal")}},
 		{Call: &session.RequestedCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
-	}, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 3, Data: privateData}, Evidence: &session.ObservedEvidence{Detail: new(evidenceSentinel), Correlation: new(evidenceSentinel)}}))
+	}, Evidence: &session.ObservedEvidence{Detail: new(evidenceSentinel), Correlation: new(evidenceSentinel)}}))
 	f.submit()
 	response, _ := f.s.Snapshot().RecordAt(f.s.Snapshot().RecordCount() - 1).ModelResponse()
 	assertConstructionFailure(t, f.view(), testLimits(), nil)
@@ -234,24 +235,28 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	// replacements must not change the originating request's private replay match.
 	requireConstruction(t, f.b.AddToolDisposition(response.CallAt(1).ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUserDenied}, Diagnostic: new(diagnosticSentinel)}))
 	requireConstruction(t, f.b.AddToolDisposition(response.CallAt(0).ID(), session.ToolDisposition{Returned: &session.ToolReturned{Status: session.ToolReturnError, Output: session.ToolOutput{Capture: session.ToolCaptureTruncated, Parts: []session.ToolOutputPart{{JSON: new([]byte(" {\"x\": 1} \n"))}}}}, Diagnostic: new(diagnosticSentinel)}))
-	requireConstruction(t, f.b.ReplaceModelBinding(id, session.ModelBinding{Route: "different route", API: "next API", Model: "next model", Settings: session.ModelSettings{ReasoningEffort: new("native effort"), MaxOutputTokens: new(int64(123))}}))
+	requireConstruction(t, f.b.ReplaceModelBinding(id, session.ModelBinding{Route: "different route", APIFlavor: "next API", Model: "next model", Settings: session.ModelSettings{ReasoningEffort: new("native effort"), MaxOutputTokens: new(int64(123))}}))
 	emptyInstruction := instruction("")
 	emptyInstruction.Key = "harness/empty"
 	requireConstruction(t, f.b.ReplaceRootInstructions(id, session.RootInstructions{Blocks: []session.InstructionBlock{emptyInstruction, instruction(rootText)}}))
 	requireConstruction(t, f.b.ReplaceUserInstructions(id, session.UserInstructions{}))
-	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 3}, {SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 3}}}
+	parameters := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 3}, {SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 3}}}
 	capture := f.view()
 	built, err := Construct(capture, parameters, testLimits())
 	requireConstruction(t, err)
 	want := initial.Clone()
-	want.API, want.Model = "next API", "next model"
+	want.APIFlavor, want.Model = "next API", "next model"
 	want.Settings = session.ModelSettings{ReasoningEffort: new("native effort"), MaxOutputTokens: new(int64(123))}
 	want.RootInstructions = []format.ContentBlock{{Parts: textParts(rootText)}}
 	want.UserInstructions = nil
 	want.Conversation = append(want.Conversation,
 		format.ConversationItem{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
-			{Output: &format.ContentBlock{Parts: textParts("output")}}, {Call: &format.ToolCall{Name: "tool", ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}}, {Refusal: &format.ContentBlock{Parts: textParts("refusal")}}, {Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
-		}, Private: &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 3, Data: privateData}}},
+			{Output: &format.ContentBlock{Parts: textParts("output")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
+			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}},
+			{Reasoning: &format.ContentBlock{Parts: textParts("private ", "", "reasoning")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
+			{Refusal: &format.ContentBlock{Parts: textParts("refusal")}},
+			{Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
+		}}},
 		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/一", Outcome: format.ToolOutcomeReturnedError, Parts: textParts("Tool returned an error.Tool output is incomplete. {\"x\": 1} \n")}},
 		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/two", Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},
 	)
@@ -365,24 +370,29 @@ func wantWithoutLastTwo(v format.RequestV1) format.RequestV1 {
 
 func TestConstructPrivateReplaySelectionAndEmptyMessages(t *testing.T) {
 	f := newConstructionFixture(t)
+	envelope := func() *session.OpaqueProviderData {
+		return &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte{}}
+	}
 	f.response([]session.ResponseItem{
 		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("reasoning")}},
-		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("")}},
-		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal}},
-	}, &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte{}})
-	selector := format.PrivateReplaySelector{SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}
-	for _, field := range []string{"none", "all", "api", "model", "producer", "format", "version"} {
+		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("")}, Private: envelope()},
+		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal}, Private: envelope()},
+	})
+	selector := format.PrivateReplaySelector{SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1}
+	for _, field := range []string{"none", "all", "route", "api_flavor", "model", "adapter", "kind", "version"} {
 		t.Run(field, func(t *testing.T) {
 			selected := selector
 			switch field {
-			case "api":
-				selected.SourceAPI = "*"
+			case "route":
+				selected.SourceRoute = "other"
+			case "api_flavor":
+				selected.SourceAPIFlavor = "*"
 			case "model":
 				selected.SourceModel = "other"
-			case "producer":
-				selected.Producer = "other"
-			case "format":
-				selected.Format = "other"
+			case "adapter":
+				selected.Adapter = "other"
+			case "kind":
+				selected.Kind = "other"
 			case "version":
 				selected.Version++
 			}
@@ -392,8 +402,14 @@ func TestConstructPrivateReplaySelectionAndEmptyMessages(t *testing.T) {
 			}
 			if field == "all" {
 				got := f.build(parameters).Request().MutableClone()
-				if len(got.Conversation) != 1 || got.Conversation[0].Assistant.Private == nil || len(got.Conversation[0].Assistant.Items) != 0 {
-					t.Fatal("private-only present-empty envelope dropped")
+				// Matched envelopes keep empty-text output and refusal items; the
+				// display-only reasoning item stays omitted.
+				if len(got.Conversation) != 1 || len(got.Conversation[0].Assistant.Items) != 2 {
+					t.Fatalf("matched empty-text envelopes dropped: %#v", got.Conversation)
+				}
+				items := got.Conversation[0].Assistant.Items
+				if items[0].Output == nil || len(items[0].Output.Parts) != 0 || items[0].Private == nil || items[1].Refusal == nil || items[1].Private == nil {
+					t.Fatalf("empty-text items = %#v", items)
 				}
 				return
 			}
@@ -408,7 +424,7 @@ func TestConstructPrivateReplaySelectionAndEmptyMessages(t *testing.T) {
 		})
 	}
 	first := f.build(format.ParametersV1{OmitUnmatchedPrivate: true})
-	second := f.build(format.ParametersV1{OmitUnmatchedPrivate: true, PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "irrelevant", SourceModel: "model", Producer: "producer", Format: "format", Version: 1}}})
+	second := f.build(format.ParametersV1{OmitUnmatchedPrivate: true, PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPIFlavor: "irrelevant", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1}}})
 	if first.Request().CID() != second.Request().CID() || bytes.Equal(first.Recipe().Parameters, second.Recipe().Parameters) {
 		t.Fatal("irrelevant parameters affect request identity")
 	}
@@ -431,7 +447,7 @@ func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T)
 			for _, id := range tc.ids {
 				items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "tool", Arguments: []byte{0xff, '{'}}})
 			}
-			response := f.response(items, nil)
+			response := f.response(items)
 			for call := range response.Calls() {
 				requireConstruction(t, f.b.AddToolDisposition(call.ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedOther}}))
 			}
@@ -531,7 +547,8 @@ func TestConstructInvalidParametersAndLimits(t *testing.T) {
 	assertConstructionFailure(t, f.view(), codec.Limits{}, codec.ErrInvalidLimits)
 	for _, parameters := range []format.ParametersV1{
 		{PrivateReplay: []format.PrivateReplaySelector{{}}},
-		{PrivateReplay: []format.PrivateReplaySelector{{SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: -1}}},
+		{PrivateReplay: []format.PrivateReplaySelector{{SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: -1}}},
+		{PrivateReplay: []format.PrivateReplaySelector{{SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1}}},
 	} {
 		result, err := Construct(f.view(), parameters, testLimits())
 		if err == nil || !reflect.DeepEqual(result, ConstructionResult{}) {
@@ -574,7 +591,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 		session.ToolNotInvokedOther,
 	}
 	items := []session.ResponseItem{
-		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("working")}},
+		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("working")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte("opaque")}},
 		{Call: &session.RequestedCall{ProviderCallID: "kept", Name: "read", Arguments: []byte(`{"p":"a"}`)}},
 		{Call: &session.RequestedCall{ProviderCallID: "", Name: "read", Arguments: []byte(`{"p":"b"}`)}},
 		{Call: &session.RequestedCall{ProviderCallID: "", Name: "read", Arguments: []byte(`{"p":"c"}`)}},
@@ -583,7 +600,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 	for i := range notInvokedReasons {
 		items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "ni-" + string(rune('a'+i)), Name: "read", Arguments: []byte(`{}`)}})
 	}
-	resp := f.response(items, &session.OpaqueProviderData{Producer: "producer", Format: "format", Version: 1, Data: []byte("opaque")})
+	resp := f.response(items)
 	// Invoke the first three calls so Returned and Indeterminate are legal.
 	for i := range 3 {
 		requireConstruction(t, f.b.AddToolInvocation(resp.CallAt(i).ID(), session.ToolInvocation{Name: "read"}))
@@ -612,10 +629,10 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 	}
 
 	params := format.ParametersV1{PrivateReplay: []format.PrivateReplaySelector{{
-		SourceAPI: "api", SourceModel: "model", Producer: "producer", Format: "format", Version: 1,
+		SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1,
 	}}}
 	built := f.build(params)
-	const wantCID = "bafyreif3hb2tnuoz5pbbmgsorgyxs5inby65kzf6dc2fni34qpsdnv3lom"
+	const wantCID = "bafyreieifzgmxoy2o7uurd6je4zb5twvw6y7fa6nr336y7la47tlz6yvye"
 	if got := built.Request().CID().String(); got != wantCID {
 		t.Fatalf("chronological v1 golden CID = %q; want %q", got, wantCID)
 	}

@@ -154,7 +154,8 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	for i, want := range []string{
 		"model-progress content-delta item=0 part=0 kind=reasoning bytes=" + fmt.Sprint(len(evDelta)) + " request=" + req1,
 		"model-progress call-delta item=1 provider-call-id=\"c1\" name=\"read\" arg-bytes=" + fmt.Sprint(len(evDeltaArgs)) + " request=" + req1,
-		"model-progress usage-snapshot state=active [in=4] request=" + req1,
+		// The Interaction defaults the unlabeled bucket to the binding route.
+		"model-progress usage-snapshot state=active [route=\"test\" in=4] request=" + req1,
 		"model-progress status phase=waiting-upstream request=" + req1,
 	} {
 		check(live[4+i], want)
@@ -168,11 +169,11 @@ func TestEventSummaryAllKinds(t *testing.T) {
 
 	sc.finish(t, modelexec.Outcome{Response: &session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop"),
 		Items: []session.ResponseItem{
-			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new(evReasoning)}}}},
+			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new(evReasoning)}}},
+				Private: &session.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte(evOpaque)}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new(evModelText)}}}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: []session.ContentPart{{Text: new(evRefusal)}}}}},
-		Evidence: &session.ObservedEvidence{Detail: new(evEvidence)},
-		Private:  &session.OpaqueProviderData{Producer: "p", Format: "f", Version: 1, Data: []byte(evOpaque)}}}, nil)
+		Evidence: &session.ObservedEvidence{Detail: new(evEvidence)}}}, nil)
 	res, err := run.Wait(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +184,7 @@ func TestEventSummaryAllKinds(t *testing.T) {
 		case sessionruntime.EventRunStage:
 			check(e, "run-stage stage="+e.RunStage.Stage.String()+" request="+req1)
 		case sessionruntime.EventRunEnded:
-			check(e, "run-ended result-stage=completed model-steps=1 tool-calls=0 end-reason=completed terminal=normal run="+run1)
+			check(e, "run-ended result-stage=completed turns=1 tool-calls=0 end-reason=completed terminal=normal run="+run1)
 		default:
 			assertEventSummarySafe(t, e.Summary())
 		}
@@ -197,11 +198,11 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	reqID, _ := session.NewModelRequestID(runID, 1)
 	paused := sessionruntime.Event{Kind: sessionruntime.EventRunPaused, RunPaused: &sessionruntime.RunPausedEvent{RunID: runID,
 		Stage: sessionruntime.RunStageOutcomeCommit, Err: errors.New(evErr), Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageOutcomeCommit,
-			RunID: runID, ModelSteps: 2, ToolCalls: 3, ResponseTerminal: session.ResponseTerminalNormal, ReloadRequired: true}}}
-	check(paused, "run-paused stage=outcome-commit result-stage=outcome-commit model-steps=2 tool-calls=3 terminal=normal reload-required=true err=true run="+run1)
+			RunID: runID, Turns: 2, ToolCalls: 3, ResponseTerminal: session.ResponseTerminalNormal, ReloadRequired: true}}}
+	check(paused, "run-paused stage=outcome-commit result-stage=outcome-commit turns=2 tool-calls=3 terminal=normal reload-required=true err=true run="+run1)
 	failed := sessionruntime.Event{Kind: sessionruntime.EventRunEnded, RunEnded: &sessionruntime.RunEndedEvent{Err: errors.New(evErr),
 		Result: sessionruntime.RunResult{Stage: sessionruntime.RunStageCloseout, EndReason: session.RunEndedError, FailureClass: session.InvocationFailureTransport}}}
-	check(failed, "run-ended result-stage=closeout model-steps=0 tool-calls=0 end-reason=error failure-class=transport err=true")
+	check(failed, "run-ended result-stage=closeout turns=0 tool-calls=0 end-reason=error failure-class=transport err=true")
 	check(sessionruntime.Event{Kind: sessionruntime.EventProvisionalTruncated, ProvisionalTruncated: &sessionruntime.ProvisionalTruncatedEvent{RunID: runID, RequestID: reqID}},
 		"provisional-truncated request="+req1)
 	check(sessionruntime.Event{Kind: sessionruntime.EventProvisionalDiscarded, ProvisionalDiscarded: &sessionruntime.ProvisionalDiscardedEvent{RunID: runID, RequestID: reqID}},

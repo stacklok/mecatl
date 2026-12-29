@@ -103,7 +103,7 @@ func catalogMatches(v session.ToolCatalogView, want session.ToolCatalog) bool {
 func bindingMatches(v session.ModelBindingView, want session.ModelBinding) bool {
 	effort, effortOK := v.Settings().ReasoningEffort()
 	tokens, tokensOK := v.Settings().MaxOutputTokens()
-	return v.Route() == want.Route && v.API() == want.API && v.Model() == want.Model &&
+	return v.Route() == want.Route && v.APIFlavor() == want.APIFlavor && v.Model() == want.Model &&
 		effortOK == (want.Settings.ReasoningEffort != nil) && (!effortOK || effort == *want.Settings.ReasoningEffort) &&
 		tokensOK == (want.Settings.MaxOutputTokens != nil) && (!tokensOK || tokens == *want.Settings.MaxOutputTokens)
 }

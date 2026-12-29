@@ -110,7 +110,7 @@ func TestSnapshotRecordsBetweenSubmitLoadAndBorrowing(t *testing.T) {
 	mustBatch(t, b.ReplaceRootInstructions(scope, instructions))
 	mustBatch(t, b.ReplaceRootInstructions(scope, session.RootInstructions{}))
 	mustBatch(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "tool", ArgumentSchema: []byte("{}")}, {Name: "sibling", ArgumentSchema: []byte("true")}}}))
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", API: "api", Model: "model"}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", APIFlavor: "api", Model: "model"}))
 	mustBatch(t, b.EndRun(session.RunEndedInterrupted))
 	nextRun := batchRun(t, b)
 	nextInput := batchInput(t, b, nextRun, []byte("next"))

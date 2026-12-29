@@ -101,7 +101,7 @@ func newFixture(t testing.TB) fixture {
 		must(t, b.ReplaceToolCatalog(scope, session.ToolCatalog{Tools: []session.ToolDefinition{
 			{Name: "read_file", Description: sentToolDesc, ArgumentSchema: []byte(`{"description":"` + sentToolSchema + `"}`)},
 			{Name: "exec", Description: "multi\nline", ArgumentSchema: []byte("true")}}}))
-		must(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", API: "responses", Model: "model"}))
+		must(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "route", APIFlavor: "responses", Model: "model"}))
 	})
 	var run session.RunID
 	submit(func(b *session.SessionCommit) {
@@ -134,13 +134,18 @@ func newFixture(t testing.TB) fixture {
 		content := func(kind session.ResponseContentKind, v string) session.ResponseItem {
 			return session.ResponseItem{Content: &session.ResponseContent{Kind: kind, Parts: []session.ContentPart{{Text: new(v)}}}}
 		}
+		// Opaque provider data is per item and attached to both branches.
+		private := func() *session.OpaqueProviderData {
+			return &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte(sentOpaque)}
+		}
+		reasoning := content(session.ResponseContentReasoning, sentReasoning)
+		reasoning.Private = private()
 		must(t, b.AddModelResponse(second, session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop"),
-			Items: []session.ResponseItem{content(session.ResponseContentReasoning, sentReasoning), content(session.ResponseContentOutput, sentModelText),
+			Items: []session.ResponseItem{reasoning, content(session.ResponseContentOutput, sentModelText),
 				content(session.ResponseContentRefusal, sentRefusal),
-				{Call: &session.RequestedCall{ProviderCallID: "call-1", Name: "read_file", Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}},
+				{Call: &session.RequestedCall{ProviderCallID: "call-1", Name: "read_file", Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}, Private: private()},
 				{Call: &session.RequestedCall{ProviderCallID: "call-2", Name: "exec", Arguments: []byte(`{}`)}},
-				{Call: &session.RequestedCall{ProviderCallID: "call-3", Name: "skip", Arguments: []byte(`{}`)}}},
-			Private: &session.OpaqueProviderData{Producer: "provider", Format: "fmt", Version: 1, Data: []byte(sentOpaque)}}))
+				{Call: &session.RequestedCall{ProviderCallID: "call-3", Name: "skip", Arguments: []byte(`{}`)}}}}))
 	})
 	response, _ := s.Snapshot().RecordAt(s.Snapshot().RecordCount() - 1).ModelResponse()
 	var calls []session.RequestedCallID

@@ -329,7 +329,7 @@ func TestLoadSnapshotParityAndWriterFree(t *testing.T) {
 	// Stage 1: active run with pending model request.
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
-	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(scope, session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	run1 := batchRun(t, b)
 	batchInput(t, b, run1, []byte{0xff, 0, 'x'})
 	req1, err := b.AddModelRequest(run1, captureCommit(t, b), session.ModelRequest{Recipe: session.ConstructionRecipe{Algorithm: "a", Version: 1, Check: []byte{1}}})

@@ -71,13 +71,13 @@ func TestConstructCoalescesWithinContentSequences(t *testing.T) {
 				{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: parts()}},
 				{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "first"}},
 				{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "second"}},
-			}, nil)
+			})
 			for call := range response.Calls() {
 				requireConstruction(t, f.b.AddToolDisposition(call.ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUserDenied}}))
 			}
 			built := f.build(format.ParametersV1{})
 			block := format.ContentBlock{Parts: textParts("ab")}
-			want := format.RequestV1{API: "api", Model: "model",
+			want := format.RequestV1{APIFlavor: "api", Model: "model",
 				RootInstructions: []format.ContentBlock{block, block}, UserInstructions: []format.ContentBlock{block, block},
 				Conversation: []format.ConversationItem{
 					{User: &format.UserMessage{Parts: []session.ContentPart{textPart("ab"), media, textPart("ab")}}},

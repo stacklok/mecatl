@@ -30,7 +30,7 @@ func completeInteractionFixture(t testing.TB, count, field, sibling int) map[str
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	run := batchRun(t, b)
-	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", API: "a", Model: "m"}))
+	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	submitBatch(t, s, b)
 	parameters := bytes.Repeat([]byte{0xa5}, field)
 	check := bytes.Repeat([]byte{0x5a}, sibling)
@@ -57,8 +57,7 @@ func completeInteractionFixture(t testing.TB, count, field, sibling int) map[str
 	mustBatch(t, b.AddInvocationFailure(first, session.InvocationFailure{Class: session.InvocationFailureTransport, Explanation: new("failure"), Evidence: evidence}))
 	submitBatch(t, s, b)
 	second := request(&first)
-	response := session.ModelResponse{Terminal: session.ResponseTerminalOther, ProviderStopReason: new("stop"), Evidence: evidence,
-		Private: &session.OpaqueProviderData{Producer: "producer", Format: "private", Version: 19, Data: parameters}}
+	response := session.ModelResponse{Terminal: session.ResponseTerminalOther, ProviderStopReason: new("stop"), Evidence: evidence}
 	for range count {
 		response.Items = append(response.Items,
 			session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{
@@ -71,6 +70,8 @@ func completeInteractionFixture(t testing.TB, count, field, sibling int) map[str
 			session.ResponseItem{Call: &session.RequestedCall{Name: "call", Arguments: parameters}},
 			session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("output")}}}})
 	}
+	// One item carries opaque provider data; its siblings and content items stay bare.
+	response.Items[1].Private = &session.OpaqueProviderData{Adapter: "adapter", Kind: "private", Version: 19, Data: parameters}
 	b = beginBatch(t, s)
 	mustBatch(t, b.AddModelResponse(second, response))
 	mustBatch(t, b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true}))
@@ -143,7 +144,7 @@ func inspectInteractionBytes(v views.Bytes, expected byte, exports bool) int {
 }
 
 func inspectInteractionProvider(v session.OpaqueProviderDataView, format string, exports bool, visits *interactionTraversal) {
-	if v.Producer() != "producer" || v.Format() != format || v.Version() != 19 {
+	if v.Adapter() != "adapter" || v.Kind() != format || v.Version() != 19 {
 		panic("provider metadata")
 	}
 	visits.providers++
@@ -247,13 +248,15 @@ func traverseCompleteInteraction(snap session.Snapshot, exports bool) interactio
 			}
 			e, ep := v.Evidence()
 			inspectInteractionEvidence(e, ep, &visits)
-			private, ok := v.Private()
-			if !ok {
-				panic("private presence")
-			}
-			inspectInteractionProvider(private, "private", exports, &visits)
-			for _, item := range v.Items().All() {
+			for i, item := range v.Items().All() {
 				visits.items++
+				private, privateOK := item.Private()
+				if privateOK != (i == 1) {
+					panic("private presence")
+				}
+				if privateOK {
+					inspectInteractionProvider(private, "private", exports, &visits)
+				}
 				content, contentOK := item.Content()
 				call, callOK := item.Call()
 				if contentOK == callOK {

@@ -593,7 +593,7 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 	in.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
 	res, err := runWait(p.rt, in)
 	if err != nil || res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCompleted ||
-		res.ModelSteps != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
+		res.Turns != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	s := p.loaded(t, p.sid)
@@ -640,10 +640,10 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 		return modelexec.Outcome{Response: resp, Usage: usage}, nil
 	}}
 	p = newPrepared(t, inv, nil)
-	// One model step keeps the run to Turn 1, so the retried outcome's calls
-	// close the run under the step limit and only Turn 1 could be invoked.
+	// One turn keeps the run to Turn 1, so the retried outcome's calls
+	// close the run under the turn limit and only Turn 1 could be invoked.
 	in := userRun("hello")
-	in.MaxModelSteps = 1
+	in.MaxTurns = 1
 	run := startRun(t, p.rt, in)
 	paused, err := run.Wait(context.Background())
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || paused.Stage != sessionruntime.RunStageOutcomeCommit || !paused.Invoked ||
@@ -657,20 +657,20 @@ func TestRunOutcomeCommitUnknownRetriesWithoutReinvoking(t *testing.T) {
 	// frozen cannot alter what is retried and accepted.
 	resp.Items[1].Call.Arguments[0] = 'X'
 	resp.Items[0].Content.Parts[0].Text = new("mutated")
-	resp.Private.Data[0] = 'X'
+	resp.Items[2].Private.Data[0] = 'X'
 	resp.Items = append(resp.Items[:1], resp.Items[2:]...)
 	*usage.Buckets[0].Counters.Input = 999
 	*usage.Buckets[0].SelectedModel = "mutated"
 	usage.Buckets[0].SelectedRoute = nil
 	p.store.setHook(nil)
 	res, err := retryWait(t, run)
-	if err != nil || res.EndReason != session.RunEndedLimit || inv.calls.Load() != 1 || res.ModelSteps != 1 || res.ToolCalls != 0 ||
+	if err != nil || res.EndReason != session.RunEndedLimit || inv.calls.Load() != 1 || res.Turns != 1 || res.ToolCalls != 0 ||
 		res.OutcomeCommit.Proposal != paused.OutcomeCommit.Proposal || res.UsageID == (session.UsageID{}) || len(res.RequestedCalls) != 3 {
 		t.Fatalf("retried run = %+v, %v", res, err)
 	}
 	for _, s := range []session.Snapshot{p.snapshot(t), p.loaded(t, p.sid)} {
 		if end := requireEnded(t, s, res.RunID, session.RunEndedLimit); !end.BulkToolCloseout() {
-			t.Fatal("step-limit ending is not a bulk tool closeout")
+			t.Fatal("turn-limit ending is not a bulk tool closeout")
 		}
 		requireResponse(t, s, res.RequestID, wantResp)
 		if !lastUsage(t, s).Report().MutableClone().Equal(wantUsage) {
@@ -699,9 +699,9 @@ func requireTraversal(t *testing.T, s session.Snapshot) {
 				if call, ok := item.Call(); ok && len(call.Arguments().Copy()) == 0 {
 					t.Fatal("call arguments lost")
 				}
-			}
-			if p, ok := v.Private(); ok && len(p.Data().Copy()) == 0 {
-				t.Fatal("private data lost")
+				if p, ok := item.Private(); ok && len(p.Data().Copy()) == 0 {
+					t.Fatal("private data lost")
+				}
 			}
 		}
 	}
@@ -769,7 +769,7 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	p := newPrepared(t, inv, nil)
 	in := userRun("original")
 	in.EffectiveInput = &session.EffectiveInput{Inputs: []session.InputItem{{UserInputID: new(uint64(1))}, inlineInput("inline")}}
-	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceAPI: "a", SourceModel: "m", Producer: "p", Format: "f", Version: 1}}}
+	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1}}}
 	wantUser, wantEffective := in.UserInput.Clone(), in.EffectiveInput.Clone()
 	run := startRun(t, p.rt, in)
 	b.await(t)
@@ -777,7 +777,7 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	in.UserInput.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[1].Inline.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[0].UserInputID = new(uint64(9))
-	in.Parameters.PrivateReplay[0].SourceAPI = "mutated"
+	in.Parameters.PrivateReplay[0].SourceAPIFlavor = "mutated"
 	b.open()
 	res, err := run.Wait(context.Background())
 	requireCompleted(t, p, inv, res, err)
@@ -863,7 +863,7 @@ func TestRunUsageIsBestEffort(t *testing.T) {
 func TestRunCaptureFailureClosesRun(t *testing.T) {
 	oversized := func() *session.ModelResponse {
 		r := textResponse("x")
-		r.Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(5000)}
+		r.Items[0].Private = &session.OpaqueProviderData{Adapter: "test", Kind: "blob", Version: 1, Data: bigBytes(5000)}
 		return r
 	}
 	cases := map[string]struct {

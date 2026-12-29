@@ -443,3 +443,71 @@ func TestEmbeddedLocalDepthAndSharedReader(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidate(t *testing.T) {
+	validValues := []value.Value{
+		value.Null(),
+		value.Bool(true),
+		value.Int64(-7),
+		value.Uint64(42),
+		value.String("hello"),
+		value.Array(nil),
+		value.Array([]value.Value{}),
+		value.Object(nil),
+		value.Object(value.Map{"a": value.Array([]value.Value{value.String("ok"), value.Null()})}),
+		chain(128, value.Null()),
+		chain(128, value.Array(nil)),
+		chain(128, value.Object(nil)),
+	}
+	for i, v := range validValues {
+		if err := v.Validate(); err != nil {
+			t.Errorf("validValues[%d].Validate() = %v", i, err)
+		}
+	}
+	for _, m := range []value.Map{nil, {}, {"k": chain(127, value.Null())}, {"k": chain(127, value.Object(nil))}} {
+		if err := m.Validate(); err != nil {
+			t.Errorf("valid map Validate() = %v", err)
+		}
+	}
+
+	invalidDataValues := map[string]value.Value{
+		"zero":           {},
+		"bad_utf8_str":   value.String(string([]byte{0xff})),
+		"bad_utf8_key":   value.Object(value.Map{string([]byte{0xff}): value.Null()}),
+		"nested_zero":    value.Array([]value.Value{value.Null(), {}}),
+		"nested_bad_str": value.Object(value.Map{"nested": value.String(string([]byte{0xfe}))}),
+	}
+	for name, v := range invalidDataValues {
+		if err := v.Validate(); !errors.Is(err, codec.ErrInvalidData) {
+			t.Errorf("%s: Validate() = %v, want ErrInvalidData", name, err)
+		}
+	}
+	for name, m := range map[string]value.Map{
+		"bad_key":   {string([]byte{0xff}): value.Null()},
+		"zero_val":  {"k": {}},
+		"bad_child": {"k": value.String(string([]byte{0xff}))},
+	} {
+		if err := m.Validate(); !errors.Is(err, codec.ErrInvalidData) {
+			t.Errorf("map %s: Validate() = %v, want ErrInvalidData", name, err)
+		}
+	}
+
+	for _, leaf := range []value.Value{value.Null(), value.Array(nil), value.Object(nil)} {
+		if err := chain(129, leaf).Validate(); !errors.Is(err, value.ErrDepthExceeded) {
+			t.Errorf("depth 129 Validate() = %v, want ErrDepthExceeded", err)
+		}
+	}
+	if err := (value.Map{"k": chain(128, value.Null())}).Validate(); !errors.Is(err, value.ErrDepthExceeded) {
+		t.Errorf("map depth 129 Validate() = %v, want ErrDepthExceeded", err)
+	}
+	for _, cyclic := range cycles() {
+		if err := cyclic.Validate(); !errors.Is(err, value.ErrDepthExceeded) {
+			t.Errorf("cyclic Value.Validate() = %v, want ErrDepthExceeded", err)
+		}
+	}
+	cyclicMap := value.Map{}
+	cyclicMap["self"] = value.Object(cyclicMap)
+	if err := cyclicMap.Validate(); !errors.Is(err, value.ErrDepthExceeded) {
+		t.Errorf("cyclic Map.Validate() = %v, want ErrDepthExceeded", err)
+	}
+}

@@ -2,10 +2,8 @@ package format
 
 import (
 	"errors"
-	"math"
 	"unicode/utf8"
 
-	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/value"
 )
 
@@ -58,13 +56,7 @@ func (v ToolInvocation) Validate() error {
 	if err := v.validateLocal(); err != nil {
 		return err
 	}
-	// Reuse the primitive's structural checks without choosing operational policy
-	// for callers of Validate. Codec admission supplies the real shared limits.
-	return codec.Check(v.Arguments, codec.Limits{
-		MaxBytes: math.MaxInt, MaxStringBytes: math.MaxInt, MaxByteStringBytes: math.MaxInt,
-		MaxArrayElements: math.MaxInt, MaxMapPairs: math.MaxInt, MaxDepth: math.MaxInt,
-		MaxNodes: math.MaxInt, MaxCollectionElements: math.MaxInt,
-	})
+	return v.Arguments.Validate()
 }
 
 // --- Package-internal caller surface ---

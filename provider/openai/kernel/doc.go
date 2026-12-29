@@ -13,10 +13,14 @@
 // header from WithRequestOption. On response.incomplete, only completed
 // function_call items are retained; truncated calls are omitted.
 //
+// Adapter-owned ModelSettings.Options are authored and read through
+// ModelOptions.
+//
 // Provisional: isolated kernel-experiment adapter (#2896), not wired into
 // agent.Engine or provider/openai's port.LLMProvider. Revisit during
 // multi-provider integration (#2667): encrypted reasoning replay
-// (ModelResponse.Private), prompt-cache hints, and X-Mecatl-Root-Session-ID
-// (#2671) are omitted, and requests containing Media content parts fail closed
-// locally with session.InvocationFailureLocal.
+// (ResponseItem.Private), prompt-cache hints, and X-Mecatl-Root-Session-ID
+// (#2671) are omitted, and requests containing Media content parts, replayed
+// reasoning items, or private replay data fail closed locally with
+// session.InvocationFailureLocal.
 package kernel

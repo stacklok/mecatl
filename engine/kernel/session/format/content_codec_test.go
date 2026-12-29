@@ -72,7 +72,7 @@ func TestJSONBoundedBeforeValidation(t *testing.T) {
 	l := limits()
 	l.MaxByteStringBytes = len(badJSON) - 1
 	badEffort := string(bytes.Repeat([]byte{0xff}, 64))
-	binding := format.ModelBinding{Route: "r", API: "a", Model: "m", Settings: format.ModelSettings{ReasoningEffort: &badEffort}}
+	binding := format.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: format.ModelSettings{ReasoningEffort: &badEffort}}
 	bindingLimits := limits()
 	bindingLimits.MaxStringBytes = len(badEffort) - 1
 	if out, err := codec.Encode(binding, bindingLimits); !errors.Is(err, codec.ErrLimitExceeded) || out != nil {

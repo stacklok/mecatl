@@ -5,15 +5,15 @@ import (
 	sessionformat "github.com/stacklok/mecatl/engine/kernel/session/format"
 )
 
-// AssistantMessageView retains borrowed immutable interleaved items and optional
-// private backing for its lifetime. Zero is empty; navigation is O(1) and does not
-// clone sibling payloads.
+// AssistantMessageView retains borrowed immutable interleaved items for its
+// lifetime. Zero is empty; navigation is O(1) and does not clone sibling payloads.
 //
 //dtogen:include
 type AssistantMessageView struct{ value *format.AssistantMessage }
 
-// AssistantItemView retains borrowed immutable union backing for its lifetime.
-// Zero has no selected branch; navigation is O(1) and does not clone siblings.
+// AssistantItemView retains borrowed immutable union and optional private
+// backing for its lifetime. Zero has no selected branch; navigation is O(1) and
+// does not clone siblings.
 //
 //dtogen:include
 type AssistantItemView struct{ value *format.AssistantItem }

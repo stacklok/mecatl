@@ -16,8 +16,7 @@ import (
 // streamTranslator folds one OpenAI Responses SSE event stream into display-only
 // modelexec.Progress updates and one detached canonical modelexec.Outcome.
 type streamTranslator struct {
-	model         string
-	selectedRoute string
+	model string
 
 	done              bool
 	outcome           modelexec.Outcome
@@ -26,10 +25,9 @@ type streamTranslator struct {
 	nextReasoningPart map[int]int
 }
 
-func newStreamTranslator(model, selectedRoute string) *streamTranslator {
+func newStreamTranslator(model string) *streamTranslator {
 	return &streamTranslator{
-		model:         model,
-		selectedRoute: selectedRoute,
+		model: model,
 	}
 }
 
@@ -170,7 +168,7 @@ func emitCallArgsDelta(ev responses.ResponseStreamEventUnion, emit func(modelexe
 
 func (t *streamTranslator) handleFailedEvent(ev responses.ResponseStreamEventUnion) {
 	t.done = true
-	usage := mapUsage(ev.Response, t.model, t.selectedRoute)
+	usage := mapUsage(ev.Response, t.model)
 	respID := ev.Response.ID
 	if respID == "" {
 		respID = t.responseID
@@ -257,7 +255,7 @@ func (t *streamTranslator) handleTerminalResponse(resp responses.Response, incom
 	if respID == "" {
 		respID = t.responseID
 	}
-	usage := mapUsage(resp, t.model, t.selectedRoute)
+	usage := mapUsage(resp, t.model)
 	modelResp, fail := buildModelResponse(resp, respID, incomplete)
 	if fail != nil {
 		t.outcome = modelexec.Outcome{

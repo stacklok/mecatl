@@ -7,7 +7,7 @@ import (
 
 // ParametersV1 contains chronological-v1 construction choices, not request data.
 // Zero selects no private envelopes and fails closed if history contains any
-// retained ModelResponse.Private envelope; set OmitUnmatchedPrivate to omit
+// retained ResponseItem.Private envelope; set OmitUnmatchedPrivate to omit
 // unmatched envelopes explicitly (for example, on an intentional cross-provider
 // switch). Nil and empty selector lists encode alike. Assignment shares
 // selectors; Clone detaches them.
@@ -19,14 +19,15 @@ import (
 //dtogen:include
 type ParametersV1 struct {
 	// OmitUnmatchedPrivate explicitly authorizes omitting retained
-	// ModelResponse.Private envelopes that match no PrivateReplay selector.
+	// ResponseItem.Private envelopes that match no PrivateReplay selector.
 	// When false (the default), an unmatched Private envelope fails construction
 	// with modelrequest.ErrIncompatiblePrivateReplay instead of being dropped
 	// silently.
 	OmitUnmatchedPrivate bool `cbor:"o,omitempty"`
-	// PrivateReplay selects whole envelopes by exact source API/model and envelope
-	// metadata. Order cannot reorder conversation; duplicate matches do not duplicate
-	// envelopes. Nil and empty both select none, never ambient defaults.
+	// PrivateReplay selects item envelopes by exact originating ModelBinding
+	// route/API flavor/model and envelope metadata. Order cannot reorder
+	// conversation; duplicate matches do not duplicate envelopes. Nil and empty
+	// both select none, never ambient defaults.
 	PrivateReplay []PrivateReplaySelector `cbor:"p"`
 }
 
@@ -40,27 +41,35 @@ func (v ParametersV1) Validate() error {
 	return nil
 }
 
-// PrivateReplaySelector matches one originating request target and whole private
-// envelope metadata tuple. Zero is invalid; all strings are exact, without wildcards.
-// Its compatibility significance is provisional as documented on ParametersV1.
+// PrivateReplaySelector matches one originating ModelBinding target and
+// OpaqueProviderData metadata tuple. Zero is invalid; all strings are exact,
+// without wildcards. Kind and Version are meaningful only for a specific
+// Adapter. Its compatibility significance is provisional as documented on
+// ParametersV1.
 //
 //dtogen:validate Validate
 type PrivateReplaySelector struct {
-	// SourceAPI is the required nonempty UTF-8 originating request API, not current API.
-	SourceAPI string `cbor:"a"`
-	// SourceModel is the required nonempty UTF-8 originating request model.
+	// SourceRoute is the required nonempty UTF-8 originating ModelBinding.Route,
+	// not the current route.
+	SourceRoute string `cbor:"r"`
+	// SourceAPIFlavor is the required nonempty UTF-8 originating
+	// ModelBinding.APIFlavor, not the current API flavor.
+	SourceAPIFlavor string `cbor:"a"`
+	// SourceModel is the required nonempty UTF-8 originating ModelBinding.Model,
+	// not the current model.
 	SourceModel string `cbor:"m"`
-	// Producer is the required nonempty UTF-8 envelope producer identifier.
-	Producer string `cbor:"p"`
-	// Format is the required nonempty UTF-8 producer-owned format label.
-	Format string `cbor:"f"`
-	// Version is the required positive producer-owned format revision.
+	// Adapter is the required nonempty UTF-8 local adapter identifier that owns
+	// the matched envelope's Data.
+	Adapter string `cbor:"d"`
+	// Kind is the required nonempty UTF-8 adapter-owned payload discriminator.
+	Kind string `cbor:"k"`
+	// Version is the required positive adapter-owned revision of Kind.
 	Version int64 `cbor:"v"`
 }
 
 // Validate checks exact-match metadata syntax, not compatibility or authority.
 func (v PrivateReplaySelector) Validate() error {
-	for _, s := range []string{v.SourceAPI, v.SourceModel, v.Producer, v.Format} {
+	for _, s := range []string{v.SourceRoute, v.SourceAPIFlavor, v.SourceModel, v.Adapter, v.Kind} {
 		if s == "" || !utf8.ValidString(s) {
 			return errors.New("private replay selector requires nonempty UTF-8 labels")
 		}

@@ -428,7 +428,7 @@ func TestRunClearsDriverStateOnDone(t *testing.T) {
 		cfg.Invoker = stubInvoker{outcome: modelexec.Outcome{Usage: usage(7)}}
 	})
 	if _, err := rt.Commit(ctx, func(a *Authoring) error {
-		return a.ReplaceModelBinding(session.ModelBinding{Route: "r", API: "a", Model: "m"})
+		return a.ReplaceModelBinding(session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"})
 	}); err != nil {
 		t.Fatalf("Commit() = %v", err)
 	}

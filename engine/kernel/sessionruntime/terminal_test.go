@@ -71,7 +71,7 @@ func TestTerminalResponseMatrix(t *testing.T) {
 				s := p.loaded(t, p.sid)
 				if class == session.ResponseTerminalNormal {
 					if n == 0 {
-						if res.EndReason != session.RunEndedCompleted || res.ResponseTerminal != class || res.ModelSteps != 1 || inv.calls.Load() != 1 {
+						if res.EndReason != session.RunEndedCompleted || res.ResponseTerminal != class || res.Turns != 1 || inv.calls.Load() != 1 {
 							t.Fatalf("run = %+v", res)
 						}
 						if requireEnded(t, s, res.RunID, session.RunEndedCompleted).BulkToolCloseout() {
@@ -80,7 +80,7 @@ func TestTerminalResponseMatrix(t *testing.T) {
 						return
 					}
 					// A normal response still executes its tools and continues.
-					if res.EndReason != session.RunEndedCompleted || res.ToolCalls != n || res.ModelSteps != 2 ||
+					if res.EndReason != session.RunEndedCompleted || res.ToolCalls != n || res.Turns != 2 ||
 						exec.executes.Load() != int32(n) || inv.calls.Load() != 2 {
 						t.Fatalf("run = %+v, executes = %d", res, exec.executes.Load())
 					}
@@ -88,7 +88,7 @@ func TestTerminalResponseMatrix(t *testing.T) {
 					return
 				}
 				want := terminalEnding[class]
-				if res.EndReason != want || res.ResponseTerminal != class || res.ToolCalls != 0 || res.ModelSteps != 1 ||
+				if res.EndReason != want || res.ResponseTerminal != class || res.ToolCalls != 0 || res.Turns != 1 ||
 					len(res.RequestedCalls) != n || inv.calls.Load() != 1 || exec.prepares.Load() != 0 || exec.executes.Load() != 0 {
 					t.Fatalf("run = %+v, prepares = %d, executes = %d", res, exec.prepares.Load(), exec.executes.Load())
 				}
@@ -115,15 +115,15 @@ func TestTerminalResponseMatrix(t *testing.T) {
 	}
 }
 
-func TestTerminalResponseBeatsMaxModelSteps(t *testing.T) {
+func TestTerminalResponseBeatsMaxTurns(t *testing.T) {
 	inv, _ := turns(oneCall(), terminalResponse(session.ResponseTerminalRefusal, 2), textResponse("unused"))
 	exec := &toolExec{}
 	p := newToolRuntime(t, inv, exec)
 	in := userRun("hello")
-	in.MaxModelSteps = 2
+	in.MaxTurns = 2
 	res, err := runWait(p.rt, in)
 	if err != nil || res.EndReason != session.RunEndedRefusal || res.ResponseTerminal != session.ResponseTerminalRefusal ||
-		res.ModelSteps != 2 || res.ToolCalls != 1 || len(res.RequestedCalls) != 2 || inv.calls.Load() != 2 ||
+		res.Turns != 2 || res.ToolCalls != 1 || len(res.RequestedCalls) != 2 || inv.calls.Load() != 2 ||
 		exec.executes.Load() != 1 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
@@ -289,7 +289,7 @@ func TestTerminalResponseTracksLatestTurn(t *testing.T) {
 		p := newToolRuntime(t, inv, &toolExec{})
 		res, err := runWait(p.rt, userRun("hello"))
 		if err != nil || res.OutcomeKind != modelexec.OutcomeFailure || res.EndReason != session.RunEndedError ||
-			res.ResponseTerminal != "" || res.ModelSteps != 2 || res.ToolCalls != 1 {
+			res.ResponseTerminal != "" || res.Turns != 2 || res.ToolCalls != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 	})
@@ -299,7 +299,7 @@ func TestTerminalResponseTracksLatestTurn(t *testing.T) {
 		p := newToolRuntime(t, inv, exec)
 		res, err := runWait(p.rt, userRun("hello"))
 		if err != nil || res.EndReason != session.RunEndedLimit || res.ResponseTerminal != session.ResponseTerminalLimit ||
-			res.ModelSteps != 2 || res.ToolCalls != 1 || exec.executes.Load() != 1 {
+			res.Turns != 2 || res.ToolCalls != 1 || exec.executes.Load() != 1 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
 		s := p.loaded(t, p.sid)

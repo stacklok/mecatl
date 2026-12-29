@@ -454,7 +454,7 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 
 	// Between runs: out-of-band Commit updating ModelBinding, UserInstructions,
 	// and replacing Turn 1's UsageReport.
-	updatedBinding := session.ModelBinding{Route: "test-v2", API: "test-api-v2", Model: "test-model-v2"}
+	updatedBinding := session.ModelBinding{Route: "test-v2", APIFlavor: "test-api-v2", Model: "test-model-v2"}
 	updatedUserInstructions := session.UserInstructions{Blocks: []session.InstructionBlock{{
 		Key:    "test/user",
 		Parts:  []session.ContentPart{{Text: new("updated user instructions")}},

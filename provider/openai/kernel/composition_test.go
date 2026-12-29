@@ -409,7 +409,6 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	inv := New(
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
-		WithSelectedRoute("loopback-smoke"),
 		WithHTTPClient(srv.Client()),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
 	)
@@ -430,9 +429,9 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}
 
 	setupSession(ctx, t, rt, session.ModelBinding{
-		Route: "loopback-smoke",
-		API:   API,
-		Model: "gpt-4.1-mini",
+		Route:     "loopback-smoke",
+		APIFlavor: APIFlavor,
+		Model:     "gpt-4.1-mini",
 		Settings: session.ModelSettings{
 			MaxOutputTokens: new(int64(256)),
 		},
@@ -482,8 +481,8 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}()
 
 	run, err := rt.StartRun(sessionruntime.RunInput{
-		UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("Look up topic kernel-smoke.")}}},
-		MaxModelSteps: 4,
+		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("Look up topic kernel-smoke.")}}},
+		MaxTurns:  4,
 	})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
@@ -495,8 +494,8 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	<-subDone
 	sub.Close()
 
-	if res.ModelSteps != 2 || res.ToolCalls != 1 {
-		t.Fatalf("ModelSteps=%d ToolCalls=%d, want 2 and 1", res.ModelSteps, res.ToolCalls)
+	if res.Turns != 2 || res.ToolCalls != 1 {
+		t.Fatalf("Turns=%d ToolCalls=%d, want 2 and 1", res.Turns, res.ToolCalls)
 	}
 	if exec.prepareCount.Load() != 1 || exec.execCount.Load() != 1 {
 		t.Fatalf("prepare=%d exec=%d, want 1 and 1", exec.prepareCount.Load(), exec.execCount.Load())
@@ -679,6 +678,9 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 		if uView, ok := rv.Usage(); ok {
 			sawUsageCount++
 			if buckets := uView.Report().Buckets(); buckets.Len() == 1 {
+				if route, ok := buckets.At(0).SelectedRoute(); !ok || route != "loopback-smoke" {
+					t.Errorf("usage SelectedRoute = %q, %v; want binding route loopback-smoke", route, ok)
+				}
 				if in, ok := buckets.At(0).Counters().Input(); ok {
 					usageInputs = append(usageInputs, in)
 				}
@@ -756,9 +758,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "wrong-api",
-			API:   "anthropic-messages",
-			Model: "claude-sonnet-4-6",
+			Route:     "wrong-api",
+			APIFlavor: "anthropic-messages",
+			Model:     "claude-sonnet-4-6",
 		}, "", nil)
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
@@ -816,9 +818,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "err-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "err-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", nil)
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
@@ -947,9 +949,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 					t.Fatalf("Create: %v", err)
 				}
 				setupSession(ctx, t, rt, session.ModelBinding{
-					Route: "fail-route",
-					API:   API,
-					Model: "gpt-4.1-mini",
+					Route:     "fail-route",
+					APIFlavor: APIFlavor,
+					Model:     "gpt-4.1-mini",
 				}, "", nil)
 
 				run, err := rt.StartRun(sessionruntime.RunInput{
@@ -1057,17 +1059,17 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "empty-cid-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "empty-cid-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", []session.ToolDefinition{{
 			Name:           lookupToolName,
 			ArgumentSchema: []byte(lookupToolSchema),
 		}})
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("StartRun: %v", err)
@@ -1120,17 +1122,17 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "inc-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "inc-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", []session.ToolDefinition{{
 			Name:           lookupToolName,
 			ArgumentSchema: []byte(lookupToolSchema),
 		}})
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("StartRun: %v", err)
@@ -1139,8 +1141,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
-		if res.ModelSteps != 1 || res.ToolCalls != 0 {
-			t.Fatalf("ModelSteps=%d ToolCalls=%d, want 1 and 0", res.ModelSteps, res.ToolCalls)
+		if res.Turns != 1 || res.ToolCalls != 0 {
+			t.Fatalf("Turns=%d ToolCalls=%d, want 1 and 0", res.Turns, res.ToolCalls)
 		}
 		if exec.execCount.Load() != 0 {
 			t.Fatalf("truncated call was executed %d times, want 0", exec.execCount.Load())
@@ -1221,17 +1223,17 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "inc-calls-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "inc-calls-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", []session.ToolDefinition{{
 			Name:           lookupToolName,
 			ArgumentSchema: []byte(lookupToolSchema),
 		}})
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("StartRun: %v", err)
@@ -1244,9 +1246,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("retained call must not run: prepare=%d exec=%d", exec.prepareCount.Load(), exec.execCount.Load())
 		}
 		if res.EndReason != session.RunEndedLimit || res.ResponseTerminal != session.ResponseTerminalLimit ||
-			res.ModelSteps != 1 || res.ToolCalls != 0 || len(res.RequestedCalls) != 1 {
-			t.Fatalf("EndReason=%q ResponseTerminal=%q ModelSteps=%d ToolCalls=%d RequestedCalls=%d, want limit/limit/1/0/1",
-				res.EndReason, res.ResponseTerminal, res.ModelSteps, res.ToolCalls, len(res.RequestedCalls))
+			res.Turns != 1 || res.ToolCalls != 0 || len(res.RequestedCalls) != 1 {
+			t.Fatalf("EndReason=%q ResponseTerminal=%q Turns=%d ToolCalls=%d RequestedCalls=%d, want limit/limit/1/0/1",
+				res.EndReason, res.ResponseTerminal, res.Turns, res.ToolCalls, len(res.RequestedCalls))
 		}
 
 		snap, err := rt.Snapshot()
@@ -1272,8 +1274,8 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		// A follow-up run on the same session replays the retained call with a
 		// not-invoked result and never replays the truncated call.
 		run2, err := rt.StartRun(sessionruntime.RunInput{
-			UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("again")}}},
-			MaxModelSteps: 4,
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("again")}}},
+			MaxTurns:  4,
 		})
 		if err != nil {
 			t.Fatalf("follow-up StartRun: %v", err)
@@ -1359,9 +1361,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Create: %v", err)
 		}
 		setupSession(ctx, t, rt, session.ModelBinding{
-			Route: "cancel-route",
-			API:   API,
-			Model: "gpt-4.1-mini",
+			Route:     "cancel-route",
+			APIFlavor: APIFlavor,
+			Model:     "gpt-4.1-mini",
 		}, "", nil)
 
 		run, err := rt.StartRun(sessionruntime.RunInput{
@@ -1439,6 +1441,92 @@ func (o *observingInvoker) Invoke(ctx context.Context, req modelrequest.Request,
 	o.outcome = append(o.outcome, out)
 	o.mu.Unlock()
 	return out, err
+}
+
+func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_r\",\"status\":\"completed\",\"output\":[{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n"))
+	})
+
+	ctx := context.Background()
+	mgr := newCompositionManager(t, newRecordingStore())
+	defer func() { _ = mgr.Shutdown(ctx) }()
+	group, err := mgr.Load(ctx, groupid.NewGroupID())
+	if err != nil {
+		t.Fatalf("mgr.Load: %v", err)
+	}
+	_, sessPolicy, histPolicy := compositionPolicies()
+	obs := &observingInvoker{inner: New(
+		WithAPIKey("sk-test"),
+		WithBaseURL(srv.URL+"/v1"),
+		WithHTTPClient(srv.Client()),
+		WithRequestOption(option.WithUnsafeAllowHTTP()),
+	)}
+	rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
+		History:           histPolicy,
+		Clock:             wallClock{},
+		CommitTimeout:     2 * time.Second,
+		SettlementTimeout: 5 * time.Second,
+		Invoker:           obs,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	routes := []string{"route-a", "route-b"}
+	for _, route := range routes {
+		setupSession(ctx, t, rt, session.ModelBinding{Route: route, APIFlavor: APIFlavor, Model: "gpt-4.1-mini"}, "", nil)
+		run, err := rt.StartRun(sessionruntime.RunInput{
+			UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hi")}}},
+			MaxTurns:  1,
+		})
+		if err != nil {
+			t.Fatalf("StartRun(%s): %v", route, err)
+		}
+		if _, err := run.Wait(ctx); err != nil {
+			t.Fatalf("Wait(%s): %v", route, err)
+		}
+	}
+
+	// The adapter's own Outcome leaves SelectedRoute nil (adapters stay
+	// route-agnostic), while Interaction attributes each committed Usage record
+	// to its active ModelBinding.Route.
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.outcome) != len(routes) {
+		t.Fatalf("outcomes = %d, want %d", len(obs.outcome), len(routes))
+	}
+	for i, out := range obs.outcome {
+		if out.Usage == nil || len(out.Usage.Buckets) != 1 {
+			t.Fatalf("outcome %d Usage = %+v", i, out.Usage)
+		}
+		if got := out.Usage.Buckets[0].SelectedRoute; got != nil {
+			t.Errorf("outcome %d SelectedRoute = %q, want nil from adapter", i, *got)
+		}
+	}
+	snap, err := rt.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	var gotRoutes []string
+	for i := range snap.RecordCount() {
+		if uView, ok := snap.RecordAt(i).Usage(); ok {
+			buckets := uView.Report().Buckets()
+			if buckets.Len() != 1 {
+				t.Fatalf("usage %d buckets = %d, want 1", len(gotRoutes), buckets.Len())
+			}
+			route, ok := buckets.At(0).SelectedRoute()
+			if !ok {
+				t.Fatalf("usage %d SelectedRoute unset", len(gotRoutes))
+			}
+			gotRoutes = append(gotRoutes, route)
+		}
+	}
+	if len(gotRoutes) != len(routes) || gotRoutes[0] != routes[0] || gotRoutes[1] != routes[1] {
+		t.Errorf("committed usage routes = %q, want %q", gotRoutes, routes)
+	}
 }
 
 func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *testing.T) {
@@ -1546,9 +1634,9 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 		t.Fatalf("sessionruntime.Create: %v", err)
 	}
 	setupSession(opCtx, t, rt, session.ModelBinding{
-		Route: "loopback-retry",
-		API:   API,
-		Model: "gpt-4.1-mini",
+		Route:     "loopback-retry",
+		APIFlavor: APIFlavor,
+		Model:     "gpt-4.1-mini",
 	}, "", nil)
 
 	_, sub, err := rt.Subscribe(sessionruntime.SubscribeOptions{Buffer: 128})
@@ -1589,8 +1677,8 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	}()
 
 	run, err := rt.StartRun(sessionruntime.RunInput{
-		UserInput:     &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
-		MaxModelSteps: 1,
+		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new("hello")}}},
+		MaxTurns:  1,
 	})
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
@@ -1602,8 +1690,8 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	<-subDone
 	sub.Close()
 
-	if res.ModelSteps != 1 {
-		t.Fatalf("ModelSteps = %d, want 1 (retry must stay inside one ModelRequest)", res.ModelSteps)
+	if res.Turns != 1 {
+		t.Fatalf("Turns = %d, want 1 (retry must stay inside one ModelRequest)", res.Turns)
 	}
 	if attempts.Load() != 2 {
 		t.Fatalf("HTTP attempts = %d, want 2", attempts.Load())

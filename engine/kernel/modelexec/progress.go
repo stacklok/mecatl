@@ -31,7 +31,8 @@ type Progress struct {
 	// UsageSnapshot is the complete latest-replacement provisional usage
 	// observed so far for this single invocation (not the whole session). Each
 	// snapshot replaces the previous one (never summed) and is superseded by
-	// the Outcome's Usage. It must be active.
+	// the Outcome's Usage. It must be active. Nil bucket SelectedRoute values
+	// default to the request's route (see Invoker.Invoke).
 	UsageSnapshot *session.UsageReport
 	// Status reports transient retry, circuit-breaker, or slow-upstream trouble
 	// status, or explicitly clears it via InvocationStatusCleared. Each update

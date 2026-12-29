@@ -30,7 +30,7 @@ func TestContextHardOnlyReplayDetachedOracle(t *testing.T) {
 	for _, err := range []error{
 		b.ReplaceRootInstructions(scope, RootInstructions{Blocks: []InstructionBlock{{Key: "harness/core", Source: ContentSource{Description: "retained root"}}}}),
 		b.ReplaceToolCatalog(scope, ToolCatalog{Tools: []ToolDefinition{{Name: "tool", ArgumentSchema: []byte(" true ")}}}),
-		b.ReplaceModelBinding(scope, ModelBinding{Route: "r", API: "a", Model: "m"}),
+		b.ReplaceModelBinding(scope, ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}),
 		b.AddEffectiveInput(run, EffectiveInput{Inputs: []InputItem{{UserInputID: new(input.RunRelative())}}}),
 	} {
 		if err != nil {

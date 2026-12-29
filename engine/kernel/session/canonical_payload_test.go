@@ -76,7 +76,7 @@ func TestCanonicalPayloadOwnershipAndStoredBytes(t *testing.T) {
 	canonicalOK(t, err)
 	instructions := sessionformat.RootInstructions{Blocks: []sessionformat.InstructionBlock{{Key: "harness/core", Parts: parts, Source: sessionformat.ContentSource{Description: "source", WorkspaceFile: &sessionformat.WorkspaceFileSource{Path: "AGENTS.md"}}}}}
 	catalog := sessionformat.ToolCatalog{Tools: []sessionformat.ToolDefinition{{Name: "tool", ArgumentSchema: []byte("true")}}}
-	binding := sessionformat.ModelBinding{Route: "r", API: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}
+	binding := sessionformat.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}
 	effective := sessionformat.EffectiveInput{Inputs: []sessionformat.InputItem{{UserInputID: new(input.RunRelative())}, {Inline: &sessionformat.AttributedInput{Actor: "open/future-actor", Purpose: sessionformat.PromptContext, Parts: parts, Source: sessionformat.ContentSource{Description: "inline"}}}}}
 	canonicalOK(t, b.ReplaceRootInstructions(scope, instructions))
 	canonicalOK(t, b.ReplaceToolCatalog(scope, catalog))
@@ -147,7 +147,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	canonicalOK(t, b.Create())
 	run, err := b.StartRun()
 	canonicalOK(t, err)
-	canonicalOK(t, b.ReplaceModelBinding(run.SessionID(), sessionformat.ModelBinding{Route: "r", API: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}))
+	canonicalOK(t, b.ReplaceModelBinding(run.SessionID(), sessionformat.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}))
 	canonicalSubmit(t, s, b)
 
 	request := canonicalRequest(s)
@@ -213,9 +213,8 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 		Items: []sessionformat.ResponseItem{
 			{Content: &sessionformat.ResponseContent{Kind: sessionformat.ResponseContentOutput, Parts: []sessionformat.ContentPart{
 				{Text: new("response text")}, {Media: &sessionformat.Media{Kind: sessionformat.MediaKindDocument, Source: sessionformat.MediaSourceInline, MIMEType: "application/octet-stream", InlineData: []byte{0xfd, 3}}}}}},
-			{Call: &sessionformat.RequestedCall{Name: "tool", Arguments: []byte{0xff, 4}}}},
-		Evidence: &sessionformat.ObservedEvidence{Detail: new("response detail"), Correlation: new("")},
-		Private:  &sessionformat.OpaqueProviderData{Producer: "p", Format: "private", Version: 2, Data: []byte{0xfb, 6}}}
+			{Call: &sessionformat.RequestedCall{Name: "tool", Arguments: []byte{0xff, 4}}, Private: &sessionformat.OpaqueProviderData{Adapter: "a", Kind: "private", Version: 2, Data: []byte{0xfb, 6}}}},
+		Evidence: &sessionformat.ObservedEvidence{Detail: new("response detail"), Correlation: new("")}}
 	responseUsage := session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{SelectedRoute: new("response route"), Counters: session.UsageCounters{Output: new(int64(0))}}, {SelectedModel: new("response model")}}}
 	originalResponse := response.Clone()
 	b = canonicalBegin(t, s)
@@ -237,7 +236,7 @@ func TestCanonicalInteractionBytesAndOwnership(t *testing.T) {
 	*responseUsage.Buckets[0].Counters.Output = 99
 	*responseUsage.Buckets[0].SelectedRoute = "changed"
 	responseUsage.Buckets[1] = session.UsageBucket{}
-	clear(response.Private.Data)
+	clear(response.Items[1].Private.Data)
 	canonicalOK(t, b.AddRunEnded(run, session.RunEnded{Reason: session.RunEndedLimit, BulkToolCloseout: true}))
 	canonicalSubmit(t, s, b)
 
@@ -305,7 +304,7 @@ func TestCanonicalRelativeReferences(t *testing.T) {
 	if err := b.AddEffectiveInput(run, sessionformat.EffectiveInput{Inputs: []sessionformat.InputItem{{UserInputID: new(uint64(2))}}}); !errors.Is(err, session.ErrTransition) {
 		t.Fatalf("future input: %v", err)
 	}
-	canonicalOK(t, b.ReplaceModelBinding(run.SessionID(), sessionformat.ModelBinding{Route: "r", API: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}))
+	canonicalOK(t, b.ReplaceModelBinding(run.SessionID(), sessionformat.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}))
 	canonicalSubmit(t, s, b)
 	b = canonicalBegin(t, s)
 	request := canonicalRequest(s)
@@ -402,7 +401,7 @@ func TestCanonicalExplicitDestinationAndDirtyFieldPrecedence(t *testing.T) {
 	canonicalOK(t, b.Create())
 	run, err := b.StartRun()
 	canonicalOK(t, err)
-	canonicalOK(t, b.ReplaceModelBinding(run.SessionID(), sessionformat.ModelBinding{Route: "r", API: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}))
+	canonicalOK(t, b.ReplaceModelBinding(run.SessionID(), sessionformat.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: sessionformat.ModelSettings{ReasoningEffort: new("exact")}}))
 	canonicalSubmit(t, s, b)
 	foreignScope, err := sessionid.ParseSessionID("SES2222222222222222222222")
 	canonicalOK(t, err)
@@ -451,7 +450,7 @@ func TestCanonicalExplicitDestinationAndDirtyFieldPrecedence(t *testing.T) {
 			}},
 			{"ending", func() error { return b.AddRunEnded(run, sessionformat.RunEnded{RunID: component}) }, func() error { return b.AddRunEnded(foreignRun, sessionformat.RunEnded{RunID: component}) }, func() error { return b.AddRunEnded(session.RunID{}, sessionformat.RunEnded{RunID: component}) }},
 			{"response run", func() error {
-				return b.AddModelResponse(destination, sessionformat.ModelResponse{RunID: component, Private: &sessionformat.OpaqueProviderData{Data: oversized}})
+				return b.AddModelResponse(destination, sessionformat.ModelResponse{RunID: component, Items: []sessionformat.ResponseItem{{Call: &sessionformat.RequestedCall{Name: "tool"}, Private: &sessionformat.OpaqueProviderData{Data: oversized}}}})
 			}, func() error { return b.AddModelResponse(foreignRequest, sessionformat.ModelResponse{RunID: component}) }, func() error {
 				return b.AddModelResponse(session.ModelRequestID{}, sessionformat.ModelResponse{RunID: component})
 			}},

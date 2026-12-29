@@ -23,7 +23,7 @@ func TestInteractionOversizeCaptureFallback(t *testing.T) {
 				if oversized == "content" {
 					response.Items = []ResponseItem{{Content: &ResponseContent{Kind: ResponseContentOutput, Parts: []ContentPart{{Text: new(strings.Repeat("x", s.policy.PayloadLimits.MaxStringBytes+1))}}}}}
 				} else {
-					response.Private = &OpaqueProviderData{Producer: "p", Format: "unknown", Version: 1, Data: bytes.Repeat([]byte{0xff}, s.policy.PayloadLimits.MaxByteStringBytes+1)}
+					response.Items = []ResponseItem{{Call: &RequestedCall{Name: "tool"}, Private: &OpaqueProviderData{Adapter: "a", Kind: "unknown", Version: 1, Data: bytes.Repeat([]byte{0xff}, s.policy.PayloadLimits.MaxByteStringBytes+1)}}}
 				}
 				b, err := s.BeginCommit()
 				interactionCheck(t, err)
@@ -108,7 +108,7 @@ func TestInteractionManyCallsDoNotEnlargeMinimalEnding(t *testing.T) {
 			interactionCheck(t, b.Create())
 			_, err := b.StartRun()
 			interactionCheck(t, err)
-			interactionCheck(t, b.ReplaceModelBinding(s.Snapshot().SessionID(), ModelBinding{Route: "r", API: "a", Model: "m"}))
+			interactionCheck(t, b.ReplaceModelBinding(s.Snapshot().SessionID(), ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 		})
 		pending := interactionRequest(s, 1).ID
 		interactionSubmit(t, s, func(b *SessionCommit) {

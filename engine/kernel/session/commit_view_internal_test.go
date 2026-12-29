@@ -90,7 +90,7 @@ func TestModelRequestGenesisCaptureSubmitLoad(t *testing.T) {
 	interactionCheck(t, b.Create())
 	run, err := b.StartRun()
 	interactionCheck(t, err)
-	interactionCheck(t, b.ReplaceModelBinding(run.sessionID, ModelBinding{Route: "r", API: "a", Model: "m"}))
+	interactionCheck(t, b.ReplaceModelBinding(run.sessionID, ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	interactionCheck(t, b.ReplaceRootInstructions(run.sessionID, RootInstructions{}))
 	interactionCheck(t, b.ReplaceUserInstructions(run.sessionID, UserInstructions{}))
 	input, err := b.AddUserInput(run, UserInput{Parts: []ContentPart{{Text: new("hello")}}})

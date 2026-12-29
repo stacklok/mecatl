@@ -76,7 +76,7 @@
     method func (MediaView).RemoteURI() string
     method func (MediaView).Source() format.MediaSourceKind
     method func (MediaView).Title() string
-    method func (ModelBindingView).API() string
+    method func (ModelBindingView).APIFlavor() string
     method func (ModelBindingView).Model() string
     method func (ModelBindingView).MutableClone() format.ModelBinding
     method func (ModelBindingView).Route() string
@@ -98,20 +98,20 @@
     method func (ModelResponseView).Evidence() (ObservedEvidenceView, bool)
     method func (ModelResponseView).Items() ResponseItemList
     method func (ModelResponseView).MutableClone() format.ModelResponse
-    method func (ModelResponseView).Private() (OpaqueProviderDataView, bool)
     method func (ModelResponseView).ProviderStopReason() (string, bool)
     method func (ModelResponseView).RequestID() ModelRequestID
     method func (ModelResponseView).Terminal() format.ResponseTerminalClass
     method func (ModelSettingsView).MaxOutputTokens() (int64, bool)
     method func (ModelSettingsView).MutableClone() format.ModelSettings
+    method func (ModelSettingsView).Options() value.MapView
     method func (ModelSettingsView).ReasoningEffort() (string, bool)
     method func (ObservedEvidenceView).Correlation() (string, bool)
     method func (ObservedEvidenceView).Detail() (string, bool)
     method func (ObservedEvidenceView).MutableClone() format.ObservedEvidence
+    method func (OpaqueProviderDataView).Adapter() string
     method func (OpaqueProviderDataView).Data() views.Bytes
-    method func (OpaqueProviderDataView).Format() string
+    method func (OpaqueProviderDataView).Kind() string
     method func (OpaqueProviderDataView).MutableClone() format.OpaqueProviderData
-    method func (OpaqueProviderDataView).Producer() string
     method func (OpaqueProviderDataView).Version() int64
     method func (Policy).Validate() error
     method func (RecordView).Commit() (CommitMetadata, bool)
@@ -155,6 +155,7 @@
     method func (ResponseItemView).Call() (RequestedCallDataView, bool)
     method func (ResponseItemView).Content() (ResponseContentView, bool)
     method func (ResponseItemView).MutableClone() format.ResponseItem
+    method func (ResponseItemView).Private() (OpaqueProviderDataView, bool)
     method func (RootInstructionsView).Blocks() InstructionBlockList
     method func (RootInstructionsView).MutableClone() format.RootInstructions
     method func (RootInstructionsView).SessionID() id.SessionID

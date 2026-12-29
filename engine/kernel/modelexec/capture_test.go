@@ -12,12 +12,13 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	"github.com/stacklok/mecatl/engine/kernel/session"
+	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 )
 
 // oversizedPrivate attaches private data admissible as a payload but over the
 // commit's byte-string limit, so it fails only commit preflight.
 func oversizedPrivate(r *session.ModelResponse, n int) *session.ModelResponse {
-	r.Private = &session.OpaqueProviderData{Producer: "test", Format: "blob", Version: 1, Data: bigBytes(n)}
+	r.Items[0].Private = &session.OpaqueProviderData{Adapter: "test", Kind: "blob", Version: 1, Data: bigBytes(n)}
 	return r
 }
 
@@ -276,5 +277,48 @@ func TestAppendLimitErrorDoesNotFallBack(t *testing.T) {
 	requireResponse(t, s, res.RequestID, wantResp)
 	if !lastUsage(t, s).Report().MutableClone().Equal(wantUsage) {
 		t.Fatal("frozen batch lost usage")
+	}
+}
+
+func TestCaptureFailedPendingUsageDefaultsSelectedRoute(t *testing.T) {
+	cases := map[string]struct {
+		opts  []fixtureOption
+		usage func() *session.UsageReport
+		route string
+	}{
+		"mixed labels": {usage: mixedRouteUsage, route: "test"},
+		"unlabeled":    {usage: routelessUsage, route: "test"},
+		// Defaulting pushes the report over Limits: it is lost, never retained
+		// with a stripped route.
+		"over limits after defaulting": {opts: []fixtureOption{withBindingRoute(longRoute)}, usage: routelessUsage},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, tc.opts...)
+			usage := tc.usage()
+			before := usage.Clone()
+			inv := returning(modelexec.Outcome{Response: oversizedPrivate(textResponse("x"), 2000), Usage: usage})
+			it := newInteraction(t, f, inv, stepInput())
+			res, err := it.Execute(context.Background())
+			requireCaptureFailed(t, f, inv, res, err, "model outcome exceeded limits")
+			if !usage.Equal(before) {
+				t.Fatal("Interaction mutated the Invoker's Outcome.Usage")
+			}
+			if tc.route == "" {
+				if res.PendingUsage != nil || !errors.Is(res.UsageErr, codec.ErrLimitExceeded) {
+					t.Fatalf("PendingUsage = %+v, UsageErr = %v", res.PendingUsage, res.UsageErr)
+				}
+				return
+			}
+			want := withSelectedRoute(&before, tc.route)
+			if res.PendingUsage == nil || res.UsageErr != nil || !res.PendingUsage.Equal(want) {
+				t.Fatalf("PendingUsage = %+v, UsageErr = %v", res.PendingUsage, res.UsageErr)
+			}
+			// The terminal Interaction keeps the attributed PendingUsage.
+			again, err := it.RetryCommit(context.Background())
+			if !errors.Is(err, sessiongate.ErrNoPendingCommit) || again.PendingUsage == nil || !again.PendingUsage.Equal(want) {
+				t.Fatalf("RetryCommit() = %+v, %v", again, err)
+			}
+		})
 	}
 }

@@ -51,7 +51,7 @@ func Example_usageAccounting() {
 	must(b.Create())
 	runA, err := b.StartRun()
 	must(err)
-	must(b.ReplaceModelBinding(sessionID, session.ModelBinding{Route: "primary", API: "example", Model: "chat"}))
+	must(b.ReplaceModelBinding(sessionID, session.ModelBinding{Route: "primary", APIFlavor: "example", Model: "chat"}))
 	input, err := b.AddUserInput(runA, session.UserInput{Parts: []session.ContentPart{{Text: new("Hello")}}})
 	must(err)
 	must(b.AddEffectiveInput(runA, session.EffectiveInput{Inputs: []session.InputItem{{UserInputID: new(input.RunRelative())}}}))

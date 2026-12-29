@@ -30,7 +30,7 @@ func TestContextFrozenRetryAndConcurrentPinnedReads(t *testing.T) {
 	mustBatch(t, err)
 	instructions := session.RootInstructions{Blocks: []session.InstructionBlock{{Key: "workspace/root-guidance", Parts: []session.ContentPart{{Text: new("root")}}, Source: session.ContentSource{Description: "adopted", WorkspaceFile: &session.WorkspaceFileSource{Path: "AGENTS.md"}}}}}
 	catalog := session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "tool", ArgumentSchema: []byte("true")}}}
-	binding := session.ModelBinding{Route: "r", API: "a", Model: "m", Settings: session.ModelSettings{ReasoningEffort: new("exact")}}
+	binding := session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: session.ModelSettings{ReasoningEffort: new("exact")}}
 	effective := session.EffectiveInput{Inputs: []session.InputItem{
 		{UserInputID: new(input.RunRelative())},
 		{Inline: &session.AttributedInput{Actor: "extension/example", Purpose: session.PromptContext, Parts: richContent(), Source: session.ContentSource{Description: "prepared reference", WorkspaceFile: &session.WorkspaceFileSource{Path: "docs/design.md"}}}},
@@ -69,7 +69,7 @@ func TestContextFrozenRetryAndConcurrentPinnedReads(t *testing.T) {
 	}
 	wantI := session.RootInstructions{Blocks: []session.InstructionBlock{{Key: "workspace/root-guidance", Parts: []session.ContentPart{{Text: new("root")}}, Source: session.ContentSource{Description: "adopted", WorkspaceFile: &session.WorkspaceFileSource{Path: "AGENTS.md"}}}}}
 	wantT := session.ToolCatalog{Tools: []session.ToolDefinition{{Name: "tool", ArgumentSchema: []byte("true")}}}
-	wantM := session.ModelBinding{Route: "r", API: "a", Model: "m", Settings: session.ModelSettings{ReasoningEffort: new("exact")}}
+	wantM := session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m", Settings: session.ModelSettings{ReasoningEffort: new("exact")}}
 	wantE := expected
 	// Child handles captured independently retain their own immutable backing.
 	inline := inlineAt(t, ev, 1)

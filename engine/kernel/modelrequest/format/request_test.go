@@ -16,7 +16,7 @@ func limits() codec.Limits {
 	return codec.Limits{MaxBytes: 1 << 22, MaxStringBytes: 1 << 20, MaxByteStringBytes: 1 << 20, MaxArrayElements: 10000, MaxMapPairs: 100, MaxDepth: 64, MaxNodes: 100000, MaxCollectionElements: 100000}
 }
 
-func request() format.RequestV1 { return format.RequestV1{API: "a", Model: "m"} }
+func request() format.RequestV1 { return format.RequestV1{APIFlavor: "a", Model: "m"} }
 
 func callResponse(ids ...string) format.ConversationItem {
 	a := &format.AssistantMessage{}
@@ -37,7 +37,7 @@ func TestRequestCanonical(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Seven required short keys; there is no version, envelope or embedded identity.
-	const want = "a761616161616380616d616d6172806173a0617480617580"
+	const want = "a761616161616380616d616d6172806173a1616fa0617480617580"
 	if hex.EncodeToString(wire) != want {
 		t.Fatalf("canonical request = %x", wire)
 	}
@@ -55,7 +55,7 @@ func TestRequestCanonical(t *testing.T) {
 		t.Fatalf("roundtrip: %v", err)
 	}
 	// Optional text and envelopes retain meaningful present-empty distinctions.
-	v.Conversation = []format.ConversationItem{{User: &format.UserMessage{Parts: []sessionformat.ContentPart{{Text: new("")}}}}, {Assistant: &format.AssistantMessage{Private: &sessionformat.OpaqueProviderData{Producer: "p", Format: "f", Version: 1}}}}
+	v.Conversation = []format.ConversationItem{{User: &format.UserMessage{Parts: []sessionformat.ContentPart{{Text: new("")}}}}, {Assistant: &format.AssistantMessage{Items: []format.AssistantItem{{Output: &format.ContentBlock{}, Private: &sessionformat.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1}}}}}}
 	wire, err = codec.Encode(v, limits())
 	if err != nil {
 		t.Fatal(err)
@@ -64,11 +64,11 @@ func TestRequestCanonical(t *testing.T) {
 	if err != nil || !decoded.Equal(v) {
 		t.Fatalf("present empty: %v", err)
 	}
-	if decoded.Conversation[0].User.Parts[0].Text == nil || decoded.Conversation[1].Assistant.Private == nil {
+	if decoded.Conversation[0].User.Parts[0].Text == nil || decoded.Conversation[1].Assistant.Items[0].Private == nil {
 		t.Fatal("lost presence")
 	}
 	absent := v.Clone()
-	absent.Conversation[1].Assistant.Private = nil
+	absent.Conversation[1].Assistant.Items[0].Private = nil
 	absentWire, err := codec.Encode(absent, limits())
 	if err != nil || bytes.Equal(absentWire, wire) {
 		t.Fatal("envelope presence collapsed")
@@ -133,7 +133,7 @@ func TestRequestProviderIDsAndOpaqueArguments(t *testing.T) {
 
 func TestRequestMalformed(t *testing.T) {
 	cases := map[string]func(*format.RequestV1){
-		"empty API":       func(v *format.RequestV1) { v.API = "" },
+		"empty APIFlavor": func(v *format.RequestV1) { v.APIFlavor = "" },
 		"bad model":       func(v *format.RequestV1) { v.Model = string([]byte{0xff}) },
 		"empty effort":    func(v *format.RequestV1) { v.Settings.ReasoningEffort = new("") },
 		"zero tokens":     func(v *format.RequestV1) { v.Settings.MaxOutputTokens = new(int64(0)) },

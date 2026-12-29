@@ -459,7 +459,7 @@ func TestStorageWaitCollectsSiblingOutcomeWithoutAdvancing(t *testing.T) {
 					}
 				}
 				out := receive(t, waitAsync(context.Background(), run))
-				if out.err != nil || out.res.EndReason != session.RunEndedCompleted || out.res.ModelSteps != 2 || out.res.ToolCalls != 3 || inv.calls.Load() != 2 {
+				if out.err != nil || out.res.EndReason != session.RunEndedCompleted || out.res.Turns != 2 || out.res.ToolCalls != 3 || inv.calls.Load() != 2 {
 					t.Fatalf("run = %+v, %v (invokes %d)", out.res, out.err, inv.calls.Load())
 				}
 				if resolve != "unblock" {
@@ -528,7 +528,7 @@ func TestStorageWaitTimeoutRetriesExactProposal(t *testing.T) {
 				}
 
 				res, err := retryWait(t, run)
-				if err != nil || res.EndReason != session.RunEndedCompleted || res.ModelSteps != 2 || res.ToolCalls != 1 ||
+				if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 || res.ToolCalls != 1 ||
 					exec.prepares.Load() != 1 || exec.executes.Load() != 1 || inv.calls.Load() != 2 {
 					t.Fatalf("retried run = %+v, %v (prepares %d, executes %d, invokes %d)", res, err,
 						exec.prepares.Load(), exec.executes.Load(), inv.calls.Load())

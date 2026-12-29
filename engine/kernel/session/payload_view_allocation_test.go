@@ -45,7 +45,7 @@ func completePayloadViewFixture(t *testing.T, count, field, sibling int) (map[st
 	// Include present-empty children alongside the nonempty collection siblings.
 	want.rootInstructions.Blocks = append(want.rootInstructions.Blocks, session.InstructionBlock{Key: "harness/empty", Source: session.ContentSource{Description: "empty"}})
 	want.effective.Inputs = append(want.effective.Inputs, session.InputItem{Inline: &session.AttributedInput{Actor: "empty", Purpose: session.PromptInstructions, Source: session.ContentSource{Description: "empty"}}})
-	want.binding = session.ModelBinding{Route: strings.Repeat("r", sibling), API: "api", Model: "model", Settings: session.ModelSettings{ReasoningEffort: new(strings.Repeat("v", field))}}
+	want.binding = session.ModelBinding{Route: strings.Repeat("r", sibling), APIFlavor: "api", Model: "model", Settings: session.ModelSettings{ReasoningEffort: new(strings.Repeat("v", field))}}
 	mustBatch(t, b.ReplaceRootInstructions(want.run.SessionID(), want.rootInstructions))
 	mustBatch(t, b.ReplaceToolCatalog(want.run.SessionID(), want.catalog))
 	mustBatch(t, b.ReplaceModelBinding(want.run.SessionID(), want.binding))
@@ -143,7 +143,7 @@ func traverseCompletePayloadViews(snap session.Snapshot, inputs views.SliceView[
 		}
 		leafBytes += inspectPayloadBytes(tool.ArgumentSchema(), w.ArgumentSchema)
 	}
-	if binding.Route() != want.binding.Route || binding.API() != want.binding.API || binding.Model() != want.binding.Model {
+	if binding.Route() != want.binding.Route || binding.APIFlavor() != want.binding.APIFlavor || binding.Model() != want.binding.Model {
 		panic("binding")
 	}
 	effort, present := binding.Settings().ReasoningEffort()

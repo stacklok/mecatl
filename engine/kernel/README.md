@@ -73,7 +73,7 @@ out-of-band `Commit`/`WaitCommit`/`RetryCommit`, optional `Config.CommitRetry`
 automatic retry of uncertain commits (single-attempt `Create` and manual
 `RetryCommit`), non-blocking `StartRun` driving
 multi-turn `model → tool → model` runs (executing response tool phases via
-`toolexec.Batch` with optional `ToolExecutor` and `MaxModelSteps`, `ActiveRun`,
+`toolexec.Batch` with optional `ToolExecutor` and `MaxTurns`, `ActiveRun`,
 and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
 `Subscribe` event streams with atomic snapshot and bounded in-RAM
 `ProvisionalInvocation` handoff plus unread progress coalescing and lag handling,
@@ -107,6 +107,17 @@ limits, ownership, retry, and concurrency contracts.
 Diagnostic history metadata is documented in the
 [session contract](session/doc.go) and the
 [history envelope format](history/format/doc.go).
+
+## Terminology
+
+| Term | Meaning in `engine/kernel` | Not to be confused with |
+| --- | --- | --- |
+| `Adapter` | Pluggable local software component implementing a kernel port—e.g. a storage adapter (`history.Backend`/`groupstorage.Store`), provider adapter (`modelexec.Invoker`), or tool executor (`toolexec.Executor`). On `OpaqueProviderData.Adapter` / `PrivateReplaySelector.Adapter`, specifically names the provider adapter that owns `Data`. | External `Provider`, configured `Route`, or `APIFlavor`. |
+| `Provider` | External model service on the far side of the wire that generates `ProviderCallID`, `ProviderStopReason`, `MediaSourceProvider` references, and wire-level replay artifacts. | Configured `Route` (multiple routes can target one provider; a gateway route can front multiple providers), wire `APIFlavor`, or local provider `Adapter`. |
+| `Route` | Logical harness-configured path to a provider (`ModelBinding.Route`, `ConstructionResult.Route()`, `UsageBucket.SelectedRoute`), corresponding to a host registry/config identity (endpoint, credentials, billing/gateway lane). Excluded from `RequestV1` and its CID. | External `Provider` / vendor, concrete URL, or observed upstream endpoint. |
+| `APIFlavor` | Declared wire-protocol dialect (`ModelBinding.APIFlavor`, `RequestV1.APIFlavor`, e.g. `"openai-responses"`), matching operator config `api_flavor`. | Concrete HTTP endpoint or replay-compatibility proof. |
+| `Run` | One persisted execution lifecycle (`RunStarted` → `RunEnded`) containing one or more model/tool turns; at most one active run per session. | A single model call or HTTP retry attempt. |
+| `Turn` | One `ModelRequest` → `ModelResponse` (plus any resulting tool batch) cycle within a `Run` (bounded by `RunInput.MaxTurns` and counted by `RunResult.Turns`). | An entire multi-turn `Run` or a single HTTP retry attempt. |
 
 ## DTO generation
 
