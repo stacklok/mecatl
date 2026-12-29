@@ -267,13 +267,12 @@ func (r *SessionRuntime) Reload(ctx context.Context) error {
 // Afterward, subscriptions close (their Next drains queued events then returns
 // resourcegroup.ErrGroupShuttingDown), the gate shuts down with drainCtx, and
 // Shutdown waits up to drainCtx for abandoned calls (see
-// Config.SettlementTimeout) to return. When drainCtx ends, no new commits or
-// admissions start, active commit-retry backoff aborts immediately, and calls
-// still waiting out their settlement grace period are abandoned with
-// AbandonShutdownDrain. If drainCtx ends with unresolved or still-running
-// abandoned work, Shutdown returns an error matching
-// sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming that work
-// or external effects stopped.
+// Config.SettlementTimeout) to return. When drainCtx ends, active commit-retry
+// backoff aborts immediately and calls still waiting out their settlement grace
+// period are abandoned with AbandonShutdownDrain. If drainCtx ends with
+// unresolved or still-running abandoned work, Shutdown returns an error
+// matching sessiongate.ErrUnresolvedWork and drainCtx.Err() without claiming
+// that work or external effects stopped.
 //
 // Shutdown is idempotent and returns nil on nil/zero receivers; a nil drainCtx
 // returns resourcegroup.ErrInvalid. Captured snapshots remain readable.
@@ -284,14 +283,12 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	if drainCtx == nil {
 		return resourcegroup.ErrInvalid
 	}
-	// drainStop must close on drainCtx expiry in every phase, including while
-	// a paused batch's admitted workers drain with no active driver.
-	stop := context.AfterFunc(drainCtx, r.closeDrainStop)
-	defer stop()
 	r.mu.Lock()
 	if !r.closing {
 		r.closing = true
-		close(r.shutdownWake)
+		if drainCtx.Err() == nil {
+			close(r.shutdownWake)
+		}
 	}
 	if r.mode == modeRun && r.run != nil {
 		r.run.cancel(errRunShutdown)
@@ -301,8 +298,6 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	for r.activeLocked() {
 		if drainCtx.Err() != nil {
 			unresolved = true
-			// Close synchronously so drainStop is closed before subscriptions.
-			r.closeDrainStopLocked()
 			break
 		}
 		ch := r.stateChanged
@@ -321,9 +316,16 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	gateErr := r.gate.Shutdown(drainCtx)
 
 	r.mu.Lock()
+	// Close drainStop only after r.gate.Shutdown has closed the gate under its
+	// lock, so work woken from settlement abandonment or retry backoff cannot
+	// start a new commit that races Gate.Shutdown.
+	if drainCtx.Err() != nil {
+		r.closeDrainStopLocked()
+	}
 	for r.abandonedCount > 0 {
 		if drainCtx.Err() != nil {
 			unresolved = true
+			r.closeDrainStopLocked()
 			break
 		}
 		ch := r.stateChanged
@@ -383,16 +385,6 @@ func (r *SessionRuntime) claimLocked() error {
 		return sessiongate.ErrBusy
 	}
 	return nil
-}
-
-// drainExpired reports whether Shutdown's drain context has already ended.
-func (r *SessionRuntime) drainExpired() bool {
-	select {
-	case <-r.drainStop:
-		return true
-	default:
-		return false
-	}
 }
 
 // --- File-private helpers ---
@@ -463,13 +455,6 @@ func resolvesRequest(rec session.RecordView, request session.ModelRequestID) boo
 // validGroup reports whether g can host a resource.
 func validGroup(g *resourcegroup.Group) bool {
 	return g != nil && g.GroupID() != (groupid.GroupID{})
-}
-
-// closeDrainStop closes drainStop once; it runs when Shutdown's drainCtx ends.
-func (r *SessionRuntime) closeDrainStop() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.closeDrainStopLocked()
 }
 
 // closeDrainStopLocked closes drainStop once. r.mu must be held.
