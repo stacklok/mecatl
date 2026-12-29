@@ -1387,9 +1387,16 @@ func (s *Session) Rehome(ref EnvironmentRef) error {
 // is rejected with ErrIllegalTransition. A control surface that receives a
 // set_mode while running must defer it (apply on the next prompt). Setting the
 // mode it already has is a no-op success.
+//
+// When mode changes, prior assistant reasoning blobs are cleared across
+// Conversation.Messages because mode switches alter the request prefix (system
+// prompt and/or tools) and invalidate provider thinking-block bindings.
 func (s *Session) SetMode(mode PermissionMode) error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: SetMode from %q", ErrIllegalTransition, s.State)
+	}
+	if mode != s.Mode {
+		s.clearConversationReasoning()
 	}
 	s.Mode = mode
 	return nil
@@ -1403,12 +1410,26 @@ func (s *Session) SetMode(mode PermissionMode) error {
 // here; the host validates and resolves them before calling, and a restarted
 // process rebuilds the same per-session engine from them. Setting the values the
 // session already has is a no-op success.
+//
+// Changing providerID or modelID clears prior assistant reasoning blobs across
+// Conversation.Messages because reasoning signatures are model-bound. Changing
+// only reasoningEffort preserves prior reasoning.
 func (s *Session) SetModelSelection(providerID, modelID, reasoningEffort string) error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: SetModelSelection from %q", ErrIllegalTransition, s.State)
 	}
+	if providerID != s.ProviderID || modelID != s.ModelID {
+		s.clearConversationReasoning()
+	}
 	s.ProviderID, s.ModelID, s.ReasoningEffort = providerID, modelID, reasoningEffort
 	return nil
+}
+
+func (s *Session) clearConversationReasoning() {
+	if len(s.Conversation.Messages) == 0 {
+		return
+	}
+	s.Conversation.Messages = clearReasoningRange(s.Conversation.Messages, 0, len(s.Conversation.Messages))
 }
 
 // TightenConfiguration restricts an idle, not-yet-run session's initial posture

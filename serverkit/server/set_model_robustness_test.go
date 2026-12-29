@@ -183,3 +183,69 @@ func TestSetModelConcurrentSwitchesStayConsistent(t *testing.T) {
 		}
 	}
 }
+
+func TestSetModeAndSetModelReasoningRollbackOnSaveFailure(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	store := &setModelSaveFailStore{Store: memstore.New()}
+	svc := modelSwitchService(t, store, probe)
+
+	sel := server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"}
+	sess, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, sel)
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	// Seed a persisted assistant turn carrying reasoning.
+	loaded, err := store.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	asst := session.NewAssistantMessage("reply", "thinking-blob", nil)
+	asst.ReasoningItemID = "rs_1"
+	loaded.Conversation.Messages = []session.Message{session.NewUserMessage("hi"), asst}
+	if err := store.Save(ctx, loaded); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// Effort-only SetModel preserves reasoning.
+	updated, err := svc.SetModel(ctx, sess.ID, server.ModelSwitch{ReasoningEffort: strp("high")})
+	if err != nil {
+		t.Fatalf("SetModel(effort): %v", err)
+	}
+	if updated.Conversation.Messages[1].Reasoning != "thinking-blob" {
+		t.Fatalf("effort-only SetModel cleared reasoning: %+v", updated.Conversation.Messages[1])
+	}
+
+	// Failed save on SetModel(model) rolls back both labels and reasoning.
+	store.fail.Store(true)
+	_, err = svc.SetModel(ctx, sess.ID, server.ModelSwitch{ModelID: strp("gpt-5-mini")})
+	store.fail.Store(false)
+	if !errors.Is(err, errSetModelSave) {
+		t.Fatalf("SetModel(save fail) = %v, want persist error", err)
+	}
+	afterModelFail := mustLoad(t, svc, sess.ID)
+	if afterModelFail.ModelID != "gpt-5" || afterModelFail.Conversation.Messages[1].Reasoning != "thinking-blob" {
+		t.Fatalf("failed SetModel did not roll back: model=%q msg=%+v", afterModelFail.ModelID, afterModelFail.Conversation.Messages[1])
+	}
+
+	// Failed save on SetMode rolls back both mode and reasoning.
+	store.fail.Store(true)
+	_, err = svc.SetMode(ctx, sess.ID, session.ModePlan)
+	store.fail.Store(false)
+	if !errors.Is(err, errSetModelSave) {
+		t.Fatalf("SetMode(save fail) = %v, want persist error", err)
+	}
+	afterModeFail := mustLoad(t, svc, sess.ID)
+	if afterModeFail.Mode != session.ModeDefault || afterModeFail.Conversation.Messages[1].Reasoning != "thinking-blob" {
+		t.Fatalf("failed SetMode did not roll back: mode=%q msg=%+v", afterModeFail.Mode, afterModeFail.Conversation.Messages[1])
+	}
+
+	// Successful SetMode clears reasoning.
+	switched, err := svc.SetMode(ctx, sess.ID, session.ModePlan)
+	if err != nil {
+		t.Fatalf("SetMode(plan): %v", err)
+	}
+	if switched.Conversation.Messages[1].Reasoning != "" || switched.Conversation.Messages[1].ReasoningItemID != "" {
+		t.Fatalf("SetMode(plan) retained reasoning: %+v", switched.Conversation.Messages[1])
+	}
+}

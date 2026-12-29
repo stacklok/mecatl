@@ -2,7 +2,9 @@ package memory
 
 import "github.com/stacklok/mecatl/engine/prompt"
 
-// Compile-time assertion that *Store satisfies the prompt-defined UserModelSource
-// port. *Store also satisfies the structurally identical MemoryIndexSource via
-// Index; composition chooses whether an instance is project- or user-scoped.
-var _ prompt.UserModelSource = (*Store)(nil)
+// Compile-time assertions that *Store satisfies the prompt-defined
+// MemoryIndexSource and OperatorProfileSource ports.
+var (
+	_ prompt.MemoryIndexSource     = (*Store)(nil)
+	_ prompt.OperatorProfileSource = (*Store)(nil)
+)

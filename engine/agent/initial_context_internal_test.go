@@ -27,17 +27,17 @@ func (s mutableRulesSource) ListRules(context.Context) ([]prompt.Rule, error) {
 }
 
 type (
-	soulSrc      struct{}
-	memorySrc    struct{}
-	userModelSrc struct{}
+	soulSrc            struct{}
+	memorySrc          struct{}
+	operatorProfileSrc struct{}
 )
 
 func (soulSrc) Load(context.Context) (string, error) { return "soul", nil }
 func (memorySrc) Index(context.Context) ([]tool.MemoryEntry, error) {
 	return []tool.MemoryEntry{{Key: "k/memory", Description: "MEMORY-ENTRY"}}, nil
 }
-func (userModelSrc) Index(context.Context) ([]tool.MemoryEntry, error) {
-	return []tool.MemoryEntry{{Key: "k/user", Description: "USER-MODEL-ENTRY"}}, nil
+func (operatorProfileSrc) List(context.Context, string) ([]tool.MemoryEntry, error) {
+	return []tool.MemoryEntry{{Key: "user/identity", Value: "USER-MODEL-ENTRY"}}, nil
 }
 
 func TestKeepInitialFilterFailsClosed(t *testing.T) {
@@ -59,9 +59,9 @@ func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	withUserRulesOnly := prompt.NewMultiAssembler(root, prompt.RulesAssembler{Src: rulesSrc, TrustTier: session.InstructionTrustTierUser})
 	withProjectRulesOnly := prompt.NewMultiAssembler(root, prompt.RulesAssembler{Src: rulesSrc, TrustTier: session.InstructionTrustTierProject})
 	nilSrc := prompt.NewMultiAssembler(root, prompt.RulesAssembler{TrustTier: session.InstructionTrustTierProject}, prompt.RulesAssembler{TrustTier: session.InstructionTrustTierUser},
-		prompt.SoulAssembler{TrustTier: session.InstructionTrustTierUser}, prompt.MemoryIndexAssembler{}, prompt.UserModelAssembler{})
+		prompt.SoulAssembler{TrustTier: session.InstructionTrustTierUser}, prompt.MemoryIndexAssembler{}, prompt.OperatorProfileAssembler{})
 	withGlobals := prompt.NewMultiAssembler(root, prompt.SoulAssembler{Src: soulSrc{}, TrustTier: session.InstructionTrustTierUser},
-		prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}})
+		prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}})
 	withProjectSoul := prompt.NewMultiAssembler(root, prompt.SoulAssembler{Src: soulSrc{}, TrustTier: session.InstructionTrustTierProject})
 	untieredProject := session.InitialContextFragment{
 		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Scope: "."}, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}}
@@ -965,7 +965,7 @@ func TestRunStartRevokesFrozenGlobalFragmentsNoLongerClaimed(t *testing.T) {
 	}
 	frozen := build(
 		rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project),
-		prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}},
+		prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}},
 	)
 
 	for _, tc := range []struct {
@@ -973,19 +973,19 @@ func TestRunStartRevokesFrozenGlobalFragmentsNoLongerClaimed(t *testing.T) {
 		next prompt.InstructionAssembler
 		want map[string]session.InstructionTrustTier // provenance -> tier of the surviving fragment; absent means revoked
 	}{
-		{"rules removed", prompt.NewMultiAssembler(root, soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+		{"rules removed", prompt.NewMultiAssembler(root, soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}}),
 			map[string]session.InstructionTrustTier{"project": project, "soul": project, "memory": user, "user_model": user}},
-		{"soul removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+		{"soul removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}}),
 			map[string]session.InstructionTrustTier{"project": project, "rules": project, "memory": user, "user_model": user}},
-		{"memory removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project), prompt.UserModelAssembler{Src: userModelSrc{}}),
+		{"memory removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project), prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}}),
 			map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": project, "user_model": user}},
 		{"user model removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}),
 			map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": project, "memory": user}},
-		{"all nil sources", build(rules(nil, project), soul(nil, project), prompt.MemoryIndexAssembler{}, prompt.UserModelAssembler{}),
+		{"all nil sources", build(rules(nil, project), soul(nil, project), prompt.MemoryIndexAssembler{}, prompt.OperatorProfileAssembler{}),
 			map[string]session.InstructionTrustTier{"project": project}},
-		{"rules tier flips", build(rules(mutableRulesSource{body: &ruleBody}, user), soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+		{"rules tier flips", build(rules(mutableRulesSource{body: &ruleBody}, user), soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}}),
 			map[string]session.InstructionTrustTier{"project": project, "rules": user, "soul": project, "memory": user, "user_model": user}},
-		{"soul tier flips", build(rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, user), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+		{"soul tier flips", build(rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, user), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.OperatorProfileAssembler{Src: operatorProfileSrc{}}),
 			map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": user, "memory": user, "user_model": user}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

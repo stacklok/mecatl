@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -1768,5 +1769,111 @@ func TestSetModelSelection(t *testing.T) {
 	}
 	if s.ModelID != "gpt-5" || s.ReasoningEffort != "high" {
 		t.Fatalf("labels changed mid-turn: %q/%q", s.ModelID, s.ReasoningEffort)
+	}
+}
+
+func seedReasoningHistory(s *Session) []Message {
+	asst := NewAssistantMessage("thinking...", "sig-blob", []ToolCall{{
+		ID:     "c1",
+		ItemID: "fc_1",
+		Name:   "Read",
+		Args:   json.RawMessage(`{"path":"a.go"}`),
+	}})
+	asst.ReasoningItemID = "rs_1"
+	asst.ProviderPhase = "commentary"
+	s.Conversation.Messages = []Message{
+		NewUserMessage("hi"),
+		asst,
+		NewToolMessage(NewToolResult("c1", "ok")),
+	}
+	return s.Conversation.Messages
+}
+
+func TestSetModeClearsReasoningOnChange(t *testing.T) {
+	s := newTestSession(Limits{})
+	orig := seedReasoningHistory(s)
+
+	// No-op switch preserves reasoning.
+	if err := s.SetMode(ModeDefault); err != nil {
+		t.Fatalf("SetMode(same): %v", err)
+	}
+	if s.Conversation.Messages[1].Reasoning != "sig-blob" || s.Conversation.Messages[1].ReasoningItemID != "rs_1" {
+		t.Fatalf("no-op SetMode cleared reasoning: %+v", s.Conversation.Messages[1])
+	}
+
+	// Real mode change clears reasoning without mutating the prior slice or
+	// dropping ProviderPhase / ToolCall.ItemID.
+	if err := s.SetMode(ModePlan); err != nil {
+		t.Fatalf("SetMode(plan): %v", err)
+	}
+	got := s.Conversation.Messages[1]
+	if got.Reasoning != "" || got.ReasoningItemID != "" {
+		t.Fatalf("SetMode(plan) retained reasoning: %+v", got)
+	}
+	if got.ProviderPhase != "commentary" || got.ToolCalls[0].ItemID != "fc_1" {
+		t.Fatalf("SetMode(plan) cleared non-reasoning provider state: %+v", got)
+	}
+	if orig[1].Reasoning != "sig-blob" || orig[1].ReasoningItemID != "rs_1" {
+		t.Fatalf("SetMode mutated caller's prior message slice: %+v", orig[1])
+	}
+
+	// Rejected mid-turn switch preserves reasoning.
+	seedReasoningHistory(s)
+	s.State = StateRunning
+	if err := s.SetMode(ModeDefault); !errors.Is(err, ErrIllegalTransition) {
+		t.Fatalf("SetMode(running) = %v, want ErrIllegalTransition", err)
+	}
+	if s.Conversation.Messages[1].Reasoning != "sig-blob" {
+		t.Fatalf("rejected SetMode cleared reasoning: %+v", s.Conversation.Messages[1])
+	}
+}
+
+func TestSetModelSelectionReasoningPolicy(t *testing.T) {
+	s := newTestSession(Limits{})
+	if err := s.SetModelSelection("anthropic", "claude-opus", "medium"); err != nil {
+		t.Fatalf("seed selection: %v", err)
+	}
+	orig := seedReasoningHistory(s)
+
+	// Effort-only change preserves reasoning.
+	if err := s.SetModelSelection("anthropic", "claude-opus", "high"); err != nil {
+		t.Fatalf("SetModelSelection(effort): %v", err)
+	}
+	if s.Conversation.Messages[1].Reasoning != "sig-blob" || s.Conversation.Messages[1].ReasoningItemID != "rs_1" {
+		t.Fatalf("effort-only SetModelSelection cleared reasoning: %+v", s.Conversation.Messages[1])
+	}
+
+	// Model change clears reasoning without mutating the prior slice.
+	if err := s.SetModelSelection("anthropic", "claude-sonnet", "high"); err != nil {
+		t.Fatalf("SetModelSelection(model): %v", err)
+	}
+	got := s.Conversation.Messages[1]
+	if got.Reasoning != "" || got.ReasoningItemID != "" {
+		t.Fatalf("model change retained reasoning: %+v", got)
+	}
+	if got.ProviderPhase != "commentary" || got.ToolCalls[0].ItemID != "fc_1" {
+		t.Fatalf("model change cleared non-reasoning provider state: %+v", got)
+	}
+	if orig[1].Reasoning != "sig-blob" || orig[1].ReasoningItemID != "rs_1" {
+		t.Fatalf("SetModelSelection mutated prior slice: %+v", orig[1])
+	}
+
+	// Provider change clears reasoning.
+	seedReasoningHistory(s)
+	if err := s.SetModelSelection("openai", "claude-sonnet", "high"); err != nil {
+		t.Fatalf("SetModelSelection(provider): %v", err)
+	}
+	if s.Conversation.Messages[1].Reasoning != "" || s.Conversation.Messages[1].ReasoningItemID != "" {
+		t.Fatalf("provider change retained reasoning: %+v", s.Conversation.Messages[1])
+	}
+
+	// Rejected mid-turn switch preserves reasoning.
+	seedReasoningHistory(s)
+	s.State = StateRunning
+	if err := s.SetModelSelection("openai", "gpt-5", "high"); !errors.Is(err, ErrIllegalTransition) {
+		t.Fatalf("SetModelSelection(running) = %v, want ErrIllegalTransition", err)
+	}
+	if s.Conversation.Messages[1].Reasoning != "sig-blob" {
+		t.Fatalf("rejected SetModelSelection cleared reasoning: %+v", s.Conversation.Messages[1])
 	}
 }

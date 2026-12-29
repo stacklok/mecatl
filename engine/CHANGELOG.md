@@ -36,7 +36,7 @@ API snapshots live in [`engine/api/`](./api/).
   `prompt.RulesAssembler.AdmitsInstruction`,
   `prompt.SoulAssembler.AdmitsInstruction`,
   `prompt.MemoryIndexAssembler.AdmitsInstruction`,
-  `prompt.UserModelAssembler.AdmitsInstruction`,
+  `prompt.OperatorProfileAssembler.AdmitsInstruction`,
   `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
   `prompt.MultiAssembler.AdmitsInstruction`. Added (minor).
 - **Unified typed instruction delivery and persisted `InitialContext`**: adds
@@ -53,8 +53,9 @@ API snapshots live in [`engine/api/`](./api/).
   `prompt.DefaultProjectInstructionMaxBytes`, `prompt.RenderedInstruction`
   (`HasGuidance`, `InitialContextFragment`, `Message`),
   `prompt.AssembleInitial`, `prompt.DiscoverScopes`,
-  `prompt.RulesAssembler.TrustTier`, `prompt.SoulAssembler.TrustTier`, and
-  `agent.Deps.ProjectIngestionDenied`. Added (minor).
+  `prompt.RulesAssembler.TrustTier`, `prompt.SoulAssembler.TrustTier`,
+  `prompt.OperatorProfileAssembler`, and `agent.Deps.ProjectIngestionDenied`.
+  Added (minor).
 
 ### Changed
 
@@ -82,7 +83,7 @@ API snapshots live in [`engine/api/`](./api/).
   renamed to `AssembleInitial`, and both `InstructionAssembler.AssembleInitial`
   and `prompt.ScopedInstructionDiscoverer.DiscoverScopes` (along with
   `RootAssembler`, `MultiAssembler`, `RulesAssembler`, `SoulAssembler`,
-  `MemoryIndexAssembler`, and `UserModelAssembler`) now return
+  `MemoryIndexAssembler`, and `OperatorProfileAssembler`) now return
   `([]prompt.RenderedInstruction, error)` instead of
   `([]session.Message, []prompt.InstructionManifest, error)`. Each assembler
   owns its own fencing, content-budget enforcement, and snapshot accounting;
@@ -104,7 +105,7 @@ API snapshots live in [`engine/api/`](./api/).
   drops the `directories []string` parameter and `InstructionAssembler` drops
   `TargetScoped() bool` (moved to `ScopedInstructionDiscoverer`). Turn-0
   assemblers (`RulesAssembler`, `SoulAssembler`, `MemoryIndexAssembler`,
-  `UserModelAssembler`) drop `TargetScoped()` and the unused `directories`
+  `OperatorProfileAssembler`) drop `TargetScoped()` and the unused `directories`
   parameter. `RootAssembler.AssembleInitial` resolves only starting-folder
   (`scope="."`) guidance while `RootAssembler.DiscoverScopes` delivers newly
   discovered nested scopes for append-only persistence, framed in
@@ -122,6 +123,14 @@ API snapshots live in [`engine/api/`](./api/).
   message's `Instruction` metadata so the result never aliases the input.
   Changed (breaking behavioral contract, pre-v1 minor); exported signatures are
   unchanged.
+- **`session.Session.SetMode` and `session.Session.SetModelSelection`**:
+  `SetMode` now clears prior assistant `Reasoning` and `ReasoningItemID` across
+  `Conversation.Messages` when the mode changes, and `SetModelSelection` clears
+  them when `providerID` or `modelID` changes (preserving reasoning on
+  effort-only switches). `prompt.IsInjectedTurn0Fragment` now recognises
+  `OperatorProfileAssembler`'s `<operator-profile-data>` header instead of the
+  removed `UserModelAssembler` header. Changed (breaking behavioral contract,
+  pre-v1 minor); exported signatures are unchanged.
 
 ### Removed
 
@@ -138,6 +147,9 @@ API snapshots live in [`engine/api/`](./api/).
   replaced by `prompt.RenderedInstruction`, `prompt.RootAssembler`,
   `prompt.AssembleInitial`, `prompt.DiscoverScopes`, and persisted
   `session.InitialContext`. Removed (breaking, pre-v1 minor).
+- **`prompt.UserModelAssembler`** and **`prompt.UserModelSource`**: unused
+  index-only precursor superseded by `prompt.OperatorProfileAssembler` and
+  `prompt.OperatorProfileSource`. Removed (breaking, pre-v1 minor).
 
 ## [0.21.0] - 2026-12-17
 

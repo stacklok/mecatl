@@ -298,16 +298,21 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 		assertNoOrphanedToolCalls(t, cold.Conversation.Messages)
 	})
 
-	t.Run("turn-0 frozen across root, rules, soul, and memory edits", func(t *testing.T) {
+	t.Run("turn-0 frozen across root, rules, soul, memory, and operator profile edits", func(t *testing.T) {
 		ws := prefixWorkspace(t, map[string]string{"AGENTS.md": "ROOT-V1"})
 		rules := &mutableRules{body: "RULE-V1"}
 		soul := &fakeSoulSrc{body: "SOUL-V1"}
 		memory := &fakeIndexSrc{entries: []tool.MemoryEntry{{Key: "pref/v1", Description: "MEMORY-V1"}}}
+		profile := &scriptedProfileSource{results: []profileSourceResult{
+			{entries: []tool.MemoryEntry{{Key: "user/editor", Value: "PROFILE-V1"}}},
+			{entries: []tool.MemoryEntry{{Key: "user/editor", Value: "PROFILE-V2"}}},
+		}}
 		asm := prompt.NewMultiAssembler(
 			instructions(ws),
 			prompt.RulesAssembler{Src: rules, TrustTier: session.InstructionTrustTierProject},
 			prompt.SoulAssembler{Src: soul, TrustTier: session.InstructionTrustTierUser},
 			prompt.MemoryIndexAssembler{Src: memory},
+			prompt.OperatorProfileAssembler{Src: profile, HasRetrievalTools: true},
 		)
 		rec := &prefixRecorder{}
 		run := func(sess *session.Session, label string) []port.LLMRequest {
@@ -319,8 +324,8 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 		}
 		sess := newSession(t, session.Limits{})
 		r1 := run(sess, "one")
-		turn0 := r1[0].Messages[:4]
-		for i, want := range []string{"ROOT-V1", "RULE-V1", "SOUL-V1", "MEMORY-V1"} {
+		turn0 := r1[0].Messages[:5]
+		for i, want := range []string{"ROOT-V1", "RULE-V1", "SOUL-V1", "MEMORY-V1", "PROFILE-V1"} {
 			if !strings.Contains(turn0[i].Text, want) {
 				t.Fatalf("run 1 turn-0 fragment %d = %q, want %q", i, turn0[i].Text, want)
 			}
@@ -340,8 +345,8 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 		r3 := run(cold, "three")
 		assertAppendOnly(t, "run 2 -> cold run 3", r2[len(r2)-1], r3[0])
 		for label, req := range map[string]port.LLMRequest{"reopen": r2[0], "cold": r3[0]} {
-			if !reflect.DeepEqual(req.Messages[:4], turn0) || countRequestText(req, "-V2") != 0 {
-				t.Fatalf("%s: turn-0 fragments changed after on-disk/source edits:\n got %+v\nwant %+v", label, req.Messages[:4], turn0)
+			if !reflect.DeepEqual(req.Messages[:5], turn0) || countRequestText(req, "-V2") != 0 {
+				t.Fatalf("%s: turn-0 fragments changed after on-disk/source edits:\n got %+v\nwant %+v", label, req.Messages[:5], turn0)
 			}
 		}
 	})

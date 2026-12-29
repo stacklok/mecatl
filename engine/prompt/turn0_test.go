@@ -25,8 +25,14 @@ type scriptedRules struct{ rules []prompt.Rule }
 
 func (s scriptedRules) ListRules(context.Context) ([]prompt.Rule, error) { return s.rules, nil }
 
+type scriptedOperatorProfile struct{ entries []tool.MemoryEntry }
+
+func (s scriptedOperatorProfile) List(context.Context, string) ([]tool.MemoryEntry, error) {
+	return s.entries, nil
+}
+
 // TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput drives each of the five
-// turn-0 assemblers (project instructions / rules / soul / memory index / user model)
+// turn-0 assemblers (project instructions / rules / soul / memory index / operator profile)
 // and asserts IsInjectedTurn0Fragment recognises the message each ACTUALLY renders,
 // while rejecting a genuine user instruction. Because the input is the real render
 // output, a header reword in an assembler that also missed turn0.go's
@@ -52,6 +58,7 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 	mustWrite(t, claudeWS, "CLAUDE.md", "fallback project rule")
 
 	entries := []tool.MemoryEntry{{Key: "pref/runner", Description: "preferred test runner"}}
+	profileEntries := []tool.MemoryEntry{{Key: "user/editor", Value: "neovim"}}
 	cases := []struct {
 		name string
 		text string
@@ -61,7 +68,7 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 		{"rules", render(prompt.RulesAssembler{Src: scriptedRules{rules: []prompt.Rule{{Name: "r1", Body: "body\n", Origin: prompt.RuleOriginProject}}}})},
 		{"soul", render(prompt.SoulAssembler{Src: scriptedSoul{body: "terse engineer"}})},
 		{"memory-index", render(prompt.MemoryIndexAssembler{Src: scriptedIndex{entries: entries}})},
-		{"user-model", render(prompt.UserModelAssembler{Src: scriptedIndex{entries: entries}})},
+		{"operator-profile", render(prompt.OperatorProfileAssembler{Src: scriptedOperatorProfile{entries: profileEntries}})},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

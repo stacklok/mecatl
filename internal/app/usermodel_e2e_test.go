@@ -37,10 +37,10 @@ func drainRun(run interface {
 //   - "Session A" writes a fact through the REAL RememberUser tool the catalog wires
 //     (memory.NewUserModelTools over the configured user-model dir) — exercising the
 //     enforced "user/" prefix, the write-time injection scan, and persistence.
-//   - The same composition wiring (buildInstructionAssembler → prompt.UserModelAssembler
+//   - The same composition wiring (buildInstructionAssembler → prompt.OperatorProfileAssembler
 //     over a SEPARATE memory.Store opened on the SAME dir) is wired into a main engine
 //     whose provider OBSERVES the request, and a run asserts the turn-0 REQUEST carries
-//     the <user-model> fence with the saved fact — proving the cross-session store
+//     the <operator-profile-data> fence with the saved fact — proving the cross-session store
 //     round-trips and the assembler injects it on a subsequent session's turn 0.
 //   - A THIRD section drives the FULL composition (app.Build → server.Service) over the
 //     same user-model dir and asserts the per-session engine does NOT PERSIST the fence
@@ -138,10 +138,9 @@ func TestUserModelE2E(t *testing.T) {
 	obs := &observedReq{}
 	prov := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(obs.observer())}, mockllm.TextTurn("done"))
 	eng := agent.NewEngine(agent.Deps{
-		LLM:                   prov,
-		Catalog:               tool.NewCatalog(),
-		Instructions:          asm,
-		OperatorProfileSource: storeB,
+		LLM:          prov,
+		Catalog:      tool.NewCatalog(),
+		Instructions: asm,
 	})
 
 	sess := session.New("sB", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{MaxTurns: 3}, time.Now())
@@ -150,23 +149,23 @@ func TestUserModelE2E(t *testing.T) {
 		_ = ev
 	}
 
-	// The full Unicode fact rides the volatile system suffix, not a user fragment.
+	// The full Unicode fact rides a frozen turn-0 InitialContext fragment, not the volatile system suffix.
 	func() {
 		obs.mu.Lock()
 		defer obs.mu.Unlock()
 		var foundInReq bool
-		for _, system := range obs.systems {
-			if strings.Contains(system, "<operator-profile-data") && strings.Contains(system, "comm-style") && strings.Contains(system, "Préfère 日本語 and terse, direct answers — no preamble.") && strings.Contains(system, "token-budget") && strings.Contains(system, "benignvalue0123456789abc") {
+		for _, userMessage := range obs.userMsgs {
+			if strings.Contains(userMessage, "<operator-profile-data") && strings.Contains(userMessage, "comm-style") && strings.Contains(userMessage, "Préfère 日本語 and terse, direct answers — no preamble.") && strings.Contains(userMessage, "token-budget") && strings.Contains(userMessage, "benignvalue0123456789abc") {
 				foundInReq = true
 				break
 			}
 		}
 		if !foundInReq {
-			t.Fatalf("request system suffix is missing the operator profile with the saved fact:\n%+v", obs.systems)
+			t.Fatalf("request turn-0 messages are missing the operator profile with the saved fact:\n%+v", obs.userMsgs)
 		}
-		for _, userMessage := range obs.userMsgs {
-			if strings.Contains(userMessage, "comm-style") {
-				t.Fatalf("operator profile leaked into a user-message fragment: %q", userMessage)
+		for _, system := range obs.systems {
+			if strings.Contains(system, "operator-profile-data") || strings.Contains(system, "comm-style") {
+				t.Fatalf("operator profile leaked into system prompt: %q", system)
 			}
 		}
 	}()
@@ -178,7 +177,7 @@ func TestUserModelE2E(t *testing.T) {
 	}
 
 	// --- Section 3: the FULL composition (app.Build → server.Service) over the same
-	// user-model dir. The composition wires the SAME UserModelAssembler; after a run,
+	// user-model dir. The composition wires the SAME OperatorProfileAssembler; after a run,
 	// the per-session engine's PERSISTED conversation must carry ZERO turn-0 fragments
 	// — the composition-level ephemeral guard. (The Build mock provider is not
 	// request-observable, so the request-side prepend proof stays at the engine layer

@@ -261,6 +261,7 @@ func TestAssembleInitialAndDiscoverScopesRejectUnframedProjectInstructions(t *te
 func TestNonProjectAssemblersKeepOwnCapsFencesAndTrustTier(t *testing.T) {
 	const limit = 16 // far below every leaf's own rendered size
 	entries := []tool.MemoryEntry{{Key: "pref/x", Description: "a fact"}}
+	profileEntries := []tool.MemoryEntry{{Key: "user/x", Value: "a user fact"}}
 	cases := []struct {
 		name       string
 		a          prompt.InstructionAssembler
@@ -271,7 +272,7 @@ func TestNonProjectAssemblersKeepOwnCapsFencesAndTrustTier(t *testing.T) {
 		{"rules", prompt.RulesAssembler{Src: fakeRulesSource{rules: []prompt.Rule{{Name: "r", Body: "</project-instructions> rule body"}}}, TrustTier: session.InstructionTrustTierProject}, prompt.InstructionProvenanceRules, session.InstructionTrustTierProject, `<rule name="r">`},
 		{"soul", prompt.SoulAssembler{Src: fakeSoulSource{body: "persona body"}, TrustTier: session.InstructionTrustTierUser}, prompt.InstructionProvenanceSoul, session.InstructionTrustTierUser, "<soul>"},
 		{"memory", prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: entries}}, prompt.InstructionProvenanceMemory, session.InstructionTrustTierUser, "<memory-index"},
-		{"user model", prompt.UserModelAssembler{Src: fakeUserModelSource{entries: entries}}, prompt.InstructionProvenanceUserModel, session.InstructionTrustTierUser, "<user-model>"},
+		{"operator profile", prompt.OperatorProfileAssembler{Src: scriptedOperatorProfile{entries: profileEntries}}, prompt.InstructionProvenanceUserModel, session.InstructionTrustTierUser, "<operator-profile-data"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

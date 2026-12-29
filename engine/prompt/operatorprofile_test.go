@@ -1,13 +1,16 @@
 package prompt_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/prompt"
+	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 )
 
@@ -281,5 +284,78 @@ func TestOperatorProfilePolicyPrecedenceAndStablePrefix(t *testing.T) {
 		if !strings.Contains(a.VolatileSuffix, clause) {
 			t.Errorf("profile policy missing %q", clause)
 		}
+	}
+}
+
+type failingProfileSource struct {
+	entries []tool.MemoryEntry
+	err     error
+	prefix  string
+}
+
+func (s *failingProfileSource) List(_ context.Context, prefix string) ([]tool.MemoryEntry, error) {
+	s.prefix = prefix
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.entries, nil
+}
+
+func TestOperatorProfileAssembler(t *testing.T) {
+	src := &failingProfileSource{entries: []tool.MemoryEntry{
+		activeFact("newer", "second", time.Unix(2, 0)),
+		activeFact("older", "first", time.Unix(1, 0)),
+	}}
+	got, err := prompt.OperatorProfileAssembler{
+		Src:               src,
+		HasRetrievalTools: true,
+		MaxEntries:        1,
+	}.AssembleInitial(context.Background(), nil, 16)
+	if err != nil {
+		t.Fatalf("AssembleInitial: %v", err)
+	}
+	if src.prefix != "user/" {
+		t.Fatalf("List prefix = %q, want %q", src.prefix, "user/")
+	}
+	if len(got) != 1 {
+		t.Fatalf("rendered count = %d, want 1", len(got))
+	}
+	r := got[0]
+	if r.Meta.Provenance != prompt.InstructionProvenanceUserModel || r.Meta.TrustTier != session.InstructionTrustTierUser {
+		t.Fatalf("meta = %+v", r.Meta)
+	}
+	if !strings.Contains(r.Text, `<operator-profile-data encoding="jsonl">`) || !strings.Contains(r.Text, `"user/newer"`) {
+		t.Fatalf("missing profile content: %q", r.Text)
+	}
+	if !strings.Contains(r.Text, "SearchUserModel") || !strings.Contains(r.Text, "RecallUser") {
+		t.Fatalf("missing retrieval hint: %q", r.Text)
+	}
+
+	noTools, err := prompt.OperatorProfileAssembler{
+		Src:               src,
+		HasRetrievalTools: false,
+		MaxEntries:        1,
+	}.AssembleInitial(context.Background(), nil, 16)
+	if err != nil || len(noTools) != 1 {
+		t.Fatalf("no-tools AssembleInitial = %+v, %v", noTools, err)
+	}
+	if !strings.Contains(noTools[0].Text, "unavailable in this context") || strings.Contains(noTools[0].Text, "SearchUserModel") {
+		t.Fatalf("expected generic omitted hint: %q", noTools[0].Text)
+	}
+
+	for _, tc := range []struct {
+		name string
+		src  prompt.OperatorProfileSource
+	}{
+		{"nil source", nil},
+		{"source error", &failingProfileSource{err: errors.New("boom")}},
+		{"empty", &failingProfileSource{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := prompt.OperatorProfileAssembler{Src: tc.src}.AssembleInitial(context.Background(), nil, 16)
+			if err != nil || len(res) != 0 {
+				t.Fatalf("AssembleInitial(%s) = %+v, %v; want empty, nil", tc.name, res, err)
+			}
+		})
 	}
 }
