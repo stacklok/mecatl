@@ -82,6 +82,12 @@ epoch, run claim, and revocation generation. A resumed session reattaches that
 same reference rather than using the current default. Provider replicas use
 Kubernetes compare-and-swap operations and claims to serialize environment
 lifecycle and run ownership; file and command calls write no Kubernetes state.
+Only the replica holding the `mecatl-execution-reconciler` leader Lease runs the
+reconciler: it alone validates executor Pods, writes `Ready` and
+`ExecutorOutdated`, and creates, replaces, or stops Pods. Other replicas serve
+RPCs from the status it wrote; a run that finds an outdated executor records
+`status.replacementRequest`, and the leader re-validates the Pod before
+admitting the replacement. A new leader re-reconciles every environment.
 A lost claim or unprovable executor state fences the environment. Recovery and
 administrator retirement require the recorded environment, epoch, Pod UID, and
 PVC UID. Workspace PVCs remain retained until the separate delete operation
@@ -113,8 +119,8 @@ matching recipe that the running release's validation rejects is refused with
 `RecipeRejected` but not fenced. Environments created before the snapshot are
 backfilled once from retained `lifetime.json` history. After creation the catalog
 supplies only revocation and `workspaceRetention`; a revision missing from it
-retains its workspace. The first replica that sees a revision revoked sets sticky
-`spec.revoked` on its environments.
+retains its workspace. The leader sets sticky
+`spec.revoked` on the environments of a revision it sees revoked.
 Startup checks each distinct RuntimeClass and StorageClass required by selectable
 recipes or existing allocations once, including allocations of ineligible
 revisions. Unused ineligible history is skipped. A missing required class blocks

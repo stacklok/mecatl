@@ -191,9 +191,29 @@ never becomes ready, for example because the node can't pull the
 `ReplacementStarting`, and every turn on it waits and fails. See
 [Diagnose an executor that doesn't start](observe-and-troubleshoot.md#diagnose-an-executor-that-doesnt-start).
 
+One provider replica at a time reconciles environments: the holder of the
+leader Lease, which carries the annotation
+`mecatl.stacklok.com/session-id: mecatl-execution-reconciler`. Only that
+replica checks executor Pods against its executor configuration and replaces
+them. The other replicas keep serving clients, and a turn that reaches one of
+them asks the leader to replace an outdated executor. During a rolling update
+the old leader keeps the Lease until its Pod stops, and a replica from the new
+release then takes over and replaces the outdated executors. A leader that
+stops without releasing the Lease, for example after a crash, leaves no
+replica reconciling for up to 15 seconds, the Lease duration. Clients are
+still served during that time, but executor replacements and recovery wait.
+Show the current leader:
+
+```sh
+kubectl --namespace <NAMESPACE> get lease \
+  mecatl-lease-36c4905a8af65614d3d609749f86f2f9cec34bc1 \
+  -o jsonpath='{.spec.holderIdentity}'
+```
+
 A reason of `ReplacementRefused` means the provider won't replace that executor
 Pod: its `execution.mecatl.dev/provider-version` label names a newer release
-than the provider's own, as after a rollback. The condition message names both
+than the provider's own, as after a rollback or when leadership passes back
+to an old replica that is still stopping. The condition message names both
 versions. The guard compares only plain `vX.Y.Z` versions, so a development
 or `git describe` build of the provider, or a Pod label in another form, never
 refuses a replacement. The environment gets no

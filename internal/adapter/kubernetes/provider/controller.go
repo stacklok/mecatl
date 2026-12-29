@@ -16,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
@@ -51,6 +50,7 @@ type Reconciler struct {
 	diagnostics port.Diagnostics
 	buildID     string
 	upgrades    executorUpgrades
+	election    *leaderElection
 }
 
 // NewReconciler constructs a reconciler for one namespace.
@@ -114,8 +114,6 @@ func (r *Reconciler) Initialize(ctx context.Context) error {
 			r.initErr = errors.New("execution environment informer failed to sync")
 			return
 		}
-		go wait.UntilWithContext(ctx, r.worker, time.Second)
-		go wait.UntilWithContext(ctx, r.sweepSlots, slotSweepInterval)
 		r.ready.Store(true)
 	})
 	return r.initErr
@@ -245,8 +243,14 @@ func (r *Reconciler) Run(ctx context.Context) error {
 	if err := r.Initialize(ctx); err != nil {
 		return err
 	}
+	defer r.queue.ShutDown()
+	if r.election != nil {
+		r.elect(ctx)
+		return nil
+	}
+	term := r.lead(ctx)
 	<-ctx.Done()
-	r.queue.ShutDown()
+	term.stop()
 	return nil
 }
 func (r *Reconciler) enqueue(obj any) {
@@ -275,6 +279,7 @@ func reconcileInputsEqual(oldEnv, newEnv *unstructured.Unstructured) bool {
 		{statusField, "lifecycleOperation"},
 		{statusField, "references"},
 		{statusField, "fenceState"},
+		{statusField, replacementRequest},
 	} {
 		oldValue, _, _ := unstructured.NestedFieldNoCopy(oldEnv.Object, path...)
 		newValue, _, _ := unstructured.NestedFieldNoCopy(newEnv.Object, path...)
@@ -308,17 +313,23 @@ func (r *Reconciler) enqueueRuntime(obj any) {
 		r.queue.Add(name)
 	}
 }
-func (r *Reconciler) worker(ctx context.Context) {
-	for r.process(ctx) {
+func (r *Reconciler) work(term *leaderTerm) {
+	for r.process(term) {
 	}
 }
-func (r *Reconciler) process(ctx context.Context) bool {
+
+func (r *Reconciler) process(term *leaderTerm) bool {
 	name, shutdown := r.queue.Get()
 	if shutdown {
 		return false
 	}
 	defer r.queue.Done(name)
-	if err := r.Reconcile(ctx, name); err != nil {
+	if !term.enter() {
+		r.queue.Add(name)
+		return false
+	}
+	defer term.exit()
+	if err := r.Reconcile(term.ctx, name); err != nil {
 		r.queue.AddRateLimited(name)
 	} else {
 		r.queue.Forget(name)
@@ -864,6 +875,9 @@ func (r *Reconciler) updateRuntimeStatus(
 		_ = unstructured.SetNestedField(o.Object, o.GetGeneration(), "status", "observedGeneration")
 		setConditionObject(o, "Ready", ready, "Reconciled", map[bool]string{true: "PVC and executor Pod are ready", false: "waiting for executor Pod readiness"}[ready])
 		setExecutorOutdated(o, outdated, refusal)
+		if !outdated || refusal != "" || replacementRequestedFor(o) != string(pod.UID) {
+			unstructured.RemoveNestedField(o.Object, statusField, replacementRequest)
+		}
 		return nil
 	})
 }

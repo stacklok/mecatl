@@ -62,11 +62,7 @@ func productionClientAs(t *testing.T, ctx context.Context, state, kubeconfig, id
 
 func productionReplicaClients(t *testing.T, ctx context.Context, state, kubeconfig string) ([2]*kubeclient.Client, [2]string) {
 	t.Helper()
-	var pods corev1.PodList
-	raw := runKubectl(t, ctx, kubeconfig, "get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name=mecatl-execution", "-o", "json")
-	if err := json.Unmarshal(raw, &pods); err != nil || len(pods.Items) != 2 {
-		t.Fatalf("decode two provider replicas: pods=%d err=%v", len(pods.Items), err)
-	}
+	pods := liveProviderPods(t, ctx, kubeconfig)
 	if pods.Items[0].UID == "" || pods.Items[1].UID == "" || pods.Items[0].UID == pods.Items[1].UID {
 		t.Fatal("provider replica Pod UIDs are missing or identical")
 	}
@@ -83,6 +79,42 @@ func productionReplicaClients(t *testing.T, ctx context.Context, state, kubeconf
 		t.Cleanup(func() { client.Close() })
 	}
 	return clients, podUIDs
+}
+
+// liveProviderPods waits out replicas still terminating from a prior rollout.
+func liveProviderPods(t *testing.T, ctx context.Context, kubeconfig string) corev1.PodList {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		var pods, live corev1.PodList
+		raw := runKubectl(
+			t,
+			ctx,
+			kubeconfig,
+			"get", "pods",
+			"-n", namespace,
+			"-l", "app.kubernetes.io/name=mecatl-execution",
+			"-o", "json",
+		)
+		err := json.Unmarshal(raw, &pods)
+		for _, pod := range pods.Items {
+			if pod.DeletionTimestamp == nil {
+				live.Items = append(live.Items, pod)
+			}
+		}
+		if err == nil && len(live.Items) == 2 {
+			return live
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"decode two provider replicas: pods=%d live=%d err=%v",
+				len(pods.Items),
+				len(live.Items),
+				err,
+			)
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 func createProductionEnvironment(t *testing.T, ctx context.Context, c *kubeclient.Client, suffix string) (kubernetes.Owner, string, kubernetes.AttachEnvironmentResponse) {

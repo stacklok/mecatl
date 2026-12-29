@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,7 +25,9 @@ import (
 	"k8s.io/client-go/rest"
 
 	executionv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/execution/v1"
+	"github.com/stacklok/mecatl/engine/adapter/wallclock"
 	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/internal/adapter/k8slease"
 	protocol "github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 	"github.com/stacklok/mecatl/internal/adapter/slogdiag"
@@ -166,8 +170,19 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	store := provider.NewStore(dyn, namespace, templates).
 		WithKubeClient(kube).
 		WithSecurityManager(security)
+	identity, err := leaderIdentity()
+	if err != nil {
+		return err
+	}
+	leaderLease := k8slease.New(
+		kube,
+		namespace,
+		provider.DefaultLeaderLeaseDuration,
+		wallclock.Clock{},
+	)
 	reconciler := provider.NewReconciler(dyn, kube, namespace, templates).
-		WithDiagnostics(diagnostics)
+		WithDiagnostics(diagnostics).
+		WithLeaderElection(leaderLease, identity)
 	handler := provider.NewHandler(provider.HandlerConfig{
 		Security:              security,
 		Ready:                 func() bool { return reconciler.Ready() && security.Ready() },
@@ -261,8 +276,25 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 		case <-time.After(10 * time.Second):
 			server.Stop()
 		}
+		select {
+		case <-controllerErr:
+		case <-time.After(5 * time.Second):
+		}
 		return nil
 	}
+}
+
+// leaderIdentity is unique per process, so a restarted container never inherits a tenure.
+func leaderIdentity() (string, error) {
+	host, err := os.Hostname()
+	if err != nil {
+		return "", fmt.Errorf("leader identity: %w", err)
+	}
+	suffix := make([]byte, 4)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", fmt.Errorf("leader identity: %w", err)
+	}
+	return host + "-" + hex.EncodeToString(suffix), nil
 }
 
 const (

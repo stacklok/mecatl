@@ -21,6 +21,8 @@ import (
 
 const (
 	executorOutdated        = "ExecutorOutdated"
+	replacementRefused      = "ReplacementRefused"
+	replacementRequest      = "replacementRequest"
 	replaceExecutor         = "ReplaceExecutor"
 	upgradeOperationPrefix  = "upgrade/" + replaceExecutor + "/"
 	upgradeReplacingMessage = "replacing the executor to match " +
@@ -122,9 +124,7 @@ func isExecutorImageVolume(v corev1.Volume) bool {
 		v.VolumeSource == corev1.VolumeSource{Image: v.Image}
 }
 
-// executorVersionRefusal is the version guard: it explains why this provider
-// must not replace a Pod, or returns "" when it may. Only release builds
-// compare; any other build ID or Pod label skips the guard.
+// executorVersionRefusal explains why a leader must not replace a newer release's Pod.
 func executorVersionRefusal(buildID, podVersion string) string {
 	own, ok := releaseVersion(buildID)
 	if !ok {
@@ -157,7 +157,7 @@ func setExecutorOutdated(o *unstructured.Unstructured, outdated bool, refusal st
 	case !outdated:
 		removeConditionObject(o, executorOutdated)
 	case refusal != "":
-		setConditionObject(o, executorOutdated, true, "ReplacementRefused", refusal)
+		setConditionObject(o, executorOutdated, true, replacementRefused, refusal)
 	default:
 		setConditionObject(o, executorOutdated, true, "ProviderUpgraded", upgradeOutdatedMessage)
 	}
@@ -178,18 +178,21 @@ func (r *Reconciler) replaceOutdatedExecutor(
 	env *unstructured.Unstructured,
 	pod *corev1.Pod,
 ) error {
-	active, err := r.activeUpgrades(ctx)
-	if err != nil {
-		return err
-	}
-	if active >= r.upgrades.limit {
-		r.queue.AddAfter(env.GetName(), r.upgrades.backoff.next(env.GetName(), r.upgrades.retry))
-		return nil
+	if replacementRequestedFor(env) != string(pod.UID) {
+		active, err := r.activeUpgrades(ctx)
+		if err != nil {
+			return err
+		}
+		if active >= r.upgrades.limit {
+			retry := r.upgrades.backoff.next(env.GetName(), r.upgrades.retry)
+			r.queue.AddAfter(env.GetName(), retry)
+			return nil
+		}
 	}
 	admitted := false
 	var q adminLifecycleRequest
 	var claimExpires time.Time
-	err = r.updateStatus(ctx, env, func(o *unstructured.Unstructured) error {
+	err := r.updateStatus(ctx, env, func(o *unstructured.Unstructured) error {
 		admitted, claimExpires = false, time.Time{}
 		if _, _, expires, ok := activeRunFrom(o); ok {
 			claimExpires = expires
@@ -269,47 +272,41 @@ func (r *Reconciler) activeUpgrades(ctx context.Context) (int, error) {
 	return active, nil
 }
 
-// upgradeForRun admits the replacement of o's outdated executor for
-// AcquireRun. It reports false when the executor is current.
-func (s *Store) upgradeForRun(ctx context.Context, o *unstructured.Unstructured) (bool, error) {
-	if !conditionTrue(o, executorOutdated) {
+// upgradeForRun asks the leader to replace o's outdated executor.
+func (s *Store) upgradeForRun(o *unstructured.Unstructured) (bool, error) {
+	outdated := trueCondition(o, executorOutdated)
+	if outdated == nil {
 		return false, nil
 	}
-	if s.kube == nil {
+	if text(outdated, "reason") == replacementRefused {
 		return false, &kubernetes.Error{
 			Code:    kubernetes.CodeNotReady,
-			Message: errExecutorOutdated.Error(),
+			Message: text(outdated, "message"),
 		}
 	}
 	q := upgradeRequest(o)
-	name := textNested(o.Object, statusField, "pod", "name")
-	pod, err := s.kube.CoreV1().Pods(s.namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return false, &kubernetes.Error{
-			Code:    kubernetes.CodeNotReady,
-			Message: "executor Pod is unavailable",
-		}
-	}
-	if string(pod.UID) != q.ExpectedPodUID {
-		return false, errExecutorReplacing
-	}
-	refusal := executorVersionRefusal(s.buildID, pod.Labels[providerVersionLabel])
-	if refusal != "" {
-		return false, &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: refusal}
-	}
 	unstructured.RemoveNestedField(o.Object, statusField, "activeRun")
-	if !upgradeAdmissible(o, q, s.now()) {
+	if q.ExpectedPodUID == "" || replacementReceiptMatches(o, q) ||
+		!upgradeAdmissible(o, q, s.now()) {
 		return false, &kubernetes.Error{
 			Code:    kubernetes.CodeNotReady,
 			Message: "environment is not ready",
 		}
 	}
-	err = admitLifecycle(o, q, replaceExecutor, false, s.now(), upgradeReplacingMessage)
-	if err == nil && !hasLifecycleOperation(o) {
-		return false, &kubernetes.Error{
-			Code:    kubernetes.CodeNotReady,
-			Message: "environment is not ready",
+	if replacementRequestedFor(o) != q.ExpectedPodUID {
+		request := map[string]any{
+			"podUID":      q.ExpectedPodUID,
+			"requestedAt": s.now().UTC().Format(time.RFC3339),
+		}
+		err := unstructured.SetNestedMap(o.Object, request, statusField, replacementRequest)
+		if err != nil {
+			return false, err
 		}
 	}
-	return true, err
+	return true, nil
+}
+
+// replacementRequestedFor names the executor Pod a run asked the leader to replace.
+func replacementRequestedFor(o *unstructured.Unstructured) string {
+	return textNested(o.Object, statusField, replacementRequest, "podUID")
 }

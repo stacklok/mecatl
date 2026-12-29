@@ -29,6 +29,15 @@ type upgradeFixture struct {
 // executor image volume; the reconciler starts no replacement until limit rises.
 func newUpgradeFixture(t *testing.T) *upgradeFixture {
 	t.Helper()
+	f := newIdleFixture(t)
+	f.outdatePod(t)
+	f.reconcile(t)
+	return f
+}
+
+// newIdleFixture leaves a ready, idle environment with a current executor.
+func newIdleFixture(t *testing.T) *upgradeFixture {
+	t.Helper()
 	f := &upgradeFixture{certificateFixture: newCertificateFixture(t)}
 	f.r.upgrades.limit = 0
 	terminateOnDelete(f.kube)
@@ -42,8 +51,6 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 		t.Fatal(err)
 	}
 	f.reconcile(t)
-	f.reconcile(t)
-	f.outdatePod(t)
 	f.reconcile(t)
 	return f
 }
@@ -145,14 +152,33 @@ func TestAcquireRunReplacesAnIdleOutdatedExecutor(t *testing.T) {
 	pvcUID := textNested(before.Object, "status", "pvc", "uid")
 	epoch := intNested(before.Object, "status", "epoch")
 	f.kube.ClearActions()
-	_, err := f.acquire(t, "run")
-	requireExecutorReplacing(t, err)
+	peer := NewStore(f.dynamic, "ns", f.r.profiles).WithKubeClient(f.kube)
+	for _, s := range []*Store{f.store, peer} {
+		_, err := s.AcquireRun(
+			t.Context(),
+			upgradeRef,
+			"client",
+			"owner",
+			"binding",
+			"run",
+			"acquire-run",
+			time.Minute,
+		)
+		requireExecutorReplacing(t, err)
+	}
+	if actions := f.kube.Actions(); len(actions) != 0 {
+		t.Fatalf("store touched executor runtime: %s", describeAction(actions[0]))
+	}
+	env := f.get(t)
+	if hasLifecycleOperation(env) || replacementRequestedFor(env) != oldPod {
+		t.Fatalf("status = %v", env.Object["status"])
+	}
+	f.reconcile(t)
 	op := f.operation(t)
 	if text(op, "type") != replaceExecutor || text(op, "id") != "upgrade/ReplaceExecutor/"+oldPod ||
-		text(op, "phase") != "Quiescing" {
-		t.Fatalf("operation = %v", op)
+		text(op, "phase") != "Quiescing" || replacementRequestedFor(f.get(t)) != "" {
+		t.Fatalf("requested replacement bypassing the cap: operation = %v", op)
 	}
-	peer := NewStore(f.dynamic, "ns", f.r.profiles).WithKubeClient(f.kube)
 	for _, s := range []*Store{f.store, peer, f.store} {
 		_, err := s.AcquireRun(
 			t.Context(),
@@ -190,6 +216,29 @@ func TestAcquireRunReplacesAnIdleOutdatedExecutor(t *testing.T) {
 	}
 }
 
+func TestLeaderDiscardsARequestOnAStaleOutdatedCondition(t *testing.T) {
+	f := newIdleFixture(t)
+	f.r.upgrades.limit = defaultUpgradeLimit
+	pod := string(f.executorPod(t).UID)
+	f.setStatus(t, func(o *unstructured.Unstructured) {
+		setExecutorOutdated(o, true, "")
+	})
+	_, err := f.acquire(t, "run")
+	requireExecutorReplacing(t, err)
+	if got := replacementRequestedFor(f.get(t)); got != pod {
+		t.Fatalf("request = %q, want %q", got, pod)
+	}
+	f.reconcile(t)
+	env := f.get(t)
+	if hasLifecycleOperation(env) || conditionPresent(env, executorOutdated) ||
+		replacementRequestedFor(env) != "" || string(f.executorPod(t).UID) != pod {
+		t.Fatalf("status = %v", env.Object["status"])
+	}
+	if _, err := f.acquire(t, "run"); err != nil {
+		t.Fatalf("AcquireRun after re-validation = %v", err)
+	}
+}
+
 func TestAcquireRunFailsFastOnAFencedReplacement(t *testing.T) {
 	f := newUpgradeFixture(t)
 	_, err := f.acquire(t, "run")
@@ -204,22 +253,6 @@ func TestAcquireRunFailsFastOnAFencedReplacement(t *testing.T) {
 	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
 		controlled.Retryable {
 		t.Fatalf("AcquireRun = %v, want non-retryable NotReady", err)
-	}
-}
-
-func TestAcquireRunDoesNotReportAPodReadFailureAsReplacing(t *testing.T) {
-	f := newUpgradeFixture(t)
-	f.kube.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("api unavailable")
-	})
-	_, err := f.acquire(t, "run")
-	var controlled *kubernetes.Error
-	if !errors.As(err, &controlled) || controlled.Code != kubernetes.CodeNotReady ||
-		controlled.Retryable {
-		t.Fatalf("AcquireRun = %v, want non-retryable NotReady", err)
-	}
-	if hasLifecycleOperation(f.get(t)) {
-		t.Fatalf("replacement admitted: %v", f.get(t).Object["status"])
 	}
 }
 
@@ -305,7 +338,7 @@ func TestHeldRejectedUpgradesDoNotConsumeTheCap(t *testing.T) {
 
 func TestExecutorNewerThanTheProviderIsNotReplaced(t *testing.T) {
 	f := newUpgradeFixture(t)
-	f.r.buildID, f.store.buildID = "v1.2.0", "v1.2.0"
+	f.r.buildID = "v1.2.0"
 	f.r.upgrades.limit = defaultUpgradeLimit
 	pod := f.executorPod(t)
 	pod.Labels[providerVersionLabel] = "v1.3.0"
@@ -439,6 +472,7 @@ func TestActiveClaimDefersReplacement(t *testing.T) {
 			f.store.now = func() time.Time { return expired }
 			_, err := f.acquire(t, "next")
 			requireExecutorReplacing(t, err)
+			f.reconcile(t)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
