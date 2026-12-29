@@ -4562,7 +4562,7 @@ func forkChildInstructions(ctx context.Context, child *Engine, env tool.Environm
 	return history, state
 }
 
-func forkChildInitialContext(ctx context.Context, child *Engine, instructions engineprompt.InstructionAssembler, parentIC session.InitialContext, childAdmitted bool, keepInitial func(session.InitialContextFragment) bool) session.InitialContext {
+func forkChildInitialContext(ctx context.Context, child *Engine, instructions engineprompt.InstructionAssembler, parentIC session.InitialContext, childAdmitted bool, keepInitial func(session.InstructionMeta) bool) session.InitialContext {
 	if !parentIC.Assembled || !childAdmitted {
 		return session.InitialContext{}
 	}

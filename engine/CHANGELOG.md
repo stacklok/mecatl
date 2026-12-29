@@ -21,8 +21,9 @@ API snapshots live in [`engine/api/`](./api/).
   `session.UserPromptPayload.Instruction`, `session.InstructionEntry.Bytes`,
   `session.InstructionEntry.ContentBytes`,
   `session.Session.RecordHarnessInstruction`,
-  `session.Session.RevokeProjectInstructions` (taking `keepRoot`, `keepNested`,
-  and `keepInitial` predicates and returning `(changed, initialChanged, err)`),
+  `session.Session.RevokeProjectInstructions` (taking `keepInitialSource`,
+  `keepNestedSource`, and `keepInitialFragment` predicates and returning
+  `(changed, initialChanged, err)`),
   and `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
   Added (minor).
 - **Scoped instruction discovery and admission**: adds

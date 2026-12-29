@@ -281,18 +281,18 @@ func (s InstructionSnapshot) Clone() InstructionSnapshot {
 	return s
 }
 
-// Prune removes entries whose source is rejected by keepRoot (for Scope ".")
-// or keepNested (for nested scopes) or whose SourceID is empty, clears
-// ReplaceWinner when rejected by keepRoot, and resets VisitedScopes to root
-// when any nested entry is dropped. A nil keepRoot or keepNested rejects
-// everything it judges. changed reports whether s was modified.
-func (s *InstructionSnapshot) Prune(keepRoot, keepNested func(sourceID string) bool) (changed, nestedDropped bool) {
+// Prune removes entries whose source is rejected by keepInitialSource (for
+// Scope ".") or keepNestedSource (for nested scopes) or whose SourceID is
+// empty, clears ReplaceWinner when rejected by keepInitialSource, and resets
+// VisitedScopes to root when any nested entry is dropped. A nil predicate
+// rejects everything it judges. changed reports whether s was modified.
+func (s *InstructionSnapshot) Prune(keepInitialSource, keepNestedSource func(sourceID string) bool) (changed, nestedDropped bool) {
 	for key := range s.Entries {
 		var keep func(string) bool
 		if key.Scope == "." {
-			keep = keepRoot
+			keep = keepInitialSource
 		} else {
-			keep = keepNested
+			keep = keepNestedSource
 		}
 		if key.SourceID != "" && keep != nil && keep(key.SourceID) {
 			continue
@@ -301,7 +301,7 @@ func (s *InstructionSnapshot) Prune(keepRoot, keepNested func(sourceID string) b
 		changed = true
 		nestedDropped = nestedDropped || key.Scope != "."
 	}
-	if s.ReplaceWinner != "" && (keepRoot == nil || !keepRoot(s.ReplaceWinner)) {
+	if s.ReplaceWinner != "" && (keepInitialSource == nil || !keepInitialSource(s.ReplaceWinner)) {
 		s.ReplaceWinner = ""
 		changed = true
 	}

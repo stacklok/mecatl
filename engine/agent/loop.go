@@ -3190,32 +3190,33 @@ func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bo
 }
 
 // keepInitialFilter returns the run's turn-0 admission predicate for persisted
-// InitialContext fragments. It fails closed: with no assembler nothing is kept;
-// when project ingestion is denied only explicitly user-tier, non-project
-// guidance and source-less harness notices survive; when admitted, project
-// guidance and source-keyed notices must still be claimed by a current source.
-func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) func(session.InitialContextFragment) bool {
+// InitialContext fragment metadata. It fails closed: with no assembler nothing
+// is kept; when project ingestion is denied only explicitly user-tier,
+// non-project guidance and source-less harness notices survive; when admitted,
+// project guidance and source-keyed notices must still be claimed by a current
+// source.
+func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) func(session.InstructionMeta) bool {
 	if assembly == nil {
 		return nil
 	}
-	return func(frag session.InitialContextFragment) bool {
-		if frag.Meta.IsNotice() {
-			if frag.Meta.SourceID == "" {
+	return func(meta session.InstructionMeta) bool {
+		if meta.IsNotice() {
+			if meta.SourceID == "" {
 				return true
 			}
-			return currentAdmitted && prompt.AdmitInitialInstruction(assembly, frag.Meta)
+			return currentAdmitted && prompt.AdmitInitialInstruction(assembly, meta)
 		}
 		if !currentAdmitted {
-			if frag.Meta.Provenance == session.InstructionProvenanceProject || frag.Meta.TrustTier != session.InstructionTrustTierUser {
+			if meta.Provenance == session.InstructionProvenanceProject || meta.TrustTier != session.InstructionTrustTierUser {
 				return false
 			}
-			if frag.Meta.SourceID != "" {
-				return prompt.AdmitInitialInstruction(assembly, frag.Meta)
+			if meta.SourceID != "" {
+				return prompt.AdmitInitialInstruction(assembly, meta)
 			}
 			return true
 		}
-		if frag.Meta.Provenance == session.InstructionProvenanceProject || frag.Meta.SourceID != "" {
-			return prompt.AdmitInitialInstruction(assembly, frag.Meta)
+		if meta.Provenance == session.InstructionProvenanceProject || meta.SourceID != "" {
+			return prompt.AdmitInitialInstruction(assembly, meta)
 		}
 		return true
 	}
@@ -3242,15 +3243,15 @@ func keepRootFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) 
 	}
 }
 
-// filterInitialFragments returns the fragments keep admits; a nil keep admits
-// none.
-func filterInitialFragments(frags []session.InitialContextFragment, keep func(session.InitialContextFragment) bool) []session.InitialContextFragment {
+// filterInitialFragments returns the fragments whose metadata keep admits; a
+// nil keep admits none.
+func filterInitialFragments(frags []session.InitialContextFragment, keep func(session.InstructionMeta) bool) []session.InitialContextFragment {
 	if len(frags) == 0 || keep == nil {
 		return nil
 	}
 	var out []session.InitialContextFragment
 	for _, frag := range frags {
-		if keep(frag) {
+		if keep(frag.Meta) {
 			out = append(out, frag)
 		}
 	}
@@ -3260,7 +3261,7 @@ func filterInitialFragments(frags []session.InitialContextFragment, keep func(se
 // filterRenderedToInitialFragments converts freshly assembled turn-0
 // instructions to fragments and filters them through keepInitial, so a frozen
 // InitialContext is always a fixed point of run-start revocation.
-func filterRenderedToInitialFragments(rendered []prompt.RenderedInstruction, keepInitial func(session.InitialContextFragment) bool) []session.InitialContextFragment {
+func filterRenderedToInitialFragments(rendered []prompt.RenderedInstruction, keepInitial func(session.InstructionMeta) bool) []session.InitialContextFragment {
 	frags := make([]session.InitialContextFragment, 0, len(rendered))
 	for _, ri := range rendered {
 		frags = append(frags, ri.InitialContextFragment())
@@ -3372,7 +3373,7 @@ func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.
 // the reasoning invariant of ReplaceInitialContext exact. Re-assembly while
 // resuming the same RunID stamps guidance absent at that run's start as
 // delivered in it, so it stays advisory (see positiveInstructionDigests).
-func (e *Engine) resolveInitialContext(ctx context.Context, r *Run, sess *session.Session, keepNested func(string) bool, keepInitial func(session.InitialContextFragment) bool, currentAdmitted, initialChanged bool) {
+func (e *Engine) resolveInitialContext(ctx context.Context, r *Run, sess *session.Session, keepNested func(string) bool, keepInitial func(session.InstructionMeta) bool, currentAdmitted, initialChanged bool) {
 	if r.instructionAssembly == nil {
 		return
 	}

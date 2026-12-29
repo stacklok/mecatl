@@ -62,7 +62,7 @@ func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keep := keepInitialFilter(tc.asm, tc.admitted)
-			if got := keep != nil && keep(tc.frag); got != tc.want {
+			if got := keep != nil && keep(tc.frag.Meta); got != tc.want {
 				t.Fatalf("keepInitial = %v, want %v", got, tc.want)
 			}
 		})

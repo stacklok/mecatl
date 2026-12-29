@@ -284,11 +284,11 @@ func TestInvalidateInitialContext(t *testing.T) {
 
 func keepAllSources(string) bool { return true }
 
-func keepAllInitial(InitialContextFragment) bool { return true }
+func keepAllInitial(InstructionMeta) bool { return true }
 
 func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 	rootKey := InstructionKey{SourceID: "gone", Directory: ".", Scope: "."}
-	rejectGone := func(f InitialContextFragment) bool { return f.Meta.SourceID != "gone" }
+	rejectGone := func(m InstructionMeta) bool { return m.SourceID != "gone" }
 	rejectGoneSource := func(id string) bool { return id != "gone" }
 
 	t.Run("only initial context", func(t *testing.T) {
@@ -345,11 +345,11 @@ func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 		}
 	})
 
-	t.Run("non-project replace winner kept by keepRoot survives dropped project fragments", func(t *testing.T) {
+	t.Run("non-project replace winner kept by keepInitialSource survives dropped project fragments", func(t *testing.T) {
 		s := newInitialContextSession(t)
 		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root"), userFragment("soul")}, Assembled: true})
 		s.ReplaceInstructionSnapshot(InstructionSnapshot{ReplaceWinner: "custom-src"})
-		dropProject := func(f InitialContextFragment) bool { return f.Meta.Provenance != InstructionProvenanceProject }
+		dropProject := func(m InstructionMeta) bool { return m.Provenance != InstructionProvenanceProject }
 		changed, initialChanged, err := s.RevokeProjectInstructions(func(id string) bool { return id == "custom-src" }, keepAllSources, dropProject)
 		if !changed || !initialChanged || err != nil {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
@@ -367,7 +367,7 @@ func TestRevokeProjectInstructionsDetectsNonMessageChanges(t *testing.T) {
 		s.State = StateCompleted
 		called := false
 		probe := func(string) bool { called = true; return false }
-		changed, initialChanged, err := s.RevokeProjectInstructions(probe, probe, func(InitialContextFragment) bool { called = true; return false })
+		changed, initialChanged, err := s.RevokeProjectInstructions(probe, probe, func(InstructionMeta) bool { called = true; return false })
 		if changed || initialChanged || err != nil || called {
 			t.Fatalf("changed=%v initialChanged=%v err=%v called=%v", changed, initialChanged, err, called)
 		}
@@ -440,7 +440,7 @@ func TestRevokeProjectInstructionsReasoningBoundary(t *testing.T) {
 		original := history(t)
 		s.Conversation.Messages = original
 		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("gone", "root")}, Assembled: true})
-		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, keepAllSources, func(f InitialContextFragment) bool { return f.Meta.SourceID != "gone" })
+		changed, initialChanged, err := s.RevokeProjectInstructions(keepAllSources, keepAllSources, func(m InstructionMeta) bool { return m.SourceID != "gone" })
 		if !changed || !initialChanged || err != nil || len(s.Conversation.Messages) != 4 {
 			t.Fatalf("changed=%v initialChanged=%v err=%v", changed, initialChanged, err)
 		}

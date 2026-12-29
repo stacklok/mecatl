@@ -1,7 +1,7 @@
     method func (*Conversation).Append(m Message)
     method func (*Conversation).Len() int
     method func (*InstructionMeta).Clone() *InstructionMeta
-    method func (*InstructionSnapshot).Prune(keepRoot func(sourceID string) bool, keepNested func(sourceID string) bool) (changed bool, nestedDropped bool)
+    method func (*InstructionSnapshot).Prune(keepInitialSource func(sourceID string) bool, keepNestedSource func(sourceID string) bool) (changed bool, nestedDropped bool)
     method func (*Principal).Clone() *Principal
     method func (*Principal).IdentityWellFramed() bool
     method func (*Principal).SameIdentity(other *Principal) bool
@@ -73,7 +73,7 @@
     method func (*Session).RestoreTokenUsage(usage map[UsageKind]TokenUsage)
     method func (*Session).RestoreWorkspaceEnrollmentBrokerKeys(keys []string, present bool) error
     method func (*Session).ResumeWith() (PendingAsk, error)
-    method func (*Session).RevokeProjectInstructions(keepRoot func(sourceID string) bool, keepNested func(sourceID string) bool, keepInitial func(InitialContextFragment) bool) (changed bool, initialChanged bool, err error)
+    method func (*Session).RevokeProjectInstructions(keepInitialSource func(sourceID string) bool, keepNestedSource func(sourceID string) bool, keepInitialFragment func(InstructionMeta) bool) (changed bool, initialChanged bool, err error)
     method func (*Session).RunID() string
     method func (*Session).RunOwner() *Principal
     method func (*Session).SeedHistory(messages []Message) error
