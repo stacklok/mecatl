@@ -16,7 +16,12 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  {{- include "mecatl-execution.retainedMetadata" (dict "root" . "apiVersion" "v1" "kind" "ConfigMap" "name" (printf "%s-security-manifest" (include "mecatl-execution.fullname" .))) | nindent 2 }}
+  {{- $generation := dict (include "mecatl-execution.securityGenerationAnnotation" .)
+      (include "mecatl-execution.securityGeneration" .) }}
+  {{- $manifestName := include "mecatl-execution.securityManifestConfigMap" . }}
+  {{- include "mecatl-execution.retainedMetadata" (dict "root" .
+      "apiVersion" "v1" "kind" "ConfigMap" "name" $manifestName
+      "annotations" $generation) | nindent 2 }}
 data:
   manifest.json: |
 {{ required "provider.securityManifest is required" .Values.provider.securityManifest | indent 4 }}
@@ -61,14 +66,6 @@ metadata:
 data:
   client-uri: {{ $clientURI | quote }}
 ---
-{{- range $name := list (printf "%s-security-authority" (include "mecatl-execution.fullname" .)) }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  {{- include "mecatl-execution.retainedMetadata" (dict "root" $ "apiVersion" "v1" "kind" "ConfigMap" "name" $name) | nindent 2 }}
-data: {{ (lookup "v1" "ConfigMap" $.Release.Namespace $name).data | default dict | toJson }}
----
-{{- end }}
 {{- range $id, $_ := .Values.templates }}
 {{- $name := printf "mecatl-exec-alloc-%s" (sha256sum $id | trunc 32) }}
 {{- $live := lookup "v1" "ConfigMap" $.Release.Namespace $name }}
@@ -127,9 +124,8 @@ spec:
         - --namespace={{ .Release.Namespace }}
         - --executor-service-account={{ include "mecatl-execution.executorServiceAccount" . }}
         - --templates=/etc/mecatl-execution/templates.yaml
-        - --security-policy-manifest=/etc/mecatl-execution/security/manifest.json
         - --tls-directory=/etc/mecatl-execution/security
-        - --security-authority-configmap={{ include "mecatl-execution.fullname" . }}-security-authority
+        - --security-manifest-configmap={{ $manifestName }}
         - --security-reload-interval={{ .Values.provider.securityReloadInterval }}
         - --policy-recheck-interval={{ .Values.provider.policyRecheckInterval }}
         - --max-concurrent-streams={{ .Values.provider.maxConcurrentStreams }}
@@ -174,12 +170,6 @@ spec:
       - name: security
         projected:
           sources:
-          - configMap:
-              name: {{ include "mecatl-execution.fullname" . }}-security-manifest
-              {{- if .Values.provider.securitySources }}
-              items:
-              - {key: manifest.json, path: manifest.json}
-              {{- end }}
           {{- if .Values.provider.securitySources }}
           {{- range .Values.provider.securitySources }}
           - secret:
@@ -193,6 +183,10 @@ spec:
           - secret:
               name: {{ required "provider.securitySecretName is required" .Values.provider.securitySecretName }}
           {{- end }}
+          - configMap:
+              name: {{ $manifestName }}
+              items:
+              - {key: manifest.json, path: manifest.json}
       - name: executor-client
         projected:
           sources:

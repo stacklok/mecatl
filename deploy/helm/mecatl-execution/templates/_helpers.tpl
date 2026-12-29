@@ -14,6 +14,15 @@
 {{/* Fixed by the provider's executor Pod spec. */}}
 {{- define "mecatl-execution.executorServerPort" -}}7443{{- end -}}
 
+{{- define "mecatl-execution.securityManifestConfigMap" -}}
+{{- printf "%s-security-manifest" (include "mecatl-execution.fullname" .) -}}
+{{- end -}}
+
+{{/* Must equal provider.SecurityGenerationAnnotation. */}}
+{{- define "mecatl-execution.securityGenerationAnnotation" -}}
+execution.mecatl.dev/security-generation
+{{- end -}}
+
 {{- define "mecatl-execution.executorTrustConfigMap" -}}
 {{- $prefix := include "mecatl-execution.fullname" . | trunc 48 | trimSuffix "-" -}}
 {{- printf "%s-executor-trust" $prefix -}}
@@ -35,6 +44,9 @@ annotations:
   helm.sh/resource-policy: keep
   meta.helm.sh/release-name: {{ .root.Release.Name | quote }}
   meta.helm.sh/release-namespace: {{ .root.Release.Namespace | quote }}
+  {{- range $key, $value := .annotations }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
 {{- end -}}
 
 {{- define "mecatl-execution.capacitySlots" -}}
@@ -100,6 +112,7 @@ annotations:
 {{- if or (not (kindIs "map" $manifest)) (ne (len $manifest) 4) (not (kindIs "map" (get $manifest "tls"))) (not (kindIs "slice" (get $manifest "clients"))) (ne (get $manifest "version") (float64 1)) (lt (int (get $manifest "generation")) 1) -}}
 {{- fail "provider.securityManifest requires version, generation, tls and clients only" -}}
 {{- end -}}
+{{- $_ := include "mecatl-execution.securityGeneration" . -}}
 {{- $tls := get $manifest "tls" -}}
 {{- if ne (len $tls) 3 -}}
 {{- fail "provider.securityManifest tls requires only certificateFile, privateKeyFile and clientCAFile" -}}
@@ -143,4 +156,14 @@ annotations:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/* JSON numbers decode as float64, exact only up to 2^53 - 1. */}}
+{{- define "mecatl-execution.securityGeneration" -}}
+{{- $generation := get (.Values.provider.securityManifest | fromJson) "generation" -}}
+{{- if or (not (kindIs "float64" $generation)) (lt $generation 1.0)
+    (gt $generation 9007199254740991.0) (ne (float64 (int64 $generation)) $generation) -}}
+{{- fail "provider.securityManifest generation must be an integer from 1 to 9007199254740991" -}}
+{{- end -}}
+{{- printf "%d" (int64 $generation) -}}
 {{- end -}}

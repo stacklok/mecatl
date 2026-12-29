@@ -303,7 +303,7 @@ strictly validated template file.
 A new template ID also needs client scope. Add it to the `executionTemplates`
 list of the `mecak8s` client in the
 [security manifest](#configure-the-provider-and-execution-templates) and
-increase the manifest's `generation`; the provider refuses a changed client
+increase the manifest's `generation`; admission refuses a changed client
 policy at the same generation. Until the client is in scope, the template is
 missing from `GET /v1/execution-templates`, and creating a session that selects
 it fails with `404 placement_selector_not_found`.
@@ -436,7 +436,7 @@ provider:
 file and command call it is forwarding, and closes the call once revocation, a
 lapsed run claim, a revoked template, or a client policy or TLS trust change
 refuses it. It accepts `1s` to `60s` or `1m`. Each recheck reads every
-environment with calls in progress and the security authority once, so a
+environment with calls in progress and the security manifest once, so a
 shorter interval costs more Kubernetes API reads.
 
 When the connection between the provider and an executor Pod breaks, the
@@ -597,13 +597,14 @@ provider:
 
 Create the named Secrets in the provider namespace before installation. Each
 `path` is a unique basename in the mounted directory. The chart projects only
-the listed Secret keys and `manifest.json` from its ConfigMap. It accepts up to
-eight unique Secret names and 32 mappings total; source names, keys, and paths
-are bounded. It rejects duplicate keys, duplicate file paths, `manifest.json`
-as a Secret destination, and paths with directories. Secret values belong in
-Kubernetes Secrets, not Helm values. The provider reloads valid projected TLS
-files without changing the manifest generation. A client-policy change requires
-a higher-generation manifest; a same-generation policy digest drift fails closed.
+the listed Secret keys and `manifest.json` from its ConfigMap. The chart accepts
+up to eight unique Secret names and 32 mappings total; source names, keys, and
+paths are bounded. It rejects duplicate keys, duplicate file paths,
+`manifest.json` as a Secret destination, and paths with directories. Secret
+values belong in Kubernetes Secrets, not Helm values. The provider reloads valid
+projected TLS files without changing the manifest generation. A client-policy
+change requires a higher-generation manifest: the chart's admission policy
+refuses a lower generation or a changed manifest at the same generation.
 
 ## Install the provider
 

@@ -1,0 +1,58 @@
+{{- $configMap := include "mecatl-execution.securityManifestConfigMap" . }}
+{{- $name := printf "%s-%s" .Release.Namespace $configMap }}
+# Generations compare as canonical decimal strings, so no value can overflow CEL int.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["configmaps"]
+      resourceNames: [{{ $configMap | quote }}]
+  variables:
+  - name: key
+    expression: {{ include "mecatl-execution.securityGenerationAnnotation" . | squote | quote }}
+  - name: generation
+    expression: >-
+      has(object.metadata.annotations) && variables.key in object.metadata.annotations ?
+      object.metadata.annotations[variables.key] : ''
+  - name: previous
+    expression: >-
+      has(oldObject.metadata.annotations) && variables.key in oldObject.metadata.annotations &&
+      oldObject.metadata.annotations[variables.key].matches('^[1-9][0-9]{0,18}$') ?
+      oldObject.metadata.annotations[variables.key] : ''
+  validations:
+  - expression: "variables.generation.matches('^[1-9][0-9]{0,18}$')"
+    message: >-
+      the security manifest requires a positive decimal
+      {{ include "mecatl-execution.securityGenerationAnnotation" . }} annotation
+  - expression: >-
+      variables.previous == '' ||
+      size(variables.generation) > size(variables.previous) ||
+      (size(variables.generation) == size(variables.previous) &&
+      variables.generation >= variables.previous)
+    message: the security manifest generation must not decrease
+  - expression: >-
+      variables.generation != variables.previous ||
+      (has(object.data) == has(oldObject.data) &&
+      (!has(object.data) || object.data == oldObject.data) &&
+      has(object.binaryData) == has(oldObject.binaryData) &&
+      (!has(object.binaryData) || object.binaryData == oldObject.binaryData))
+    message: the security manifest content cannot change without a higher generation
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}

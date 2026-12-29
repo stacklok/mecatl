@@ -36,7 +36,8 @@ func main() {
 	}
 }
 func run() error { //nolint:gocyclo // Startup validation and owned-resource shutdown stay in one composition root.
-	var addr, healthAddr, namespace, templatesPath, manifestPath, keyDirectory, authorityConfigMap, executorServiceAccount string
+	var addr, healthAddr, namespace, templatesPath, manifestConfigMap, keyDirectory string
+	var executorServiceAccount string
 	var executorClientDirectory, executorClientURI string
 	var executorCASecret, executorCAKey, executorTrustConfigMap, executorImage string
 	var reloadInterval, recheckInterval time.Duration
@@ -47,9 +48,9 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	flag.StringVar(&executorServiceAccount, "executor-service-account", "", "chart-owned RBAC-free executor ServiceAccount name")
 	flag.StringVar(&templatesPath, "templates", "/etc/mecatl-execution/templates.yaml", "strict versioned execution template file")
 	flag.StringVar(&healthAddr, "health-listen", ":8081", "operational HTTP health listen address; empty disables")
-	flag.StringVar(&manifestPath, "security-policy-manifest", "/etc/mecatl-execution/security/manifest.json", "versioned client authorization policy manifest")
+	flag.StringVar(&manifestConfigMap, "security-manifest-configmap", "",
+		"ConfigMap holding the versioned client authorization policy manifest")
 	flag.StringVar(&keyDirectory, "tls-directory", "/etc/mecatl-execution/security", "projected server TLS and client CA directory")
-	flag.StringVar(&authorityConfigMap, "security-authority-configmap", "", "provider-owned security generation high-water ConfigMap")
 	flag.DurationVar(&reloadInterval, "security-reload-interval", 2*time.Second, "security material reload interval")
 	flag.DurationVar(&recheckInterval, "policy-recheck-interval",
 		provider.DefaultPolicyRecheckInterval,
@@ -101,7 +102,11 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if err := provider.ValidateExecutorImage(executorImage); err != nil {
 		return fmt.Errorf("--executor-image: %w", err)
 	}
-	if namespace == "" || authorityConfigMap == "" || reloadInterval <= 0 || reloadInterval > time.Minute || maxConcurrentStreams < 1 || maxConcurrentStreams > 1024 || maxConcurrentRPCs < 1 || maxConcurrentRPCs > 4096 || maxConcurrentRPCsPerClient < 1 || maxConcurrentRPCsPerClient > maxConcurrentRPCs {
+	if namespace == "" || manifestConfigMap == "" ||
+		reloadInterval <= 0 || reloadInterval > time.Minute ||
+		maxConcurrentStreams < 1 || maxConcurrentStreams > 1024 ||
+		maxConcurrentRPCs < 1 || maxConcurrentRPCs > 4096 ||
+		maxConcurrentRPCsPerClient < 1 || maxConcurrentRPCsPerClient > maxConcurrentRPCs {
 		return errors.New("required identity, security reload interval, or RPC concurrency bounds are invalid")
 	}
 	if recheckInterval < time.Second || recheckInterval > time.Minute {
@@ -133,7 +138,9 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if err != nil {
 		return err
 	}
-	security := provider.NewSecurityManager(manifestPath, keyDirectory, namespace, authorityConfigMap, kube)
+	diagnostics := slogdiag.New(os.Stderr, true, port.LevelInfo)
+	security := provider.NewSecurityManager(keyDirectory, namespace, manifestConfigMap, kube).
+		WithDiagnostics(diagnostics)
 	if err := security.Reload(context.Background()); err != nil {
 		return fmt.Errorf("load security material: %w", err)
 	}
@@ -146,7 +153,6 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	if err := dialer.CheckClientCertificate(); err != nil {
 		return fmt.Errorf("load executor client certificate: %w", err)
 	}
-	diagnostics := slogdiag.New(os.Stderr, true, port.LevelInfo)
 	store := provider.NewStore(dyn, namespace, templates).
 		WithKubeClient(kube).
 		WithSecurityManager(security)
@@ -198,7 +204,11 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 			readyCtx, stop := context.WithTimeout(r.Context(), 2*time.Second)
 			defer stop()
 			if !security.CheckReady(readyCtx) {
-				http.Error(w, "not ready: security-authority-or-expiry", http.StatusServiceUnavailable)
+				http.Error(
+					w,
+					"not ready: security-manifest-or-expiry",
+					http.StatusServiceUnavailable,
+				)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)

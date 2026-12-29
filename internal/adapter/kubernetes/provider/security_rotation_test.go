@@ -4,15 +4,17 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 )
 
 func TestSecurityReloadTLSWithoutPolicyGenerationChange(t *testing.T) {
@@ -21,10 +23,9 @@ func TestSecurityReloadTLSWithoutPolicyGenerationChange(t *testing.T) {
 	ca, cert, key := syntheticPKI(t, now)
 	manifest := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "tls.crt", PrivateKeyFile: "tls.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: "spiffe://example/client", MayAttestOwner: true}}}
 	writeRotationMaterial(t, dir, map[string][]byte{"tls.crt": cert, "tls.key": key, "clients.pem": ca})
-	path := filepath.Join(dir, "manifest.json")
-	writeManifest(t, path, manifest)
-	kube := fake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "authority", Namespace: "ns"}})
-	manager := NewSecurityManager(path, dir, "ns", "authority", kube)
+	kube := fake.NewSimpleClientset()
+	writeManifest(t, kube, dir, manifest)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 	if err := manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +51,9 @@ func TestSecuritySnapshotExpiryBoundary(t *testing.T) {
 	ca, cert, key, issued := rpcSecurityPKI(t, now, "spiffe://example/client")
 	writeRotationMaterial(t, dir, map[string][]byte{"tls.crt": cert, "tls.key": key, "clients.pem": ca})
 	manifest := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "tls.crt", PrivateKeyFile: "tls.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: "spiffe://example/client", MayAttestOwner: true}}}
-	path := filepath.Join(dir, "manifest.json")
-	writeManifest(t, path, manifest)
-	kube := fake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "authority", Namespace: "ns"}})
-	manager := NewSecurityManager(path, dir, "ns", "authority", kube)
+	kube := fake.NewSimpleClientset()
+	writeManifest(t, kube, dir, manifest)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 	manager.now = func() time.Time { return now }
 	if err := manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
@@ -84,7 +84,12 @@ func TestSecuritySnapshotExpiryBoundary(t *testing.T) {
 }
 
 func TestSecurityProjectedSwitch(t *testing.T) {
-	for _, mode := range []string{"renewal", "policy and TLS", "separate policy", "stable mismatched key", "switch to mismatched key", "continuous switches"} {
+	for _, mode := range []string{
+		"renewal",
+		"stable mismatched key",
+		"switch to mismatched key",
+		"continuous switches",
+	} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				dir := t.TempDir()
@@ -92,42 +97,22 @@ func TestSecurityProjectedSwitch(t *testing.T) {
 				ca, cert, key, _ := rpcSecurityPKI(t, now, "spiffe://example/client")
 				_, nextCert, nextKey := syntheticPKI(t, now)
 				manifest := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "tls.crt", PrivateKeyFile: "tls.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: "spiffe://example/client", MayAttestOwner: true, ExecutionTemplates: []string{"go"}}}}
-				policyDir := dir
-				if mode == "separate policy" {
-					policyDir = t.TempDir()
-				}
 				for _, generation := range []string{"..first", "..second"} {
 					if err := os.Mkdir(filepath.Join(dir, generation), 0700); err != nil {
 						t.Fatal(err)
 					}
-					if policyDir != dir {
-						if err := os.Mkdir(filepath.Join(policyDir, generation), 0700); err != nil {
-							t.Fatal(err)
-						}
-					}
 					writeRotationMaterial(t, filepath.Join(dir, generation), map[string][]byte{"tls.crt": cert, "tls.key": key, "clients.pem": ca})
-					writeManifest(t, filepath.Join(policyDir, generation, "manifest.json"), manifest)
 				}
 				writeRotationMaterial(t, filepath.Join(dir, "..second"), map[string][]byte{"tls.crt": nextCert, "tls.key": nextKey})
-				if mode == "policy and TLS" || mode == "separate policy" {
-					manifest.Generation++
-					manifest.Clients[0].Administrator = true
-					writeManifest(t, filepath.Join(policyDir, "..second", "manifest.json"), manifest)
-				}
 				for _, name := range []string{"tls.crt", "tls.key", "clients.pem"} {
 					if err := os.Symlink(filepath.Join("..data", name), filepath.Join(dir, name)); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if err := os.Symlink(filepath.Join("..data", "manifest.json"), filepath.Join(policyDir, "manifest.json")); err != nil {
-					t.Fatal(err)
-				}
 				switchSecurityProjection(t, dir, "..first")
-				if policyDir != dir {
-					switchSecurityProjection(t, policyDir, "..first")
-				}
-				kube := fake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "authority", Namespace: "ns"}})
-				manager := NewSecurityManager(filepath.Join(policyDir, "manifest.json"), dir, "ns", "authority", kube)
+				kube := fake.NewSimpleClientset()
+				writeManifest(t, kube, dir, manifest)
+				manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
 				if err := manager.Reload(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -139,12 +124,12 @@ func TestSecurityProjectedSwitch(t *testing.T) {
 						if mode == "continuous switches" {
 							switchSecurityProjection(t, dir, []string{"..first", "..second"}[reads%2])
 						} else if reads == 1 && mode != "stable mismatched key" {
-							switchSecurityProjection(t, policyDir, "..second")
+							switchSecurityProjection(t, dir, "..second")
 						}
 					}
 					return data, err
 				}
-				invalid := mode == "stable mismatched key" || mode == "switch to mismatched key" || mode == "continuous switches"
+				invalid := mode != "renewal"
 				switch mode {
 				case "stable mismatched key":
 					writeRotationMaterial(t, filepath.Join(dir, "..first"), map[string][]byte{"tls.key": nextKey})
@@ -161,14 +146,7 @@ func TestSecurityProjectedSwitch(t *testing.T) {
 						t.Fatalf("coherent reload failed: %v", err)
 					}
 					snapshot := manager.state.Load().snapshot
-					if snapshot.generation != manifest.Generation || snapshot.clients["spiffe://example/client"].Administrator != manifest.Clients[0].Administrator {
-						t.Fatal("reload mixed policy and TLS generations")
-					}
-					wantCert, wantKey := nextCert, nextKey
-					if mode == "separate policy" {
-						wantCert, wantKey = cert, key
-					}
-					pair, err := tls.X509KeyPair(wantCert, wantKey)
+					pair, err := tls.X509KeyPair(nextCert, nextKey)
 					if err != nil || !bytes.Equal(snapshot.tlsConfig.Certificates[0].Certificate[0], pair.Certificate[0]) {
 						t.Fatal("reload did not publish the current TLS generation")
 					}
@@ -185,6 +163,76 @@ func TestSecurityProjectedSwitch(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestSecurityManifestWaitsForProjectedTLS(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	oldCA, oldCert, oldKey, client := rpcSecurityPKI(t, now, "spiffe://example/client")
+	newCA, newCert, newKey := syntheticPKI(t, now)
+	previous, next := serverSecurityManifest(1), serverSecurityManifest(2)
+	project := func(generation string, manifest securityManifest, ca, cert, key []byte) {
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, generation), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeRotationMaterial(t, filepath.Join(dir, generation), map[string][]byte{
+			"server.crt":            cert,
+			"server.key":            key,
+			"clients.pem":           ca,
+			securityManifestDataKey: raw,
+		})
+		switchSecurityProjection(t, dir, generation)
+	}
+	project("..1", previous, oldCA, oldCert, oldKey)
+	projected := []string{"server.crt", "server.key", "clients.pem", securityManifestDataKey}
+	for _, name := range projected {
+		if err := os.Symlink(filepath.Join("..data", name), filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kube := fake.NewSimpleClientset()
+	if err := putAPIManifest(t.Context(), kube, previous); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, kube)
+	if err := manager.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(client.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := []*x509.Certificate{leaf}
+	if _, _, err := manager.authorize(t.Context(), chain); err != nil {
+		t.Fatalf("generation 1 client refused: %v", err)
+	}
+
+	if err := putAPIManifest(t.Context(), kube, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(t.Context()); !errors.Is(err, errProjectionBehind) {
+		t.Fatalf("generation 2 activated with generation 1 files: %v", err)
+	}
+	if manager.Ready() || manager.CheckReady(t.Context()) {
+		t.Fatal("replica ready while its projection lags the API manifest")
+	}
+	_, _, err = manager.authorize(t.Context(), chain)
+	if providerCode(securityAuthorizationError(err)) != kubernetes.CodeNotReady {
+		t.Fatalf("removed client CA during lag = %v, want retryable not ready", err)
+	}
+
+	project("..2", next, newCA, newCert, newKey)
+	if err := manager.Reload(t.Context()); err != nil || !manager.CheckReady(t.Context()) {
+		t.Fatalf("matching projection not activated: %v", err)
+	}
+	_, _, err = manager.authorize(t.Context(), chain)
+	if err == nil || errors.Is(err, errAuthorityUnavailable) {
+		t.Fatalf("removed client CA = %v, want verification failure", err)
 	}
 }
 

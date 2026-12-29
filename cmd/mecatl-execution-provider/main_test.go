@@ -31,7 +31,7 @@ func TestProviderStartupRejectsLegacyProfileConfiguration(t *testing.T) {
 		"execution-provider",
 		"--namespace=ns",
 		"--executor-service-account=executor",
-		"--security-authority-configmap=authority",
+		"--security-manifest-configmap=security-manifest",
 		"--templates=" + path,
 		"--executor-client-uri=spiffe://mecatl.test/provider",
 		"--executor-ca-secret=roots",
@@ -51,7 +51,7 @@ func TestProviderStartupRequiresExecutorTrust(t *testing.T) {
 		"execution-provider",
 		"--namespace=ns",
 		"--executor-service-account=executor",
-		"--security-authority-configmap=authority",
+		"--security-manifest-configmap=security-manifest",
 	}
 	if err := run(); err == nil || !strings.Contains(err.Error(), "--executor-client-uri") {
 		t.Fatalf("provider started without executor trust: %v", err)
@@ -73,7 +73,7 @@ func TestProviderPolicyRecheckInterval(t *testing.T) {
 			"execution-provider",
 			"--namespace=ns",
 			"--executor-service-account=executor",
-			"--security-authority-configmap=authority",
+			"--security-manifest-configmap=security-manifest",
 			"--templates=" + filepath.Join(t.TempDir(), "missing.yaml"),
 			"--executor-client-uri=spiffe://mecatl.test/provider",
 			"--executor-ca-secret=roots",
@@ -128,7 +128,7 @@ func TestProviderStartupRequiresADigestPinnedExecutorImage(t *testing.T) {
 			"execution-provider",
 			"--namespace=ns",
 			"--executor-service-account=executor",
-			"--security-authority-configmap=authority",
+			"--security-manifest-configmap=security-manifest",
 			"--executor-client-uri=spiffe://mecatl.test/provider",
 			"--executor-ca-secret=roots",
 			"--executor-trust-configmap=trust",

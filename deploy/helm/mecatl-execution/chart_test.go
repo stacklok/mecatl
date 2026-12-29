@@ -70,7 +70,16 @@ func TestProductionHardeningIsFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"runAsNonRoot: true", "seccompProfile", "capabilities: {drop: [\"ALL\"]}", "readOnlyRootFilesystem: true", "httpGet: {path: /ready", "security-authority-configmap", "projected:", "maxUnavailable: 0"} {
+	for _, required := range []string{
+		"runAsNonRoot: true",
+		"seccompProfile",
+		"capabilities: {drop: [\"ALL\"]}",
+		"readOnlyRootFilesystem: true",
+		"httpGet: {path: /ready",
+		"security-manifest-configmap",
+		"projected:",
+		"maxUnavailable: 0",
+	} {
 		if !strings.Contains(string(provider), required) {
 			t.Fatalf("provider hardening missing %q", required)
 		}
@@ -122,8 +131,6 @@ func TestChartExecutorImageChangesNoTemplateRevision(t *testing.T) {
 			retained[u.GetKind()+"/"+u.GetName()] = obj
 		}
 	}
-	retained["ConfigMap/test-mecatl-execution-security-authority"]["data"] =
-		map[string]any{"state.json": `{"generation":1}`}
 	image := "example.invalid/executor@sha256:" + strings.Repeat("f", 64)
 	updated, err := renderLifetime(t, retained, "--set-string", "provider.executorImage="+image)
 	if err != nil {

@@ -366,15 +366,18 @@ func TestKindExecutionProductionSecurityRotation(t *testing.T) {
 		t.Logf("stage=rotation_cleanup elapsed=%s", time.Since(cleanupStarted).Round(time.Millisecond))
 	})
 
-	// A changed policy at the already-authoritative generation is rejected by
-	// both replicas. The old snapshot cannot continue authorizing RPCs while the
-	// mounted candidate disagrees with the durable authority ledger.
-	applySecurityCandidate(t, ctx, kubeconfig, filepath.Join(state, "pki"), filepath.Join(rotationDir, "invalid-same-generation.json"), "initial")
+	// Admission refuses a changed policy at the current generation, so both
+	// replicas keep authorizing the existing gRPC connection.
+	invalid := filepath.Join(rotationDir, "invalid-same-generation.json")
+	out, err := patchSecurityManifest(ctx, kubeconfig, invalid)
+	if err == nil || !bytes.Contains(out, []byte("ValidatingAdmissionPolicy")) {
+		t.Fatalf("same-generation changed policy was not refused by admission: %v", err)
+	}
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "apply_invalid")
-	waitProviderReadyReplicas(t, ctx, kubeconfig, 0, "invalid_and_recovery")
-	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "wait_unready")
-	if _, err := oldClient.Workspace(oldRun).Read(ctx, "rotation-sentinel.txt"); err == nil {
-		t.Fatal("same-generation changed policy continued authorizing an existing gRPC connection")
+	waitProviderReadyReplicas(t, ctx, kubeconfig, 2, "invalid_and_recovery")
+	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "wait_ready_after_refusal")
+	if _, err := oldClient.Workspace(oldRun).Read(ctx, "rotation-sentinel.txt"); err != nil {
+		t.Fatalf("refused policy interrupted an existing gRPC connection: %v", err)
 	}
 	applySecurityCandidate(t, ctx, kubeconfig, filepath.Join(state, "pki"), filepath.Join(state, "pki", "manifest.json"), "initial")
 	logQualificationStep(t, &stepStarted, "invalid_and_recovery", "deny_and_apply_recovery")
@@ -755,7 +758,9 @@ func setRotationServerSource(t *testing.T, ctx context.Context, kubeconfig, secr
 	if secret != "execution-security" && secret != "execution-security-rotation" {
 		t.Fatal("unexpected rotation Secret")
 	}
-	patch := `[{"op":"replace","path":"/spec/template/spec/volumes/1/projected/sources/1/secret/name","value":"` + secret + `"}]`
+	patch := `[{"op":"test","path":"/spec/template/spec/volumes/1/name","value":"security"},` +
+		`{"op":"replace","path":"/spec/template/spec/volumes/1/projected/sources/0/secret/name",` +
+		`"value":"` + secret + `"}]`
 	runKubectl(t, ctx, kubeconfig, "patch", "deployment/mecatl-execution", "-n", namespace, "--type=json", "-p", patch)
 	runKubectl(t, ctx, kubeconfig, "rollout", "status", "deployment/mecatl-execution", "-n", namespace, "--timeout=240s")
 }
@@ -787,15 +792,43 @@ func applySecurityCandidate(t *testing.T, ctx context.Context, kubeconfig, mater
 	roots := runKubectl(t, ctx, kubeconfig, "create", "secret", "generic", "execution-trust", "-n", namespace,
 		"--from-file=clients.pem="+trust, "--dry-run=client", "-o", "yaml")
 	applyKubectlInput(t, ctx, kubeconfig, roots)
+	if out, err := patchSecurityManifest(ctx, kubeconfig, manifest); err != nil {
+		t.Fatalf("apply synthetic client policy: %v: %s", err, out)
+	}
+}
+
+// patchSecurityManifest writes a manifest file and its generation annotation, as
+// the chart renders them.
+func patchSecurityManifest(ctx context.Context, kubeconfig, manifest string) ([]byte, error) {
 	manifestData, err := os.ReadFile(manifest)
 	if err != nil {
-		t.Fatal("read synthetic client policy")
+		return nil, err
 	}
-	patch, err := json.Marshal(map[string]any{"data": map[string]string{"manifest.json": string(manifestData)}})
+	var parsed struct {
+		Generation uint64 `json:"generation"`
+	}
+	if err := json.Unmarshal(manifestData, &parsed); err != nil {
+		return nil, err
+	}
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"annotations": map[string]string{
+			securityGenerationAnnotation: strconv.FormatUint(parsed.Generation, 10),
+		}},
+		"data": map[string]string{"manifest.json": string(manifestData)},
+	})
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	runKubectl(t, ctx, kubeconfig, "patch", "configmap/mecatl-execution-security-manifest", "-n", namespace, "--type=merge", "--field-manager=helm", "-p", string(patch))
+	return command(
+		ctx,
+		kubeconfig,
+		"patch",
+		"configmap/mecatl-execution-security-manifest",
+		"-n", namespace,
+		"--type=merge",
+		"--field-manager=helm",
+		"-p", string(patch),
+	).CombinedOutput()
 }
 
 func restoreFixtureSecurity(t *testing.T, ctx context.Context, kubeconfig, rotationDir, stage string) {
@@ -829,26 +862,26 @@ func applyKubectlInput(t *testing.T, ctx context.Context, kubeconfig string, inp
 	}
 }
 
-// PodReady can still describe the prior generation. Observe the nonsecret
-// ledger first; the pinned replica's RPC barrier then proves local convergence.
+// PodReady can still describe the prior generation. Observe the manifest first;
+// the pinned replica's RPC barrier then proves local convergence.
 func waitSecurityGeneration(ctx context.Context, t *testing.T, kubeconfig string, want uint64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	for {
-		cm := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-authority")
-		var ledger struct{ Generation uint64 }
-		if err := json.Unmarshal([]byte(cm.Data["state.json"]), &ledger); err != nil || ledger.Generation > want {
-			t.Fatal("unexpected authority ledger generation")
+		cm := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-manifest")
+		generation, err := strconv.ParseUint(cm.Annotations[securityGenerationAnnotation], 10, 64)
+		if err != nil || generation > want {
+			t.Fatal("unexpected security manifest generation")
 		}
-		if ledger.Generation == want {
+		if generation == want {
 			return
 		}
 		timer := time.NewTimer(500 * time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			t.Fatalf("authority ledger did not reach generation %d", want)
+			t.Fatalf("security manifest did not reach generation %d", want)
 		case <-timer.C:
 		}
 	}

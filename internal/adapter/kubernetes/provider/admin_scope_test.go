@@ -42,7 +42,7 @@ type adminScopeFixture struct {
 	dynamic   *dynamicfake.FakeDynamicClient
 	manager   *SecurityManager
 	manifest  securityManifest
-	path      string
+	kube      *kubefake.Clientset
 }
 
 func newAdminScopeFixture(t *testing.T, route, actor string) *adminScopeFixture {
@@ -76,9 +76,8 @@ func newAdminScopeFixture(t *testing.T, route, actor string) *adminScopeFixture 
 		}
 	}
 	mf := securityManifest{Version: 1, Generation: 1, TLS: securityTLSManifest{CertificateFile: "server.crt", PrivateKeyFile: "server.key", ClientCAFile: "clients.pem"}, Clients: []securityClientManifest{{URI: actor}}}
-	path := filepath.Join(dir, "manifest.json")
-	writeManifest(t, path, mf)
-	manager := NewSecurityManager(path, dir, "ns", "authority", k)
+	writeManifest(t, k, dir, mf)
+	manager := NewSecurityManager(dir, "ns", testSecurityManifestConfigMap, k)
 	if err := manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +106,7 @@ func newAdminScopeFixture(t *testing.T, route, actor string) *adminScopeFixture 
 		dynamic:   d,
 		manager:   manager,
 		manifest:  mf,
-		path:      path,
+		kube:      k,
 	}
 }
 
@@ -115,7 +114,7 @@ func (f *adminScopeFixture) policy(t *testing.T, admin bool, scope []string) {
 	t.Helper()
 	f.manifest.Generation++
 	f.manifest.Clients[0] = scopedManifestClient(t, f.manifest.Clients[0].URI, admin, scope)
-	writeManifest(t, f.path, f.manifest)
+	writeManifest(t, f.kube, f.manager.keyDirectory, f.manifest)
 	if err := f.manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -287,11 +286,19 @@ func TestScopedAdminUsesAdmittedPolicySnapshot(t *testing.T) {
 	var changed atomic.Bool
 	f.manifest.Generation++
 	f.manifest.Clients[0] = scopedManifestClient(t, scopeAdmin, true, nil)
-	writeManifest(t, f.path, f.manifest)
 	f.dynamic.PrependReactor("get", "executionenvironments", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if !changed.Swap(true) {
 			// Authentication has already admitted this request; change the live
 			// snapshot before the store makes its subject decision.
+			err := putManifest(
+				t.Context(),
+				f.kube,
+				f.manager.keyDirectory,
+				f.manifest,
+			)
+			if err != nil {
+				return true, nil, err
+			}
 			if err := f.manager.Reload(t.Context()); err != nil {
 				return true, nil, err
 			}
@@ -346,7 +353,7 @@ func TestScopedAdminEqualGenerationDriftFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.manifest.Clients[0] = scopedManifestClient(t, scopeAdmin, true, nil)
-	writeManifest(t, f.path, f.manifest)
+	writeManifest(t, f.kube, f.manager.keyDirectory, f.manifest)
 	if err := f.manager.Reload(t.Context()); err == nil {
 		t.Fatal("equal-generation scope drift admitted")
 	}
@@ -361,7 +368,7 @@ func TestScopedAdminWithOwnerAttestationCannotUseAnotherCreatorsDataPlane(t *tes
 	f.manifest.Generation++
 	f.manifest.Clients[0].MayAttestOwner = true
 	f.manifest.Clients[0].ExecutionTemplates = []string{"go"}
-	writeManifest(t, f.path, f.manifest)
+	writeManifest(t, f.kube, f.manager.keyDirectory, f.manifest)
 	if err := f.manager.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}

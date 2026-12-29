@@ -63,7 +63,11 @@ handoff_digest() (
       printf '%s=%s %s\n' "$key" "$image" "$descriptor"
     done
     # Installed identity/spec/data, not Helm's original values or status clocks.
-    for object in namespace/execution-qualification deployment/mecatl-execution deployment/mecak8s deployment/oidc-issuer configmap/execution-mock configmap/mecatl-execution-templates configmap/mecatl-execution-security-manifest configmap/mecatl-execution-security-authority issuer/execution-fixture-ca certificate/execution-provider-tls certificate/execution-client-tls; do
+    for object in namespace/execution-qualification deployment/mecatl-execution \
+      deployment/mecak8s deployment/oidc-issuer configmap/execution-mock \
+      configmap/mecatl-execution-templates configmap/mecatl-execution-security-manifest \
+      issuer/execution-fixture-ca certificate/execution-provider-tls \
+      certificate/execution-client-tls; do
       kube -n execution-qualification get "$object" -o json >"$tmp/object" || exit 1
       jq -ceS '{kind, name:.metadata.name, uid:.metadata.uid, labels:.metadata.labels, spec, data} | select(.uid != null and .uid != "")' "$tmp/object" || exit 1
       case "$object" in

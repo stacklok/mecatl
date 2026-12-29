@@ -171,7 +171,7 @@ func TestWithdrawalClosesInFlightCommands(t *testing.T) {
 			withdraw: func(t *testing.T, f *proxyFixture) {
 				f.manifest.Generation++
 				f.manifest.Clients[0].ExecutionTemplates = nil
-				writeManifest(t, f.manifestPath, f.manifest)
+				writeManifest(t, f.kube, f.security.keyDirectory, f.manifest)
 				if err := f.security.Reload(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -183,7 +183,7 @@ func TestWithdrawalClosesInFlightCommands(t *testing.T) {
 			withdraw: func(t *testing.T, f *proxyFixture) {
 				f.manifest.Generation++
 				f.manifest.Clients[0].URI = "spiffe://mecatl.test/other"
-				writeManifest(t, f.manifestPath, f.manifest)
+				writeManifest(t, f.kube, f.security.keyDirectory, f.manifest)
 				if err := f.security.Reload(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -303,7 +303,7 @@ func TestPolicyChangeClosesCallsWhileExecutorUnavailable(t *testing.T) {
 	})
 	f.manifest.Generation++
 	f.manifest.Clients[0].ExecutionTemplates = nil
-	writeManifest(t, f.manifestPath, f.manifest)
+	writeManifest(t, f.kube, f.security.keyDirectory, f.manifest)
 	if err := f.security.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}

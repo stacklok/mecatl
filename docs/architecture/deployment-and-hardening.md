@@ -128,7 +128,14 @@ certificates are self-signed per Pod by the provider, which holds no signing key
 and dials only the Pod UID and certificate fingerprint pinned in the
 environment's status, and rechecks the Pod after the handshake. The provider
 reloads valid projected TLS files independently of the client-policy manifest.
-The manifest generation changes only for authorization policy updates. A valid
+The manifest generation changes only for authorization policy updates. Replicas
+read the manifest ConfigMap through the API and check each authorization against
+the live object. A replica activates a generation only when the API copy is
+byte-identical to the copy projected in the same `..data` snapshot as the TLS
+files, so policy and trust material never mix generations. A chart-shipped
+ValidatingAdmissionPolicy reads the generation from an annotation and refuses
+updates that lower it or change content at the same generation; the provider has
+no write access to the manifest. A valid
 mTLS client still needs the manifest's exact client URI, template scope, owner
 binding, run epoch, claim, and revocation checks for each operation. A forwarded
 file or command call repeats them at the policy recheck interval and closes when
@@ -228,7 +235,7 @@ the private credential file. The subsequent credentialed `live.sh` invocation
 revalidates the handoff before calling credentialloader to create the Kubernetes
 Secret. The digest binds the final provider, agent, and OIDC issuer Deployment
 UIDs and specs, pinned containerd image alias descriptors, current template
-catalog/revision, mock configuration, public security manifest/authority, public
+catalog/revision, mock configuration, public security manifest, public
 trust, and owned cluster/kubeconfig identity. Tracked chart/config/build inputs
 are bound by the exact clean checkout. Secret UID/source metadata is included;
 private Secret data and auto-renewing leaf bytes/status clocks are excluded.
@@ -250,10 +257,10 @@ Coverage is split by the regression each layer can establish:
 
 | Evidence | Regressions covered |
 | --- | --- |
-| `kubernetes/provider/security_rotation_test.go` | Coherent `..data` reads despite projection switches; incomplete or mismatched TLS fails closed; ordinary TLS reload preserves policy. Injected `SecurityManager.now` checks snapshot readiness, TLS admission, and authorization immediately before, at, and after expiry, then recovery without a policy change. |
+| `kubernetes/provider/security_rotation_test.go` | Coherent `..data` reads despite projection switches; incomplete or mismatched TLS, or a projected manifest behind the API copy, fails closed; ordinary TLS reload preserves policy. Injected `SecurityManager.now` checks snapshot readiness, TLS admission, and authorization immediately before, at, and after expiry, then recovery without a policy change. |
 | `kubernetes/client/client_test.go` | Invalid or mismatched client reload closes the stale transport and valid material restores a fresh transport. |
 | `kubernetes/client/renewal_test.go` | Verified same-identity RPCs drain across replacement; synctest advances retired-channel expiry and checks reference cleanup; withdrawn trust terminates active RPCs. |
-| `e2e/k8s_execution/production_qualification_test.go` | Real projected Secret/policy updates, invalid-generation denial and recovery, trust withdrawal, durable authorization, and operation fencing across deployed replicas. Included in the unchanged serial suite. |
+| `e2e/k8s_execution/production_qualification_test.go` | Real projected Secret/policy updates, admission refusal of same-generation policy changes, trust withdrawal, durable authorization, and operation fencing across deployed replicas. Included in the unchanged serial suite. |
 | Mandatory in-flight controlled renewal | Real cmctl-triggered issuer/client and projected provider renewal behind an active command barrier; explicit mirrored-client reload before release; known-outcome result, exit status and output, workspace mutation, preserved Pod/PVC, epoch and grant, and a later mutation without fencing. Session continuity is also covered by the serial mock journey. |
 | Explicit natural-expiry renewal | Deployed `mecak8s` automatic client reload across repeated issuer renewals and original expiry; remote-tool session/PVC continuity and unchanged policy. |
 | Full mock qualification | Ordinary runs execute it in the serial suite. Native handoff executes it exactly once after all serial/renewal mutations, proving the final installed authority/catalog and leaving the qualified reattach deployment. |

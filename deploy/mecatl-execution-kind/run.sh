@@ -511,7 +511,7 @@ if [ -n "$resume" ] && kube -n execution-qualification get deployment/mecatl-exe
   # A previous interrupted qualification may have published a policy with
   # kubectl client-side apply. Return only this release-owned manifest's field
   # ownership to Helm before upgrading; preserve its data until Helm writes the
-  # configured candidate and never touch the durable authority ConfigMap.
+  # configured candidate.
   kube -n execution-qualification get configmap/mecatl-execution-security-manifest -o yaml |
     kube -n execution-qualification apply --server-side --field-manager=helm --force-conflicts -f -
 fi

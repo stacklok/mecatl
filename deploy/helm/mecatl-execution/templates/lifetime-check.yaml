@@ -176,7 +176,7 @@
 {{- if or (not $executorAccount) (ne (dig "automountServiceAccountToken" true $executorAccount) false) (not (empty ($executorAccount.imagePullSecrets | default list))) -}}
 {{- fail (printf "retained execution allocations require ServiceAccount %s with token automount disabled and no inherited pull secrets; restore the original release-owned account before retrying" (include "mecatl-execution.executorServiceAccount" .)) -}}
 {{- end -}}
-{{- range $cm := list (printf "%s-templates" $name) (printf "%s-security-manifest" $name) (printf "%s-security-authority" $name) -}}
+{{- range $cm := list (printf "%s-templates" $name) (printf "%s-security-manifest" $name) -}}
 {{- $live := lookup "v1" "ConfigMap" $root.Release.Namespace $cm -}}
 {{- if or (not $live) (not ($live.data | default dict)) -}}
 {{- fail (printf "retained execution allocations require nonempty %s; authority/capacity bootstrap is forbidden" $cm) -}}
@@ -190,10 +190,6 @@
 {{- end -}}
 {{- $_ := include "mecatl-execution.capacitySlots" (get $live.data "slots.json") -}}
 {{- $_ := include "mecatl-execution.retainedMetadata" (dict "root" $root "apiVersion" "v1" "kind" "ConfigMap" "name" $cm) -}}
-{{- end -}}
-{{- $authority := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-security-authority" $name) -}}
-{{- if not (dig "state.json" "" ($authority.data | default dict)) -}}
-{{- fail "retained execution allocations require security authority state.json; bootstrap is forbidden" -}}
 {{- end -}}
 {{- $policies := list (printf "%s-workload-default-deny" $name) -}}
 {{- range $profile, $_ := $oldProfiles -}}

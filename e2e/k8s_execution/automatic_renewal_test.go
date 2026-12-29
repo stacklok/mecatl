@@ -74,8 +74,7 @@ func TestKindExecutionAutomaticCertificateRenewal(t *testing.T) {
 	if !time.Now().Before(initial.NotAfter) {
 		t.Fatal("initial certificate expired before renewal qualification began")
 	}
-	cm := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-authority")
-	ledger := cm.Data["state.json"]
+	policy := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-manifest")
 	tokenForward := portForward(t, ctx, kubeconfig, "service/oidc-issuer", 8443)
 	defer tokenForward.stop()
 	pki := filepath.Join(state, "pki")
@@ -157,7 +156,8 @@ func TestKindExecutionAutomaticCertificateRenewal(t *testing.T) {
 			if got := readExecutionStatus(t, ctx, kubeconfig, ref.ID).PVCUID; got != pvc {
 				t.Fatal("workspace PVC changed during automatic renewal")
 			}
-			if current := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-authority").Data["state.json"]; current != ledger {
+			current := lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-security-manifest")
+			if current.ResourceVersion != policy.ResourceVersion {
 				t.Fatal("policy generation changed during ordinary leaf renewal")
 			}
 		}
