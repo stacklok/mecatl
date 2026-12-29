@@ -491536,6 +491536,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798503436628,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4153f1c2f041e99922ccc33d7812e927f4b8d538",
+          "message": "fix(sessionruntime): close gate before drainStop in Shutdown (#3469)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-29T14:14:50-08:00",
+          "tree_id": "013e52961e7de6cb261383dc498f27284c7354a7",
+          "url": "https://github.com/stacklok/mecatl/commit/4153f1c2f041e99922ccc33d7812e927f4b8d538"
+        },
+        "date": 1798583282358,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -707840,6 +707874,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798583276431,
+  "lastUpdate": 1798583282996,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
