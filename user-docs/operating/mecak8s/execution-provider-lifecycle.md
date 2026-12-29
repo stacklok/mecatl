@@ -61,19 +61,23 @@ quiescence procedure below. Do not use `--force-conflicts` or `--take-ownership`
 as a blanket takeover.
 
 Before upgrading, verify that the retained templates ConfigMap contains a
-nonempty `data["lifetime.json"]`, the **per-template-ID** capacity ledgers are
-intact, and the release still owns its retained executor
+nonempty `data["lifetime.json"]` and the release still owns its retained executor
 ServiceAccount. That account must have token automount disabled and no inherited
 pull Secrets. Stop if any check fails; do not synthesize missing history or
-reset authority. `templates.<ID>.maxEnvironments` and explicit namespace
+lower the security manifest generation. `templates.<ID>.maxEnvironments` and explicit namespace
 `resourceGovernance` budgets can change with reviewed values without changing
 recipe digests; shrinking an ID quota below current use prevents only new
-reservations. Capacity reservations are retained authority: preserve each ID's
-ledger and recover trusted state if it is missing or inconsistent. `slots.json`
-must contain an array of unique allocation names valid as Kubernetes DNS
-subdomains. An empty array (`[]`) is valid; `null`, non-array values, and invalid
-or duplicate names block reservations, releases, and Helm rendering without
-rewriting the ledger. Never reset or copy reservations to make an upgrade pass.
+reservations.
+
+The provider reserves capacity with one Lease per slot, named
+`mecatl-exec-<ID>-slot-<n>` and owned by the environment that holds it, so
+deleting an environment frees its slot. Helm does not render or check
+capacity state. When a release that still has legacy
+`mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>` ConfigMaps starts, the
+provider moves each `slots.json` reservation onto a slot Lease and then deletes
+the ConfigMap. On a malformed legacy ledger the provider exits at startup, so its
+Pod enters `CrashLoopBackOff` and its log reports `capacity migration`, until you
+recover the ledger; never reset or copy reservations to get past it.
 
 ### Upgrade a compatible release
 
@@ -100,7 +104,7 @@ that covers every revision with live environments first.
 
 1. Stop new client traffic and finish or explicitly fence active work,
    including any executor replacement or retirement in progress. Stop all
-   provider replicas before Helm reads the ledgers. Providers from different
+   provider replicas before Helm reads retained state. Providers from different
    releases must not run at the same time: a replica from the old release
    doesn't accept the executor Pods that the new release creates, and stops
    runs on their environments.
@@ -123,9 +127,8 @@ that covers every revision with live environments first.
    ```
 
 3. Upgrade with the preserved lifetime configuration and the current security
-   manifest, or one with a higher generation. Helm reads the existing ConfigMaps
-   and includes their actual ledger data, rather than empty bootstrap data, in
-   the new release:
+   manifest, or one with a higher generation. Helm checks the new values against
+   the retained `lifetime.json` history:
 
    ```sh
    HELM_APPLY_MODE=
@@ -336,8 +339,8 @@ workspace data you need first.
    Steps 1 to 3 of this procedure already did the
    [pruning procedure's](#prune-an-unused-retained-revision) retirement step.
    Its inspection step is optional here: the chart repeats those checks and
-   fails if the provider Deployment hasn't observed zero replicas, a capacity
-   ledger still lists a reservation, or an execution Pod or PVC remains. Omit
+   fails if the provider Deployment hasn't observed zero replicas or an
+   execution Pod or PVC remains. Omit
    `prune-values.yaml` from later upgrades.
 6. Set `execution.templateRevision` in the `mecak8s` values to the regenerated
    key, then upgrade `mecak8s` to the same release. Helm restores the replica
@@ -384,12 +387,8 @@ must remain, keep the definition instead.
    procedure; keep it stopped through Helm apply. Lookup and apply do not form a
    transaction.
 2. Verify that the existing Deployment has observed its zero-replica
-   generation. For each affected template ID, inspect the retained per-ID
-   `mecatl-exec-alloc-<first 32 hex of SHA-256 of ID>` ConfigMap. Its
-   `slots.json` must be a canonical JSON array; each entry must resolve to an
-   environment with a surviving revision. An unresolved pending reservation,
-   missing ledger, orphan executor/PVC without an identifiable allocation, or
-   reference to the removed revision blocks pruning. A Pod or PVC with execution
+   generation. An orphan executor/PVC without an identifiable allocation, or
+   an environment of the removed revision, blocks pruning. A Pod or PVC with execution
    labels or an `ExecutionEnvironment` owner reference must have a nonempty
    `execution.mecatl.dev/environment` label and verifiable allocation identity.
    Ordinary resources without execution evidence and verified allocations of
@@ -399,8 +398,6 @@ must remain, keep the definition instead.
    kubectl --namespace <NAMESPACE> get deployment mecatl-execution \
      -o jsonpath='{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.spec.replicas}{" "}{.status.replicas}{"\n"}'
    kubectl --namespace <NAMESPACE> get executionenvironments,pods,pvc
-   kubectl --namespace <NAMESPACE> get configmap <AFFECTED_ID_LEDGER_NAME> \
-     -o jsonpath='{.data.slots\.json}{"\n"}'
    ```
 
    If an affected check fails, finish supported lifecycle operations or recover
@@ -439,8 +436,8 @@ must remain, keep the definition instead.
 ### Uninstall and reinstall with retained state
 
 Default uninstall removes the provider but keeps runtime CRs, PVCs, surviving
-executors, workload default-deny and profile NetworkPolicies, per-template-ID
-capacity ledgers, and the template/security-manifest ConfigMaps. It removes the
+executors and their capacity slot Leases, workload default-deny and profile
+NetworkPolicies, and the template/security-manifest ConfigMaps. It removes the
 admission policy that protects the security manifest generation. Uninstall is not
 executor termination proof or storage disposal:
 
@@ -463,8 +460,9 @@ helm install mecatl-execution oci://ghcr.io/stacklok/mecatl/charts/mecatl-execut
 ```
 
 Helm adopts retained resources only when their managed-by label and release-name
-and release-namespace annotations match. The chart rejects missing or empty ledgers while allocations or capacity
-reservations survive, and rejects unconsented changes to retained execution definitions.
+and release-namespace annotations match. The chart rejects missing or empty
+templates and security manifest ConfigMaps while allocations survive, and
+rejects unconsented changes to retained execution definitions.
 Use the [pruning procedure](#prune-an-unused-retained-revision) for a
 retired definition.
 Template removal or egress edits require careful retention and quiescence:
@@ -486,10 +484,10 @@ unsupported.
 Final infrastructure decommission is not automated by this provider. Supported
 `RetireEnvironment` and `DeleteRetiredEnvironment` operations can terminate and
 dispose of eligible individual environments; they do not remove the retained
-NetworkPolicies, configuration, ledgers, or CRD. There is no supported final
+NetworkPolicies, configuration, or CRD. There is no supported final
 infrastructure-cleanup procedure here. Manual destructive cleanup is outside the
-supported lifecycle. Keep retention defaults and authority history, and never
-reset ledgers or remove finalizers to bypass a failed safety check.
+supported lifecycle. Keep retention defaults and template history, and never
+delete owned slot Leases or remove finalizers to bypass a failed safety check.
 
 ## Choose workspace retention
 

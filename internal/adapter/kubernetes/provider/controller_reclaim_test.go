@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,11 +53,8 @@ func retiredEnvironment() *unstructured.Unstructured {
 	return env
 }
 
-func slotLedger() *corev1.ConfigMap {
-	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: profileAllocationConfigMap("go"), Namespace: "ns"},
-		Data:       map[string]string{profileAllocationKey("go"): `["env"]`},
-	}
+func slotLedger() *coordinationv1.Lease {
+	return slotLease("go", 0, "env")
 }
 
 func getEnv(
@@ -463,7 +461,7 @@ func TestReclaimResumesAfterRestart(t *testing.T) {
 				_ = unstructured.SetNestedField(env.Object, "ReleasingSlot", phase...)
 			}
 			if stage >= 3 {
-				if err := releaseProfileSlot(t.Context(), k, "ns", "go", "env"); err != nil {
+				if err := fresh().slots().release(t.Context(), "go", "env"); err != nil {
 					t.Fatal(err)
 				}
 			}

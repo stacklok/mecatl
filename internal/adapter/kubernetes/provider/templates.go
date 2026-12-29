@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -254,4 +256,8 @@ func (p *Profiles) declaresWorkspaceDelete(env *unstructured.Unstructured) bool 
 
 func (p *Profiles) capacity(id string) int {
 	return p.capacityLimit[id]
+}
+
+func (p *Profiles) templateIDs() []string {
+	return slices.Sorted(maps.Keys(p.capacityLimit))
 }

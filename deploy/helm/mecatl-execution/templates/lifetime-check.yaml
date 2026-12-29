@@ -13,14 +13,12 @@
 {{- fail "template pruning requires trusted retained lifetime.json history; recover it before retrying" -}}
 {{- end -}}
 {{- $oldProfiles := dict -}}
-{{- $oldDefinitions := dict -}}
 {{- if $templates -}}
 {{- $history := dig "lifetime.json" "" ($templates.data | default dict) -}}
 {{- if not $history -}}
 {{- fail "retained execution templates are missing lifetime.json history; recover trusted retained history before upgrading" -}}
 {{- end -}}
 {{- $old := fromJson $history -}}
-{{- $oldDefinitions = get $old "definitions" | default dict -}}
 {{- $current := include "mecatl-execution.lifetimeConfig" . | fromJson -}}
 {{- $networkOld := get $old "networkPolicy" | default dict -}}
 {{- $networkNew := get $current "networkPolicy" | default dict -}}
@@ -55,32 +53,9 @@
 {{- $_ := set $environments .metadata.name . -}}
 {{- end -}}
 {{- range $id, $revisions := $prune -}}
-{{- $ledgerName := printf "mecatl-exec-alloc-%s" (sha256sum $id | trunc 32) -}}
-{{- $ledger := lookup "v1" "ConfigMap" $root.Release.Namespace $ledgerName -}}
-{{- if not $ledger -}}
-{{- fail "template pruning requires the retained capacity ledger; recover it before retrying" -}}
-{{- end -}}
-{{- $_ := include "mecatl-execution.retainedMetadata" (dict "root" $root "apiVersion" "v1" "kind" "ConfigMap" "name" $ledgerName) -}}
-{{- $slots := dig "slots.json" "" ($ledger.data | default dict) -}}
-{{- if not $slots -}}
-{{- fail (printf "template pruning requires the retained capacity ledger entry for %s; recover it before retrying" $id) -}}
-{{- end -}}
-{{- $slotList := include "mecatl-execution.capacitySlots" $slots | fromJsonArray -}}
-{{- if ne (toJson $slotList) $slots -}}
-{{- fail (printf "template pruning requires a valid canonical capacity ledger for affected ID %s" $id) -}}
-{{- end -}}
-{{- range $slot := $slotList -}}
-{{- $env := get $environments $slot -}}
-{{- if or (not $env) (ne (dig "spec" "templateID" "" $env) $id) (not (dig "spec" "templateRevision" "" $env)) -}}
-{{- fail (printf "template pruning requires resolution of pending or orphan reservations for affected ID %s" $id) -}}
-{{- end -}}
-{{- end -}}
 {{- range $env := values $environments -}}
 {{- $templateID := dig "spec" "templateID" "" $env -}}
 {{- $revision := dig "spec" "templateRevision" "" $env -}}
-{{- if and (eq $templateID $id) (not (has .metadata.name $slotList)) -}}
-{{- fail (printf "template pruning requires intact capacity authority for affected ID %s" $id) -}}
-{{- end -}}
 {{- if or (eq $templateID "") (and (eq $templateID $id) (or (eq $revision "") (has $revision $revisions))) -}}
 {{- fail (printf "template pruning requires removed revision %s to have no retained allocation or ambiguous execution environment" $id) -}}
 {{- end -}}
@@ -148,16 +123,11 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{/* Reserved slots precede CRs; a missing ledger on a retained release is never bootstrap proof. */}}
 {{- if lookup "v1" "ConfigMap" .Release.Namespace "mecatl-execution-profile-allocations" -}}
-{{- fail "legacy shared capacity ledger is incompatible with per-template ledgers; preserve retained state and use a fresh installation" -}}
+{{- fail (print "legacy shared capacity ledger is incompatible with capacity slot "
+    "reservations; preserve retained state and use a fresh installation") -}}
 {{- end -}}
 {{- $retained := or (not (empty $templates)) (not (empty $prune)) -}}
-{{- range $id, $_ := .Values.templates -}}
-{{- if lookup "v1" "ConfigMap" $.Release.Namespace (printf "mecatl-exec-alloc-%s" (sha256sum $id | trunc 32)) -}}
-{{- $retained = true -}}
-{{- end -}}
-{{- end -}}
 {{- range (lookup "execution.mecatl.dev/v1alpha1" "ExecutionEnvironment" .Release.Namespace "").items -}}
 {{- $retained = true -}}
 {{- end -}}
@@ -179,17 +149,8 @@
 {{- range $cm := list (printf "%s-templates" $name) (printf "%s-security-manifest" $name) -}}
 {{- $live := lookup "v1" "ConfigMap" $root.Release.Namespace $cm -}}
 {{- if or (not $live) (not ($live.data | default dict)) -}}
-{{- fail (printf "retained execution allocations require nonempty %s; authority/capacity bootstrap is forbidden" $cm) -}}
+{{- fail (printf "retained execution allocations require nonempty %s; retained-state bootstrap is forbidden" $cm) -}}
 {{- end -}}
-{{- end -}}
-{{- range $id, $_ := $oldDefinitions -}}
-{{- $cm := printf "mecatl-exec-alloc-%s" (sha256sum $id | trunc 32) -}}
-{{- $live := lookup "v1" "ConfigMap" $root.Release.Namespace $cm -}}
-{{- if or (not $live) (ne (len ($live.data | default dict)) 1) (not (dig "slots.json" "" ($live.data | default dict))) -}}
-{{- fail (printf "retained execution allocations require intact capacity ledger %s; authority/capacity bootstrap is forbidden" $cm) -}}
-{{- end -}}
-{{- $_ := include "mecatl-execution.capacitySlots" (get $live.data "slots.json") -}}
-{{- $_ := include "mecatl-execution.retainedMetadata" (dict "root" $root "apiVersion" "v1" "kind" "ConfigMap" "name" $cm) -}}
 {{- end -}}
 {{- $policies := list (printf "%s-workload-default-deny" $name) -}}
 {{- range $profile, $_ := $oldProfiles -}}

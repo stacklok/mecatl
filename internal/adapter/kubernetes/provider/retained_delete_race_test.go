@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -46,7 +45,7 @@ func TestRetainedDeletePeerBetweenFinalizerUpdateAndDelete(t *testing.T) {
 				return true, next, d.Tracker().Update(ExecutionEnvironmentGVR, next, "ns")
 			}
 			d.PrependReactor("update", "executionenvironments", versionedUpdate)
-			k := kubefake.NewSimpleClientset(retainedPVC(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: profileAllocationConfigMap("go"), Namespace: "ns"}, Data: map[string]string{profileAllocationKey("go"): `["env"]`}})
+			k := kubefake.NewSimpleClientset(retainedPVC(), slotLease("go", 0, "env"))
 			store := NewStore(d, "ns", testProfiles()).WithKubeClient(k)
 			if err := store.DeleteRetiredEnvironment(t.Context(), adminRequestFixture()); err != nil {
 				t.Fatal(err)

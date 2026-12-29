@@ -91,15 +91,17 @@ or has exact termination proof, and then that delete operation; it marks one it
 cannot retire `ReclaimBlocked`.
 The immutable recipe digest excludes the adjustable
 `templates.<ID>.maxEnvironments` quota. Capacity is pooled across revisions of
-one ID and persisted by CAS in its own retained ConfigMap; pending reservations
-count before CR publication, and missing or malformed authority fails closed.
-Ledgers contain JSON arrays of unique allocation names; `[]` is valid, while
-`null`, invalid names, and duplicate names block reservation, release, and chart
-rendering without rewriting retained state. Namespace
+one ID. Each reservation is a provider-created Lease `mecatl-exec-<ID>-slot-<n>`,
+created atomically before CR publication and then owned by its
+ExecutionEnvironment, so garbage collection frees it. After creating a slot the
+provider recounts occupied slots and environments, so a lowered quota holds even
+while higher-numbered slots remain. A periodic sweep adopts or, after a grace
+period, deletes slots whose owner was never set. The chart renders no capacity
+state; the provider migrates legacy `slots.json` ledgers at startup and fails
+closed on a malformed one. Namespace
 ResourceQuota budgets are explicit operator configuration, or operator-owned
-when `resourceGovernance.enabled` is false. Both the per-ID ledger
-and combined template/history
-ConfigMap have a Kubernetes 1 MiB data limit. The selectable catalog remains
+when `resourceGovernance.enabled` is false. The combined template/history
+ConfigMap has a Kubernetes 1 MiB data limit. The selectable catalog remains
 bounded to 64 items while retained-only history is bounded by storage bytes.
 Startup validates every retained allocation's exact template and digest, then
 checks each distinct RuntimeClass and StorageClass required by selectable recipes

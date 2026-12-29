@@ -66,22 +66,6 @@ metadata:
 data:
   client-uri: {{ $clientURI | quote }}
 ---
-{{- range $id, $_ := .Values.templates }}
-{{- $name := printf "mecatl-exec-alloc-%s" (sha256sum $id | trunc 32) }}
-{{- $live := lookup "v1" "ConfigMap" $.Release.Namespace $name }}
-{{- if and $live (or (not (hasKey ($live.data | default dict) "slots.json")) (ne (len ($live.data | default dict)) 1)) }}
-{{- fail (printf "retained capacity ledger %s is missing slots.json or contains unknown data; recover it before retrying" $name) }}
-{{- end }}
-{{- $slots := dig "slots.json" "[]" ($live.data | default dict) }}
-{{- $_ := include "mecatl-execution.capacitySlots" $slots }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  {{- include "mecatl-execution.retainedMetadata" (dict "root" $ "apiVersion" "v1" "kind" "ConfigMap" "name" $name) | nindent 2 }}
-data:
-  slots.json: {{ $slots | quote }}
----
-{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

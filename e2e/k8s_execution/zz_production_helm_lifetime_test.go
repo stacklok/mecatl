@@ -5,8 +5,6 @@ package k8s_execution_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -202,11 +200,24 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 		}
 		t.Logf("stage=helm_cleanup elapsed=%s", time.Since(cleanupStarted).Round(time.Millisecond))
 	})
-	capacityBefore := make(map[string]corev1.ConfigMap)
-	for id := range values["templates"].(map[string]any) {
-		sum := sha256.Sum256([]byte(id))
-		name := "mecatl-exec-alloc-" + hex.EncodeToString(sum[:16])
-		capacityBefore[name] = lifetimeConfigMap(ctx, t, kubeconfig, name)
+	slotUIDs := func() string {
+		return kubeValue(
+			t,
+			ctx,
+			kubeconfig,
+			"get",
+			"leases",
+			"-n",
+			namespace,
+			"-l",
+			"execution.mecatl.dev/slot-template",
+			"-o",
+			"jsonpath={.items[*].metadata.uid}",
+		)
+	}
+	slotsBefore := slotUIDs()
+	if slotsBefore == "" {
+		t.Fatal("missing pre-upgrade capacity slots")
 	}
 	currentGeneration := strconv.FormatUint(uint64(generation), 10)
 	if current.Annotations[securityGenerationAnnotation] != currentGeneration {
@@ -214,9 +225,6 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	}
 	policiesBefore := lifetimePolicies(ctx, t, kubeconfig)
 	liveLedgers := map[string]corev1.ConfigMap{current.Name: current}
-	for name, ledger := range capacityBefore {
-		liveLedgers[name] = ledger
-	}
 	liveLedgers["mecatl-execution-templates"] = lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-templates")
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2)
 	logQualificationStage(t, &stageStarted, "prepare_upgrade_fixture", "live_upgrade_rejection")
@@ -274,10 +282,8 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if upgradedManifest.Data["manifest.json"] == oldManifest {
 		t.Fatal("upgrade did not advance the generation-bound client policy")
 	}
-	for name, before := range capacityBefore {
-		if after := ledgers[name]; after.UID != before.UID || !reflect.DeepEqual(after.Data, before.Data) {
-			t.Fatalf("compatible upgrade changed capacity reservations for %s", name)
-		}
+	if slotUIDs() != slotsBefore {
+		t.Fatal("compatible upgrade changed capacity slots")
 	}
 	policies := lifetimePolicies(ctx, t, kubeconfig)
 	if len(policies) < 2 {
