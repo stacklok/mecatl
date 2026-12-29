@@ -32,6 +32,7 @@ var (
 var searchAPIKeyAliases = map[string]string{
 	"exa":       envExaKey,
 	"brave":     envBraveKey,
+	"you":       envYouKey,
 	"websearch": envWebSearchKey,
 }
 

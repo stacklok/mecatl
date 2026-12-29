@@ -58,7 +58,7 @@ func (r *ProviderCredentialResolver) Load(definitions permconfig.ProviderDefinit
 		return app.ProviderCredentials{}, nil, keys.searchErr
 	}
 	credentials := app.ProviderCredentials{
-		ExaAPIKey: keys.Exa, BraveAPIKey: keys.Brave, WebSearchAPIKey: keys.WebSearch,
+		ExaAPIKey: keys.Exa, BraveAPIKey: keys.Brave, YouAPIKey: keys.You, WebSearchAPIKey: keys.WebSearch,
 		OpenAIKey: keys.OpenAI, OpenRouterKey: keys.OpenRouter,
 		AnthropicKey: keys.Anthropic, OpenCodeKey: keys.OpenCode,
 		OpenAICodexCredential: keys.OpenAICodex,
