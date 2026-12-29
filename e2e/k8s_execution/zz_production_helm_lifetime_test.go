@@ -5,25 +5,33 @@ package k8s_execution_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/goccy/go-yaml"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/k8slease"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
+	kubeclient "github.com/stacklok/mecatl/internal/adapter/kubernetes/client"
 	kubeprovider "github.com/stacklok/mecatl/internal/adapter/kubernetes/provider"
 )
 
@@ -165,14 +173,12 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	}
 	chart := filepath.Join(repoRoot(t), "deploy/helm/mecatl-execution")
 	restore := func(ctx context.Context) error {
-		if err := quiesceLifetimeProvider(ctx, kubeconfig); err != nil {
-			return err
-		}
 		_, err := helmLifetime(ctx, kubeconfig, "upgrade", "--install", "mecatl-execution", chart, "-f", valuesPath, "--wait", "--timeout=4m")
 		return err
 	}
 	var restoreDefaultChoice func() error
 	baseImage, baseExecutor := provider["image"], provider["executorImage"]
+	baseProvider, _ := baseImage.(string)
 	t.Cleanup(func() {
 		cleanupStarted := time.Now()
 		t.Log("stage=helm_cleanup starting")
@@ -195,8 +201,13 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 			t.Error("restore qualified provider images failed:", err)
 			return
 		}
-		if err := restore(cleanupCtx); err != nil {
+		// Returning to the qualified images is a downgrade, which needs a stopped provider.
+		if err := quiesceLifetimeProvider(cleanupCtx, kubeconfig); err != nil {
+			t.Error("quiesce provider before downgrade failed:", err)
+		} else if err := restore(cleanupCtx); err != nil {
 			t.Error("restore owned release/current authority failed:", err)
+		} else if err := waitProviderRolledOut(cleanupCtx, kubeconfig, baseProvider); err != nil {
+			t.Error("restore qualified provider rollout:", err)
 		}
 		t.Logf("stage=helm_cleanup elapsed=%s", time.Since(cleanupStarted).Round(time.Millisecond))
 	})
@@ -227,15 +238,7 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	liveLedgers := map[string]corev1.ConfigMap{current.Name: current}
 	liveLedgers["mecatl-execution-templates"] = lifetimeConfigMap(ctx, t, kubeconfig, "mecatl-execution-templates")
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2)
-	logQualificationStage(t, &stageStarted, "prepare_upgrade_fixture", "live_upgrade_rejection")
-	if _, err := helmLifetime(ctx, kubeconfig, "upgrade", "mecatl-execution", chart, "-f", valuesPath, "--wait", "--timeout=4m"); !errors.Is(err, errLifetimeNotQuiesced) {
-		t.Fatal("live same-release upgrade did not reject provider writers with the quiescence error")
-	}
-	assertLifetimeRetained(ctx, t, kubeconfig, liveLedgers, policiesBefore)
-	if status := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID); status != before || envUID != kubeValue(t, ctx, kubeconfig, "get", "executionenvironment", attached.Environment.ID, "-n", namespace, "-o", "jsonpath={.metadata.uid}") || before.PodUID != kubeValue(t, ctx, kubeconfig, "get", "pod", pod, "-n", namespace, "-o", "jsonpath={.metadata.uid}") || before.PVCUID != kubeValue(t, ctx, kubeconfig, "get", "pvc", "-n", namespace, "-l", "execution.mecatl.dev/environment="+attached.Environment.ID, "-o", "jsonpath={.items[*].metadata.uid}") {
-		t.Fatal("rejected live upgrade changed runtime identity or status")
-	}
-	logQualificationStage(t, &stageStarted, "live_upgrade_rejection", "compatible_upgrade")
+	logQualificationStage(t, &stageStarted, "prepare_upgrade_fixture", "compatible_upgrade")
 	provider["image"], provider["executorImage"] = upgrade.provider, upgrade.executor
 	raw, err = json.Marshal(values)
 	if err != nil {
@@ -268,12 +271,60 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 		t.Fatal("write upgrade sentinel:", remoteErrorCode(err))
 	}
 	heldStatus := readExecutionStatus(t, ctx, kubeconfig, turnRef.ID)
-	// Quiesce all writers before lookup snapshots are rendered into the upgrade.
+	monitor := monitorProviderRollout(
+		ctx,
+		kubeconfig,
+		upgradeAgent.addr,
+		aliceFixtureToken(t, ctx, state, kubeconfig),
+		baseProvider,
+		upgrade.provider,
+	)
 	if err := restore(ctx); err != nil {
-		t.Fatal("compatible Helm upgrade failed:", err)
+		monitor()
+		t.Fatal("compatible Helm upgrade with the provider running failed:", err)
 	}
+	rolloutErr := waitProviderRolledOut(ctx, kubeconfig, upgrade.provider)
+	observed := monitor()
+	t.Logf(
+		"stage=compatible_upgrade samples=%d min_ready=%d mixed=%t max_outage=%s",
+		observed.samples,
+		observed.minReady,
+		observed.mixed,
+		observed.maxOutage,
+	)
+	if rolloutErr != nil {
+		t.Fatal("provider rollout did not finish:", rolloutErr)
+	}
+	if !observed.mixed || observed.minReady < 1 || observed.maxOutage > maxRolloutOutage {
+		t.Fatalf("provider rollout was not a live rolling update that kept serving: %+v", observed)
+	}
+	liveEnvUID := kubeValue(
+		t,
+		ctx,
+		kubeconfig,
+		"get",
+		"executionenvironment",
+		attached.Environment.ID,
+		"-n",
+		namespace,
+		"-o",
+		"jsonpath={.metadata.uid}",
+	)
+	liveStatus := readExecutionStatus(t, ctx, kubeconfig, attached.Environment.ID)
+	if liveEnvUID != envUID || liveStatus.PVCUID != before.PVCUID {
+		t.Fatal("live upgrade changed environment or workspace identity")
+	}
+	templatesName := "mecatl-execution-templates"
+	assertLifetimeRetained(
+		ctx,
+		t,
+		kubeconfig,
+		map[string]corev1.ConfigMap{templatesName: liveLedgers[templatesName]},
+		policiesBefore,
+	)
 	waitSecurityGeneration(ctx, t, kubeconfig, uint64(generation+1))
 	waitProviderReadyReplicas(t, ctx, kubeconfig, 2)
+	waitUpgradedLeader(t, ctx, kubeconfig, upgrade.provider)
 	ledgers := map[string]corev1.ConfigMap{}
 	for name := range liveLedgers {
 		ledgers[name] = lifetimeConfigMap(ctx, t, kubeconfig, name)
@@ -291,6 +342,15 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	}
 	logQualificationStage(t, &stageStarted, "compatible_upgrade", "lazy_executor_replacement")
 	upgraded, _ := productionClient(t, ctx, state, kubeconfig)
+	waitFileContent(
+		t,
+		ctx,
+		upgraded,
+		held,
+		"upgrade-sentinel.txt",
+		upgradeSentinel,
+		"run claim held across the rolling upgrade",
+	)
 	outdated := func(s executionStatus) bool {
 		return s.Outdated && s.OutdatedReason == "ProviderUpgraded" && s.Ready &&
 			s.OperationID == ""
@@ -550,10 +610,12 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if err := restore(ctx); err != nil {
 		t.Fatal("publish additive execution revision:", err)
 	}
-	newClient, _ := productionClient(t, ctx, state, kubeconfig)
-	if _, err := newClient.ValidateTemplate(ctx, "go", newRevision); err != nil {
-		t.Fatal("new published revision unavailable:", err)
+	published := func(c *kubeclient.Client) bool {
+		_, err := c.ValidateTemplate(ctx, "go", newRevision)
+		return err == nil
 	}
+	waitReplicasConverge(t, ctx, state, kubeconfig, "publish revision", published)
+	newClient, _ := productionClient(t, ctx, state, kubeconfig)
 	runKubectl(t, ctx, kubeconfig, "rollout", "restart", "deployment/mecak8s", "-n", namespace)
 	runKubectl(t, ctx, kubeconfig, "rollout", "status", "deployment/mecak8s", "-n", namespace, "--timeout=240s")
 	issuerForward := portForward(t, ctx, kubeconfig, "service/oidc-issuer", 8443)
@@ -590,10 +652,12 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if err := restore(ctx); err != nil {
 		t.Fatal("deprecate historical revision:", err)
 	}
-	deprecatedClient, _ := productionClient(t, ctx, state, kubeconfig)
-	if _, err := deprecatedClient.ValidateTemplate(ctx, "go", oldRevision); err == nil {
-		t.Fatal("deprecated revision remained eligible for new binding")
+	deprecated := func(c *kubeclient.Client) bool {
+		_, err := c.ValidateTemplate(ctx, "go", oldRevision)
+		return isRemoteCode(err, kubernetes.CodeNotFound)
 	}
+	waitReplicasConverge(t, ctx, state, kubeconfig, "deprecate revision", deprecated)
+	deprecatedClient, _ := productionClient(t, ctx, state, kubeconfig)
 	waitAgentCatalog(t, ctx, agentForward.addr, aliceToken)
 	countsBeforeRejectedBind := map[string]int{}
 	identities := func(resource string, args ...string) map[string]string {
@@ -742,10 +806,12 @@ func TestKindExecutionProductionHelmLifetime(t *testing.T) {
 	if err := restore(ctx); err != nil {
 		t.Fatal("revoke sole revision through Helm:", err)
 	}
-	soleClient, _ := productionClient(t, ctx, state, kubeconfig)
-	if _, err := soleClient.ValidateTemplate(ctx, "python", pythonRevision); err == nil {
-		t.Fatal("revoked sole revision remained selectable")
+	soleRevoked := func(c *kubeclient.Client) bool {
+		_, err := c.ValidateTemplate(ctx, "python", pythonRevision)
+		return isRemoteCode(err, kubernetes.CodeNotFound)
 	}
+	waitReplicasConverge(t, ctx, state, kubeconfig, "revoke sole revision", soleRevoked)
+	soleClient, _ := productionClient(t, ctx, state, kubeconfig)
 	if _, err := soleClient.Attach(ctx, kubernetes.AttachEnvironmentRequest{Context: kubernetes.RequestContext{Environment: pythonRef, Owner: owner, BindingID: pythonBinding}, Purpose: kubernetes.PurposeSession}); err == nil {
 		t.Fatal("revoked sole revision reattached")
 	}
@@ -868,8 +934,6 @@ func quiesceLifetimeProvider(ctx context.Context, kubeconfig string) error {
 	return nil
 }
 
-var errLifetimeNotQuiesced = errors.New("execution provider must be quiesced")
-
 func helmLifetime(ctx context.Context, kubeconfig string, args ...string) ([]byte, error) {
 	if helmLifecycleMutation(args) {
 		versionArgs := []string{"version", "--template", "{{.Version}}"}
@@ -883,7 +947,7 @@ func helmLifetime(ctx context.Context, kubeconfig string, args ...string) ([]byt
 		if major == "4" {
 			// Helm 4 defaults chart lifecycle writes to server-side apply. Use
 			// client-side mode so reviewed external ConfigMap rotation and the
-			// following quiesced chart update do not contend for field ownership.
+			// following chart update do not contend for field ownership.
 			args = append(args, "--server-side=false")
 		}
 	}
@@ -894,9 +958,6 @@ func helmLifetime(ctx context.Context, kubeconfig string, args ...string) ([]byt
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		if bytes.Contains(stderr.Bytes(), []byte("quiesce the execution provider (scale to zero and wait for its Pods to disappear) before upgrading")) {
-			return nil, errLifetimeNotQuiesced
-		}
 		return nil, fmt.Errorf("Helm %s failed: %w (output suppressed)", args[0], err)
 	}
 	return out.Bytes(), nil
@@ -978,3 +1039,299 @@ func (b *lifetimeOutput) Write(p []byte) (int, error) {
 }
 
 const securityGenerationAnnotation = kubeprovider.SecurityGenerationAnnotation
+
+// maxRolloutOutage bounds a mecak8s catalog outage while the provider rolls. It allows for
+// gRPC reconnect backoff on a loaded cluster; minReady is the strict serving check.
+const maxRolloutOutage = time.Minute
+
+type rolloutObservation struct {
+	samples, minReady int
+	mixed             bool
+	maxOutage         time.Duration
+}
+
+// record adds one sample of serving provider Pods; mixed needs both images Ready at once.
+func (o *rolloutObservation) record(serving map[string]string, oldImage, newImage string) {
+	if o.samples == 0 || len(serving) < o.minReady {
+		o.minReady = len(serving)
+	}
+	o.samples++
+	var old, upgraded bool
+	for _, image := range serving {
+		old = old || image == oldImage
+		upgraded = upgraded || image == newImage
+	}
+	o.mixed = o.mixed || old && upgraded
+}
+
+// monitorProviderRollout samples provider Pods and a mecak8s catalog read, which crosses the
+// in-cluster Service, until the returned stop function is called.
+func monitorProviderRollout(
+	ctx context.Context,
+	kubeconfig string,
+	agentAddr string,
+	token string,
+	oldImage string,
+	newImage string,
+) func() rolloutObservation {
+	ctx, cancel := context.WithCancel(ctx)
+	var (
+		wg        sync.WaitGroup
+		observed  rolloutObservation
+		maxOutage time.Duration
+	)
+	wg.Go(func() {
+		for {
+			if pods, err := providerPods(ctx, kubeconfig); err == nil {
+				observed.record(servingProviders(pods), oldImage, newImage)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	})
+	wg.Go(func() {
+		var failingSince time.Time
+		for {
+			now := time.Now()
+			if catalogReachable(ctx, agentAddr, token) {
+				failingSince = time.Time{}
+			} else if ctx.Err() == nil {
+				if failingSince.IsZero() {
+					failingSince = now
+				}
+				maxOutage = max(maxOutage, now.Sub(failingSince))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	})
+	return func() rolloutObservation {
+		cancel()
+		wg.Wait()
+		observed.maxOutage = maxOutage
+		return observed
+	}
+}
+
+func providerPods(ctx context.Context, kubeconfig string) ([]corev1.Pod, error) {
+	out, err := command(
+		ctx,
+		kubeconfig,
+		"get",
+		"pods",
+		"-n",
+		namespace,
+		"-l",
+		"app.kubernetes.io/name=mecatl-execution",
+		"-o",
+		"json",
+	).Output()
+	if err != nil {
+		return nil, err
+	}
+	var pods corev1.PodList
+	if err := json.Unmarshal(out, &pods); err != nil {
+		return nil, err
+	}
+	return pods.Items, nil
+}
+
+// servingProviders maps each Ready, non-terminating provider Pod to its provider image.
+func servingProviders(pods []corev1.Pod) map[string]string {
+	serving := map[string]string{}
+	for _, pod := range pods {
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		ready := false
+		for _, condition := range pod.Status.Conditions {
+			if condition.Type == corev1.PodReady {
+				ready = condition.Status == corev1.ConditionTrue
+			}
+		}
+		for _, container := range pod.Spec.Containers {
+			if ready && container.Name == "provider" {
+				serving[pod.Name] = container.Image
+			}
+		}
+	}
+	return serving
+}
+
+func catalogReachable(ctx context.Context, agentAddr, token string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	url := "http://" + agentAddr + "/v1/execution-templates"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 2<<20))
+	return resp.StatusCode == http.StatusOK
+}
+
+// rolledOut reports whether exactly two provider Pods exist and both serve image.
+func rolledOut(pods []corev1.Pod, image string) bool {
+	serving := servingProviders(pods)
+	if len(pods) != 2 || len(serving) != 2 {
+		return false
+	}
+	for _, got := range serving {
+		if got != image {
+			return false
+		}
+	}
+	return true
+}
+
+func waitProviderRolledOut(ctx context.Context, kubeconfig, want string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	for {
+		if pods, err := providerPods(ctx, kubeconfig); err == nil && rolledOut(pods, want) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("provider did not roll out to %s", want)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// reconcilerLeaseName is the k8slease object name of kubeprovider.LeaderLeaseID.
+func reconcilerLeaseName() string {
+	sum := sha256.Sum256([]byte(kubeprovider.LeaderLeaseID))
+	return "mecatl-lease-" + hex.EncodeToString(sum[:])[:40]
+}
+
+// leaderRuns reports whether holder, a hostname-prefixed identity, is a serving Pod on image.
+func leaderRuns(holder string, pods []corev1.Pod, image string) bool {
+	for name, got := range servingProviders(pods) {
+		if strings.HasPrefix(holder, name+"-") && got == image {
+			return true
+		}
+	}
+	return false
+}
+
+func waitUpgradedLeader(t *testing.T, ctx context.Context, kubeconfig, image string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		out, err := command(
+			ctx,
+			kubeconfig,
+			"get",
+			"lease/"+reconcilerLeaseName(),
+			"-n",
+			namespace,
+			"-o",
+			"jsonpath={.spec.holderIdentity}",
+		).Output()
+		pods, podsErr := providerPods(ctx, kubeconfig)
+		if err == nil && podsErr == nil && leaderRuns(strings.TrimSpace(string(out)), pods, image) {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatal("reconciler leadership did not pass to an upgraded provider Pod")
+}
+
+// waitReplicasConverge polls each provider replica until it has applied a catalog change.
+func waitReplicasConverge(
+	t *testing.T,
+	ctx context.Context,
+	state string,
+	kubeconfig string,
+	what string,
+	converged func(*kubeclient.Client) bool,
+) {
+	t.Helper()
+	replicas, _ := productionReplicaClients(t, ctx, state, kubeconfig)
+	deadline := time.Now().Add(90 * time.Second)
+	for i, client := range replicas {
+		for !converged(client) {
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				t.Fatalf("provider replica %d did not converge after %s", i, what)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+}
+
+func TestRolloutObservationRequiresBothReleasesServing(t *testing.T) {
+	pod := func(name, image string, ready, terminating bool) corev1.Pod {
+		p := corev1.Pod{}
+		p.Name = name
+		p.Spec.Containers = []corev1.Container{{Name: "provider", Image: image}}
+		status := corev1.ConditionFalse
+		if ready {
+			status = corev1.ConditionTrue
+		}
+		p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}
+		if terminating {
+			p.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+		}
+		return p
+	}
+	var o rolloutObservation
+	oldA, oldB := pod("old-a", "old", true, false), pod("old-b", "old", true, false)
+	stoppingA, startingA := pod("old-a", "old", true, true), pod("new-a", "new", false, false)
+	for _, sample := range [][]corev1.Pod{
+		{oldA, oldB},
+		{oldA, oldB, startingA},
+		{stoppingA, oldB, startingA},
+	} {
+		o.record(servingProviders(sample), "old", "new")
+	}
+	if o.mixed || o.minReady != 1 || o.samples != 3 {
+		t.Fatalf("starting or terminating Pods counted as serving: %+v", o)
+	}
+	rollout := []corev1.Pod{stoppingA, oldB, pod("new-a", "new", true, false)}
+	o.record(servingProviders(rollout), "old", "new")
+	if !o.mixed || o.minReady != 1 {
+		t.Fatalf("both releases serving was not observed: %+v", o)
+	}
+	done := []corev1.Pod{pod("new-a", "new", true, false), pod("new-b", "new", true, false)}
+	if rolledOut(rollout, "new") || !rolledOut(done, "new") || rolledOut(done, "old") ||
+		rolledOut(append(done, stoppingA), "new") {
+		t.Fatal("rollout completion misjudged")
+	}
+	if !leaderRuns("new-b-0a1b2c3d", done, "new") || leaderRuns("old-b-0a1b2c3d", rollout, "new") ||
+		leaderRuns("new-a-0a1b2c3d", done, "old") {
+		t.Fatal("leader image misjudged")
+	}
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time { return time.Now() }
+
+func TestReconcilerLeaseNameMatchesElection(t *testing.T) {
+	clientset := fake.NewClientset()
+	lease := k8slease.New(clientset, namespace, 0, wallClock{})
+	_, err := lease.Acquire(t.Context(), kubeprovider.LeaderLeaseID, "pod-0a1b2c3d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clientset.CoordinationV1().Leases(namespace).Get(
+		t.Context(),
+		reconcilerLeaseName(),
+		metav1.GetOptions{},
+	); err != nil {
+		t.Fatal("reconciler Lease is not where the qualification looks:", err)
+	}
+}

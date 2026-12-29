@@ -374,6 +374,9 @@ func TestProductionHelmInstallsCurrentCRDAndCanonicalTemplates(t *testing.T) {
 	if strings.Contains(deploy, "--skip-crds") || strings.Contains(deploy, "--server-side=false") {
 		t.Fatal("initial provider install must use Helm's default CRD and apply mode")
 	}
+	if strings.Contains(string(body), "scale deployment/mecatl-execution") {
+		t.Fatal("qualification must upgrade the provider while it runs")
+	}
 	for _, required := range []string{
 		"template-recipes.yaml",
 		"templates-values-$run_id.yaml",

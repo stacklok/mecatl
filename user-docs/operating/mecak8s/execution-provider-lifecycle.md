@@ -56,9 +56,8 @@ Upgrade the provider and `mecak8s` together, from the same release.
 Finish and verify any external authority rotation before starting a chart
 upgrade. Each Helm lifecycle command below initializes `HELM_APPLY_MODE` for
 the current shell. Helm 4 selects client-side field ownership, while Helm 3.16
-leaves the value empty. Continue to use reviewed current values and the
-quiescence procedure below. Do not use `--force-conflicts` or `--take-ownership`
-as a blanket takeover.
+leaves the value empty. Continue to use reviewed current values. Do not use
+`--force-conflicts` or `--take-ownership` as a blanket takeover.
 
 Before upgrading, verify that the retained templates ConfigMap contains a
 nonempty `data["lifetime.json"]` and the release still owns its retained executor
@@ -102,12 +101,32 @@ replacements can't start on an older cluster. If you pin `provider.executorImage
 to a private mirror, set up [registry access](native-execution.md#prepare-registry-access)
 that covers every revision with live environments first.
 
-1. Stop new client traffic and finish or explicitly fence active work,
-   including any executor replacement or retirement in progress. Stop all
-   provider replicas before Helm reads retained state. Providers from different
-   releases must not run at the same time: a replica from the old release
-   doesn't accept the executor Pods that the new release creates, and stops
-   runs on their environments.
+The provider keeps serving clients during the upgrade. Helm replaces provider
+replicas one at a time: it starts a new replica, waits until it's ready, and
+only then stops an old one. A PodDisruptionBudget keeps at least one replica
+available during node drains. Replicas of both releases serve clients side by
+side until the rollout finishes, while only the leader reconciles environments.
+A stopping replica closes requests still open on it, such as a long-running
+command, after a short grace period. Clients see those requests fail and reach
+a remaining replica on their next request. The surge Pod counts against the
+namespace `resourceGovernance` budgets, so keep room for one more provider Pod
+than `provider.replicas`; otherwise the rollout can't start a new replica.
+Downgrading the provider, including a `helm rollback` to an earlier release, is
+unsupported.
+
+1. Check whether the installed release can run beside the new one. It can when
+   the namespace has the admission policy that guards the security manifest:
+
+   ```sh
+   kubectl get validatingadmissionpolicy \
+     <NAMESPACE>-mecatl-execution-security-manifest
+   ```
+
+   If the policy is `NotFound`, the installed release keeps shared state in
+   ConfigMaps that the chart rewrites, and its replicas can't run beside the
+   new release's. For this upgrade only, stop new client traffic, finish or
+   explicitly fence active work, including any executor replacement or
+   retirement in progress, and stop every provider replica:
 
    ```sh
    kubectl --namespace <NAMESPACE> scale deployment/mecatl-execution --replicas=0
@@ -115,8 +134,12 @@ that covers every revision with live environments first.
      --selector app.kubernetes.io/name=mecatl-execution --timeout=2m
    ```
 
-2. Apply the reviewed CRD schema **before** starting the upgraded provider. Helm
-   does not upgrade existing CRDs:
+   The upgrade in step 3 restores the replica count from `provider.replicas`.
+   `kubectl scale` took ownership of the replica count, so keep the client-side
+   field ownership that `HELM_APPLY_MODE` selects for Helm 4.
+
+2. Apply the reviewed CRD schema **before** upgrading the provider. Helm does
+   not upgrade existing CRDs:
 
    ```sh
    helm show crds oci://ghcr.io/stacklok/mecatl/charts/mecatl-execution \
@@ -142,11 +165,11 @@ that covers every revision with live environments first.
      --wait --timeout=4m $HELM_APPLY_MODE
    ```
 
-4. Verify readiness, exact environment/PVC UIDs, data, and network confinement
-   before resuming traffic. Every environment requires schema version 3 in spec
-   and status. Preserve rejected objects and their data while diagnosing a
-   mismatch; do not reset or delete them to bypass validation. Run the same
-   provider version on all replicas. Environments carry an `ExecutorOutdated`
+4. Verify readiness, exact environment/PVC UIDs, data, and network
+   confinement. If you stopped traffic in step 1, resume it afterward. Every
+   environment requires schema version 3 in spec and status. Preserve rejected
+   objects and their data while diagnosing a mismatch; do not reset or delete
+   them to bypass validation. Environments carry an `ExecutorOutdated`
    condition until their executor is replaced, and report `Ready=False` briefly
    during that replacement, as described after these steps. The provider copies
    each environment's recipe from the retained `lifetime.json` history; an
@@ -410,8 +433,7 @@ must remain, keep the definition instead.
    unreferenced allocations itself unless they carry `ReclaimBlocked`. Unless
    the revision is revoked, it also deletes the PVC of each allocation you
    retire. Keep unrelated workspaces, including surviving revisions of the same
-   ID. Stop client traffic and scale the provider to zero as the upgrade
-   procedure requires.
+   ID.
 2. An orphan executor/PVC without an identifiable allocation, or an
    environment of the removed revision, blocks pruning. A Pod or PVC with execution
    labels or an `ExecutionEnvironment` owner reference must have a nonempty
@@ -450,11 +472,11 @@ must remain, keep the definition instead.
    Set `HELM_APPLY_MODE` as in the compatible-upgrade procedure. Omit the
    prune setting on subsequent upgrades; it is valid only when the named
    definition exists in retained history and is absent from the candidate
-   values. Verify the new `lifetime.json` and provider readiness before
-   resuming traffic. If the upgrade fails, keep writers stopped and restore
-   the trusted values/history or resolve the reported state mismatch before
-   retrying. Do not use a rollback that would reintroduce a pruned definition
-   in place of a subsequently published revision.
+   values. Verify the new `lifetime.json` and provider readiness. If the
+   upgrade fails, restore the trusted values/history or resolve the reported
+   state mismatch before retrying. Do not use a rollback that would
+   reintroduce a pruned definition in place of a subsequently published
+   revision.
 
 ### Uninstall and reinstall with retained state
 
@@ -488,19 +510,18 @@ templates and security manifest ConfigMaps while allocations survive, and
 rejects unconsented changes to retained execution definitions.
 Use the [pruning procedure](#prune-an-unused-retained-revision) for a
 retired definition.
-Template removal or egress edits require careful retention and quiescence:
-retained allow policies are additive, so leaving an obsolete policy could widen
-access. No retained state rejects an older policy manifest across a reinstall;
-reinstall with the current generation or a higher one.
+Template removal or egress edits require careful retention: retained allow
+policies are additive, so leaving an obsolete policy could widen access.
+Uninstall and reinstall reset the security manifest generation floor: the
+admission policy goes with the release, and no retained state records the
+previous generation, so a reinstall accepts an older manifest. Reinstall with
+the current generation or a higher one.
 
 Use live Helm install/upgrade for this lifecycle. Offline `helm template` cannot
-perform ownership or history lookups and is not an adoption mechanism. Keep
-provider writers stopped for upgrades; lookup plus apply is not a cross-resource
-transaction. Rendering rejects a nonzero existing provider Deployment or any
-remaining provider Pod, including a terminating Pod. Changed release/namespace
-adoption, chart rollback, `--force-conflicts`, `--take-ownership`, CRD or
-namespace deletion with retained resources, and force-finalizer cleanup are
-unsupported.
+perform ownership or history lookups and is not an adoption mechanism.
+Downgrade, changed release/namespace adoption, chart rollback,
+`--force-conflicts`, `--take-ownership`, CRD or namespace deletion with
+retained resources, and force-finalizer cleanup are unsupported.
 
 ### Preserve state when decommissioning
 
@@ -589,8 +610,9 @@ provider:
 Provision the administration Pod with that label, `grpcurl`, version-matched
 protocol source, and a read-only mount of its client mTLS Secret. Its namespace
 must permit DNS resolution and egress to the provider Service on TCP 8443 (or
-your configured `service.port`). Apply these selectors through the quiesced
-upgrade procedure with both values files. A certificate alone does not grant
+your configured `service.port`). Apply these selectors through the
+[compatible upgrade procedure](#upgrade-a-compatible-release) with both values
+files. A certificate alone does not grant
 network access, and a network selector alone does not authorize an RPC. Keep
 execution workloads default-deny; do not give them administration credentials.
 

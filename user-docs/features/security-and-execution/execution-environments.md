@@ -286,7 +286,7 @@ checks and grants no `mayAttestOwner`, attach, file, command, run, or reference
 authority. Scope order does not change the authority digest; adding or removing
 a creator does. Follow the
 [administrative runbook](/operating/mecak8s/execution-provider-lifecycle.md#run-an-administrative-lifecycle-operation)
-for quiesced upgrades and scope removal.
+for upgrades and scope removal.
 
 ### Policy rotation and readiness
 
@@ -402,8 +402,8 @@ reinstalls, and never publish an older generation. A release with retained
 allocations but missing templates or security manifest is not a new installation:
 do not bootstrap it. See the
 [provider lifecycle procedure](/operating/mecak8s/execution-provider-lifecycle.md#upgrade-uninstall-and-reinstall-the-execution-provider)
-for ownership checks, retained network protection, and quiesced CRD/provider
-upgrade order. Verify that retained environments use schema version 3 before
+for ownership checks, retained network protection, and CRD/provider upgrade
+order. Verify that retained environments use schema version 3 before
 enabling new sessions.
 
 ## Limitations

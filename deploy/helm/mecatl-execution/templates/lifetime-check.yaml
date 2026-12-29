@@ -3,10 +3,6 @@
 {{- if lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-profiles" $name) -}}
 {{- fail "legacy profile releases cannot be upgraded in place to execution templates; preserve retained allocations and seek an explicit migration" -}}
 {{- end -}}
-{{- $provider := lookup "apps/v1" "Deployment" .Release.Namespace $name -}}
-{{- if gt (int (dig "spec" "replicas" 0 $provider)) 0 -}}
-{{- fail "quiesce the execution provider (scale to zero and wait for its Pods to disappear) before upgrading" -}}
-{{- end -}}
 {{- $templates := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-templates" $name) -}}
 {{- $prune := .Values.maintenance.pruneRevisions | default dict -}}
 {{- if and $prune (not $templates) -}}
@@ -130,9 +126,6 @@
 {{- end -}}
 {{- range $kind := list "Pod" "PersistentVolumeClaim" -}}
 {{- range (lookup "v1" $kind $root.Release.Namespace "").items -}}
-{{- if and (eq $kind "Pod") (eq (dig "app.kubernetes.io/name" "" (.metadata.labels | default dict)) $name) -}}
-{{- fail "wait for all execution provider Pods to disappear before upgrading" -}}
-{{- end -}}
 {{- if hasKey (.metadata.labels | default dict) "execution.mecatl.dev/environment" -}}
 {{- $retained = true -}}
 {{- end -}}
