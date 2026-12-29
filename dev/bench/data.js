@@ -544816,6 +544816,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798503444355,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4153f1c2f041e99922ccc33d7812e927f4b8d538",
+          "message": "fix(sessionruntime): close gate before drainStop in Shutdown (#3469)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-29T14:14:50-08:00",
+          "tree_id": "013e52961e7de6cb261383dc498f27284c7354a7",
+          "url": "https://github.com/stacklok/mecatl/commit/4153f1c2f041e99922ccc33d7812e927f4b8d538"
+        },
+        "date": 1798583289850,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13168.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12879,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -707874,6 +707913,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798583282996,
+  "lastUpdate": 1798583290513,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
