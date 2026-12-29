@@ -284,14 +284,15 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 		return resourcegroup.ErrInvalid
 	}
 	r.mu.Lock()
+	drainLive := drainCtx.Err() == nil
 	if !r.closing {
 		r.closing = true
-		if drainCtx.Err() == nil {
+		if drainLive {
 			close(r.shutdownWake)
 		}
 	}
-	if r.mode == modeRun && r.run != nil {
-		r.run.cancel(errRunShutdown)
+	if drainLive {
+		r.cancelRunLocked()
 	}
 	r.broadcastLocked()
 	unresolved := false
@@ -316,11 +317,13 @@ func (r *SessionRuntime) Shutdown(drainCtx context.Context) error {
 	gateErr := r.gate.Shutdown(drainCtx)
 
 	r.mu.Lock()
-	// Close drainStop only after r.gate.Shutdown has closed the gate under its
-	// lock, so work woken from settlement abandonment or retry backoff cannot
-	// start a new commit that races Gate.Shutdown.
+	// Close drainStop and cancel any still-live run only after r.gate.Shutdown
+	// has closed the gate under its lock, so work woken from settlement
+	// abandonment, retry backoff, or run cancellation cannot start a new commit
+	// that races Gate.Shutdown.
 	if drainCtx.Err() != nil {
 		r.closeDrainStopLocked()
+		r.cancelRunLocked()
 	}
 	for r.abandonedCount > 0 {
 		if drainCtx.Err() != nil {
@@ -455,6 +458,13 @@ func resolvesRequest(rec session.RecordView, request session.ModelRequestID) boo
 // validGroup reports whether g can host a resource.
 func validGroup(g *resourcegroup.Group) bool {
 	return g != nil && g.GroupID() != (groupid.GroupID{})
+}
+
+// cancelRunLocked cancels any run owned by r for Shutdown. r.mu must be held.
+func (r *SessionRuntime) cancelRunLocked() {
+	if r.mode == modeRun && r.run != nil {
+		r.run.cancel(errRunShutdown)
+	}
 }
 
 // closeDrainStopLocked closes drainStop once. r.mu must be held.

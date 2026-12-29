@@ -1295,6 +1295,40 @@ func TestSettlementShutdownRace(t *testing.T) {
 		obs.await(t, true, 1)
 	})
 
+	t.Run("already-expired Shutdown does not start closeout commit", func(t *testing.T) {
+		entered := make(chan struct{})
+		inv := invokeFunc(func(ctx context.Context, _ modelrequest.Request, _ func(modelexec.Progress)) (modelexec.Outcome, error) {
+			close(entered)
+			<-ctx.Done()
+			return modelexec.Outcome{}, ctx.Err()
+		})
+		p := newPrepared(t, inv, nil)
+		baseLog := len(p.store.appendLog())
+		run := startRun(t, p.rt, userRun("hello"))
+		waitSignal(t, entered, "Invoke entry")
+
+		if err := p.rt.Shutdown(canceledContext()); !errors.Is(err, sessiongate.ErrUnresolvedWork) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("Shutdown(canceled) = %v; want ErrUnresolvedWork + Canceled", err)
+		}
+		res, err := run.Wait(context.Background())
+		if !errors.Is(err, resourcegroup.ErrGroupShuttingDown) ||
+			errors.Is(err, session.ErrAcceptanceUnknown) ||
+			res.CloseoutCommit != (session.CommitResult{}) ||
+			res.EndReason != "" {
+			t.Fatalf("run = %+v, %v", res, err)
+		}
+		if st := run.Status(); st.State != sessionruntime.RunStateDone {
+			t.Fatalf("Status = %+v, want RunStateDone", st)
+		}
+		s := p.loaded(t, p.sid)
+		if s.ActiveRun() != res.RunID {
+			t.Fatalf("ActiveRun() = %v, want %v (no closeout after expired Shutdown)", s.ActiveRun(), res.RunID)
+		}
+		if got := len(p.store.appendLog()) - baseLog; got != 1 {
+			t.Fatalf("append count = %d; want 1 (request commit only, no closeout)", got)
+		}
+	})
+
 	t.Run("idle runtime with live zombie", func(t *testing.T) {
 		obs := newObserverLog()
 		zombie := newStuckCall()

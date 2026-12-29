@@ -1540,6 +1540,36 @@ func TestCommitRetryRunShutdownGracefulAndForced(t *testing.T) {
 		}
 	})
 
+	t.Run("already-expired Shutdown aborts run commit backoff without extra attempt", func(t *testing.T) {
+		p := newPrepared(t, returning(modelexec.Outcome{Response: textResponse("ok")}), func(c *sessionruntime.Config) {
+			c.CommitRetry = sessionruntime.CommitRetryPolicy{
+				BaseBackoff: time.Hour,
+				MaxBackoff:  time.Hour,
+				Rand:        fixedRand(0.5),
+			}
+		})
+		baseLog := len(p.store.appendLog())
+		p.store.setHook(failAppend)
+		run := startRun(t, p.rt, userRun("expired-shutdown"))
+		done := waitAsync(context.Background(), run)
+
+		p.h.commitClock.WaitForDeadline(t, p.h.commitClock.Now().Add(30*time.Minute))
+		err := p.rt.Shutdown(canceledContext())
+		if !errors.Is(err, sessiongate.ErrUnresolvedWork) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("Shutdown(canceled) = %v; want ErrUnresolvedWork + Canceled", err)
+		}
+		out := receive(t, done)
+		if !errors.Is(out.err, session.ErrAcceptanceUnknown) {
+			t.Fatalf("run = %+v, %v; want ErrAcceptanceUnknown", out.res, out.err)
+		}
+		if st := run.Status(); st.State != sessionruntime.RunStatePaused {
+			t.Fatalf("Status = %+v; want Paused", st)
+		}
+		if got := len(p.store.appendLog()) - baseLog; got != 1 {
+			t.Fatalf("append count = %d; want 1 (no extra retry after expired Shutdown)", got)
+		}
+	})
+
 	t.Run("lease loss aborts run commit backoff immediately without synthetic records", func(t *testing.T) {
 		p := newPrepared(t, returning(modelexec.Outcome{Response: textResponse("ok")}), func(c *sessionruntime.Config) {
 			c.CommitRetry = sessionruntime.CommitRetryPolicy{
