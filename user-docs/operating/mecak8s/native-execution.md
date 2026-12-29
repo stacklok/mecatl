@@ -291,6 +291,10 @@ recipe hash. Keep the emitted revision identity rather than hashing YAML
 yourself. A default must name a selectable revision. Omit `default` only when
 all of that ID's retained revisions are deprecated or revoked.
 
+Revoking a revision is permanent for its existing environments. The provider
+records the revocation on each environment of that revision, so setting
+`revoked: false` again or pruning the revision doesn't return them to service.
+
 For an update, generate to a fresh filename, then merge the new revision into
 your retained `template-values.yaml` and choose its `default`. Preserve every
 historical execution definition still required by the

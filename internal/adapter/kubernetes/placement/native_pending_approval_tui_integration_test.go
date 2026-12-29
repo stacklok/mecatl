@@ -241,6 +241,7 @@ func TestNativePendingApprovalStartupRecovery(t *testing.T) {
 				},
 			}}
 			pinFakeExecutor(envObj)
+			snapshotTemplate(t, envObj, profiles, revision)
 			if _, err := dyn.Resource(kubeprovider.ExecutionEnvironmentGVR).Namespace("ns").Create(ctx, envObj, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}

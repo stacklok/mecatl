@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -120,9 +121,12 @@ func (s *Store) ensurePending(
 		if err := allocationIdentityMatches(cur, client, owner, binding, profile, templateRevision, fp); err != nil {
 			return Allocation{}, err
 		}
-		existing, ok := s.profiles.forEnvironment(cur)
-		if !ok {
+		if s.profiles.revoked(cur) {
 			return Allocation{}, &kubernetes.Error{Code: kubernetes.CodeNotFound, Message: "execution template not found"}
+		}
+		existing, recipeErr := s.profiles.usableRecipe(cur)
+		if recipeErr != nil {
+			return Allocation{}, recipeErr
 		}
 		admitted, admitErr := admitCapabilities(requested, existing.Spec.Capabilities)
 		if admitErr != nil {
@@ -154,6 +158,10 @@ func (s *Store) ensurePending(
 	if err != nil {
 		return Allocation{}, err
 	}
+	spec, err := snapshotFields(profile, templateRevision, p)
+	if err != nil {
+		return Allocation{}, err
+	}
 	revision, err := randomID()
 	if err != nil {
 		return Allocation{}, err
@@ -164,7 +172,16 @@ func (s *Store) ensurePending(
 			return Allocation{}, err
 		}
 	}
-	spec := map[string]any{"schemaVersion": currentSchemaVersion, "allocationID": name, "revision": revision, "ownerHash": owner, "clientHash": hashText(client), "bindingID": binding, "requestFingerprint": fp, "templateID": profile, "templateRevision": templateRevision, "templateDigest": p.Digest, "image": p.Spec.Image, "storageClass": p.Spec.StorageClass, "storageSize": p.Spec.StorageSize, "resources": map[string]any{"cpuRequest": p.Spec.CPURequest, "memoryRequest": p.Spec.MemoryRequest, "cpuLimit": p.Spec.CPULimit, "memoryLimit": p.Spec.MemoryLimit}, "desired": activeDesired}
+	maps.Copy(spec, map[string]any{
+		"schemaVersion":      currentSchemaVersion,
+		"allocationID":       name,
+		"revision":           revision,
+		"ownerHash":          owner,
+		"clientHash":         hashText(client),
+		"bindingID":          binding,
+		"requestFingerprint": fp,
+		"desired":            activeDesired,
+	})
 	spec[admittedCapabilitiesField] = toAnySlice(admitted)
 	if attested.Issuer != "" && attested.Subject != "" {
 		spec["ownerIssuer"] = attested.Issuer
@@ -332,8 +349,8 @@ func (s *Store) Attach(ctx context.Context, ref kubernetes.EnvironmentRef, clien
 		if err != nil {
 			return err
 		}
-		if s.profiles.isRevoked(o) {
-			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: templateRevokedMessage}
+		if _, err := s.profiles.usableRecipe(o); err != nil {
+			return err
 		}
 		if a.Environment != ref || textNested(o.Object, "spec", "desired") != "Active" {
 			return &kubernetes.Error{Code: kubernetes.CodeConflict, Message: "environment revision unavailable"}

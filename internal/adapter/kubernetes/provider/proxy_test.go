@@ -122,16 +122,22 @@ func executorRequest(rc *executionv1.RequestContext) *executorv1.RequestContext 
 
 func proxyProfiles(opts proxyOptions) *Profiles {
 	profiles := testProfiles()
-	revision := profiles.defaultRevision["go"]
-	profile := profiles.revisions["go"][revision]
+	profile := profiles.byName["go"]
 	if opts.maxFileBytes > 0 {
 		profile.Spec.MaxFileBytes = opts.maxFileBytes
 	}
 	if opts.maxCommandBytes > 0 {
 		profile.Spec.MaxCommandBytes = opts.maxCommandBytes
 	}
-	profiles.revisions["go"][revision] = profile
-	profiles.byName["go"] = profile
+	revision, err := CanonicalTemplateRevision(profile.Spec)
+	if err != nil {
+		panic(err)
+	}
+	profile.Digest = templateDigest(revision)
+	profiles.revisions["go"] = map[string]resolvedProfile{revision: profile}
+	profiles.eligibility["go"] = map[string]TemplatePolicy{revision: {}}
+	profiles.retention["go"] = map[string]WorkspaceRetention{revision: WorkspaceRetain}
+	profiles.defaultRevision["go"], profiles.byName["go"] = revision, profile
 	return profiles
 }
 
@@ -155,6 +161,8 @@ func newProxyFixture(t *testing.T, opts proxyOptions) *proxyFixture {
 		Fingerprint: pin.Fingerprint,
 		PodUID:      pin.PodUID,
 	})
+	profiles := proxyProfiles(opts)
+	setTestRecipe(env, profiles.byName["go"].Spec)
 	if opts.mutate != nil {
 		opts.mutate(env)
 	}
@@ -186,7 +194,7 @@ func newProxyFixture(t *testing.T, opts proxyOptions) *proxyFixture {
 		t.Fatal(err)
 	}
 	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
-	store := NewStore(dynamic, "ns", proxyProfiles(opts)).WithSecurityManager(manager)
+	store := NewStore(dynamic, "ns", profiles).WithSecurityManager(manager)
 	handler := NewHandler(
 		HandlerConfig{Security: manager, PolicyRecheckInterval: opts.recheck},
 		store,
@@ -263,7 +271,7 @@ func newProxyFixture(t *testing.T, opts proxyOptions) *proxyFixture {
 
 func TestFileProxyConformance(t *testing.T) {
 	filesconformance.Run(t, func(t *testing.T) filesconformance.Target {
-		f := newProxyFixture(t, proxyOptions{maxFileBytes: 64 << 20})
+		f := newProxyFixture(t, proxyOptions{maxFileBytes: 5 << 20})
 		return filesconformance.Target{
 			Conn: f.conn,
 			Root: proxyRoot,

@@ -45,9 +45,6 @@
 {{- end -}}
 {{- end -}}
 {{- if $prune -}}
-{{- if or (not $provider) (ne (int (dig "spec" "replicas" -1 $provider)) 0) (lt (int (dig "metadata" "generation" 0 $provider)) 1) (ne (int (dig "status" "observedGeneration" 0 $provider)) (int (dig "metadata" "generation" 0 $provider))) (ne (int (dig "status" "replicas" 0 $provider)) 0) (ne (int (dig "status" "readyReplicas" 0 $provider)) 0) (ne (int (dig "status" "availableReplicas" 0 $provider)) 0) -}}
-{{- fail "template pruning requires an observed, scaled-to-zero provider Deployment and retained history" -}}
-{{- end -}}
 {{- $environments := dict -}}
 {{- range (lookup "execution.mecatl.dev/v1alpha1" "ExecutionEnvironment" .Release.Namespace "").items -}}
 {{- $_ := set $environments .metadata.name . -}}

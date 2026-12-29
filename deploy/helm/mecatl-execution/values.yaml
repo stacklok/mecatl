@@ -93,8 +93,9 @@ resourceGovernance:
   limitsEphemeralStorage: ""
 templates: {}
 # One-upgrade opt-in: name only definitions removed from retained lifetime.json.
-# Requires no affected-revision allocations or unresolved affected-ID reservations,
-# and an observed scaled-to-zero provider. Other IDs' workspaces may remain.
+# Requires no affected-revision allocations. Pruning only prevents new
+# environments: existing ones run from their recipe snapshot. Other IDs'
+# workspaces may remain.
 maintenance:
   pruneRevisions: {}
 

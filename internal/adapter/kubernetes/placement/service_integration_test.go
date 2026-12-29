@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,6 +46,20 @@ func pinFakeExecutor(env *unstructured.Unstructured) {
 		"podUID":      "pod-uid",
 		"fingerprint": fakeExecutorFingerprint,
 	}, "status", "serverCertificate")
+}
+
+func snapshotTemplate(
+	t *testing.T,
+	env *unstructured.Unstructured,
+	profiles *kubeprovider.Profiles,
+	revision string,
+) {
+	t.Helper()
+	snapshot, err := profiles.TemplateSnapshot("coding", revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(env.Object["spec"].(map[string]any), snapshot)
 }
 
 func TestServiceUsesRealMTLSProviderStoreAndReleasesOnlyAfterDrain(t *testing.T) {
@@ -94,6 +109,7 @@ func TestServiceUsesRealMTLSProviderStoreAndReleasesOnlyAfterDrain(t *testing.T)
 		},
 	}}
 	pinFakeExecutor(envObj)
+	snapshotTemplate(t, envObj, profiles, revision)
 	if _, err := dyn.Resource(kubeprovider.ExecutionEnvironmentGVR).Namespace("ns").Create(t.Context(), envObj, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}

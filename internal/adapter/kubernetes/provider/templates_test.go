@@ -88,8 +88,9 @@ func TestExecutionTemplateHistoryAcrossRestart(t *testing.T) {
 	if updated.capacity("go") != 100 {
 		t.Fatal("template revisions do not share the ID-wide policy capacity")
 	}
-	oldLoaded, ok := updated.forEnvironment(env)
-	if !ok || oldLoaded.Spec.Image != oldSpec.Image || oldLoaded.Digest != initial.revisions["go"][oldRev].Digest {
+	oldLoaded, err := environmentRecipe(env)
+	if err != nil || oldLoaded.Spec.Image != oldSpec.Image ||
+		oldLoaded.Digest != initial.revisions["go"][oldRev].Digest {
 		t.Fatal("historical recipe changed or was lost after restart")
 	}
 	if _, ok := updated.selectRevision("go", oldRev); ok {
@@ -127,7 +128,7 @@ func TestExecutionTemplateHistoryAcrossRestart(t *testing.T) {
 		t.Fatal("same binding adopted a different revision")
 	}
 	revoked, _ := templateFixture(t, map[string]TemplateRevision{oldRev: {Execution: oldSpec, Revoked: true}, newRev: newer}, newRev)
-	if _, ok := revoked.forEnvironment(env); ok || !revoked.isRevoked(env) {
+	if _, err := revoked.usableRecipe(env); err == nil || !revoked.revoked(env) {
 		t.Fatal("revocation did not fence retained definition")
 	}
 	revokedStore := NewStore(dyn, "ns", revoked)
@@ -149,8 +150,12 @@ func TestExecutionTemplateHistoryAcrossRestart(t *testing.T) {
 		t.Fatal("revoked environment admitted a new run")
 	}
 	removed, _ := templateFixture(t, map[string]TemplateRevision{newRev: newer}, newRev)
-	if _, ok := removed.forEnvironment(env); ok {
-		t.Fatal("missing historical definition was silently replaced")
+	if p, err := removed.usableRecipe(env); err != nil || p.Spec.Image != oldSpec.Image {
+		t.Fatalf("pruned revision stopped serving its environment: %v", err)
+	}
+	_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
+	if _, err := removed.usableRecipe(env); err == nil {
+		t.Fatal("removing a revoked revision from the catalog un-revoked its environment")
 	}
 }
 
@@ -271,8 +276,8 @@ func TestExecutionTemplateRetainedOnlyLastRevisionReload(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, retained := reloaded.forEnvironment(env)
-		if retained == policy.Revoked {
+		_, recipeErr := reloaded.usableRecipe(env)
+		if (recipeErr == nil) == policy.Revoked {
 			t.Fatal("deprecated revision should remain reattachable, revoked revision must be fenced")
 		}
 	}

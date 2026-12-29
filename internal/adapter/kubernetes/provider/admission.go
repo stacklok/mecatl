@@ -61,7 +61,7 @@ func admitCapabilities(requested, declared []string) ([]string, error) {
 // admittedCapabilities reads the environment's recorded set. Environments
 // created before admission was recorded report their template's declared set;
 // every such template declared both capabilities.
-func (p *Profiles) admittedCapabilities(o *unstructured.Unstructured) ([]string, error) {
+func (*Profiles) admittedCapabilities(o *unstructured.Unstructured) ([]string, error) {
 	recorded, found, err := unstructured.NestedStringSlice(
 		o.Object,
 		"spec",
@@ -76,8 +76,8 @@ func (p *Profiles) admittedCapabilities(o *unstructured.Unstructured) ([]string,
 	if found {
 		return slices.Sorted(slices.Values(recorded)), nil
 	}
-	if profile, ok := p.forEnvironment(o); ok {
-		return canonicalCapabilities(profile.Spec.Capabilities), nil
+	if profile, err := environmentRecipe(o); err == nil {
+		return profile.Spec.Capabilities, nil
 	}
 	return kubernetes.TemplateCapabilities(), nil
 }

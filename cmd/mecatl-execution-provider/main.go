@@ -38,7 +38,7 @@ func main() {
 func run() error { //nolint:gocyclo // Startup validation and owned-resource shutdown stay in one composition root.
 	var addr, healthAddr, namespace, templatesPath, manifestConfigMap, keyDirectory string
 	var executorServiceAccount string
-	var executorClientDirectory, executorClientURI string
+	var executorClientDirectory, executorClientURI, historyPath string
 	var executorCASecret, executorCAKey, executorTrustConfigMap, executorImage string
 	var reloadInterval, recheckInterval time.Duration
 	executorKeepalive := protocol.DefaultExecutorKeepalive()
@@ -47,6 +47,8 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	flag.StringVar(&namespace, "namespace", "", "managed Kubernetes namespace")
 	flag.StringVar(&executorServiceAccount, "executor-service-account", "", "chart-owned RBAC-free executor ServiceAccount name")
 	flag.StringVar(&templatesPath, "templates", "/etc/mecatl-execution/templates.yaml", "strict versioned execution template file")
+	flag.StringVar(&historyPath, "template-history", "",
+		"retained lifetime.json used once to backfill environment recipes; empty disables")
 	flag.StringVar(&healthAddr, "health-listen", ":8081", "operational HTTP health listen address; empty disables")
 	flag.StringVar(&manifestConfigMap, "security-manifest-configmap", "",
 		"ConfigMap holding the versioned client authorization policy manifest")
@@ -115,6 +117,11 @@ func run() error { //nolint:gocyclo // Startup validation and owned-resource shu
 	templates, err := provider.LoadTemplates(templatesPath)
 	if err != nil {
 		return err
+	}
+	if historyPath != "" {
+		if err := templates.LoadHistory(historyPath); err != nil {
+			return err
+		}
 	}
 	templates.WithExecutorServiceAccount(executorServiceAccount).
 		WithExecutorTrust(provider.ExecutorTrust{

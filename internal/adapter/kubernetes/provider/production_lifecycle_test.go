@@ -54,7 +54,14 @@ func lifecycleAdminEnvironment(schema int64, refs []any) *unstructured.Unstructu
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "execution.mecatl.dev/v1alpha1", "kind": "ExecutionEnvironment",
 		"metadata": map[string]any{"name": "env", "namespace": "ns", "uid": "env-uid", "finalizers": []any{environmentFinalizer}},
-		"spec":     map[string]any{"schemaVersion": schema, "revision": "rev", "ownerHash": "owner", "clientHash": hashText("client"), "templateID": "go", "templateRevision": testProfiles().defaultRevision["go"], "templateDigest": testProfiles().byName["go"].Digest, "desired": "Active"},
+		"spec": withTestRecipe(map[string]any{
+			"schemaVersion": schema,
+			"revision":      "rev",
+			"ownerHash":     "owner",
+			"clientHash":    hashText("client"),
+			"templateID":    "go",
+			"desired":       "Active",
+		}, testProfiles().byName["go"].Spec),
 		"status": map[string]any{"schemaVersion": schema, "epoch": int64(4), "grantGeneration": int64(1), "fenceState": fenceHealthy, "references": refs,
 			"pvc": map[string]any{"name": "workspace", "uid": "pvc-uid"}, "pod": map[string]any{"name": "executor", "uid": "pod-uid"},
 			"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
@@ -325,7 +332,7 @@ func TestAdmittedRetireAndDeleteIgnoreLaterProfileDrift(t *testing.T) {
 }
 
 func TestProfileDriftBlocksEveryReplacementMutation(t *testing.T) {
-	for _, mode := range []string{"removed", "revoked"} {
+	for _, mode := range []string{"tampered", "revoked"} {
 		for _, phase := range []string{"Quiescing", "WaitingForTermination", "RemovingPodFinalizer", "WaitingForPodDeletion", "CreatingReplacement"} {
 			t.Run(mode+"/"+phase, func(t *testing.T) {
 				env := lifecycleAdminEnvironment(3, []any{})
@@ -337,6 +344,10 @@ func TestProfileDriftBlocksEveryReplacementMutation(t *testing.T) {
 				if phase == "CreatingReplacement" {
 					unstructured.RemoveNestedField(env.Object, "status", "pod")
 				}
+				if mode == "tampered" {
+					recipe := []string{"spec", recipeField, "storageClass"}
+					_ = unstructured.SetNestedField(env.Object, "other", recipe...)
+				}
 				objects := []runtime.Object{retainedPVC()}
 				if phase != "WaitingForPodDeletion" && phase != "CreatingReplacement" {
 					objects = append(objects, terminalExecutor())
@@ -344,9 +355,7 @@ func TestProfileDriftBlocksEveryReplacementMutation(t *testing.T) {
 				dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 				kube := kubefake.NewSimpleClientset(objects...)
 				profiles := testProfiles()
-				if mode == "removed" {
-					delete(profiles.revisions, "go")
-				} else {
+				if mode == "revoked" {
 					profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
 				}
 				r := NewReconciler(dynamicClient, kube, "ns", profiles)
@@ -382,9 +391,10 @@ func TestProfileDriftStillBlocksProvisioningAndReplacementCreation(t *testing.T)
 				unstructured.RemoveNestedField(env.Object, "status", "pod")
 				_ = unstructured.SetNestedMap(env.Object, map[string]any{"id": q.OperationID, "type": "ReplaceExecutor", "phase": phase, "expectedEpoch": int64(q.ExpectedEpoch), "expectedPodUID": q.ExpectedPodUID, "expectedPVCUID": q.ExpectedPVCUID}, "status", "lifecycleOperation")
 			}
+			unstructured.RemoveNestedField(env.Object, "spec", recipeField)
 			dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
 			kube := kubefake.NewSimpleClientset(retainedPVC())
-			r := NewReconciler(dynamicClient, kube, "ns", &Profiles{byName: map[string]resolvedProfile{}})
+			r := NewReconciler(dynamicClient, kube, "ns", testProfiles())
 			t.Cleanup(r.queue.ShutDown)
 			if err := r.Reconcile(t.Context(), "env"); err != nil {
 				t.Fatal(err)
@@ -735,7 +745,8 @@ func TestLifecycleStatusWritersRejectStaleObservations(t *testing.T) {
 		_ = unstructured.SetNestedField(current.Object, "RemovingPodFinalizer", "status", "lifecycleOperation", "phase")
 		client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), current)
 		r := NewReconciler(client, kubefake.NewSimpleClientset(), "ns", testProfiles())
-		if err := r.setLifecycleCondition(t.Context(), stale, "Ready", false, "AwaitingTerminalExecutor", "waiting"); err == nil {
+		err := r.setLifecycleNotReady(t.Context(), stale, "AwaitingTerminalExecutor", "waiting")
+		if err == nil {
 			t.Fatal("stale waiting condition succeeded")
 		}
 		if err := r.setLifecycleFenceUnknown(t.Context(), stale, "stale failure"); err == nil {

@@ -129,12 +129,15 @@ func (r *Reconciler) preflightProfiles(ctx context.Context) error {
 	}
 	for i := range allocations.Items {
 		env := &allocations.Items[i]
-		profile, ok := r.profiles.getRevision(textNested(env.Object, "spec", "templateID"), textNested(env.Object, "spec", "templateRevision"))
-		if !ok || profile.Digest != textNested(env.Object, "spec", "templateDigest") {
-			return fmt.Errorf("profile preflight: retained allocation %q has no matching template definition", env.GetName())
+		spec, ok := r.profiles.historyRecipe(env)
+		if profile, err := environmentRecipe(env); err == nil {
+			spec, ok = profile.Spec, true
 		}
-		runtimeClasses = append(runtimeClasses, profile.Spec.RuntimeClassName)
-		storageClasses = append(storageClasses, profile.Spec.StorageClass)
+		if !ok {
+			continue
+		}
+		runtimeClasses = append(runtimeClasses, spec.RuntimeClassName)
+		storageClasses = append(storageClasses, spec.StorageClass)
 	}
 	slices.Sort(runtimeClasses)
 	slices.Sort(storageClasses)
@@ -301,7 +304,7 @@ func (r *Reconciler) reconcileEnvironment(
 	env *unstructured.Unstructured,
 ) error {
 	name := env.GetName()
-	revoked := r.profiles.isRevoked(env)
+	revoked := r.profiles.revoked(env)
 	var stopErr error
 	if revoked {
 		stopErr = r.stopRevokedExecutor(ctx, env)
@@ -319,12 +322,24 @@ func (r *Reconciler) reconcileEnvironment(
 			),
 		)
 	}
+	env, err := r.snapshotSpec(ctx, res, env)
+	if err != nil {
+		return errors.Join(stopErr, err)
+	}
 	if revoked {
 		if stopErr != nil {
-			return errors.Join(stopErr, r.setCondition(ctx, env, "Ready", false, "InvalidTemplate", "retained execution template is missing or revoked"))
+			conditionErr := r.setCondition(
+				ctx,
+				env,
+				"Ready",
+				false,
+				"InvalidTemplate",
+				revokedMessage,
+			)
+			return errors.Join(stopErr, conditionErr)
 		}
 		if textNested(env.Object, "status", "lifecycleOperation", "id") == "" {
-			return r.setCondition(ctx, env, "Ready", false, "InvalidTemplate", "retained execution template is missing or revoked")
+			return r.setCondition(ctx, env, "Ready", false, "InvalidTemplate", revokedMessage)
 		}
 	}
 	// The admitted durable delete owns finalization, including after DELETE has
@@ -355,7 +370,17 @@ func (r *Reconciler) reconcileEnvironment(
 	if textNested(env.Object, statusField, "fenceState") == fenceUnknown {
 		return nil
 	}
-	p, _ := r.profiles.forEnvironment(env)
+	p, err := environmentRecipe(env)
+	if errors.Is(err, errRecipeMissing) {
+		return r.setCondition(ctx, env, "Ready", false, "RecipeUnavailable",
+			"execution recipe is not recorded and retained history has no matching definition")
+	}
+	if errors.Is(err, errRecipeRejected) {
+		return r.setCondition(ctx, env, "Ready", false, "RecipeRejected", err.Error())
+	}
+	if err != nil {
+		return r.setFenceUnknown(ctx, env, err.Error())
+	}
 	pvcName := resourceName("workspace", name)
 	podName := resourceName("executor", name)
 	pvc, err := r.ensurePVC(ctx, env, p, pvcName)
@@ -393,6 +418,29 @@ func (r *Reconciler) reconcileEnvironment(
 	r.upgrades.backoff.forget(name)
 	return nil
 }
+
+const revokedMessage = "execution template revision is revoked"
+
+// snapshotSpec writes a backfilled recipe or a sticky revocation.
+func (r *Reconciler) snapshotSpec(
+	ctx context.Context,
+	res dynamic.ResourceInterface,
+	env *unstructured.Unstructured,
+) (*unstructured.Unstructured, error) {
+	updated := env.DeepCopy()
+	changed, err := r.profiles.snapshotSpec(updated)
+	if !changed || err != nil {
+		return env, err
+	}
+	stored, err := res.Update(ctx, updated, metav1.UpdateOptions{})
+	if err != nil {
+		return nil, err
+	}
+	r.diagnostics.Log(ctx, port.LevelInfo, "execution environment spec snapshot recorded",
+		"environment", env.GetName(), "revoked", specRevoked(stored))
+	return stored, nil
+}
+
 func (r *Reconciler) stopRevokedExecutor(ctx context.Context, env *unstructured.Unstructured) error {
 	name := textNested(env.Object, "status", "pod", "name")
 	uid := textNested(env.Object, "status", "pod", "uid")

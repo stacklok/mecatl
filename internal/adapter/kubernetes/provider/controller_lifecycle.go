@@ -36,8 +36,8 @@ func (r *Reconciler) reconcileLifecycle(ctx context.Context, env *unstructured.U
 		return r.reconcileRetainedDelete(ctx, env, op, pvcName, pvcUID)
 	}
 	if kind == replaceExecutor {
-		if _, ok := r.replacementProfile(env); !ok {
-			return r.setLifecycleFenceUnknown(ctx, env, "replacement profile is unavailable")
+		if _, err := r.replacementProfile(env); err != nil {
+			return r.refuseReplacement(ctx, env, err)
 		}
 	}
 	epoch := intNested(op, "expectedEpoch")
@@ -78,7 +78,8 @@ func (r *Reconciler) reconcileLifecycle(ctx context.Context, env *unstructured.U
 			return r.setLifecycleFenceUnknown(ctx, env, "executor UID changed during quiescing")
 		}
 		if !podTerminal(pod) {
-			return r.setLifecycleCondition(ctx, env, "Ready", false, "AwaitingTerminalExecutor", "waiting for kubelet terminal phase and terminated container states")
+			return r.setLifecycleNotReady(ctx, env, "AwaitingTerminalExecutor",
+				"waiting for kubelet terminal phase and terminated container states")
 		}
 		q := adminLifecycleRequest{ExpectedEpoch: uint64(epoch), ExpectedPodUID: podUID, ExpectedPVCUID: pvcUID, OperationID: operationID} //nolint:gosec // positivity checked above.
 		return r.updateStatus(ctx, env, func(o *unstructured.Unstructured) error {
@@ -182,14 +183,30 @@ func (r *Reconciler) prepareReplacement(ctx context.Context, env *unstructured.U
 	})
 }
 
-func (r *Reconciler) replacementProfile(env *unstructured.Unstructured) (resolvedProfile, bool) {
-	return r.profiles.forEnvironment(env)
+func (r *Reconciler) replacementProfile(env *unstructured.Unstructured) (resolvedProfile, error) {
+	if r.profiles.revoked(env) {
+		return resolvedProfile{}, errTemplateRevoked
+	}
+	return environmentRecipe(env)
+}
+
+// refuseReplacement holds the operation on a recipe only this release rejects,
+// so a later release can finish it; anything else fences.
+func (r *Reconciler) refuseReplacement(
+	ctx context.Context,
+	env *unstructured.Unstructured,
+	err error,
+) error {
+	if errors.Is(err, errRecipeRejected) {
+		return r.setLifecycleNotReady(ctx, env, "RecipeRejected", err.Error())
+	}
+	return r.setLifecycleFenceUnknown(ctx, env, "replacement profile is unavailable")
 }
 
 func (r *Reconciler) finishReplacement(ctx context.Context, env *unstructured.Unstructured, operationID string) error {
-	profile, ok := r.replacementProfile(env)
-	if !ok {
-		return r.setLifecycleFenceUnknown(ctx, env, "replacement profile is unavailable")
+	profile, err := r.replacementProfile(env)
+	if err != nil {
+		return r.refuseReplacement(ctx, env, err)
 	}
 	pvcName := textNested(env.Object, "status", "pvc", "name")
 	pod, err := r.ensurePod(ctx, env, profile, resourceName("executor", env.GetName()), pvcName)
@@ -197,7 +214,8 @@ func (r *Reconciler) finishReplacement(ctx context.Context, env *unstructured.Un
 		return err
 	}
 	if !podReady(pod) {
-		return r.setLifecycleCondition(ctx, env, "Ready", false, "ReplacementStarting", "waiting for replacement executor readiness")
+		return r.setLifecycleNotReady(ctx, env, "ReplacementStarting",
+			"waiting for replacement executor readiness")
 	}
 	return r.updateStatus(ctx, env, func(o *unstructured.Unstructured) error {
 		op, found, _ := unstructured.NestedMap(o.Object, "status", "lifecycleOperation")
@@ -287,12 +305,17 @@ func runtimeObservationMatches(current, observed *unstructured.Unstructured) boo
 		textNested(current.Object, "status", "pvc", "uid") == textNested(observed.Object, "status", "pvc", "uid")
 }
 
-func (r *Reconciler) setLifecycleCondition(ctx context.Context, env *unstructured.Unstructured, name string, status bool, reason, msg string) error {
+func (r *Reconciler) setLifecycleNotReady(
+	ctx context.Context,
+	env *unstructured.Unstructured,
+	reason string,
+	msg string,
+) error {
 	return r.updateStatus(ctx, env, func(o *unstructured.Unstructured) error {
 		if !runtimeObservationMatches(o, env) {
 			return lifecycleConflict()
 		}
-		setConditionObject(o, name, status, reason, msg)
+		setConditionObject(o, "Ready", false, reason, msg)
 		return nil
 	})
 }

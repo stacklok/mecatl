@@ -123,11 +123,8 @@ func (s *Store) currentRunClaim(
 	if err := requireCurrentSchema(o); err != nil {
 		return nil, err
 	}
-	if s.profiles.isRevoked(o) {
-		return nil, &kubernetes.Error{
-			Code:    kubernetes.CodeNotReady,
-			Message: templateRevokedMessage,
-		}
+	if _, err := s.profiles.usableRecipe(o); err != nil {
+		return nil, err
 	}
 	claim, _, expiry, ok := activeRunFrom(o)
 	if !ok || !s.now().Before(expiry) || claim.Environment != rc.Environment || claim.BindingID != rc.BindingID || claim.RunID != rc.RunID || claim.ClaimID != rc.ClaimID || claim.Epoch != rc.Epoch || claim.GrantGeneration != rc.GrantGeneration || !generationMatches(o, rc.GrantGeneration) {
@@ -231,8 +228,8 @@ func (s *Store) AcquireRun(ctx context.Context, ref kubernetes.EnvironmentRef, c
 		if err := requireCurrentSchema(o); err != nil {
 			return err
 		}
-		if s.profiles.isRevoked(o) {
-			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: templateRevokedMessage}
+		if _, err := s.profiles.usableRecipe(o); err != nil {
+			return err
 		}
 		if !s.clientPolicyCurrent(ctx, client, o) {
 			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "client policy is unavailable or revoked"}
@@ -365,8 +362,8 @@ func (s *Store) RenewRun(ctx context.Context, ref kubernetes.EnvironmentRef, cli
 		if err := requireCurrentSchema(o); err != nil {
 			return err
 		}
-		if s.profiles.isRevoked(o) {
-			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: templateRevokedMessage}
+		if _, err := s.profiles.usableRecipe(o); err != nil {
+			return err
 		}
 		if !s.clientPolicyCurrent(ctx, client, o) {
 			return &kubernetes.Error{Code: kubernetes.CodeNotReady, Message: "client policy is unavailable or revoked"}

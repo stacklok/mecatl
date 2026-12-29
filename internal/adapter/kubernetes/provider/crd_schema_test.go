@@ -89,6 +89,18 @@ func TestExecutionEnvironmentSchemaAdmission(t *testing.T) {
 		{"unknown-admitted-capability", func(o map[string]any) {
 			o["spec"].(map[string]any)["admittedCapabilities"] = []any{"filesystem", "shell"}
 		}, false},
+		{"recipe", func(o map[string]any) {
+			spec, seconds := testProfiles().byName["go"].Spec, int64(5)
+			scheduled(&spec, &seconds)
+			recipe, _ := recipeObject(spec)
+			o["spec"].(map[string]any)[recipeField] = recipe
+			o["spec"].(map[string]any)[revokedField] = true
+		}, true},
+		{"recipe-missing-field", func(o map[string]any) {
+			recipe, _ := recipeObject(testProfiles().byName["go"].Spec)
+			delete(recipe, "image")
+			o["spec"].(map[string]any)[recipeField] = recipe
+		}, false},
 		{"empty-admitted-capabilities", func(o map[string]any) {
 			o["spec"].(map[string]any)["admittedCapabilities"] = []any{}
 		}, false},
@@ -285,5 +297,72 @@ func TestExecutionEnvironmentAdmittedCapabilitiesAreImmutable(t *testing.T) {
 				t.Fatalf("valid=%t errors=%v", tc.valid, errs)
 			}
 		})
+	}
+}
+
+func TestExecutionEnvironmentRecipeAndRevocationTransitions(t *testing.T) {
+	crd, _ := loadExecutionEnvironmentCRD(t)
+	var internal apiextensions.JSONSchemaProps
+	err := apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(
+		crd.Spec.Versions[0].Schema.OpenAPIV3Schema,
+		&internal,
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	structural, err := schema.NewStructural(&internal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator := cel.NewValidator(structural, true, 1_000_000)
+	recipe, err := recipeObject(testProfiles().byName["go"].Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, _ := recipeObject(testProfiles().byName["go"].Spec)
+	changed["storageSize"] = "2Gi"
+	object := func(recipe map[string]any, revoked any) map[string]any {
+		spec := map[string]any{"desired": "Active"}
+		if recipe != nil {
+			spec[recipeField] = recipe
+		}
+		if revoked != nil {
+			spec[revokedField] = revoked
+		}
+		return map[string]any{"spec": spec}
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after map[string]any
+		valid         bool
+	}{
+		{"recipe recorded once", object(nil, nil), object(recipe, nil), true},
+		{"recipe unchanged", object(recipe, nil), object(recipe, nil), true},
+		{"recipe changed", object(recipe, nil), object(changed, nil), false},
+		{"recipe removed", object(recipe, nil), object(nil, nil), false},
+		{"revoked", object(nil, false), object(nil, true), true},
+		{"revoked from absent", object(nil, nil), object(nil, true), true},
+		{"unrevoked", object(nil, true), object(nil, false), false},
+		{"revocation removed", object(nil, true), object(nil, nil), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errs, _ := validator.Validate(
+				t.Context(),
+				field.NewPath("root"),
+				structural,
+				tc.after,
+				tc.before,
+				10_000_000,
+			)
+			if (len(errs) == 0) != tc.valid {
+				t.Fatalf("valid=%t errors=%v", tc.valid, errs)
+			}
+		})
+	}
+	pruned := object(recipe, true)
+	pruning.Prune(pruned, structural, true)
+	if got, _, _ := unstructured.NestedMap(pruned, "spec", recipeField); len(got) != len(recipe) {
+		t.Fatalf("CRD pruning dropped recipe fields: %v", got)
 	}
 }

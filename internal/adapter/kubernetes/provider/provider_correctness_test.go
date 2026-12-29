@@ -2,6 +2,7 @@ package provider
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -22,17 +23,17 @@ import (
 )
 
 func TestRevokedFencedEnvironmentStopsExecutor(t *testing.T) {
-	for _, missing := range []bool{false, true} {
+	for _, flagged := range []bool{false, true} {
 		name := "revoked"
-		if missing {
-			name = "missing"
+		if flagged {
+			name = "revoked flag"
 		}
 		t.Run(name, func(t *testing.T) {
 			env := lifecycleAdminEnvironment(3, []any{})
 			_ = unstructured.SetNestedField(env.Object, "FenceUnknown", "status", "fenceState")
 			profiles := testProfiles()
-			if missing {
-				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+			if flagged {
+				_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
 			} else {
 				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
 			}
@@ -88,13 +89,13 @@ func TestRevokedFencedEnvironmentStopsExecutor(t *testing.T) {
 }
 
 func TestRevokedFencedEnvironmentWithTerminalPodCanRecoverAndRetire(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		t.Run(map[bool]string{true: "missing", false: "revoked"}[missing], func(t *testing.T) {
+	for _, flagged := range []bool{false, true} {
+		t.Run(map[bool]string{true: "revoked flag", false: "revoked"}[flagged], func(t *testing.T) {
 			env := lifecycleAdminEnvironment(3, []any{})
 			_ = unstructured.SetNestedField(env.Object, "FenceUnknown", "status", "fenceState")
 			profiles := testProfiles()
-			if missing {
-				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
+			if flagged {
+				_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
 			} else {
 				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
 			}
@@ -345,7 +346,13 @@ func TestMatchingOwnerSeesActualRunAndTemplateState(t *testing.T) {
 	for _, tc := range []struct {
 		state string
 		want  codes.Code
-	}{{"active", codes.Aborted}, {"idle", codes.OK}, {"revoked", codes.Unavailable}, {"missing-definition", codes.Unavailable}} {
+	}{
+		{"active", codes.Aborted},
+		{"idle", codes.OK},
+		{"revoked", codes.Unavailable},
+		{"revoked-flag", codes.Unavailable},
+		{"missing-definition", codes.Aborted},
+	} {
 		t.Run(tc.state, func(t *testing.T) {
 			env := runFixtureEnvironment(7, 3)
 			_ = unstructured.SetNestedField(env.Object, ownerHash(owner), "spec", "ownerHash")
@@ -358,6 +365,8 @@ func TestMatchingOwnerSeesActualRunAndTemplateState(t *testing.T) {
 				unstructured.RemoveNestedField(env.Object, "status", "activeRun")
 			case "revoked":
 				profiles.eligibility["go"][profiles.defaultRevision["go"]] = TemplatePolicy{Revoked: true}
+			case "revoked-flag":
+				_ = unstructured.SetNestedField(env.Object, true, "spec", revokedField)
 			case "missing-definition":
 				delete(profiles.revisions["go"], profiles.defaultRevision["go"])
 			}
@@ -383,8 +392,11 @@ func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 	owner := kubernetes.Owner{Issuer: "issuer", Subject: "subject"}
 	profiles := testProfiles()
 	revision := profiles.defaultRevision["go"]
-	other := "v1-other-revision"
-	profiles.revisions["go"][other] = profiles.revisions["go"][revision]
+	otherProfile := profiles.revisions["go"][revision]
+	otherProfile.Spec.Image = "example@sha256:" + strings.Repeat("c", 64)
+	other := fixtureRevision(t, otherProfile.Spec)
+	otherProfile.Digest = templateDigest(other)
+	profiles.revisions["go"][other] = otherProfile
 	profiles.eligibility["go"][other] = TemplatePolicy{}
 	env := &unstructured.Unstructured{
 		Object: map[string]any{
@@ -394,7 +406,7 @@ func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 				"name":      allocationName("client", ownerHash(owner), "binding"),
 				"namespace": "ns",
 			},
-			"spec": map[string]any{
+			"spec": withTestRecipe(map[string]any{
 				"schemaVersion":      int64(3),
 				"revision":           "allocation-rev",
 				"ownerHash":          ownerHash(owner),
@@ -402,10 +414,8 @@ func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 				"bindingID":          "binding",
 				"requestFingerprint": "old-fp",
 				"templateID":         "go",
-				"templateRevision":   revision,
-				"templateDigest":     profiles.revisions["go"][revision].Digest,
 				"desired":            "Active",
-			},
+			}, profiles.revisions["go"][revision].Spec),
 		},
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
@@ -415,7 +425,7 @@ func TestInitializeStatusRechecksImmutableSelectorUnderCAS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = unstructured.SetNestedField(current.Object, other, "spec", "templateRevision")
+	setTestRecipe(current, otherProfile.Spec)
 	_ = unstructured.SetNestedField(current.Object, "winner-fp", "spec", "requestFingerprint")
 	if _, err := resources.Update(t.Context(), current, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -463,7 +473,7 @@ func TestCompetingPendingEnsureCannotInitializeWinnersReference(t *testing.T) {
 				"name":      allocationName("client", ownerHash(owner), "binding"),
 				"namespace": "ns",
 			},
-			"spec": map[string]any{
+			"spec": withTestRecipe(map[string]any{
 				"schemaVersion":      int64(3),
 				"revision":           "allocation-rev",
 				"ownerHash":          ownerHash(owner),
@@ -471,10 +481,8 @@ func TestCompetingPendingEnsureCannotInitializeWinnersReference(t *testing.T) {
 				"bindingID":          "binding",
 				"requestFingerprint": "winner-fp",
 				"templateID":         "go",
-				"templateRevision":   revision,
-				"templateDigest":     profiles.revisions["go"][revision].Digest,
 				"desired":            "Active",
-			},
+			}, profiles.revisions["go"][revision].Spec),
 		},
 	}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), env)
