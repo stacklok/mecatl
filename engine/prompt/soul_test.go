@@ -30,7 +30,7 @@ func TestSoulAssemblerRendersUserMessage(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Meta.Provenance != prompt.InstructionProvenanceSoul || msg.TrustTier != session.InstructionTrustTierUnknown || !msg.HasGuidance() {
+	if msg.Meta.Provenance != prompt.InstructionProvenanceSoul || msg.Meta.TrustTier != session.InstructionTrustTierUnknown || !msg.HasGuidance() {
 		t.Errorf("item = %+v, want unstamped soul guidance", msg)
 	}
 	if !strings.Contains(msg.Text, body) {

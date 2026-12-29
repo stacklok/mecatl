@@ -425,10 +425,10 @@ type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
 type InitialContext struct{Fragments []InitialContextFragment "json:\"fragments,omitempty\""; ProjectAdmitted bool "json:\"project_admitted,omitempty\""; Assembled bool "json:\"assembled,omitempty\""}
-type InitialContextFragment struct{Text string "json:\"text\""; TrustTier InstructionTrustTier "json:\"trust_tier,omitempty\""; Meta InstructionMeta "json:\"meta,omitzero\""}
+type InitialContextFragment struct{Text string "json:\"text\""; Meta InstructionMeta "json:\"meta,omitzero\""}
 type InstructionEntry struct{File SourcePath; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
 type InstructionKey struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""}
-type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""; DeliveredInRunID string "json:\"delivered_in_run_id,omitempty\""}
+type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""; TrustTier InstructionTrustTier "json:\"trust_tier,omitempty\""; DeliveredInRunID string "json:\"delivered_in_run_id,omitempty\""}
 type InstructionNoticeKind string
 type InstructionSnapshot struct{VisitedScopes map[ExecPath]struct{}; Entries map[InstructionKey]InstructionEntry; DiscoveryExhausted bool; ReplaceWinner string}
 type InstructionTrustTier string

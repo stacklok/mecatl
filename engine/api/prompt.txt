@@ -93,7 +93,7 @@ type MultiExpander struct{}
 type NoopExpander struct{}
 type OperatorProfileConfig struct{Entries []tool.MemoryEntry; MaxEntries int; MaxBytes int; MaxRunes int}
 type OperatorProfileSource interface{List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)}
-type RenderedInstruction struct{Text string; TrustTier session.InstructionTrustTier; Meta session.InstructionMeta}
+type RenderedInstruction struct{Text string; Meta session.InstructionMeta}
 type RootAssembler struct{Source tool.WorkspaceReader; SourceID string; ExecPrefix session.SourcePath}
 type Rule struct{Name string; Body string; Paths []string; Origin RuleOrigin}
 type RuleOrigin string

@@ -19,11 +19,10 @@ func assembledInitialContext() session.InitialContext {
 	return session.InitialContext{
 		Fragments: []session.InitialContextFragment{
 			{
-				Text:      "<project-instructions>root</project-instructions>",
-				TrustTier: session.InstructionTrustTierProject,
-				Meta:      session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 4, Provenance: session.InstructionProvenanceProject},
+				Text: "<project-instructions>root</project-instructions>",
+				Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 4, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject},
 			},
-			{Text: "soul", TrustTier: session.InstructionTrustTierUser, Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul}},
+			{Text: "soul", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul, TrustTier: session.InstructionTrustTierUser}},
 		},
 		ProjectAdmitted: true,
 		Assembled:       true,
@@ -165,7 +164,7 @@ func TestLegacySnapshotRestoresUnassembledAndDropsOrphanedRootEntries(t *testing
 		`{"source_id":"ws","directory":"engine","scope":"engine","bytes":6,"examined":true}]}`
 	for name, initial := range map[string]string{
 		"absent":      "",
-		"unassembled": `{"fragments":[{"text":"root","trust_tier":"project","meta":{"provenance":"project"}}],"project_admitted":true}`,
+		"unassembled": `{"fragments":[{"text":"root","meta":{"provenance":"project","trust_tier":"project"}}],"project_admitted":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			restored, err := Unmarshal(snapshotWith(t, initial, state))
@@ -195,9 +194,9 @@ func TestLegacySnapshotRestoresUnassembledAndDropsOrphanedRootEntries(t *testing
 
 func TestTamperedInstructionStateFailsClosed(t *testing.T) {
 	initial := `{"assembled":true,"project_admitted":false,"fragments":[` +
-		`{"text":"a","trust_tier":"operator","meta":{"provenance":"root"}},` +
-		`{"text":"b","trust_tier":"project","meta":{"provenance":"project"}},` +
-		`{"text":"c","trust_tier":"user","meta":{"provenance":"driver"}}]}`
+		`{"text":"a","meta":{"provenance":"root","trust_tier":"operator"}},` +
+		`{"text":"b","meta":{"provenance":"project","trust_tier":"project"}},` +
+		`{"text":"c","meta":{"provenance":"driver","trust_tier":"user"}}]}`
 	state := `{"visited_scopes":["engine","/abs","../up","a/../b","","nul\u0000x","a//b"],"discovery_exhausted":false,"replace_winner":"ws","entries":[` +
 		`{"source_id":"ws","directory":"ok","scope":"ok","file":"ok/AGENTS.md","bytes":5,"examined":true},` +
 		`{"source_id":"ws","directory":"neg","scope":"neg","bytes":-1,"examined":true},` +
@@ -216,13 +215,13 @@ func TestTamperedInstructionStateFailsClosed(t *testing.T) {
 	if len(ic.Fragments) != 3 || !ic.Assembled {
 		t.Fatalf("fragments = %+v", ic.Fragments)
 	}
-	if f := ic.Fragments[0]; f.TrustTier != session.InstructionTrustTierUnknown || f.Meta.Provenance != session.InstructionProvenanceUnknown {
+	if f := ic.Fragments[0]; f.Meta.TrustTier != session.InstructionTrustTierUnknown || f.Meta.Provenance != session.InstructionProvenanceUnknown {
 		t.Fatalf("unrecognized vocabulary not normalized: %+v", f)
 	}
-	if f := ic.Fragments[1]; f.Meta.Provenance != session.InstructionProvenanceProject || f.TrustTier != session.InstructionTrustTierProject {
+	if f := ic.Fragments[1]; f.Meta.Provenance != session.InstructionProvenanceProject || f.Meta.TrustTier != session.InstructionTrustTierProject {
 		t.Fatalf("recognized vocabulary altered: %+v", f)
 	}
-	if f := ic.Fragments[2]; f.Meta.Provenance != session.InstructionProvenanceUnknown || f.TrustTier != session.InstructionTrustTierUser {
+	if f := ic.Fragments[2]; f.Meta.Provenance != session.InstructionProvenanceUnknown || f.Meta.TrustTier != session.InstructionTrustTierUser {
 		t.Fatalf("harness tier label must normalize to unknown provenance: %+v", f)
 	}
 
@@ -250,6 +249,25 @@ func TestTamperedInstructionStateFailsClosed(t *testing.T) {
 	}
 	if snap.ReplaceWinner != "ws" {
 		t.Fatalf("ReplaceWinner = %q", snap.ReplaceWinner)
+	}
+}
+
+func TestFromDTONormalizesMessageInstructionVocabulary(t *testing.T) {
+	raw := `{"role":"user","text":"x","instruction":{"provenance":"bogus","trust_tier":"operator"}}`
+	var dto messageDTO
+	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+		t.Fatal(err)
+	}
+	got := fromDTO(dto).Instruction
+	if got == nil || got.Provenance != session.InstructionProvenanceUnknown || got.TrustTier != session.InstructionTrustTierUnknown {
+		t.Fatalf("instruction = %+v, want unknown provenance and tier", got)
+	}
+	if dto.Instruction.Provenance != "bogus" {
+		t.Fatalf("fromDTO mutated its input: %+v", dto.Instruction)
+	}
+	valid := messageDTO{Instruction: &session.InstructionMeta{Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}}
+	if got := fromDTO(valid).Instruction; *got != *valid.Instruction {
+		t.Fatalf("recognized vocabulary altered: %+v", got)
 	}
 }
 

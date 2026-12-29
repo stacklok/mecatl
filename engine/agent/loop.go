@@ -3206,7 +3206,7 @@ func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted boo
 			return currentAdmitted && prompt.AdmitInitialInstruction(assembly, frag.Meta)
 		}
 		if !currentAdmitted {
-			if frag.Meta.Provenance == session.InstructionProvenanceProject || frag.TrustTier != session.InstructionTrustTierUser {
+			if frag.Meta.Provenance == session.InstructionProvenanceProject || frag.Meta.TrustTier != session.InstructionTrustTierUser {
 				return false
 			}
 			if frag.Meta.SourceID != "" {
@@ -3735,9 +3735,8 @@ func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *se
 // instructionNotice builds a source-less harness-authored instruction notice.
 func instructionNotice(text string, kind session.InstructionNoticeKind) prompt.RenderedInstruction {
 	return prompt.RenderedInstruction{
-		Text:      text,
-		TrustTier: session.InstructionTrustTierUser,
-		Meta:      session.InstructionMeta{NoticeKind: kind, Provenance: session.InstructionProvenanceProject},
+		Text: text,
+		Meta: session.InstructionMeta{NoticeKind: kind, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 	}
 }
 

@@ -1400,11 +1400,11 @@ func (a fixedInstructionAssembler) admit(items []prompt.RenderedInstruction, err
 			item.Meta.SourceID, item.Meta.Directory, item.Meta.Scope = a.itemSourceID(), ".", "."
 		}
 		switch {
-		case item.Meta.IsNotice() && item.TrustTier != "":
+		case item.Meta.IsNotice() && item.Meta.TrustTier != "":
 		case prov == prompt.InstructionProvenanceProject && !item.Meta.IsNotice():
-			item.TrustTier = session.InstructionTrustTierProject
+			item.Meta.TrustTier = session.InstructionTrustTierProject
 		default:
-			item.TrustTier = session.InstructionTrustTierUser
+			item.Meta.TrustTier = session.InstructionTrustTierUser
 		}
 		out = append(out, item)
 	}
@@ -1652,9 +1652,8 @@ func (a policyInstructionAssembler) persistedWinner(state *session.InstructionSn
 
 func replacementNotice() prompt.RenderedInstruction {
 	return prompt.RenderedInstruction{
-		TrustTier: session.InstructionTrustTierUser,
-		Text:      replacementIncompleteNotice,
-		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeReplacementIncomplete, Provenance: prompt.InstructionProvenanceProject},
+		Text: replacementIncompleteNotice,
+		Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeReplacementIncomplete, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 	}
 }
 

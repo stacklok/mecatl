@@ -245,7 +245,7 @@ func fromInitialContextDTO(dto *initialContextDTO) session.InitialContext {
 	}
 	for i, f := range dto.Fragments {
 		f.Meta.Provenance = session.NormalizeInstructionProvenance(f.Meta.Provenance)
-		f.TrustTier = session.NormalizeInstructionTrustTier(f.TrustTier)
+		f.Meta.TrustTier = session.NormalizeInstructionTrustTier(f.Meta.TrustTier)
 		ic.Fragments[i] = f
 	}
 	return ic
@@ -943,6 +943,11 @@ func toDTO(m session.Message) messageDTO {
 }
 
 func fromDTO(dto messageDTO) session.Message {
+	instruction := dto.Instruction.Clone()
+	if instruction != nil {
+		instruction.Provenance = session.NormalizeInstructionProvenance(instruction.Provenance)
+		instruction.TrustTier = session.NormalizeInstructionTrustTier(instruction.TrustTier)
+	}
 	return session.Message{
 		Role:                 dto.Role,
 		Text:                 dto.Text,
@@ -953,7 +958,7 @@ func fromDTO(dto messageDTO) session.Message {
 		ReasoningItemID:      dto.ReasoningItemID,
 		Parts:                contentFromDTO(dto.Parts),
 		UserPromptProvenance: dto.UserPromptProvenance,
-		Instruction:          dto.Instruction.Clone(),
+		Instruction:          instruction,
 	}
 }
 

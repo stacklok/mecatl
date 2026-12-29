@@ -80,7 +80,7 @@ func (a UserModelAssembler) AssembleInitial(ctx context.Context, _ *session.Inst
 	if text == "" {
 		return nil, nil
 	}
-	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceUserModel}, TrustTier: session.InstructionTrustTierUser, Text: text}}, nil
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceUserModel, TrustTier: session.InstructionTrustTierUser}, Text: text}}, nil
 }
 
 func (a UserModelAssembler) maxEntries() int {

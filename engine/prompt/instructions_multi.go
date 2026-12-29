@@ -102,9 +102,8 @@ func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBy
 	}
 	if global || remaining < 0 {
 		notices = []RenderedInstruction{{
-			Text:      instructionBudgetNotice,
-			TrustTier: session.InstructionTrustTierUser,
-			Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject},
+			Text: instructionBudgetNotice,
+			Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 		}}
 	}
 	return append(kept, notices...), firstErr

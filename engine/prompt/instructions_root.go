@@ -135,12 +135,12 @@ func (a RootAssembler) DiscoverScopes(ctx context.Context, directories []session
 
 func (a RootAssembler) contentNoticeItem(state *session.InstructionSnapshot, maxContentBytes int) RenderedInstruction {
 	return RenderedInstruction{
-		Text:      a.contentNotice(state, maxContentBytes),
-		TrustTier: session.InstructionTrustTierUser,
+		Text: a.contentNotice(state, maxContentBytes),
 		Meta: session.InstructionMeta{
 			InstructionKey: session.InstructionKey{SourceID: a.SourceID},
 			NoticeKind:     session.InstructionNoticeContentBudget,
 			Provenance:     InstructionProvenanceProject,
+			TrustTier:      session.InstructionTrustTierUser,
 		},
 	}
 }
@@ -148,9 +148,8 @@ func (a RootAssembler) contentNoticeItem(state *session.InstructionSnapshot, max
 // metadataNoticeItem is the source-less metadata-budget notice.
 func metadataNoticeItem() RenderedInstruction {
 	return RenderedInstruction{
-		Text:      metadataNotice,
-		TrustTier: session.InstructionTrustTierUser,
-		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget, Provenance: InstructionProvenanceProject},
+		Text: metadataNotice,
+		Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget, Provenance: InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 	}
 }
 
@@ -251,11 +250,8 @@ func (a RootAssembler) item(d discoveredEntry) (RenderedInstruction, bool) {
 	meta := session.InstructionMeta{InstructionKey: d.key, Provenance: InstructionProvenanceProject}
 	if d.entry.Unavailable {
 		meta.NoticeKind = session.InstructionNoticeUnavailable
-		return RenderedInstruction{
-			Text:      unavailableNotice,
-			TrustTier: session.InstructionTrustTierUser,
-			Meta:      meta,
-		}, true
+		meta.TrustTier = session.InstructionTrustTierUser
+		return RenderedInstruction{Text: unavailableNotice, Meta: meta}, true
 	}
 	if !d.entry.Omitted && d.text == "" {
 		return RenderedInstruction{}, false
@@ -264,10 +260,10 @@ func (a RootAssembler) item(d discoveredEntry) (RenderedInstruction, bool) {
 		meta.File = session.ExecPath(path.Join(string(d.key.Scope), path.Base(string(d.entry.File))))
 	}
 	meta.Bytes, meta.Partial, meta.Omitted = len(d.text), d.entry.Partial, d.entry.Omitted
+	meta.TrustTier = session.InstructionTrustTierProject
 	return RenderedInstruction{
-		Text:      renderProjectInstructions(string(meta.File), string(meta.Scope), meta.Partial, meta.Omitted, d.text),
-		TrustTier: session.InstructionTrustTierProject,
-		Meta:      meta,
+		Text: renderProjectInstructions(string(meta.File), string(meta.Scope), meta.Partial, meta.Omitted, d.text),
+		Meta: meta,
 	}, true
 }
 

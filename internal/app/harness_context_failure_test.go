@@ -95,7 +95,7 @@ func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
 			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || (len(items) == 1) != tc.wantMessage {
 				t.Fatalf("partial admission: items=%v err=%v", items, err)
 			}
-			if tc.wantMessage && (items[0].Text != text || items[0].TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
+			if tc.wantMessage && (items[0].Text != text || items[0].Meta.TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
 				t.Fatalf("partial contribution changed: %+v", items)
 			}
 		})

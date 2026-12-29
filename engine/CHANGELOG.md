@@ -37,7 +37,8 @@ API snapshots live in [`engine/api/`](./api/).
 - **Unified typed instruction delivery and persisted `InitialContext`**: adds
   `session.InstructionProvenance*` constants,
   `session.NormalizeInstructionProvenance`, `session.InstructionTrustTier`
-  (`Unknown`, `User`, `Project`) and `session.NormalizeInstructionTrustTier`,
+  (`Unknown`, `User`, `Project`; carried as `session.InstructionMeta.TrustTier`) and
+  `session.NormalizeInstructionTrustTier`,
   `session.InitialContextFragment` (`HasGuidance`), `session.InitialContext`
   (`Assembled`, `Messages`, `EqualContent`, `Clone`),
   `session.InstructionSnapshot.ReplaceWinner`, `Clone`, and `Prune`,

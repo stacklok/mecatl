@@ -162,12 +162,12 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		header, body string
 		meta         session.InstructionMeta
 	}{
-		{`<project-instructions scope=".">`, "source root", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: ".", Scope: "."}, Bytes: len("source root"), Provenance: prompt.InstructionProvenanceProject}},
-		{`<project-instructions path="AGENTS.md" scope=".">`, "execution root", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website", Scope: "."}, File: "AGENTS.md", Bytes: len("execution root"), Provenance: prompt.InstructionProvenanceProject}},
+		{`<project-instructions scope=".">`, "source root", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: ".", Scope: "."}, Bytes: len("source root"), Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
+		{`<project-instructions path="AGENTS.md" scope=".">`, "execution root", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website", Scope: "."}, File: "AGENTS.md", Bytes: len("execution root"), Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
 	}
 	for i, want := range rootWants {
 		m := root[i]
-		if m.Text != want.header+"\n"+want.body+"\n</project-instructions>" || m.Meta != want.meta || m.TrustTier != session.InstructionTrustTierProject || !m.HasGuidance() {
+		if m.Text != want.header+"\n"+want.body+"\n</project-instructions>" || m.Meta != want.meta || !m.HasGuidance() {
 			t.Fatalf("root %d: %+v", i, m)
 		}
 		if !prompt.IsInjectedTurn0Fragment(m.Text) {
@@ -184,8 +184,8 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		header, body string
 		meta         session.InstructionMeta
 	}{
-		{`<project-instructions path="engine/AGENTS.md" scope="engine">`, "engine guidance", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website/engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: len("engine guidance"), Provenance: prompt.InstructionProvenanceProject}},
-		{`<project-instructions path="engine/sub/CLAUDE.md" scope="engine/sub">`, "sub guidance", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website/engine/sub", Scope: "engine/sub"}, File: "engine/sub/CLAUDE.md", Bytes: len("sub guidance"), Provenance: prompt.InstructionProvenanceProject}},
+		{`<project-instructions path="engine/AGENTS.md" scope="engine">`, "engine guidance", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website/engine", Scope: "engine"}, File: "engine/AGENTS.md", Bytes: len("engine guidance"), Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
+		{`<project-instructions path="engine/sub/CLAUDE.md" scope="engine/sub">`, "sub guidance", session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "src@2", Directory: "website/engine/sub", Scope: "engine/sub"}, File: "engine/sub/CLAUDE.md", Bytes: len("sub guidance"), Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
 	}
 	for i, want := range wants {
 		m := nested[i]
@@ -195,7 +195,7 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		if m.Role != session.RoleUser || m.UserPromptProvenance != session.UserPromptProvenanceHarness || m.Instruction == nil || *m.Instruction != want.meta {
 			t.Fatalf("nested %d meta: %+v", i, m)
 		}
-		if !rendered[i].HasGuidance() || rendered[i].TrustTier != session.InstructionTrustTierProject {
+		if !rendered[i].HasGuidance() || rendered[i].Meta.TrustTier != session.InstructionTrustTierProject {
 			t.Fatalf("nested %d: %+v", i, rendered[i])
 		}
 		if entry := state.Entries[want.meta.InstructionKey]; entry.Bytes != want.meta.Bytes {
@@ -230,8 +230,8 @@ func TestDiscoverScopesSeededBytesCountAgainstBudget(t *testing.T) {
 	if err != nil || ws.reads != 0 || len(msgs) != 1 || msgs[0].HasGuidance() {
 		t.Fatalf("seeded budget: reads=%d messages=%v err=%v", ws.reads, msgs, err)
 	}
-	if msgs[0].Text != "Project instructions: further scopes omitted (content budget exhausted)." || msgs[0].TrustTier != session.InstructionTrustTierUser ||
-		msgs[0].Meta != (session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) {
+	if msgs[0].Text != "Project instructions: further scopes omitted (content budget exhausted)." || msgs[0].Meta.TrustTier != session.InstructionTrustTierUser ||
+		msgs[0].Meta != (session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws@2"}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}) {
 		t.Fatalf("content notice: %+v", msgs[0])
 	}
 }
@@ -249,7 +249,7 @@ func TestDiscoverScopesMetadataNoticeIsGlobalAndOnce(t *testing.T) {
 	}
 	msg := msgs[0].Message()
 	if msg.Text != "Project instructions: further scopes omitted (metadata budget exhausted)." || msg.UserPromptProvenance != session.UserPromptProvenanceHarness ||
-		msg.Instruction == nil || *msg.Instruction != (session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget, Provenance: prompt.InstructionProvenanceProject}) {
+		msg.Instruction == nil || *msg.Instruction != (session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}) {
 		t.Fatalf("metadata notice: %+v", msg)
 	}
 	if again, err := prompt.DiscoverScopes(t.Context(), a, []session.ExecPath{"b"}, state, 32); err != nil || len(again) != 0 {
@@ -393,7 +393,7 @@ func TestMultiAssemblerDiscoverScopes(t *testing.T) {
 		t.Fatalf("content notices: %v err=%v", notices, err)
 	}
 	for i, source := range []string{"full@1", "next@1"} {
-		if notices[i].Meta != (session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: source}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) || notices[i].HasGuidance() {
+		if notices[i].Meta != (session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: source}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}) || notices[i].HasGuidance() {
 			t.Fatalf("content notice %d: %+v", i, notices[i])
 		}
 	}
@@ -411,7 +411,7 @@ func TestMultiAssemblerDiscoverScopes(t *testing.T) {
 	collapsed, err := prompt.DiscoverScopes(t.Context(), limited, []session.ExecPath{"a"}, limitedState, 32)
 	if err != nil || len(collapsed) != 1 ||
 		collapsed[0].Text != "Project instructions: further scopes omitted (instruction budget exhausted)." ||
-		collapsed[0].Meta != (session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}) {
+		collapsed[0].Meta != (session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}) {
 		t.Fatalf("collapsed notice: %+v err=%v", collapsed, err)
 	}
 }

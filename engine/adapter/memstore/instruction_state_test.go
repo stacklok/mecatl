@@ -11,7 +11,7 @@ import (
 
 func withInstructionState(s *session.Session, text string) *session.Session {
 	s.RestoreInitialContext(session.InitialContext{
-		Fragments: []session.InitialContextFragment{{Text: text, TrustTier: session.InstructionTrustTierProject, Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject}}},
+		Fragments: []session.InitialContextFragment{{Text: text, Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}}},
 		Assembled: true,
 	})
 	s.ReplaceInstructionSnapshot(session.InstructionSnapshot{

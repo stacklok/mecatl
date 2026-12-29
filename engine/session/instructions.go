@@ -61,8 +61,9 @@ type InstructionKey struct {
 	Scope ExecPath `json:"scope,omitempty"`
 }
 
-// InstructionMeta records structured metadata for a persisted harness-delivered
-// nested project instruction message or mid-run instruction notice.
+// InstructionMeta records structured metadata for a harness-delivered
+// instruction: a persisted turn-0 InitialContext fragment, a nested project
+// instruction message, or a mid-run instruction notice.
 type InstructionMeta struct {
 	InstructionKey
 	// File is the execution-relative path of the delivered instruction
@@ -80,6 +81,9 @@ type InstructionMeta struct {
 	// InstructionProvenance* vocabulary. Empty or unrecognized values fail
 	// closed: consumers treat them as unknown and grant no trust.
 	Provenance string `json:"provenance,omitempty"`
+	// TrustTier is the trust decision that admitted the instruction. Empty or
+	// unrecognized values fail closed as InstructionTrustTierUnknown.
+	TrustTier InstructionTrustTier `json:"trust_tier,omitempty"`
 	// DeliveredInRunID records the RunID during which a mid-run nested
 	// delivery or auto-compaction reload introduced this content, so resuming
 	// that same parked RunID does not treat it as run-start-reviewed guidance.
@@ -125,8 +129,8 @@ func NormalizeInstructionProvenance(p string) string {
 	return InstructionProvenanceUnknown
 }
 
-// InstructionTrustTier records which trust decision admitted a turn-0
-// instruction fragment, so a later run can revoke it when that decision flips.
+// InstructionTrustTier records which trust decision admitted an
+// instruction, so a later run can revoke it when that decision flips.
 type InstructionTrustTier string
 
 const (
@@ -152,12 +156,11 @@ func NormalizeInstructionTrustTier(t InstructionTrustTier) InstructionTrustTier 
 }
 
 // InitialContextFragment is one assembled, provider-ready turn-0 instruction
-// message together with the trust tier that admitted it and its structured
-// metadata.
+// message together with its structured metadata, including the trust tier that
+// admitted it.
 type InitialContextFragment struct {
-	Text      string               `json:"text"`
-	TrustTier InstructionTrustTier `json:"trust_tier,omitempty"`
-	Meta      InstructionMeta      `json:"meta,omitzero"`
+	Text string          `json:"text"`
+	Meta InstructionMeta `json:"meta,omitzero"`
 }
 
 // HasGuidance reports whether f carries actual instruction content rather than
@@ -193,11 +196,11 @@ func (c InitialContext) Messages() []Message {
 }
 
 // EqualContent reports whether c and other carry the same fragments by Text,
-// Meta.Provenance, and TrustTier: the fields that shape the request prefix or its
-// admission.
+// Meta.Provenance, and Meta.TrustTier: the fields that shape the request prefix or
+// its admission.
 func (c InitialContext) EqualContent(other InitialContext) bool {
 	return slices.EqualFunc(c.Fragments, other.Fragments, func(a, b InitialContextFragment) bool {
-		return a.Text == b.Text && a.Meta.Provenance == b.Meta.Provenance && a.TrustTier == b.TrustTier
+		return a.Text == b.Text && a.Meta.Provenance == b.Meta.Provenance && a.Meta.TrustTier == b.Meta.TrustTier
 	})
 }
 

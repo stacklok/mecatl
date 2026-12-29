@@ -32,9 +32,8 @@ func limitOrDefault(n int) int {
 // own fencing and framing; non-notice project-provenance items must be framed
 // as <project-instructions ...>...</project-instructions>.
 type RenderedInstruction struct {
-	Text      string
-	TrustTier session.InstructionTrustTier
-	Meta      session.InstructionMeta
+	Text string
+	Meta session.InstructionMeta
 }
 
 // HasGuidance reports whether r carries guidance; see
@@ -45,11 +44,7 @@ func (r RenderedInstruction) HasGuidance() bool {
 
 // InitialContextFragment converts r to a persisted turn-0 fragment.
 func (r RenderedInstruction) InitialContextFragment() session.InitialContextFragment {
-	return session.InitialContextFragment{
-		Text:      r.Text,
-		TrustTier: r.TrustTier,
-		Meta:      r.Meta,
-	}
+	return session.InitialContextFragment{Text: r.Text, Meta: r.Meta}
 }
 
 // Message converts r to a persisted harness-delivered nested instruction
@@ -184,11 +179,11 @@ func normalizeRendered(items []RenderedInstruction) ([]RenderedInstruction, erro
 			(!strings.HasPrefix(text, ProjectInstructionTagPrefix) || !strings.HasSuffix(text, projectInstructionCloseTag)) {
 			return nil, errUnframedProjectInstruction
 		}
-		tier := session.NormalizeInstructionTrustTier(item.TrustTier)
+		tier := session.NormalizeInstructionTrustTier(item.Meta.TrustTier)
 		if item.Meta.IsNotice() && tier == session.InstructionTrustTierUnknown {
 			tier = session.InstructionTrustTierUser
 		}
-		if text == item.Text && prov == item.Meta.Provenance && tier == item.TrustTier {
+		if text == item.Text && prov == item.Meta.Provenance && tier == item.Meta.TrustTier {
 			continue
 		}
 		if out == nil {
@@ -196,7 +191,7 @@ func normalizeRendered(items []RenderedInstruction) ([]RenderedInstruction, erro
 		}
 		out[i].Text = text
 		out[i].Meta.Provenance = prov
-		out[i].TrustTier = tier
+		out[i].Meta.TrustTier = tier
 	}
 	if out != nil {
 		return out, nil

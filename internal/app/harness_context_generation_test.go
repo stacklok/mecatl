@@ -346,7 +346,7 @@ func TestChildUnmappedSourceDoesNotProjectScopedGuidance(t *testing.T) {
 	if err != nil || len(messages) != 2 || !strings.Contains(messages[0].Text, "START") || !strings.Contains(messages[1].Text, "mapping unavailable") || strings.Contains(fmt.Sprint(messages), "CORRECT") || strings.Contains(fmt.Sprint(messages), "POISON") {
 		t.Fatalf("unmapped child guidance=%v err=%v", messages, err)
 	}
-	if notice := messages[1]; notice.Meta.NoticeKind != session.InstructionNoticeUnmapped || notice.TrustTier != session.InstructionTrustTierUser {
+	if notice := messages[1]; notice.Meta.NoticeKind != session.InstructionNoticeUnmapped || notice.Meta.TrustTier != session.InstructionTrustTierUser {
 		t.Fatalf("unmapped notice=%+v", notice)
 	}
 	// Root guidance stays claimable for turn-0 admission; nested scopes never are.

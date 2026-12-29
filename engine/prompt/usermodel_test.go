@@ -36,7 +36,7 @@ func TestUserModelAssemblerRendersUserMessage(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Meta.Provenance != prompt.InstructionProvenanceUserModel || msg.TrustTier != session.InstructionTrustTierUser || !msg.HasGuidance() {
+	if msg.Meta.Provenance != prompt.InstructionProvenanceUserModel || msg.Meta.TrustTier != session.InstructionTrustTierUser || !msg.HasGuidance() {
 		t.Errorf("item = %+v, want user-tier user-model guidance", msg)
 	}
 	for _, want := range []string{

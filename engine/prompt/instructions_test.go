@@ -104,19 +104,20 @@ func TestAssembleInitialRendersAndSyncsOnce(t *testing.T) {
 		File:           "AGENTS.md",
 		Bytes:          len("byte-stable instructions"),
 		Provenance:     prompt.InstructionProvenanceProject,
+		TrustTier:      session.InstructionTrustTierProject,
 	}
 	state := &session.InstructionSnapshot{}
 	got, err := prompt.AssembleInitial(t.Context(), a, state, 0)
 	if err != nil || len(got) != 1 || strings.Count(got[0].Text, prompt.ProjectInstructionTagPrefix) != 1 ||
 		got[0].Text != "<project-instructions path=\"AGENTS.md\" scope=\".\">\nbyte-stable instructions\n</project-instructions>" ||
-		got[0].Meta != wantMeta || got[0].TrustTier != session.InstructionTrustTierProject || !got[0].HasGuidance() {
+		got[0].Meta != wantMeta || !got[0].HasGuidance() {
 		t.Fatalf("rendered=%+v err=%v", got, err)
 	}
 	if entry := state.Entries[wantMeta.InstructionKey]; entry.Bytes != got[0].Meta.Bytes || entry.File != "AGENTS.md" {
 		t.Fatalf("entry=%+v", entry)
 	}
 	frag := got[0].InitialContextFragment()
-	if frag.Text != got[0].Text || frag.Meta != got[0].Meta || frag.TrustTier != got[0].TrustTier || !frag.HasGuidance() {
+	if frag.Text != got[0].Text || frag.Meta != got[0].Meta || frag.Meta.TrustTier != got[0].Meta.TrustTier || !frag.HasGuidance() {
 		t.Fatalf("fragment=%+v", frag)
 	}
 	msg := got[0].Message()

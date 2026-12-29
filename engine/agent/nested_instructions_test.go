@@ -86,6 +86,7 @@ func TestNestedInstructionsAppendOnlyWithLoadNotice(t *testing.T) {
 		File:           "engine/AGENTS.md",
 		Bytes:          len("ENGINE-RULES"),
 		Provenance:     prompt.InstructionProvenanceProject,
+		TrustTier:      session.InstructionTrustTierProject,
 	}
 	if len(nested) != 1 || nested[0].Role != session.RoleUser || nested[0].UserPromptProvenance != session.UserPromptProvenanceHarness || *nested[0].Instruction != want || session.IsGenuineUserPrompt(nested[0]) {
 		t.Fatalf("persisted nested instruction = %+v", nested)

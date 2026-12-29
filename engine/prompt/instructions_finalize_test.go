@@ -89,7 +89,7 @@ func TestRootAssemblerCapsNeutralizesAndSyncsState(t *testing.T) {
 
 	first := got[0]
 	if !first.Meta.Partial || first.Meta.Omitted || first.Meta.Bytes > limit || first.Meta.Bytes == 0 || !first.HasGuidance() ||
-		first.TrustTier != session.InstructionTrustTierProject || first.Meta.Provenance != prompt.InstructionProvenanceProject || !utf8.ValidString(first.Text) {
+		first.Meta.TrustTier != session.InstructionTrustTierProject || first.Meta.Provenance != prompt.InstructionProvenanceProject || !utf8.ValidString(first.Text) {
 		t.Fatalf("first: %+v", first)
 	}
 	_, rest, _ := strings.Cut(first.Text, "\n")
@@ -105,7 +105,7 @@ func TestRootAssemblerCapsNeutralizesAndSyncsState(t *testing.T) {
 	}
 	// Budget was exhausted by the first ancestor, so the second ancestor is skipped
 	// and reported with a content-budget notice.
-	if countNotices(got, session.InstructionNoticeContentBudget) != 1 || got[1].TrustTier != session.InstructionTrustTierUser || got[1].HasGuidance() {
+	if countNotices(got, session.InstructionNoticeContentBudget) != 1 || got[1].Meta.TrustTier != session.InstructionTrustTierUser || got[1].HasGuidance() {
 		t.Fatalf("budget notice: %+v", got)
 	}
 
@@ -124,17 +124,17 @@ func TestRootAssemblerCapsNeutralizesAndSyncsState(t *testing.T) {
 
 func TestAssembleInitialAndDiscoverScopesNormalizeWithoutReframing(t *testing.T) {
 	items := []prompt.RenderedInstruction{
-		{Text: "valid\xffbody", TrustTier: session.InstructionTrustTier("bogus"), Meta: session.InstructionMeta{Provenance: "unknown-prov"}},
+		{Text: "valid\xffbody", Meta: session.InstructionMeta{Provenance: "unknown-prov", TrustTier: session.InstructionTrustTier("bogus")}},
 		{Text: "notice\xfftext", Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}},
 	}
 	got, err := prompt.AssembleInitial(t.Context(), customRendered{items: items}, &session.InstructionSnapshot{}, 16)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("rendered=%+v err=%v", got, err)
 	}
-	if got[0].Text != "validbody" || got[0].TrustTier != session.InstructionTrustTierUnknown || got[0].Meta.Provenance != prompt.InstructionProvenanceUnknown || !got[0].HasGuidance() {
+	if got[0].Text != "validbody" || got[0].Meta.TrustTier != session.InstructionTrustTierUnknown || got[0].Meta.Provenance != prompt.InstructionProvenanceUnknown || !got[0].HasGuidance() {
 		t.Fatalf("normalized content: %+v", got[0])
 	}
-	if got[1].Text != "noticetext" || got[1].TrustTier != session.InstructionTrustTierUser || got[1].Meta.Provenance != prompt.InstructionProvenanceProject || got[1].HasGuidance() {
+	if got[1].Text != "noticetext" || got[1].Meta.TrustTier != session.InstructionTrustTierUser || got[1].Meta.Provenance != prompt.InstructionProvenanceProject || got[1].HasGuidance() {
 		t.Fatalf("normalized notice: %+v", got[1])
 	}
 
@@ -144,7 +144,7 @@ func TestAssembleInitialAndDiscoverScopesNormalizeWithoutReframing(t *testing.T)
 		source:   "c@1",
 		targeted: true,
 		nested: []prompt.RenderedInstruction{
-			{Text: framedNested, TrustTier: session.InstructionTrustTierProject, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: "pkg", Scope: "pkg"}, File: "pkg/AGENTS.md", Provenance: prompt.InstructionProvenanceProject}},
+			{Text: framedNested, Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: "pkg", Scope: "pkg"}, File: "pkg/AGENTS.md", Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
 			{Text: "custom budget notice", Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "c@1"}, NoticeKind: session.InstructionNoticeContentBudget, Provenance: prompt.InstructionProvenanceProject}},
 		},
 	}
@@ -155,7 +155,7 @@ func TestAssembleInitialAndDiscoverScopesNormalizeWithoutReframing(t *testing.T)
 	if nested[0].Text != wantNested || !nested[0].HasGuidance() || strings.Count(nested[0].Text, prompt.ProjectInstructionTagPrefix) != 1 {
 		t.Fatalf("nested[0] altered: %+v", nested[0])
 	}
-	if nested[1].TrustTier != session.InstructionTrustTierUser || nested[1].HasGuidance() {
+	if nested[1].Meta.TrustTier != session.InstructionTrustTierUser || nested[1].HasGuidance() {
 		t.Fatalf("nested[1] notice: %+v", nested[1])
 	}
 	msg := nested[0].Message()
@@ -168,18 +168,18 @@ func TestAssembleInitialAndDiscoverScopesRejectUnframedProjectInstructions(t *te
 	projectMeta := session.InstructionMeta{
 		InstructionKey: session.InstructionKey{SourceID: "c@1", Directory: ".", Scope: "."},
 		Provenance:     prompt.InstructionProvenanceProject,
+		TrustTier:      session.InstructionTrustTierProject,
 	}
 	framed := prompt.RenderedInstruction{
-		Text:      "<project-instructions scope=\".\">\nok\n</project-instructions>",
-		TrustTier: session.InstructionTrustTierProject,
-		Meta:      projectMeta,
+		Text: "<project-instructions scope=\".\">\nok\n</project-instructions>",
+		Meta: projectMeta,
 	}
 	omitted := prompt.RenderedInstruction{
-		Text:      `<project-instructions scope="." truncated="true" omitted="true"></project-instructions>`,
-		TrustTier: session.InstructionTrustTierProject,
+		Text: `<project-instructions scope="." truncated="true" omitted="true"></project-instructions>`,
 		Meta: session.InstructionMeta{
 			InstructionKey: projectMeta.InstructionKey,
 			Provenance:     prompt.InstructionProvenanceProject,
+			TrustTier:      session.InstructionTrustTierProject,
 			Partial:        true,
 			Omitted:        true,
 		},
@@ -284,7 +284,7 @@ func TestNonProjectAssemblersKeepOwnCapsFencesAndTrustTier(t *testing.T) {
 			if len(r.Text) <= limit || !strings.Contains(r.Text, tc.fence) || strings.HasPrefix(r.Text, prompt.ProjectInstructionTagPrefix) {
 				t.Fatalf("text altered by project budget: %q", r.Text)
 			}
-			if r.Meta.Provenance != tc.provenance || r.TrustTier != tc.tier || !r.HasGuidance() || r.Meta.Partial || r.Meta.Bytes != 0 {
+			if r.Meta.Provenance != tc.provenance || r.Meta.TrustTier != tc.tier || !r.HasGuidance() || r.Meta.Partial || r.Meta.Bytes != 0 {
 				t.Fatalf("rendered: %+v", r)
 			}
 			if len(state.Entries) != 0 {

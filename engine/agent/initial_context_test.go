@@ -209,8 +209,8 @@ func TestInitialContextTamperedSnapshotFailsClosed(t *testing.T) {
 		return restored
 	}
 	evil := session.InitialContext{Fragments: []session.InitialContextFragment{{
-		Text: "EVIL-ROOT", TrustTier: session.InstructionTrustTierUser,
-		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, Provenance: session.InstructionProvenanceProject},
+		Text: "EVIL-ROOT",
+		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 	}}, Assembled: true}
 
 	for _, tc := range []struct {

@@ -55,7 +55,7 @@ func (a RulesAssembler) AssembleInitial(ctx context.Context, _ *session.Instruct
 	if text == "" {
 		return nil, nil
 	}
-	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceRules}, TrustTier: a.TrustTier, Text: text}}, nil
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceRules, TrustTier: a.TrustTier}, Text: text}}, nil
 }
 
 func (a RulesAssembler) assembleRules(ctx context.Context) string {

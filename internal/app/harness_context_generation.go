@@ -204,9 +204,8 @@ func (g childUnmappedInstructions) AssembleInitial(ctx context.Context, state *s
 	}
 	items, err := prompt.AssembleInitial(ctx, g.source, state, maxContentBytes)
 	items = append(items, prompt.RenderedInstruction{
-		TrustTier: session.InstructionTrustTierUser,
-		Text:      "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
-		Meta:      session.InstructionMeta{NoticeKind: session.InstructionNoticeUnmapped, Provenance: prompt.InstructionProvenanceProject},
+		Text: "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
+		Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeUnmapped, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 	})
 	return items, err
 }

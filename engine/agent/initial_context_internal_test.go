@@ -29,14 +29,14 @@ func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	root := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
 	project := func(sourceID string) session.InitialContextFragment {
-		return session.InitialContextFragment{TrustTier: session.InstructionTrustTierProject,
-			Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: sourceID, Scope: "."}, Provenance: session.InstructionProvenanceProject}}
+		return session.InitialContextFragment{
+			Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: sourceID, Scope: "."}, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}}
 	}
-	userRules := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules}, TrustTier: session.InstructionTrustTierUser}
-	projectRules := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules}, TrustTier: session.InstructionTrustTierProject}
+	userRules := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules, TrustTier: session.InstructionTrustTierUser}}
+	projectRules := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules, TrustTier: session.InstructionTrustTierProject}}
 	unknownTier := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceCustom}}
-	untieredProject := session.InitialContextFragment{TrustTier: session.InstructionTrustTierUser,
-		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Scope: "."}, Provenance: session.InstructionProvenanceProject}}
+	untieredProject := session.InitialContextFragment{
+		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Scope: "."}, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}}
 	globalNotice := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeMetadataBudget}}
 	sourcedNotice := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject, InstructionKey: session.InstructionKey{SourceID: "ws"}, NoticeKind: session.InstructionNoticeContentBudget}}
 	for _, tc := range []struct {
@@ -404,13 +404,13 @@ func TestForkChildInheritsFrozenInitialContext(t *testing.T) {
 	}
 	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	rootFrag := session.InitialContextFragment{
-		Text: "ROOT-FROZEN", TrustTier: session.InstructionTrustTierProject,
-		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 11, Provenance: session.InstructionProvenanceProject},
+		Text: "ROOT-FROZEN",
+		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 11, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject},
 	}
 	parent.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{
 		rootFrag,
-		{Text: "PARENT-SOUL", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul}, TrustTier: session.InstructionTrustTierUser},
-		{Text: "PARENT-MEMORY", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory}, TrustTier: session.InstructionTrustTierUser},
+		{Text: "PARENT-SOUL", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul, TrustTier: session.InstructionTrustTierUser}},
+		{Text: "PARENT-MEMORY", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory, TrustTier: session.InstructionTrustTierUser}},
 	}, ProjectAdmitted: true, Assembled: true})
 	parent.ReplaceInstructionSnapshot(session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{".": {}},
@@ -693,8 +693,8 @@ func TestForkChildReasoningFollowsInheritedPrefix(t *testing.T) {
 	}
 	parent := session.New("parent", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
 	parent.RestoreInitialContext(session.InitialContext{Fragments: []session.InitialContextFragment{{
-		Text: "ROOT-FROZEN", TrustTier: session.InstructionTrustTierProject,
-		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 11, Provenance: session.InstructionProvenanceProject},
+		Text: "ROOT-FROZEN",
+		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}, File: "AGENTS.md", Bytes: 11, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject},
 	}}, ProjectAdmitted: true, Assembled: true})
 	call := session.NewToolCall("c1", "Read", json.RawMessage(`{"path":"AGENTS.md"}`))
 	call.ItemID = "fc_1"

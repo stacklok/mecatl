@@ -14,14 +14,13 @@ func newInitialContextSession(t *testing.T) *Session {
 
 func rootFragment(source, text string) InitialContextFragment {
 	return InitialContextFragment{
-		Text:      text,
-		TrustTier: InstructionTrustTierProject,
-		Meta:      InstructionMeta{InstructionKey: InstructionKey{SourceID: source, Directory: ".", Scope: "."}, Provenance: InstructionProvenanceProject},
+		Text: text,
+		Meta: InstructionMeta{InstructionKey: InstructionKey{SourceID: source, Directory: ".", Scope: "."}, Provenance: InstructionProvenanceProject, TrustTier: InstructionTrustTierProject},
 	}
 }
 
 func userFragment(text string) InitialContextFragment {
-	return InitialContextFragment{Text: text, TrustTier: InstructionTrustTierUser, Meta: InstructionMeta{Provenance: InstructionProvenanceSoul}}
+	return InitialContextFragment{Text: text, Meta: InstructionMeta{Provenance: InstructionProvenanceSoul, TrustTier: InstructionTrustTierUser}}
 }
 
 // reasoningHistory returns a fresh history whose messages all carry provider
@@ -107,7 +106,7 @@ func TestInitialContextValueMethods(t *testing.T) {
 	for name, mutate := range map[string]func(*InitialContext){
 		"text":       func(c *InitialContext) { c.Fragments[1].Text = "x" },
 		"provenance": func(c *InitialContext) { c.Fragments[1].Meta.Provenance = InstructionProvenanceMemory },
-		"trust tier": func(c *InitialContext) { c.Fragments[1].TrustTier = InstructionTrustTierProject },
+		"trust tier": func(c *InitialContext) { c.Fragments[1].Meta.TrustTier = InstructionTrustTierProject },
 		"count":      func(c *InitialContext) { c.Fragments = c.Fragments[:1] },
 	} {
 		other := ic.Clone()
