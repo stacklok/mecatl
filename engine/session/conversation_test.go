@@ -561,3 +561,66 @@ func TestForkEmptyParentConversation(t *testing.T) {
 		t.Fatalf("fresh-context child should have empty history, got %d", len(child.Conversation.Messages))
 	}
 }
+
+func TestWithholdRejectedMedia(t *testing.T) {
+	image := Content{Kind: MediaImage, MIMEType: "image/png", Data: []byte("png")}
+	accepted := NewUserMessageWithParts("earlier", []Content{image})
+	reply := NewAssistantMessage("ok", "", []ToolCall{NewToolCall("c1", "Screenshot", json.RawMessage(`{}`))})
+	toolImage := NewToolMessage(NewToolResultWithParts("c1", "shot", []Content{image}))
+	failed := NewUserMessageWithParts("look", []Content{image})
+	textOnly := NewUserMessage("follow-up")
+
+	for _, tc := range []struct {
+		name string
+		in   []Message
+		want []bool
+	}{
+		{"failed turn after a reply", []Message{accepted, reply, failed, textOnly}, []bool{false, false, true, false}},
+		{"tool result after the last reply", []Message{accepted, reply, toolImage}, []bool{false, false, true}},
+		{"no reply yet", []Message{failed, textOnly, failed}, []bool{true, false, true}},
+		{"nothing to mark", []Message{accepted, reply, textOnly}, []bool{false, false, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := CloneMessages(tc.in)
+			out, changed := WithholdRejectedMedia(in)
+			wantChanged := false
+			for i, want := range tc.want {
+				wantChanged = wantChanged || want
+				if out[i].MediaWithheld != want {
+					t.Errorf("message %d MediaWithheld = %v, want %v", i, out[i].MediaWithheld, want)
+				}
+				if in[i].MediaWithheld {
+					t.Errorf("input message %d was modified", i)
+				}
+			}
+			if changed != wantChanged {
+				t.Errorf("changed = %v, want %v", changed, wantChanged)
+			}
+		})
+	}
+
+	marked, _ := WithholdRejectedMedia([]Message{failed})
+	if _, changed := WithholdRejectedMedia(marked); changed {
+		t.Error("re-marking an already withheld message reported a change")
+	}
+}
+
+func TestSessionWithholdRejectedMediaRequiresFailed(t *testing.T) {
+	s := newTestSession(Limits{})
+	if err := s.RecordUserPromptWithParts("look", []Content{{Kind: MediaImage, MIMEType: "image/png", Data: []byte("png")}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WithholdRejectedMedia(); err == nil {
+		t.Fatal("WithholdRejectedMedia on an idle session succeeded")
+	}
+	if err := s.BeginTurn(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Fail(); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.WithholdRejectedMedia()
+	if err != nil || !changed || !s.Conversation.Messages[0].MediaWithheld {
+		t.Fatalf("changed=%v err=%v withheld=%v, want true/nil/true", changed, err, s.Conversation.Messages[0].MediaWithheld)
+	}
+}

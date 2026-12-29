@@ -676,12 +676,12 @@ func userBlocks(m session.Message) ([]sdk.ContentBlockParamUnion, error) {
 			case part.URL != "":
 				blocks = append(blocks, sdk.NewImageBlock(sdk.URLImageSourceParam{URL: part.URL}))
 			default:
-				return nil, fmt.Errorf("anthropic: image part has neither inline bytes nor a URL")
+				return nil, &mediaEncodingError{fmt.Errorf("anthropic: image part has neither inline bytes nor a URL")}
 			}
 		case session.MediaAudio:
-			return nil, fmt.Errorf("anthropic: audio input not supported by the Messages API")
+			return nil, &mediaEncodingError{fmt.Errorf("anthropic: audio input not supported by the Messages API")}
 		default:
-			return nil, fmt.Errorf("anthropic: unsupported media kind %q", part.Kind)
+			return nil, &mediaEncodingError{fmt.Errorf("anthropic: unsupported media kind %q", part.Kind)}
 		}
 	}
 	if len(blocks) == 0 {
@@ -733,3 +733,18 @@ func assistantBlocks(m session.Message) []sdk.ContentBlockParamUnion {
 	}
 	return out
 }
+
+// mediaEncodingError is a media part the Messages wire can't carry; it fails the
+// same way on every attempt.
+type mediaEncodingError struct{ err error }
+
+func (e *mediaEncodingError) Error() string { return e.err.Error() }
+func (e *mediaEncodingError) Unwrap() error { return e.err }
+
+// RetryDisposition implements port.RetryDispositionError.
+func (*mediaEncodingError) RetryDisposition() session.RetryDisposition {
+	return session.RetryDispositionPermanent
+}
+
+// ContentRejected implements port.ContentRejectionError.
+func (*mediaEncodingError) ContentRejected() bool { return true }

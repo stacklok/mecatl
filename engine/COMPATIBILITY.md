@@ -147,7 +147,7 @@ Unknown custom-store failures intentionally remain `port.SessionLoadFailureUnkno
 
 | Field on the reconstructed `*session.Session` | Round-trip obligation | Source |
 | --- | --- | --- |
-| `Conversation` (user prompts, assistant text, tool calls, tool results — tool-pairing-valid) | **MUST** | `EvUserPrompt` (user-role turns — the genuine prompt + harness continuations), `EvMessageDelta` (assistant text), `EvToolCall`, `EvToolResult`; pre-compaction head from `EvCompactionArchive` |
+| `Conversation` (user prompts, assistant text, tool calls, tool results — tool-pairing-valid) | **MUST** | `EvUserPrompt` (user-role turns — the genuine prompt + harness continuations), `EvMessageDelta` (assistant text), `EvToolCall`, `EvToolResult`; pre-compaction head from `EvCompactionArchive`; `Message.MediaWithheld` from a failed `EvResult` with `ContentRejected` |
 | `State` (idle / running / awaiting / completed / failed / cancelled) | **MUST** | derived from the terminal `EvResult.Stop` (or a trailing unanswered `EvPermissionAsk` → awaiting; no terminal → idle) |
 | recorded stop reason (`RecordedStopReason`) | **MUST** | `EvResult.Stop` |
 | pending ask (`PendingAsk`, when awaiting) | **MUST** | the trailing `EvPermissionAsk` with no following `EvApproval`/`EvResult` |

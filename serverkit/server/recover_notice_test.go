@@ -361,3 +361,53 @@ func TestRecoverNoticeSweptOnCloseSession(t *testing.T) {
 		t.Fatalf("RecoverNotice returned %q after CloseSession, want empty (map entry must be swept)", notice)
 	}
 }
+
+type contentRejectedTestError struct{ permanentTestError }
+
+func (*contentRejectedTestError) ContentRejected() bool { return true }
+
+func TestRecoverNoticeWhenMediaWithheld(t *testing.T) {
+	image := []session.Content{{Kind: session.MediaImage, MIMEType: "image/png", Data: []byte("png")}}
+	for _, tc := range []struct {
+		name      string
+		parts     []session.Content
+		wantShown string
+		wantGone  string
+	}{
+		{"image rejected", image, "attachments are left out of later requests", "retrying replays the same request"},
+		{"no media to withhold", nil, "retrying replays the same request", "attachments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			llm := mockllm.New(
+				mockllm.ErrorTurn(&contentRejectedTestError{permanentTestError{msg: "400 bad request"}}),
+				mockllm.TextTurn("ok"),
+			)
+			svc := newService(t, llm, allowRules())
+			sess, err := svc.CreateSession(context.Background(), session.ModeDefault, session.Limits{MaxTurns: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run1, err := svc.StartRunContent(context.Background(), sess.ID, "describe", tc.parts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range run1.Events() {
+			}
+			svc.Persist(context.Background(), sess.ID)
+			svc.FinishRun(sess.ID, run1)
+
+			run2, err := svc.StartRunContent(context.Background(), sess.ID, "hello", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notice := svc.RecoverNotice(sess.ID)
+			for range run2.Events() {
+			}
+			svc.Persist(context.Background(), sess.ID)
+			svc.FinishRun(sess.ID, run2)
+			if !strings.Contains(notice, tc.wantShown) || strings.Contains(notice, tc.wantGone) {
+				t.Fatalf("notice = %q, want it to contain %q and not %q", notice, tc.wantShown, tc.wantGone)
+			}
+		})
+	}
+}

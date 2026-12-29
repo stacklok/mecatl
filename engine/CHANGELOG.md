@@ -10,6 +10,17 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
+### Added
+
+- **Withheld media after a content rejection**: adds `port.ContentRejectionError`,
+  `session.Message.MediaWithheld`, `session.WithholdRejectedMedia`,
+  `session.Session.WithholdRejectedMedia`, and `session.ResultPayload.ContentRejected`.
+  When a run fails permanently before any output and the cause reports a content
+  rejection, the engine marks the failed turn's media as withheld, and later
+  requests carry a text placeholder instead, so the session can continue. The
+  recorded media is kept. `sessnap` persists the mark under the optional
+  `"media_withheld"` key; an older snapshot withholds nothing. Added (minor).
+
 ## [0.21.0] - 2026-12-17
 
 ### Added
