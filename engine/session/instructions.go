@@ -364,7 +364,7 @@ func (s *Session) ReplaceInitialContext(ic InitialContext) error {
 		return fmt.Errorf("%w: ReplaceInitialContext from %q", ErrIllegalTransition, s.State)
 	}
 	if len(s.Conversation.Messages) > 0 && !s.initialContext.EqualContent(ic) {
-		s.Conversation.Messages = s.clearInitialContextReasoning(s.Conversation.Messages)
+		s.Conversation.Messages = s.clearCompletedTurnReasoning(s.Conversation.Messages)
 	}
 	ic = ic.Clone()
 	if !ic.Assembled {
@@ -379,9 +379,10 @@ func (s *Session) inActiveTurn() bool {
 	return s.State == StateRunning || s.State == StateAwaiting || s.retryPending
 }
 
-// clearInitialContextReasoning applies the reasoning invalidation owned by
-// ReplaceInitialContext.
-func (s *Session) clearInitialContextReasoning(messages []Message) []Message {
+// clearCompletedTurnReasoning clears reasoning on completed turns while keeping
+// a trailing open tool-use turn's reasoning during an active turn. It never
+// mutates messages in place, returning a detached copy when any index is cleared.
+func (s *Session) clearCompletedTurnReasoning(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
 	}

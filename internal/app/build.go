@@ -3750,7 +3750,7 @@ func sessionEngineFactoryWithTools(
 		learningCfg.attemptRepository = runtimeAssets.attemptRepository
 		learningCfg.automaticAdmissionLedger = runtimeAssets.automaticAdmissionLedger
 		learningCfg.learningSourceStore = store
-		deps := engineDepsForProvider(cfg, resolvedProvider, session.ProviderModelID{ProviderID: resolvedProviderID, ModelID: resolvedModel}, windowFn, store, sessionPolicy, hooks, mcpProvider, sessionInstructions)
+		deps := engineDepsForProvider(cfg, resolvedProvider, session.ProviderModelID{ProviderID: resolvedProviderID, ModelID: resolvedModel}, windowFn, store, sessionPolicy, hooks, mcpProvider, withOperatorProfileCatalog(sessionInstructions, cat))
 
 		deps.LearningMode = learningCfg.LearningMode
 		deps.LearningObserver = bindMaterializationLifecycle(buildReflectionObserver(learningCfg, resolvedProvider, session.ProviderModelID{ProviderID: resolvedProviderID, ModelID: learningCfg.Model}, runtimeAssets.userModelStore, runtimeAssets.memStore, runtimeAssets.reflectionRepository, runtimeAssets.reflectionCoordinator, runtimeAssets.learningAdmissionGate, buildProcedureProcessor(learningCfg, runtimeAssets)), runtimeAssets.reflectionLifecycle)
@@ -7262,6 +7262,45 @@ func childOperatorProfileAssembler(cfg Config, role string, cat *tool.Catalog) p
 		return nil
 	}
 	return prompt.OperatorProfileAssembler{Src: profileSrc, HasRetrievalTools: catalogHasUserMemoryRetrieval(cat)}
+}
+
+// withOperatorProfileCatalog returns base with every OperatorProfileAssembler's
+// HasRetrievalTools set from cat, so the frozen omitted-facts footer only names
+// tools that engine can actually call. base is shared across engines and is never
+// mutated: matched assemblers and visited MultiAssemblers are copied.
+func withOperatorProfileCatalog(base prompt.InstructionAssembler, cat *tool.Catalog) prompt.InstructionAssembler {
+	switch a := base.(type) {
+	case prompt.OperatorProfileAssembler:
+		a.HasRetrievalTools = catalogHasUserMemoryRetrieval(cat)
+		return a
+	case *prompt.OperatorProfileAssembler:
+		if a == nil {
+			return base
+		}
+		c := *a
+		c.HasRetrievalTools = catalogHasUserMemoryRetrieval(cat)
+		return c
+	case prompt.MultiAssembler:
+		return withOperatorProfileCatalogMulti(a, cat)
+	case *prompt.MultiAssembler:
+		if a == nil {
+			return base
+		}
+		return withOperatorProfileCatalogMulti(*a, cat)
+	default:
+		return base
+	}
+}
+
+func withOperatorProfileCatalogMulti(m prompt.MultiAssembler, cat *tool.Catalog) prompt.MultiAssembler {
+	if m.Assemblers == nil {
+		return m
+	}
+	children := make([]prompt.InstructionAssembler, len(m.Assemblers))
+	for i, child := range m.Assemblers {
+		children[i] = withOperatorProfileCatalog(child, cat)
+	}
+	return prompt.NewMultiAssembler(children...)
 }
 
 func catalogHasUserMemoryRetrieval(cat *tool.Catalog) bool {

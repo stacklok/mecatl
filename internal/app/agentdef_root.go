@@ -81,7 +81,7 @@ func buildAgentDefRootEngine(
 	cat, pc, hooks, mcpClose, _, resources, _ := resolvedAgentDefCatalog(
 		ctx, cfg, def, source, model, base, true /*allowMutating*/, allowShell, skillIdx, defaultHooks, runner, mainMgr, sessionRoot, defGatewayTools(ctx, cfg.diag(), def, gatewayTools))
 
-	deps := engineDepsForProvider(cfg, provider, providerModel, windowFn, store, policy, hooks, mcpProvider, instructions)
+	deps := engineDepsForProvider(cfg, provider, providerModel, windowFn, store, policy, hooks, mcpProvider, withOperatorProfileCatalog(instructions, cat))
 	deps.Catalog = cat
 	deps.PromptConfig = pc
 	deps = applyRemoteExecutionPosture(deps, cfg.RemoteExecution && profile != server.ProfileNoFS)
