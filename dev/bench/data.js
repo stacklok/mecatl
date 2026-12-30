@@ -546404,6 +546404,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798657918398,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08f5852189a557792a504be39df4993d19896e24",
+          "message": "feat(kernel): extract providerhttp helpers and align OpenAI kernel New parity (#3471) (#3480)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T11:44:14-08:00",
+          "tree_id": "a4c163a161c5b676c36e9bf25e6993d12d29f6aa",
+          "url": "https://github.com/stacklok/mecatl/commit/08f5852189a557792a504be39df4993d19896e24"
+        },
+        "date": 1798660645525,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13164,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12874,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -709918,6 +709957,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798660639688,
+  "lastUpdate": 1798660646198,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
