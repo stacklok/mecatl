@@ -1571,6 +1571,7 @@ linters:
           list-mode: strict
           files:
             - '**/provider/anthropic/**.go'
+            - '!**/provider/anthropic/kernel/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1582,6 +1583,22 @@ linters:
           deny:
             - pkg: os
               desc: 'anthropic implements port.LLMProvider over the Anthropic SDK; it must not touch os or the root module'
+        provider-anthropic-kernel:
+          list-mode: strict
+          files:
+            - '**/provider/anthropic/kernel/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/anthropics/anthropic-sdk-go/v2
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
+            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/value$
+          deny:
+            - pkg: os
+              desc: 'provider/anthropic/kernel is a provisional modelexec.Invoker over the Anthropic Messages API; it must not touch os, parent provider/anthropic, legacy engine packages, or the root module'
         provider-openai:
           list-mode: strict
           files:

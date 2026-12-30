@@ -142,22 +142,25 @@ go -C engine test -race ./kernel/modelresilience ./kernel/sessionruntime
 cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/...
 ```
 
-## Provisional provider adapter and live smoke test
+## Provisional provider adapters and live smoke tests
 
-[`provider/openai/kernel`](../../provider/openai/kernel/doc.go) is a provisional
-downstream `modelexec.Invoker` over the OpenAI Responses streaming SSE wire
-protocol. Its offline fixture, loopback HTTP, and `sessionruntime` composition +
-cold-reconstruction tests run under `task test` and `task test:provider-standalone`
+[`provider/openai/kernel`](../../provider/openai/kernel/doc.go) (OpenAI Responses)
+and [`provider/anthropic/kernel`](../../provider/anthropic/kernel/doc.go)
+(Anthropic Messages) are provisional downstream `modelexec.Invoker` adapters over
+streaming SSE wire protocols. Their offline fixture, loopback HTTP, and
+`sessionruntime` composition + cold-reconstruction tests run under `task test`
 with zero network access or credentials.
 
-An explicitly opt-in bounded live smoke test (`smoke_live_test.go`, double-gated
-by `-tags kernel_live` and `MECATL_KERNEL_LIVE=1`) exercises the same
-`sessionruntime` + harmless mock-tool composition against OpenRouter or OpenAI.
-Implementing or running offline tests never authorizes or triggers paid live API
-calls; run the live smoke test only when explicitly authorized and funded:
+Explicitly opt-in bounded live smoke tests (`smoke_live_test.go`, double-gated
+by `-tags kernel_live` and `MECATL_KERNEL_LIVE=1`) exercise the same
+`sessionruntime` + harmless mock-tool composition against OpenRouter, OpenAI, or
+Anthropic. Implementing or running offline tests never authorizes or triggers
+paid live API calls; run a live smoke test only when explicitly authorized and
+funded:
 
 ```sh
 task test:kernel:smoke
+task test:kernel:smoke:anthropic
 ```
 
 Follow the scoped [implementation guidance](AGENTS.md) when changing this directory.

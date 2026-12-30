@@ -10,21 +10,27 @@ production entry points unchanged unless Joe explicitly approves integration.
   identity packages (e.g. `session/id`) may import `codec`, never the reverse.
 - Do not wrap, embed, alias, or import the legacy `session.Session` aggregate.
 - Keep provider SDKs, host, learning, and delegation out of `engine/kernel/`.
-  The model seam is `modelexec.Invoker`; the provisional OpenAI Responses
-  adapter lives in `provider/openai/kernel` (in `go.work`, so breaking
-  `engine/kernel/*` changes must update it in the same PR and block
-  `provider/openai` standalone qualification until `engine` is released).
+  The model seam is `modelexec.Invoker`; the provisional OpenAI Responses and
+  Anthropic Messages adapters live in `provider/openai/kernel` and
+  `provider/anthropic/kernel` (in `go.work`, so breaking `engine/kernel/*`
+  changes must update them in the same PR and block `provider/openai` and
+  `provider/anthropic` standalone qualification until `engine` is released).
+  Before adding a 3rd kernel provider adapter or wiring `#2667` into production
+  hosts, consolidate the shared transport/error helpers, `sessionruntime`
+  composition testkit, constructor/options parity, pre-commit settings
+  validation, and adapter-owned `PrivateReplay` selection tracked in `#3471`.
 - **Pre-production greenfield:** no production users or persisted session data
   exist yet. Evolve APIs, schemas, and persisted formats directly in place
-  (updating in-repo callers such as `provider/openai/kernel` and regenerating
-  `engine/api/*.txt`), omitting migrations, backward-compatibility shims,
-  historical-format notes, and changelog bookkeeping.
+  (updating in-repo callers such as `provider/openai/kernel` and
+  `provider/anthropic/kernel` and regenerating `engine/api/*.txt`), omitting
+  migrations, backward-compatibility shims, historical-format notes, and
+  changelog bookkeeping.
 
 ## Code organization
 
 These conventions apply to `engine/kernel/` and kernel-specific changes in
-`internal/dtogen/`, `provider/openai/kernel/`, `adapters/history/`, and
-`engine/adapter/history/`.
+`internal/dtogen/`, `provider/anthropic/kernel/`, `provider/openai/kernel/`,
+`adapters/history/`, and `engine/adapter/history/`.
 
 - Put persistence DTOs, versioned schemas, generated codecs, and payload-local
   validation in the owning layer's `format` subpackage (`history/format`,
