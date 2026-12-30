@@ -14,9 +14,9 @@ import (
 
 // Config supplies the typed dependencies for constructing one SessionRuntime.
 // It is copied by Create and Load; shared state captured by Session.Now, Clock,
-// Invoker, and ToolExecutor remains caller-owned and must support concurrent
-// use across runtimes. A resident hit in Load returns the existing runtime
-// without applying a different Config.
+// Invoker, ToolExecutor, and PrepareTurn remains caller-owned and must support
+// concurrent use across runtimes. A resident hit in Load returns the existing
+// runtime without applying a different Config.
 type Config struct {
 	// Session supplies passive Session policy, writer identity, and optional clock.
 	Session session.Config
@@ -32,8 +32,8 @@ type Config struct {
 	CommitRetry CommitRetryPolicy
 	// SettlementTimeout bounds, on Clock, the post-cancellation grace period
 	// for an already-admitted Invoker.Invoke or ToolExecutor.Execute call (not
-	// uncanceled execution, Classify, Prepare, or commits). Required (> 0).
-	// On expiry, the call is abandoned (see AbandonedWork,
+	// uncanceled execution, Classify, Prepare, PrepareTurn, or commits).
+	// Required (> 0). On expiry, the call is abandoned (see AbandonedWork,
 	// ErrSettlementTimeout, and Observer).
 	SettlementTimeout time.Duration
 	// Observer optionally receives non-droppable host-level runtime
@@ -51,15 +51,31 @@ type Config struct {
 	// same causes as Invoker. When nil, each requested call is settled as
 	// session.ToolNotInvokedUnavailable and the run continues.
 	ToolExecutor toolexec.Executor
+	// PrepareTurn optionally prepares session-scoped records before each fresh
+	// turn's RequestCommit (never on RetryCommit). It runs outside
+	// sessiongate.Gate.Commit with the run's operation context (carrying the
+	// same cancellation causes as Invoker) and must honor ctx.Done. Any
+	// returned closure runs synchronously inside that turn's RequestCommit with
+	// a scoped Authoring, after Turn 1's StartRun/inputs and before the
+	// ModelRequest is built.
+	//
+	// Errors and cancellations before Turn 1's RequestCommit stop the run with
+	// nothing committed (RunStageInitial); on Turn k+1, a non-cancellation
+	// error closes out the run with session.RunEndedLimit when it matches
+	// codec.ErrLimitExceeded and session.RunEndedError otherwise, while
+	// cancellation closes out per StartRun. ReloadRequired and ownership loss
+	// stop without calling PrepareTurn or writing. Panics in PrepareTurn or its
+	// returned closure are not recovered.
+	PrepareTurn TurnPreparer
 }
 
 // Validate checks both policies, the required writer identity, Clock,
 // CommitTimeout, and CommitRetry without I/O, clock sampling, ID allocation, or
 // calling injected code. A nil Session.Now is allowed, as in session.Config,
-// and so are a nil Invoker and a nil ToolExecutor. Invalid policies propagate
-// their own errors; a zero Session.InstanceID returns session.ErrInvalidConfig;
-// a nil Clock, non-positive CommitTimeout or SettlementTimeout, or invalid
-// CommitRetry returns sessiongate.ErrInvalid.
+// and so are a nil Invoker, a nil ToolExecutor, and a nil PrepareTurn. Invalid
+// policies propagate their own errors; a zero Session.InstanceID returns
+// session.ErrInvalidConfig; a nil Clock, non-positive CommitTimeout or
+// SettlementTimeout, or invalid CommitRetry returns sessiongate.ErrInvalid.
 func (c Config) Validate() error {
 	if err := c.Session.Policy.Validate(); err != nil {
 		return err

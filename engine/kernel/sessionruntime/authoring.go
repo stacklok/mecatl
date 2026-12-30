@@ -10,12 +10,13 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 )
 
-// Authoring adds out-of-band, non-run-control records to the batch of one
-// SessionRuntime.Commit call, scoped to the runtime's Session. It is valid only
-// while Commit's callback runs and must be used from that goroutine; afterward,
-// and for a nil or zero Authoring, every method returns session.ErrBatch. Each
-// method has the semantics of the like-named session.SessionCommit addition,
-// and a failed addition leaves earlier additions unchanged.
+// Authoring adds non-run-control records to one SessionRuntime.Commit or
+// Config.PrepareTurn closure's batch, scoped to the runtime's Session. It is
+// valid only while the callback runs and must be used from that goroutine;
+// afterward, and for a nil or zero Authoring, every method returns
+// session.ErrBatch. Each method has the semantics of the like-named
+// session.SessionCommit addition, and a failed addition leaves earlier
+// additions unchanged.
 type Authoring struct {
 	batch *session.SessionCommit
 	scope sessionid.SessionID
@@ -147,6 +148,16 @@ func (r *SessionRuntime) Commit(waitCtx context.Context, fn func(*Authoring) err
 		return r.observeCommit(op)
 	}
 	return r.awaitCommit(waitCtx, op)
+}
+
+// --- Package-internal authoring helpers ---
+
+// runAuthoring runs fn synchronously against b with a scoped Authoring
+// invalidated on return or panic.
+func (r *SessionRuntime) runAuthoring(b *session.SessionCommit, fn func(*Authoring) error) error {
+	a := &Authoring{batch: b, scope: r.sessionID}
+	defer func() { a.batch = nil }()
+	return fn(a)
 }
 
 // --- File-private authoring helpers ---

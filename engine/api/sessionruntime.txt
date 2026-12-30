@@ -69,6 +69,7 @@ const RunStageTools RunStage = 5
 const RunStateDone RunState = 2
 const RunStatePaused RunState = 1
 const RunStateRunning RunState = 0
+func ComposeTurnPreparers(fns ...TurnPreparer) TurnPreparer
 func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
 func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
 type AbandonReason int
@@ -82,7 +83,7 @@ type CommitStatus struct{Phase CommitStatusPhase; Attempt int; MaxAttempts int; 
 type CommitStatusEvent struct{Source CommitSource; Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Stage RunStage; Status CommitStatus}
 type CommitStatusPhase int
 type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
-type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; CommitRetry CommitRetryPolicy; SettlementTimeout time.Duration; Observer Observer; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor}
+type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; CommitRetry CommitRetryPolicy; SettlementTimeout time.Duration; Observer Observer; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor; PrepareTurn TurnPreparer}
 type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent; CommitStatus *CommitStatusEvent; WorkAbandoned *WorkAbandonedEvent}
 type EventKind int
 type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}
@@ -108,6 +109,8 @@ type SessionRuntime struct{}
 type SubscribeOptions struct{Buffer int}
 type SubscribeState struct{Snapshot session.Snapshot; ActiveRun *Run; Provisional *ProvisionalInvocation; CommitStatus *CommitStatusEvent}
 type Subscription struct{}
+type TurnPrepareInput struct{Snapshot session.Snapshot; RunID session.RunID; Turn int; Limits codec.Limits}
+type TurnPreparer func(ctx context.Context, in TurnPrepareInput) (func(*Authoring) error, error)
 type WorkAbandonedEvent struct{Run *Run; Work AbandonedWork}
 var ErrNoInvoker error
 var ErrRunEnded error

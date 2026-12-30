@@ -268,7 +268,8 @@ type Run struct {
 	// closingOut, toolBatch, and it, in that order, never from res.Stage.
 	res          RunResult
 	pendingUsage *session.UsageReport
-	// it is the current model turn's interaction.
+	// it is the current model turn's interaction, or nil when the next turn has
+	// not yet been prepared (before Turn 1 and after finishToolBatch).
 	it *modelexec.Interaction
 	// turnRequestCounted reports that the current turn's accepted request was
 	// counted in res.Turns, so retried later commits never recount it.
@@ -422,25 +423,28 @@ func (run *Run) Cancel() error {
 // Observe the run with Run.Wait, Run.Status, or Subscribe; stop it with
 // Run.Cancel.
 //
-// Each turn commits its ModelRequest, invokes Config.Invoker at most once
-// (streaming Progress to subscriptions), and commits the outcome with
-// best-effort usage. Normal responses requesting tools execute them with
-// Config.ToolExecutor via toolexec.Batch (or settle them unavailable when nil)
-// before the next turn. The run closes out on a normal response with no tools,
-// a non-normal terminal response, an InvocationFailure, hitting
-// in.MaxTurns, cancellation, Shutdown, or an unrecoverable error.
+// Each turn optionally prepares records via Config.PrepareTurn, commits its
+// ModelRequest, invokes Config.Invoker at most once (streaming Progress to
+// subscriptions), and commits the outcome with best-effort usage. Normal
+// responses requesting tools execute them with Config.ToolExecutor via
+// toolexec.Batch (or settle them unavailable when nil) before the next turn.
+// The run closes out on a normal response with no tools, a non-normal terminal
+// response, an InvocationFailure, hitting in.MaxTurns, cancellation, Shutdown,
+// or an unrecoverable error.
 //
 // Uncertain commits (session.ErrAcceptanceUnknown) retry automatically when
 // Config.CommitRetry is enabled and otherwise pause for Run.RetryCommit; a
 // commit leaving the session reload-required stops with ReloadRequired set.
-// Run.Cancel ends the run with session.RunEndedCancelled (context.Canceled);
-// Shutdown ends it with session.RunEndedInterrupted (matching
-// resourcegroup.ErrGroupShuttingDown); whichever signals first decides. If a
-// canceled model or tool call is abandoned after Config.SettlementTimeout, the
-// run's final error also matches ErrSettlementTimeout. After ownership loss no
-// further writes occur and the run remains active in history. Limit-rejected
-// closeouts fall back to a minimal bulk session.RunEndedLimit closeout;
-// uncapturable outcomes end with session.RunEndedCaptureFailed.
+// Once a run is accepted, Run.Cancel ends it with session.RunEndedCancelled
+// (context.Canceled) and Shutdown ends it with session.RunEndedInterrupted
+// (matching resourcegroup.ErrGroupShuttingDown); whichever signals first
+// decides (see Config.PrepareTurn for cancellation before Turn 1's
+// RequestCommit). If a canceled model or tool call is abandoned after
+// Config.SettlementTimeout, the run's final error also matches
+// ErrSettlementTimeout. After ownership loss no further writes occur and the
+// run remains active in history. Limit-rejected closeouts fall back to a
+// minimal bulk session.RunEndedLimit closeout; uncapturable outcomes end with
+// session.RunEndedCaptureFailed.
 //
 // Synchronous refusals return resourcegroup.ErrInvalid (nil/zero receiver or
 // negative MaxTurns), ErrNoInvoker (nil Config.Invoker), codec validation
@@ -470,11 +474,6 @@ func (r *SessionRuntime) StartRun(in RunInput) (*Run, error) {
 		}
 	}()
 	run.gate = r.runGate(run)
-	it, err := r.newInteraction(run, run.prepare)
-	if err != nil {
-		return nil, err
-	}
-	run.it = it
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.claimLocked(); err != nil {
@@ -666,8 +665,8 @@ func (run *Run) absorb(m modelexec.Result) {
 	res.CaptureFailure, run.pendingUsage = m.CaptureFailure, m.PendingUsage
 }
 
-// newInteraction builds one model turn of run. prepare authors the run start
-// on the first turn and is nil on later turns.
+// newInteraction builds one model turn of run. prepare optionally authors
+// pre-request records (Turn 1's StartRun/inputs and any PrepareTurn closure).
 func (r *SessionRuntime) newInteraction(run *Run, prepare func(*session.SessionCommit) error) (*modelexec.Interaction, error) {
 	return modelexec.New(run.gate, newSettlementInvoker(r, run, r.cfg.Invoker), modelexec.StepInput{
 		Prepare:      prepare,
@@ -865,9 +864,123 @@ func (r *SessionRuntime) drive(run *Run, retry bool) (paused bool, err error) {
 // paused, err) results, never continuing.
 func halt(paused bool, err error) (bool, bool, error) { return false, paused, err }
 
-// driveModel runs or resumes the current model turn, returning cont=true only
-// when requested tool calls remain to execute in pendingCalls.
+// prepareNextTurn builds the next model turn's Interaction, invoking
+// Config.PrepareTurn (when configured) outside gate.Commit before composing its
+// returned authoring closure into modelexec.StepInput.Prepare.
+func (r *SessionRuntime) prepareNextTurn(run *Run, turn int) (cont, paused bool, err error) {
+	var basePrepare func(*session.SessionCommit) error
+	if turn == 1 {
+		basePrepare = run.prepare
+	}
+	var authorFn func(*Authoring) error
+	if r.cfg.PrepareTurn != nil {
+		authorFn, cont, paused, err = r.runTurnPreparer(run, turn)
+		if !cont {
+			return false, paused, err
+		}
+	}
+	prepare := basePrepare
+	if authorFn != nil {
+		prepare = func(b *session.SessionCommit) error {
+			if basePrepare != nil {
+				if err := basePrepare(b); err != nil {
+					return err
+				}
+			}
+			return r.runAuthoring(b, authorFn)
+		}
+	}
+	it, err := r.newInteraction(run, prepare)
+	if err != nil {
+		return r.failTurnPrepare(run, err)
+	}
+	run.it = it
+	return true, false, nil
+}
+
+// runTurnPreparer runs Config.PrepareTurn with run.ctx outside gate.Commit and
+// classifies ownership loss, reload, cancellation, or error outcomes.
+func (r *SessionRuntime) runTurnPreparer(run *Run, turn int) (func(*Authoring) error, bool, bool, error) {
+	if lost := r.handle.Context().Err(); lost != nil {
+		return nil, false, false, lost
+	}
+	if r.gate.ReloadRequired() {
+		run.res.ReloadRequired = true
+		return nil, false, false, session.ErrReloadRequired
+	}
+	snap, err := r.gate.Snapshot()
+	if err != nil {
+		return nil, false, false, err
+	}
+	if run.ctx.Err() != nil {
+		cont, paused, err := r.cancelTurnPrepare(run)
+		return nil, cont, paused, err
+	}
+
+	in := TurnPrepareInput{
+		Snapshot: snap,
+		RunID:    run.acceptedRun(),
+		Turn:     turn,
+		Limits:   r.cfg.Session.Policy.PayloadLimits,
+	}
+	authorFn, err := r.cfg.PrepareTurn(run.ctx, in)
+	if lost := r.handle.Context().Err(); lost != nil {
+		return nil, false, false, cmp.Or(err, lost)
+	}
+	if run.ctx.Err() != nil {
+		cont, paused, err := r.cancelTurnPrepare(run)
+		return nil, cont, paused, err
+	}
+	if err != nil {
+		cont, paused, err := r.failTurnPrepare(run, err)
+		return nil, cont, paused, err
+	}
+	return authorFn, true, false, nil
+}
+
+// cancelTurnPrepare handles a canceled run.ctx before or during PrepareTurn.
+func (r *SessionRuntime) cancelTurnPrepare(run *Run) (cont, paused bool, err error) {
+	if run.acceptedRun() != (session.RunID{}) {
+		if r.gate.ShuttingDown() {
+			return false, false, resourcegroup.ErrGroupShuttingDown
+		}
+		return halt(r.closeRunCancelled(run, nil, nil))
+	}
+	_, primary := runCancelOutcome(run)
+	return false, false, primary
+}
+
+// endReasonForErr maps a non-cancellation turn-preparation or request-commit
+// error to RunEndedLimit when it matches codec.ErrLimitExceeded, else
+// RunEndedError.
+func endReasonForErr(err error) session.RunEndedReason {
+	if errors.Is(err, codec.ErrLimitExceeded) {
+		return session.RunEndedLimit
+	}
+	return session.RunEndedError
+}
+
+// failTurnPrepare handles a non-cancellation error from PrepareTurn or
+// newInteraction; see Config.PrepareTurn.
+func (r *SessionRuntime) failTurnPrepare(run *Run, err error) (cont, paused bool, closeErr error) {
+	if run.acceptedRun() == (session.RunID{}) {
+		return false, false, err
+	}
+	if errors.Is(err, resourcegroup.ErrGroupShuttingDown) && r.gate.ShuttingDown() {
+		return false, false, err
+	}
+	return halt(r.closeRun(run, endReasonForErr(err), err, nil, nil))
+}
+
+// driveModel prepares (when it == nil), runs, or resumes the current model
+// turn, returning cont=true only when requested tool calls remain in
+// pendingCalls.
 func (r *SessionRuntime) driveModel(run *Run, retry bool) (cont, paused bool, err error) {
+	if !retry && run.it == nil {
+		if cont, paused, err := r.prepareNextTurn(run, run.res.Turns+1); !cont {
+			return false, paused, err
+		}
+	}
 	var m modelexec.Result
 	if retry {
 		m, err = run.it.RetryCommit(run.ctx)
@@ -911,11 +1024,7 @@ func (r *SessionRuntime) finishModelTurn(run *Run, m modelexec.Result, err error
 		// A later turn's refused request must not strand the accepted run.
 		if run.acceptedRun() != (session.RunID{}) && !m.RequestCommit.ReloadRequired &&
 			!errors.Is(err, session.ErrReloadRequired) && !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
-			reason := session.RunEndedError
-			if errors.Is(err, codec.ErrLimitExceeded) {
-				reason = session.RunEndedLimit
-			}
-			return halt(r.closeRun(run, reason, err, nil, nil))
+			return halt(r.closeRun(run, endReasonForErr(err), err, nil, nil))
 		}
 	}
 	run.res.ReloadRequired = m.RequestCommit.ReloadRequired || m.OutcomeCommit.ReloadRequired || errors.Is(err, session.ErrReloadRequired)
@@ -1035,11 +1144,7 @@ func (r *SessionRuntime) finishToolBatch(run *Run, bRes toolexec.BatchResult, er
 		run.acceptedRequestID = session.ModelRequestID{}
 		r.mu.Unlock()
 		run.turnRequestCounted = false
-		it, err := r.newInteraction(run, nil)
-		if err != nil {
-			return halt(r.closeRun(run, session.RunEndedError, err, nil, nil))
-		}
-		run.it = it
+		run.it = nil
 		return true, false, nil
 	case errors.Is(err, resourcegroup.ErrGroupShuttingDown) && r.gate.ShuttingDown():
 		// This runtime's gate already shut down, so no closeout commit can
