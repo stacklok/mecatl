@@ -24,9 +24,20 @@ type TurnPrepareInput struct {
 	Limits codec.Limits
 }
 
-// TurnPreparer prepares optional pre-turn authoring for Config.PrepareTurn.
-// Returning (nil, nil) is a no-op; see Config.PrepareTurn for execution,
-// cancellation, and error semantics.
+// TurnPreparer prepares optional session-scoped records before each fresh
+// turn's RequestCommit (never on RetryCommit). It runs outside
+// sessiongate.Gate.Commit with the run's operation context (carrying the same
+// cancellation causes as Config.Invoker) and must honor ctx.Done. Returning
+// (nil, nil) is a no-op; any returned closure runs synchronously inside that
+// turn's RequestCommit with a scoped Authoring, after Turn 1's StartRun/inputs
+// and before the ModelRequest is built. Panics in the preparer or its returned
+// closure are not recovered.
+//
+// Errors and cancellations before Turn 1's RequestCommit stop the run with
+// nothing committed (RunStageInitial); on Turn k+1, a non-cancellation error
+// closes out with session.RunEndedLimit when it matches codec.ErrLimitExceeded
+// and session.RunEndedError otherwise, while cancellation closes out per
+// SessionRuntime.StartRun.
 type TurnPreparer func(ctx context.Context, in TurnPrepareInput) (func(*Authoring) error, error)
 
 // ComposeTurnPreparers combines fns into one TurnPreparer that skips nil

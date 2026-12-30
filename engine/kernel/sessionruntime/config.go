@@ -52,20 +52,8 @@ type Config struct {
 	// session.ToolNotInvokedUnavailable and the run continues.
 	ToolExecutor toolexec.Executor
 	// PrepareTurn optionally prepares session-scoped records before each fresh
-	// turn's RequestCommit (never on RetryCommit). It runs outside
-	// sessiongate.Gate.Commit with the run's operation context (carrying the
-	// same cancellation causes as Invoker) and must honor ctx.Done. Any
-	// returned closure runs synchronously inside that turn's RequestCommit with
-	// a scoped Authoring, after Turn 1's StartRun/inputs and before the
-	// ModelRequest is built.
-	//
-	// Errors and cancellations before Turn 1's RequestCommit stop the run with
-	// nothing committed (RunStageInitial); on Turn k+1, a non-cancellation
-	// error closes out the run with session.RunEndedLimit when it matches
-	// codec.ErrLimitExceeded and session.RunEndedError otherwise, while
-	// cancellation closes out per StartRun. ReloadRequired and ownership loss
-	// stop without calling PrepareTurn or writing. Panics in PrepareTurn or its
-	// returned closure are not recovered.
+	// turn's RequestCommit (never on RetryCommit). See TurnPreparer for
+	// execution, cancellation, and error semantics.
 	PrepareTurn TurnPreparer
 }
 

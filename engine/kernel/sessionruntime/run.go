@@ -437,7 +437,7 @@ func (run *Run) Cancel() error {
 // Once a run is accepted, Run.Cancel ends it with session.RunEndedCancelled
 // (context.Canceled) and Shutdown ends it with session.RunEndedInterrupted
 // (matching resourcegroup.ErrGroupShuttingDown); whichever signals first
-// decides (see Config.PrepareTurn for cancellation before Turn 1's
+// decides (see TurnPreparer for cancellation before Turn 1's
 // RequestCommit). If a canceled model or tool call is abandoned after
 // Config.SettlementTimeout, the run's final error also matches
 // ErrSettlementTimeout. After ownership loss no further writes occur and the

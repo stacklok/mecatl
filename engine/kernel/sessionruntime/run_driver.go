@@ -380,7 +380,7 @@ func endReasonForErr(err error) session.RunEndedReason {
 }
 
 // failTurnPrepare handles a non-cancellation error from PrepareTurn or
-// newInteraction; see Config.PrepareTurn.
+// newInteraction; see TurnPreparer.
 func (r *SessionRuntime) failTurnPrepare(run *Run, err error) (paused bool, closeErr error) {
 	if run.acceptedRun() == (session.RunID{}) {
 		return false, err
