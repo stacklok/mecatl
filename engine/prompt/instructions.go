@@ -269,9 +269,8 @@ func claimsSourceLess(meta session.InstructionMeta, provenance string, tier sess
 	return meta.SourceID == "" && meta.Scope == "" && meta.Provenance == provenance && meta.TrustTier == tier
 }
 
-// isUnclaimedSourceLessProvenance reports whether provenance is custom or
-// unknown, the only source-less provenances kept unclaimed by an
-// InstructionAdmitter. All other provenances fail closed and must be claimed.
+// isUnclaimedSourceLessProvenance reports whether a source-less fragment of
+// this provenance is kept without a claim; see AdmitInitialInstruction.
 func isUnclaimedSourceLessProvenance(provenance string) bool {
 	switch provenance {
 	case "", InstructionProvenanceCustom, InstructionProvenanceUnknown:

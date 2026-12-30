@@ -395,10 +395,8 @@ func clearReasoningRange(messages []Message, from, to int) []Message {
 }
 
 // openToolLoopStart returns the index of the first message of the trailing
-// turn when that turn is an open tool-use loop: its last assistant message
-// requested tools and is followed only by tool results or harness-injected
-// instructions, or the run is parked awaiting their approval. It returns
-// len(messages) when no tool loop is open.
+// turn when its last assistant message requested tools, or len(messages) when
+// no tool loop is open.
 func openToolLoopStart(messages []Message) int {
 	start := 0
 	for i := len(messages) - 1; i >= 0; i-- {

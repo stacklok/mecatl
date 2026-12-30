@@ -182,10 +182,8 @@ type InitialContext struct {
 	// Assembled is true once the fragments were assembled without error;
 	// false means the next run must (re)assemble them.
 	Assembled bool `json:"assembled,omitempty"`
-	// ReloadPending marks an assembled prefix to be re-assembled at the next
-	// fresh run start (used by mid-run auto-compaction so the active run,
-	// fork:true children, and parked-run continuations keep the live prefix
-	// verbatim). Always false when Assembled is false.
+	// ReloadPending marks an assembled prefix for re-assembly at the next fresh
+	// run start; see InvalidateInitialContext. False when Assembled is false.
 	ReloadPending bool `json:"reload_pending,omitempty"`
 }
 
@@ -369,15 +367,13 @@ func (s *Session) ReplaceInitialContext(ic InitialContext) error {
 	return nil
 }
 
-// inActiveTurn reports whether the session is continuing an in-progress turn
-// (running, awaiting approval, or retrying a failed model step).
+// inActiveTurn reports whether the session is continuing an in-progress turn.
 func (s *Session) inActiveTurn() bool {
 	return s.State == StateRunning || s.State == StateAwaiting || s.retryPending
 }
 
-// clearInitialContextReasoning clears Reasoning and ReasoningItemID on prior
-// turns when the turn-0 prefix changes, preserving a trailing open tool-use
-// turn while the session is continuing an active turn.
+// clearInitialContextReasoning applies the reasoning invalidation owned by
+// ReplaceInitialContext.
 func (s *Session) clearInitialContextReasoning(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages

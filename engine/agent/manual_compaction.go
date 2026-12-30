@@ -107,7 +107,6 @@ func (e *Engine) CompactSession(ctx context.Context, sess *session.Session) (Man
 		return result, err
 	}
 	if !result.Changed {
-		// A successful no-op still reloads starting guidance on the next run.
 		if err := sess.InvalidateInitialContext(); err != nil {
 			return ManualCompactionResult{}, err
 		}
