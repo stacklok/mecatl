@@ -494042,6 +494042,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798667414496,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "df2b19e9d1892ca4059c8ab8254ffd5a8a9d327f",
+          "message": "feat(sessionruntime): add Config.PrepareTurn pre-turn authoring seam (#3474) (#3484)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T14:16:19-08:00",
+          "tree_id": "b23992f84dfc949574f064fe17b8f189ee4abed9",
+          "url": "https://github.com/stacklok/mecatl/commit/df2b19e9d1892ca4059c8ab8254ffd5a8a9d327f"
+        },
+        "date": 1798669742727,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -711417,6 +711451,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798669736839,
+  "lastUpdate": 1798669743831,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
