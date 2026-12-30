@@ -948,6 +948,26 @@ tasks:
     cmds:
       - cd provider/openai && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./kernel -run TestLiveSmoke
 
+  test:kernel:smoke:anthropic:
+    desc: |
+      Run the opt-in LIVE bounded kernel smoke test (provider/anthropic/kernel,
+      build tag kernel_live) against Anthropic and/or OpenRouter (or a custom
+      Anthropic Messages endpoint) with a harmless mock tool. Costs a small
+      amount of real API spend and requires network access; NOT part of
+      `task test`, `task test:provider-standalone`, or CI. Export
+      ANTHROPIC_API_KEY and/or OPENROUTER_API_KEY in your shell first; with
+      both set, each runs as its own subtest. Set MECATL_KERNEL_LIVE_TARGET
+      (anthropic, openrouter, or custom) to run one target; custom also needs
+      MECATL_KERNEL_LIVE_API_KEY, MECATL_KERNEL_LIVE_BASE_URL, and
+      MECATL_KERNEL_LIVE_MODEL.
+    preconditions:
+      - sh: test -n "$ANTHROPIC_API_KEY" -o -n "$OPENROUTER_API_KEY" -o -n "$MECATL_KERNEL_LIVE_API_KEY"
+        msg: |-
+          None of ANTHROPIC_API_KEY, OPENROUTER_API_KEY, or MECATL_KERNEL_LIVE_API_KEY is set.
+          Export one in your shell first, then re-run `task test:kernel:smoke:anthropic`.
+    cmds:
+      - cd provider/anthropic && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./kernel -run TestLiveSmoke
+
   test:actions:
     desc: |
       Run the OFFLINE shell tests for the mecatequi composite-action glue scripts
