@@ -5,6 +5,9 @@ package sessionaffinity
 const (
 	// HeaderName is the canonical HTTP/gRPC metadata field name.
 	HeaderName = "X-Mecatl-Session-ID"
+	// RootHeaderName is the canonical HTTP metadata field name carrying the
+	// root session identity across delegated outbound model requests.
+	RootHeaderName = "X-Mecatl-Root-Session-ID"
 	// MaxValueBytes bounds the exact field value accepted at transport ingress.
 	MaxValueBytes = 256
 )

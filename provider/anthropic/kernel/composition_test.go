@@ -17,6 +17,7 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 
 	"github.com/stacklok/mecatl/engine/adapter/history/mem"
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	engineid "github.com/stacklok/mecatl/engine/id"
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
@@ -716,8 +717,8 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 			if v := h.Values("anthropic-version"); len(v) != 1 || v[0] != "2023-06-01" {
 				t.Errorf("request %d anthropic-version = %q", i, v)
 			}
-			if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != sid.String() {
-				t.Errorf("request %d %s = %q, want [%s]", i, sessionIDHeaderName, v, sid)
+			if v := h.Values(providerhttp.SessionHeaderName); len(v) != 1 || v[0] != sid.String() {
+				t.Errorf("request %d %s = %q, want [%s]", i, providerhttp.SessionHeaderName, v, sid)
 			}
 			if h.Get("Authorization") != "" {
 				t.Errorf("request %d sent Authorization header", i)
@@ -1283,8 +1284,8 @@ func TestCompositionSharedResilientInvokerFollowsBinding(t *testing.T) {
 		if body["model"] != tg.model {
 			t.Errorf("request %d model = %v, want %s", i, body["model"], tg.model)
 		}
-		if got := headers[i].Get(sessionIDHeaderName); got != sid {
-			t.Errorf("request %d %s = %q, want %s", i, sessionIDHeaderName, got, sid)
+		if got := headers[i].Get(providerhttp.SessionHeaderName); got != sid {
+			t.Errorf("request %d %s = %q, want %s", i, providerhttp.SessionHeaderName, got, sid)
 		}
 	}
 	// The adapter leaves SelectedRoute nil; Interaction attributes committed
@@ -1424,8 +1425,8 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	}
 	_, _, headers := wire.snapshot()
 	for i, h := range headers {
-		if vals := h.Values(sessionIDHeaderName); len(vals) != 1 || vals[0] != wantSID {
-			t.Errorf("attempt %d %s = %v, want [%s]", i+1, sessionIDHeaderName, vals, wantSID)
+		if vals := h.Values(providerhttp.SessionHeaderName); len(vals) != 1 || vals[0] != wantSID {
+			t.Errorf("attempt %d %s = %v, want [%s]", i+1, providerhttp.SessionHeaderName, vals, wantSID)
 		}
 	}
 

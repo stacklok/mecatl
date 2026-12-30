@@ -16,6 +16,7 @@ import (
 	"github.com/openai/openai-go/v4/option"
 
 	"github.com/stacklok/mecatl/engine/adapter/history/mem"
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	engineid "github.com/stacklok/mecatl/engine/id"
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
@@ -1545,7 +1546,7 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	deltaSeen := make(chan struct{})
 	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		attemptSIDs = append(attemptSIDs, r.Header.Values(sessionIDHeaderName))
+		attemptSIDs = append(attemptSIDs, r.Header.Values(providerhttp.SessionHeaderName))
 		mu.Unlock()
 		switch attempts.Add(1) {
 		case 1:
@@ -1705,7 +1706,7 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	mu.Lock()
 	for i, vals := range attemptSIDs {
 		if len(vals) != 1 || vals[0] != wantSID {
-			t.Errorf("attempt %d %s = %v, want [%s]", i+1, sessionIDHeaderName, vals, wantSID)
+			t.Errorf("attempt %d %s = %v, want [%s]", i+1, providerhttp.SessionHeaderName, vals, wantSID)
 		}
 	}
 	mu.Unlock()
