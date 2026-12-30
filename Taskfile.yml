@@ -167,6 +167,16 @@ tasks:
       - go install -ldflags "{{.BUILD_LDFLAGS}}" ./cmd/mecated
       - go install -ldflags "{{.BUILD_LDFLAGS}}" ./cmd/mecatui
 
+  hooks:install:
+    desc: Configure git core.hooksPath to use this repository's tracked .githooks/
+    cmds:
+      - git config core.hooksPath .githooks
+
+  hooks:test:
+    desc: Run offline tests for tracked git hooks (.githooks/)
+    cmds:
+      - sh scripts/githooks_test.sh
+
   test:golden:
     desc: Refresh mecatui View/teatest golden files (-update) then re-run them
     cmds:

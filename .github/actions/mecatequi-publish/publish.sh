@@ -439,7 +439,7 @@ fi
 # branch (force-with-lease) and comment instead of opening a duplicate.
 existing_pr="$(gh pr list --repo "${REPO}" --head "${branch}" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
 
-git commit -m "$(printf 'mecatequi: changes for issue #%s\n\nAutomated change produced by a mecatequi single-shot run.\n\nCo-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>' "${ISSUE_NUMBER}")"
+git commit -s -m "$(printf 'mecatequi: changes for issue #%s\n\nAutomated change produced by a mecatequi single-shot run.\n\nCo-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>' "${ISSUE_NUMBER}")"
 
 # From here on a failure must COMMENT before aborting (never silent after deciding to open
 # a PR). `set -e` would abort the script on a failed push/PR-create, so guard each with an

@@ -51,6 +51,18 @@ GitHub private `users.noreply.github.com` addresses are accepted as long as the
 name and email in `Signed-off-by` match the commit author or committer. Commits
 made through the GitHub web UI are signed off automatically.
 
+### Enabling the local DCO commit hook
+
+To reject commits missing a `Signed-off-by` trailer before pushing (including
+commits made by coding agents), enable the repository's tracked
+[`commit-msg`](.githooks/commit-msg) hook once per clone:
+
+```sh
+task hooks:install
+```
+
+This sets `git config core.hooksPath .githooks`.
+
 ### Fixing commits that failed the DCO check
 
 If you forgot `-s` on your most recent commit:
