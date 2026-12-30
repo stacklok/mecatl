@@ -5,10 +5,10 @@
 pin_loaded() {
   tagged=$1
   images=$("$runtime" exec "${cluster}-control-plane" ctr -n k8s.io images ls) || return 1
-  digest=$(printf '%s\n' "$images" | awk -v ref="$tagged" '$1 == ref {print $3; exit}')
+  digest=$(printf '%s\n' "$images" | awk -v ref="$tagged" '$1 == ref && !found {print $3; found=1}')
   printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "loaded image digest unavailable or invalid" >&2; return 1; }
   pinned="${tagged%:*}@${digest}"
-  existing=$(printf '%s\n' "$images" | awk -v ref="$pinned" '$1 == ref {print $3; exit}')
+  existing=$(printf '%s\n' "$images" | awk -v ref="$pinned" '$1 == ref && !found {print $3; found=1}')
   if [ -n "$existing" ]; then
     [ "$existing" = "$digest" ] || { echo "loaded image alias conflicts with canonical digest" >&2; return 1; }
   else

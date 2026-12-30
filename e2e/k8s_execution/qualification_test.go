@@ -522,15 +522,25 @@ func classifyMockToolError(content string) string {
 }
 
 func acquireRun(t *testing.T, ctx context.Context, c *kubeclient.Client, owner kubernetes.Owner, binding string, attached kubernetes.AttachEnvironmentResponse, runID string) (kubernetes.RequestContext, func()) {
+	t.Helper()
 	return acquireRunWithTTL(t, ctx, c, owner, binding, attached, runID, time.Minute)
 }
 
 func acquireRunWithTTL(t *testing.T, ctx context.Context, c *kubeclient.Client, owner kubernetes.Owner, binding string, attached kubernetes.AttachEnvironmentResponse, runID string, ttl time.Duration) (kubernetes.RequestContext, func()) {
 	t.Helper()
+	rc, release, err := tryAcquireRunWithTTL(ctx, t, c, owner, binding, attached, runID, ttl)
+	if err != nil {
+		t.Fatalf("acquire run: %v", err)
+	}
+	return rc, release
+}
+
+func tryAcquireRunWithTTL(ctx context.Context, t *testing.T, c *kubeclient.Client, owner kubernetes.Owner, binding string, attached kubernetes.AttachEnvironmentResponse, runID string, ttl time.Duration) (kubernetes.RequestContext, func(), error) {
+	t.Helper()
 	operationID := "acquire-" + runID
 	claim, err := c.AcquireRun(ctx, kubernetes.RunClaimRequest{Environment: attached.Environment, Owner: owner, BindingID: binding, RunID: runID, OperationID: operationID, TTL: ttl})
 	if err != nil {
-		t.Fatalf("acquire run: %v", err)
+		return kubernetes.RequestContext{}, nil, err
 	}
 	rc := kubernetes.RequestContext{Environment: claim.Environment, Owner: owner, BindingID: binding, RunID: claim.RunID, ClaimID: claim.ClaimID, Epoch: claim.Epoch, GrantGeneration: claim.GrantGeneration}
 	release := func() {
@@ -539,7 +549,7 @@ func acquireRunWithTTL(t *testing.T, ctx context.Context, c *kubeclient.Client, 
 			t.Errorf("release run: %v", err)
 		}
 	}
-	return rc, release
+	return rc, release, nil
 }
 
 func waitReady(t *testing.T, ctx context.Context, c *kubeclient.Client, owner kubernetes.Owner, binding string, ref kubernetes.EnvironmentRef) kubernetes.AttachEnvironmentResponse {
