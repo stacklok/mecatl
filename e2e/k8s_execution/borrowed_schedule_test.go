@@ -318,7 +318,7 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	if err != nil || !fireAttach.Ready {
 		t.Fatalf("manual fire reference not attachable: ready=%t code=%s", fireAttach.Ready, remoteErrorCode(err))
 	}
-	fireClaim, release := acquireRun(t, ctx, provider, owner, fireSession, fireAttach, fmt.Sprintf("verify-manual-%d", id))
+	fireClaim, release := acquireBorrowedRun(ctx, t, provider, owner, fireSession, fireAttach, fmt.Sprintf("verify-manual-%d", id))
 	file, fileErr := provider.Workspace(fireClaim).Read(ctx, proofPath("manual"))
 	release()
 	if fileErr != nil || string(file) != "manual\n" {
@@ -423,4 +423,26 @@ func TestKindExecutionBorrowedSchedule(t *testing.T) {
 	}
 	assertBorrowedSnapshot(t, futureSnapshot, "timer")
 	t.Logf("future borrowed timer completed session=%s environment=%s", future, ref.ID)
+}
+
+// acquireBorrowedRun retries transient CodeConflict responses from AcquireRun
+// while an asynchronous origin-notice turn briefly holds the shared
+// environment's exclusive run claim (tracked in #3477).
+func acquireBorrowedRun(ctx context.Context, t *testing.T, c *client.Client, owner kubernetes.Owner, binding string, attached kubernetes.AttachEnvironmentResponse, runID string) (kubernetes.RequestContext, func()) {
+	t.Helper()
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		rc, release, err := tryAcquireRunWithTTL(ctx, t, c, owner, binding, attached, runID, time.Minute)
+		if err == nil {
+			return rc, release
+		}
+		if !isRemoteCode(err, kubernetes.CodeConflict) || !time.Now().Before(deadline) {
+			t.Fatalf("acquire run: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("acquire run: %v (ctx: %v)", err, ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }

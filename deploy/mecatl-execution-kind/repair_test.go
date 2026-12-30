@@ -733,6 +733,51 @@ esac
 	}
 }
 
+func TestPinLoadedDrainsLargeImageListWithoutSIGPIPE(t *testing.T) {
+	helper, err := os.ReadFile("images.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, dir := range []string{"bin", "deploy/mecatl-execution-kind"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFixture(t, filepath.Join(root, "deploy/mecatl-execution-kind/images.sh"), string(helper), 0o600)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	tag := "ko.local/provider:head"
+	alias := "ko.local/provider@" + digest
+	var rows strings.Builder
+	rows.WriteString(tag + " type " + digest + "\n")
+	rows.WriteString(alias + " type " + digest + "\n")
+	// Exceed the OS pipe buffer (~64 KiB on Linux) so an early-exiting awk
+	// deterministically triggers SIGPIPE (exit 141) under pipefail.
+	for i := range 2000 {
+		fmt.Fprintf(&rows, "ko.local/filler-%04d:head type %s\n", i, digest)
+	}
+	db := filepath.Join(root, "db")
+	writeFixture(t, db, rows.String(), 0o600)
+	writeFixture(t, filepath.Join(root, "bin/docker"), "#!/bin/sh\nset -eu\ncat \"$DB\"\n", 0o700)
+	out, err := runStep(
+		t,
+		root,
+		". \"$root/deploy/mecatl-execution-kind/images.sh\"\npin_loaded \"$provider_tag\"",
+		"PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"),
+		"root="+root,
+		"runtime=docker",
+		"cluster=owned",
+		"DB="+db,
+		"provider_tag="+tag,
+	)
+	if err != nil {
+		t.Fatalf("pin_loaded on large image list: %v: %s", err, out)
+	}
+	if strings.TrimSpace(string(out)) != alias {
+		t.Fatalf("pin_loaded=%q want=%q", strings.TrimSpace(string(out)), alias)
+	}
+}
+
 func TestLivePreservesQualifiedStorageAndHelmDigestThroughRestoration(t *testing.T) {
 	live := scriptRange(t, "live.sh", "printf 'provider=%s", "\nfi # standalone preparation") + "\n" + scriptRange(t, "live.sh", "secret=", "\necho \"live qualification passed")
 	root := t.TempDir()
