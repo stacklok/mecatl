@@ -3406,7 +3406,9 @@ func (e *Engine) resolveInitialContext(ctx context.Context, r *Run, sess *sessio
 		r.diag.Log(ctx, port.LevelWarn, "initial instruction context could not be recorded", "error", err)
 	}
 	sess.ReplaceInstructionSnapshot(fresh)
-	e.save(ctx, r, sess)
+	if r.resumedRun || sess.State == session.StateAwaiting || len(sess.Conversation.Messages) > 0 {
+		e.save(ctx, r, sess)
+	}
 	r.setInitialFragments(frags)
 	e.warnInitialFragments(ctx, r, warnSnap, aerr != nil)
 }
