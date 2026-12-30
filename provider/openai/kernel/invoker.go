@@ -8,8 +8,10 @@ import (
 	"github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/responses"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
+	"github.com/stacklok/mecatl/engine/kernel/session"
 	"github.com/stacklok/mecatl/provider/ssefilter"
 )
 
@@ -47,17 +49,22 @@ func WithAPIKey(key string) Option {
 
 // WithBaseURL sets the Responses API base URL (the SDK appends "/responses").
 // When empty, New defaults explicitly to "https://api.openai.com/v1" without
-// reading OPENAI_BASE_URL.
+// reading OPENAI_BASE_URL. An invalid URL causes New to return an error; see
+// providerhttp.ValidateBaseURL for the accepted forms. openai-go/v4
+// additionally refuses plain http unless the caller passes
+// WithRequestOption(option.WithUnsafeAllowHTTP()), so loopback http:// test
+// fixtures need both.
 func WithBaseURL(baseURL string) Option {
 	return func(c *config) { c.baseURL = baseURL }
 }
 
 // WithHTTPClient sets the *http.Client used by the SDK. When nil or omitted,
-// New installs a cloned default transport with a 60s ResponseHeaderTimeout and
-// a CheckRedirect policy that refuses all redirects so Authorization headers
-// are never forwarded. Callers supplying a custom *http.Client own redirect
-// refusal and connection/header timeouts, while ctx governs cancellation (avoid
-// short blanket Client.Timeout values on long streaming turns).
+// New installs a default client that refuses redirects so Authorization
+// headers are never forwarded; a supplied client is guarded without mutation
+// unless it sets its own CheckRedirect (see providerhttp.GuardHTTPClient).
+// Callers supplying a custom *http.Client own connection/header timeouts,
+// while ctx governs cancellation (avoid short blanket Client.Timeout values on
+// long streaming turns).
 func WithHTTPClient(client *http.Client) Option {
 	return func(c *config) {
 		if client != nil {
@@ -67,7 +74,8 @@ func WithHTTPClient(client *http.Client) Option {
 }
 
 // WithMaxResponseBytes caps cumulative raw HTTP response body bytes read per
-// invocation. Non-positive values retain the default (64 MiB).
+// invocation. Non-positive values retain the default (64 MiB); see
+// providerhttp.CapResponseBody for the tighter HTTP error-body cap.
 func WithMaxResponseBytes(n int64) Option {
 	return func(c *config) {
 		if n > 0 {
@@ -97,11 +105,12 @@ func WithRequestOption(opts ...option.RequestOption) Option {
 
 // New constructs an env-isolated, stateless, single-attempt Invoker. Nil
 // options are ignored; ambient OPENAI_* environment variables never affect
-// routing, credentials, or headers.
-func New(opts ...Option) *Invoker {
+// routing, credentials, or headers. It returns a sanitized error (never
+// echoing credentials or raw URLs) if the base URL is invalid.
+func New(opts ...Option) (*Invoker, error) {
 	c := config{
 		baseURL:          defaultBaseURL,
-		maxResponseBytes: defaultMaxResponseBytes,
+		maxResponseBytes: providerhttp.DefaultMaxResponseBytes,
 	}
 	for _, o := range opts {
 		if o != nil {
@@ -111,10 +120,10 @@ func New(opts ...Option) *Invoker {
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL
 	}
-	httpClient := c.httpClient
-	if httpClient == nil {
-		httpClient = defaultHTTPClient()
+	if err := providerhttp.ValidateBaseURL(APIFlavor, c.baseURL); err != nil {
+		return nil, err
 	}
+	httpClient := providerhttp.GuardHTTPClient(c.httpClient)
 
 	reqOpts := make([]option.RequestOption, 0, len(c.extra)+6)
 	// First: outermost SSE keepalive filter strips data-less keepalive frames
@@ -143,7 +152,7 @@ func New(opts ...Option) *Invoker {
 	return &Invoker{
 		service: responses.NewResponseService(reqOpts...),
 		clock:   clock,
-	}
+	}, nil
 }
 
 // Invoke implements modelexec.Invoker: it validates req locally, executes at
@@ -157,9 +166,10 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 
 	params, localFail := buildParams(req)
 	if localFail != nil {
+		meta := providerhttp.DefaultFailureMetadata(session.InvocationFailureLocal)
 		return modelexec.Outcome{
 			Failure:         localFail,
-			FailureMetadata: localFailureMetadata(),
+			FailureMetadata: &meta,
 		}, nil
 	}
 
@@ -208,16 +218,7 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 
 // --- File-private state and helpers ---
 
-const (
-	defaultBaseURL = "https://api.openai.com/v1"
-	// defaultMaxResponseBytes bounds cumulative raw SSE wire bytes per invocation
-	// (64 MiB). Per-token Responses SSE delta frames carry ~200-300 bytes of JSON
-	// envelope each and terminal done/completed events repeat the full output, so
-	// 64 MiB comfortably covers max-length (128k+ output token) turns while still
-	// bounding untrusted upstream traffic before commit-time payload limits run.
-	defaultMaxResponseBytes      = int64(64 << 20)
-	defaultResponseHeaderTimeout = 60 * time.Second
-)
+const defaultBaseURL = "https://api.openai.com/v1"
 
 type config struct {
 	apiKey           string
@@ -247,29 +248,13 @@ func validSessionHeaderValue(value string) bool {
 	return true
 }
 
-func defaultHTTPClient() *http.Client {
-	var transport *http.Transport
-	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
-		transport = dt.Clone()
-	} else {
-		transport = &http.Transport{}
-	}
-	transport.ResponseHeaderTimeout = defaultResponseHeaderTimeout
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errRedirectRefused
-		},
-	}
-}
-
 func responseByteLimitMiddleware(maxBytes int64) option.Middleware {
 	return func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 		res, err := next(req)
-		if err != nil || res == nil || res.Body == nil {
+		if err != nil {
 			return res, err
 		}
-		res.Body = http.MaxBytesReader(nil, res.Body, maxBytes)
+		providerhttp.CapResponseBody(res, maxBytes)
 		return res, nil
 	}
 }

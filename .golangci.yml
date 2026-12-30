@@ -618,6 +618,18 @@ linters:
           deny:
             - pkg: os
               desc: 'history mem is the process-local reference store and byte backend; it must not touch the real OS'
+        engine-adapter-kernel-providerhttp:
+          list-mode: strict
+          files:
+            - '**/engine/adapter/kernel/providerhttp/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/modelexec$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+          deny:
+            - pkg: os
+              desc: 'providerhttp is the shared kernel adapter HTTP/error helper; it must not touch the real OS'
         engine-adapter-memskill:
           list-mode: strict
           files:
@@ -1591,6 +1603,7 @@ linters:
           allow:
             - $gostd
             - github.com/anthropics/anthropic-sdk-go/v2
+            - github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp$
             - github.com/stacklok/mecatl/engine/kernel/modelexec$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
@@ -1625,6 +1638,7 @@ linters:
             - $gostd
             - github.com/openai/openai-go/v4
             - github.com/stacklok/mecatl/provider/ssefilter$
+            - github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp$
             - github.com/stacklok/mecatl/engine/kernel/modelexec$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest$
             - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$

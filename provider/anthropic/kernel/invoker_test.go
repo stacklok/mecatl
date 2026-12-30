@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +24,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
@@ -343,7 +343,7 @@ func TestClassifyStreamErrorFallbacks(t *testing.T) {
 			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown}, "anthropic-messages stream error"},
 		{"max_bytes", fmt.Errorf("read: %w", &http.MaxBytesError{Limit: 1}), session.InvocationFailureTransport,
 			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}, "anthropic-messages response exceeded byte limit"},
-		{"redirect", &url.Error{Op: "Post", URL: secret, Err: errRedirectRefused}, session.InvocationFailureTransport,
+		{"redirect", &url.Error{Op: "Post", URL: secret, Err: providerhttp.ErrRedirectRefused}, session.InvocationFailureTransport,
 			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}, "anthropic-messages redirect refused"},
 		{"unexpected_eof", &url.Error{Op: "Post", URL: secret, Err: io.ErrUnexpectedEOF}, session.InvocationFailureTransport,
 			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureUnexpectedEOF}, "anthropic-messages stream transport error"},
@@ -358,9 +358,9 @@ func TestClassifyStreamErrorFallbacks(t *testing.T) {
 		{"json_type", fmt.Errorf("decode: %w", &json.UnmarshalTypeError{Value: secret}), session.InvocationFailureTransport,
 			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionUnknown, TransportKind: modelexec.TransportFailureDecode}, "anthropic-messages stream JSON decode failed"},
 		{"local_tls", x509.HostnameError{Certificate: &x509.Certificate{}, Host: secret}, session.InvocationFailureTransport,
-			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, TransportKind: modelexec.TransportFailureTLS}, explanationLocalTLS},
+			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, TransportKind: modelexec.TransportFailureTLS}, "anthropic-messages TLS trust or hostname verification failed"},
 		{"wrapped_local_tls", &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{Cert: &x509.Certificate{}}}, session.InvocationFailureTransport,
-			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, TransportKind: modelexec.TransportFailureTLS}, explanationLocalTLS},
+			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, TransportKind: modelexec.TransportFailureTLS}, "anthropic-messages TLS trust or hostname verification failed"},
 		{"edge_tls_record_header", tls.RecordHeaderError{Msg: secret}, session.InvocationFailureTransport,
 			modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionRetryable, ProviderUnhealthy: true, TransportKind: modelexec.TransportFailureTLS}, "anthropic-messages stream transport error"},
 		{"dns", &net.DNSError{Err: "no such host", Name: secret}, session.InvocationFailureTransport,
@@ -397,41 +397,6 @@ type fakeTimeoutNetError string
 func (e fakeTimeoutNetError) Error() string { return string(e) }
 func (fakeTimeoutNetError) Timeout() bool   { return true }
 func (fakeTimeoutNetError) Temporary() bool { return false }
-
-func TestParseRetryAfter(t *testing.T) {
-	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
-	cases := []struct {
-		name   string
-		values []string
-		want   time.Duration
-	}{
-		{"absent", nil, 0},
-		{"empty", []string{""}, 0},
-		{"zero_delta", []string{"0"}, 0},
-		{"negative_delta", []string{"-5"}, 0},
-		{"positive_delta", []string{"12"}, 12 * time.Second},
-		{"duration_max_exact", []string{"9223372036"}, 9223372036 * time.Second},
-		{"duration_overflow_uint64_clamped", []string{"9223372037"}, time.Duration(math.MaxInt64)},
-		{"huge_delta_clamped", []string{"999999999999999999999"}, time.Duration(math.MaxInt64)},
-		{"future_http_date", []string{now.Add(45 * time.Second).Format(http.TimeFormat)}, 45 * time.Second},
-		{"past_http_date", []string{now.Add(-10 * time.Second).Format(http.TimeFormat)}, 0},
-		{"far_future_http_date_clamped", []string{now.AddDate(400, 0, 0).Format(http.TimeFormat)}, time.Duration(math.MaxInt64)},
-		{"malformed", []string{"soon"}, 0},
-		{"multiple_ignored", []string{"3", "4"}, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := http.Header{}
-			for _, v := range tc.values {
-				h.Add("Retry-After", v)
-			}
-			if got := parseRetryAfter(h, clock); got != tc.want {
-				t.Errorf("parseRetryAfter(%v) = %v, want %v", tc.values, got, tc.want)
-			}
-		})
-	}
-}
 
 func TestInvokerMidStreamCancellation(t *testing.T) {
 	started := make(chan struct{})
@@ -534,8 +499,8 @@ func TestInvokerResponseByteLimit(t *testing.T) {
 		inv := mustNew(t, WithAPIKey(testAPIKey), WithBaseURL("https://api.anthropic.com"), WithHTTPClient(client))
 		out := invokeOK(context.Background(), t, inv)
 		assertFailure(t, out, session.InvocationFailureInvalidRequest, modelexec.RetryDispositionPermanent, "anthropic-messages HTTP 400")
-		if got := readBytes.Load(); got > maxErrorResponseBytes+64 {
-			t.Errorf("read %d bytes from 4 MiB HTTP 400 body, want <= ~%d (1 MiB cap)", got, maxErrorResponseBytes)
+		if got := readBytes.Load(); got > providerhttp.DefaultMaxErrorResponseBytes+64 {
+			t.Errorf("read %d bytes from 4 MiB HTTP 400 body, want <= ~%d (1 MiB cap)", got, providerhttp.DefaultMaxErrorResponseBytes)
 		}
 	})
 	t.Run("under_limit_succeeds", func(t *testing.T) {

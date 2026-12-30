@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/netip"
-	"net/url"
-	"strings"
 	"time"
 
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -104,22 +102,19 @@ func WithAPIKey(key string) Option {
 
 // WithBaseURL sets the Anthropic API base URL (the SDK appends "/v1/messages").
 // When empty, New defaults explicitly to "https://api.anthropic.com" without
-// reading ANTHROPIC_BASE_URL. Only https URLs, and http URLs for loopback
-// hosts, are accepted; userinfo, query, and fragment are rejected. An invalid
-// URL causes New to return an error.
+// reading ANTHROPIC_BASE_URL. An invalid URL causes New to return an error; see
+// providerhttp.ValidateBaseURL for the accepted forms.
 func WithBaseURL(baseURL string) Option {
 	return func(c *config) { c.baseURL = baseURL }
 }
 
 // WithHTTPClient sets the *http.Client used by the SDK. When nil or omitted,
-// New installs a cloned default transport with a 60s ResponseHeaderTimeout and
-// a CheckRedirect policy that refuses all redirects so X-Api-Key is never
-// forwarded. When client is non-nil and client.CheckRedirect is nil, New
-// shallow-copies *client and installs the same redirect-refusal policy without
-// mutating client; an explicit client.CheckRedirect is preserved as supplied.
-// Callers supplying a custom *http.Client own connection/header timeouts, while
-// ctx governs cancellation (avoid short blanket Client.Timeout values on long
-// streaming turns).
+// New installs a default client that refuses redirects so X-Api-Key is never
+// forwarded; a supplied client is guarded without mutation unless it sets its
+// own CheckRedirect (see providerhttp.GuardHTTPClient, including the
+// X-Api-Key forwarding caveat). Callers supplying a custom *http.Client own
+// connection/header timeouts, while ctx governs cancellation (avoid short
+// blanket Client.Timeout values on long streaming turns).
 func WithHTTPClient(client *http.Client) Option {
 	return func(c *config) {
 		if client != nil {
@@ -129,7 +124,8 @@ func WithHTTPClient(client *http.Client) Option {
 }
 
 // WithMaxResponseBytes caps cumulative raw HTTP response body bytes read per
-// invocation. Non-positive values retain the default (64 MiB).
+// invocation. Non-positive values retain the default (64 MiB); see
+// providerhttp.CapResponseBody for the tighter HTTP error-body cap.
 func WithMaxResponseBytes(n int64) Option {
 	return func(c *config) {
 		if n > 0 {
@@ -191,7 +187,7 @@ func WithThinkingPrefixMismatch(behavior ThinkingPrefixMismatchBehavior) Option 
 func New(opts ...Option) (*Invoker, error) {
 	c := config{
 		baseURL:            defaultBaseURL,
-		maxResponseBytes:   defaultMaxResponseBytes,
+		maxResponseBytes:   providerhttp.DefaultMaxResponseBytes,
 		promptCacheEnabled: true,
 		promptCacheTTL:     PromptCacheTTL1h,
 	}
@@ -203,7 +199,7 @@ func New(opts ...Option) (*Invoker, error) {
 	if c.baseURL == "" {
 		c.baseURL = defaultBaseURL
 	}
-	if err := validateBaseURL(c.baseURL); err != nil {
+	if err := providerhttp.ValidateBaseURL(APIFlavor, c.baseURL); err != nil {
 		return nil, err
 	}
 	if c.promptCacheEnabled && !validPromptCacheTTL(c.promptCacheTTL) {
@@ -213,16 +209,7 @@ func New(opts ...Option) (*Invoker, error) {
 		return nil, errors.New("anthropic-messages unsupported thinking prefix mismatch behavior")
 	}
 
-	var httpClient *http.Client
-	if c.httpClient == nil {
-		httpClient = defaultHTTPClient()
-	} else if c.httpClient.CheckRedirect == nil {
-		cloned := *c.httpClient
-		cloned.CheckRedirect = refuseRedirects
-		httpClient = &cloned
-	} else {
-		httpClient = c.httpClient
-	}
+	httpClient := providerhttp.GuardHTTPClient(c.httpClient)
 
 	reqOpts := make([]option.RequestOption, 0, len(c.extra)+8)
 	// Caps raw response body bytes via http.MaxBytesReader before error decoding
@@ -321,7 +308,7 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		return modelexec.Outcome{Failure: fail, FailureMetadata: meta, Usage: tr.usageReport()}, nil
 	}
 	return modelexec.Outcome{
-		Failure: newObservedFailure(
+		Failure: providerhttp.NewObservedFailure(
 			session.InvocationFailureTransport,
 			"anthropic-messages stream ended without message_stop",
 			tr.messageID,
@@ -340,11 +327,6 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 const (
 	defaultBaseURL   = "https://api.anthropic.com"
 	anthropicVersion = "2023-06-01"
-	// defaultMaxResponseBytes bounds cumulative raw SSE wire bytes per invocation
-	// (64 MiB), covering max-length turns while still bounding untrusted upstream
-	// traffic before commit-time payload limits run.
-	defaultMaxResponseBytes      = int64(64 << 20)
-	defaultResponseHeaderTimeout = 60 * time.Second
 )
 
 type config struct {
@@ -379,50 +361,11 @@ func validSessionHeaderValue(value string) bool {
 }
 
 func localOutcome(fail *session.InvocationFailure) modelexec.Outcome {
+	meta := providerhttp.DefaultFailureMetadata(session.InvocationFailureLocal)
 	return modelexec.Outcome{
 		Failure:         fail,
-		FailureMetadata: localFailureMetadata(),
+		FailureMetadata: &meta,
 	}
-}
-
-// validateBaseURL accepts https for any host and http only for loopback hosts,
-// so X-Api-Key is never sent in cleartext off-host. Errors never echo the URL,
-// which may carry credentials.
-func validateBaseURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return errors.New("anthropic-messages base URL is invalid")
-	}
-	host := u.Hostname()
-	switch {
-	case host == "":
-		return errors.New("anthropic-messages base URL requires a host")
-	case u.User != nil:
-		return errors.New("anthropic-messages base URL must not contain credentials")
-	case u.RawQuery != "" || u.ForceQuery:
-		return errors.New("anthropic-messages base URL must not contain a query")
-	case u.Fragment != "" || u.RawFragment != "":
-		return errors.New("anthropic-messages base URL must not contain a fragment")
-	}
-	switch u.Scheme {
-	case "https":
-		return nil
-	case "http":
-		if isLoopbackHost(host) {
-			return nil
-		}
-		return errors.New("anthropic-messages base URL must use https for non-loopback hosts")
-	default:
-		return errors.New("anthropic-messages base URL scheme must be https")
-	}
-}
-
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.IsLoopback()
 }
 
 func validPromptCacheTTL(ttl PromptCacheTTL) bool {
@@ -443,37 +386,13 @@ func validPrefixMismatch(b ThinkingPrefixMismatchBehavior) bool {
 	}
 }
 
-func refuseRedirects(*http.Request, []*http.Request) error {
-	return errRedirectRefused
-}
-
-func defaultHTTPClient() *http.Client {
-	var transport *http.Transport
-	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
-		transport = dt.Clone()
-	} else {
-		transport = &http.Transport{}
-	}
-	transport.ResponseHeaderTimeout = defaultResponseHeaderTimeout
-	return &http.Client{
-		Transport:     transport,
-		CheckRedirect: refuseRedirects,
-	}
-}
-
-const maxErrorResponseBytes = int64(1 << 20)
-
 func responseByteLimitMiddleware(maxBytes int64) option.Middleware {
 	return func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 		res, err := next(req)
-		if err != nil || res == nil || res.Body == nil {
+		if err != nil {
 			return res, err
 		}
-		limit := maxBytes
-		if res.StatusCode >= http.StatusBadRequest {
-			limit = min(limit, maxErrorResponseBytes)
-		}
-		res.Body = http.MaxBytesReader(nil, res.Body, limit)
+		providerhttp.CapResponseBody(res, maxBytes)
 		return res, nil
 	}
 }

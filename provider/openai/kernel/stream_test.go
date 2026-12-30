@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,15 +19,19 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	oai "github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/packages/ssestream"
 	"github.com/openai/openai-go/v4/responses"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
+
+// explanationLocalTLS pins the adapter-prefixed fixed text providerhttp emits
+// for local TLS trust or hostname misconfiguration.
+const explanationLocalTLS = "openai-responses TLS trust or hostname verification failed"
 
 func translateSSEFixture(r io.Reader, model string, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
 	tr := newStreamTranslator(model)
@@ -640,30 +643,6 @@ func TestMapUsage(t *testing.T) {
 	})
 }
 
-func TestSanitizeCorrelationID(t *testing.T) {
-	valid := []string{"resp_123", "req-abc.def_01", strings.Repeat("a", maxCorrelationIDBytes)}
-	for _, id := range valid {
-		if got := sanitizeCorrelationID(id); got != id {
-			t.Errorf("sanitizeCorrelationID(%q) = %q, want unchanged", id, got)
-		}
-	}
-	invalid := []string{
-		"",
-		strings.Repeat("a", maxCorrelationIDBytes+1),
-		"resp with space",
-		"resp\ninjection",
-		"resp\x00null",
-		"resp/slash",
-		"resp:colon",
-		"resp_日本語",
-	}
-	for _, id := range invalid {
-		if got := sanitizeCorrelationID(id); got != "" {
-			t.Errorf("sanitizeCorrelationID(%q) = %q, want empty", id, got)
-		}
-	}
-}
-
 type fakeTimeoutErr struct{ timeout bool }
 
 func (fakeTimeoutErr) Error() string   { return "secret-url https://example.com/?token=leak" }
@@ -703,7 +682,7 @@ func TestClassifyStreamError(t *testing.T) {
 		},
 		{
 			name:      "redirect_refused",
-			err:       &url.Error{Op: "Post", URL: "https://example.test?token=leak", Err: errRedirectRefused},
+			err:       &url.Error{Op: "Post", URL: "https://example.test?token=leak", Err: providerhttp.ErrRedirectRefused},
 			respID:    "resp_redir",
 			wantClass: session.InvocationFailureTransport,
 			wantExpl:  "openai-responses redirect refused",
@@ -1129,47 +1108,6 @@ func TestInBandProviderErrorClassificationAndOverflowPhrases(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestParseRetryAfter(t *testing.T) {
-	fixedNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	nowFn := func() time.Time { return fixedNow }
-
-	cases := []struct {
-		name   string
-		values []string
-		want   time.Duration
-	}{
-		{"absent", nil, 0},
-		{"empty", []string{""}, 0},
-		{"whitespace", []string{"   "}, 0},
-		{"zero_seconds", []string{"0"}, 0},
-		{"delay_seconds", []string{" 120 "}, 120 * time.Second},
-		{"signed_plus_rejected", []string{"+5"}, 0},
-		{"negative_rejected", []string{"-5"}, 0},
-		{"float_rejected", []string{"1.5"}, 0},
-		{"duration_overflow_saturates", []string{"9223372037"}, time.Duration(math.MaxInt64)},
-		{"uint64_overflow_saturates", []string{"999999999999999999999999999"}, time.Duration(math.MaxInt64)},
-		{"overflow_digits_with_trailing_junk_rejected", []string{"999999999999999999999999999abc"}, 0},
-		{"http_date_future", []string{fixedNow.Add(90 * time.Second).Format(http.TimeFormat)}, 90 * time.Second},
-		{"http_date_equal", []string{fixedNow.Format(http.TimeFormat)}, 0},
-		{"http_date_past", []string{fixedNow.Add(-10 * time.Second).Format(http.TimeFormat)}, 0},
-		{"http_date_far_future_saturates", []string{"Fri, 18 Dec 2500 12:00:00 GMT"}, time.Duration(math.MaxInt64)},
-		{"malformed", []string{"soon"}, 0},
-		{"multiple_headers_ignored", []string{"5", "10"}, 0},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := http.Header{}
-			for _, v := range tc.values {
-				h.Add("Retry-After", v)
-			}
-			if got := parseRetryAfter(h, nowFn); got != tc.want {
-				t.Errorf("parseRetryAfter(%v) = %v, want %v", tc.values, got, tc.want)
-			}
-		})
-	}
 }
 
 func assertInt64Ptr(t *testing.T, name string, got *int64, want int64) {

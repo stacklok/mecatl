@@ -7,6 +7,7 @@ import (
 
 	"github.com/openai/openai-go/v4/responses"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
@@ -15,7 +16,7 @@ import (
 
 func buildModelResponse(resp responses.Response, respID string, incomplete bool) (*session.ModelResponse, *session.InvocationFailure) {
 	if len(resp.Output) > maxResponseOutputItems {
-		return nil, newObservedFailure(
+		return nil, providerhttp.NewObservedFailure(
 			session.InvocationFailureOther,
 			"openai-responses response exceeded output item limit",
 			respID,
@@ -65,7 +66,7 @@ func buildModelResponse(resp responses.Response, respID string, incomplete bool)
 		Terminal:           terminal,
 		ProviderStopReason: &stopReason,
 		Items:              items,
-		Evidence:           correlationEvidence(respID),
+		Evidence:           providerhttp.CorrelationEvidence(respID),
 	}
 	return mr, nil
 }
@@ -134,7 +135,7 @@ func extractFunctionCallItem(outItem responses.ResponseOutputItemUnion, respID s
 		return session.ResponseItem{}, false, nil
 	}
 	if !utf8.ValidString(outItem.CallID) || !utf8.ValidString(outItem.Name) {
-		return session.ResponseItem{}, false, newObservedFailure(
+		return session.ResponseItem{}, false, providerhttp.NewObservedFailure(
 			session.InvocationFailureOther,
 			"openai-responses response contained invalid tool call UTF-8",
 			respID,
@@ -144,7 +145,7 @@ func extractFunctionCallItem(outItem responses.ResponseOutputItemUnion, respID s
 	// correlate and replay function_call / function_call_output on subsequent
 	// turns, so accepting them would commit an un-replayable turn to history.
 	if outItem.CallID == "" || outItem.Name == "" {
-		return session.ResponseItem{}, false, newObservedFailure(
+		return session.ResponseItem{}, false, providerhttp.NewObservedFailure(
 			session.InvocationFailureOther,
 			"openai-responses response contained tool call without call ID or name",
 			respID,
@@ -154,7 +155,7 @@ func extractFunctionCallItem(outItem responses.ResponseOutputItemUnion, respID s
 		*seenCallIDs = make(map[string]struct{})
 	}
 	if _, dup := (*seenCallIDs)[outItem.CallID]; dup {
-		return session.ResponseItem{}, false, newObservedFailure(
+		return session.ResponseItem{}, false, providerhttp.NewObservedFailure(
 			session.InvocationFailureOther,
 			"openai-responses response contained duplicate tool call ID",
 			respID,
@@ -203,7 +204,7 @@ func responseTerminal(resp responses.Response, incomplete, hasOutput, hasRefusal
 
 func extractMessageItems(item responses.ResponseOutputItemUnion, respID string) ([]session.ResponseItem, bool, bool, *session.InvocationFailure) {
 	if len(item.Content) > maxResponseContentParts {
-		return nil, false, false, newObservedFailure(
+		return nil, false, false, providerhttp.NewObservedFailure(
 			session.InvocationFailureOther,
 			"openai-responses response exceeded content part limit",
 			respID,
@@ -232,7 +233,7 @@ func extractMessageItems(item responses.ResponseOutputItemUnion, respID string) 
 		switch c.Type {
 		case "output_text":
 			if !utf8.ValidString(c.Text) {
-				return nil, false, false, newObservedFailure(
+				return nil, false, false, providerhttp.NewObservedFailure(
 					session.InvocationFailureOther,
 					"openai-responses response contained invalid text UTF-8",
 					respID,
@@ -248,7 +249,7 @@ func extractMessageItems(item responses.ResponseOutputItemUnion, respID string) 
 
 		case "refusal":
 			if !utf8.ValidString(c.Refusal) {
-				return nil, false, false, newObservedFailure(
+				return nil, false, false, providerhttp.NewObservedFailure(
 					session.InvocationFailureOther,
 					"openai-responses response contained invalid refusal UTF-8",
 					respID,
@@ -271,7 +272,7 @@ func extractReasoningItem(item responses.ResponseOutputItemUnion, respID string)
 	r := item.AsReasoning()
 	total := len(r.Summary) + len(r.Content)
 	if total > maxResponseContentParts {
-		return session.ResponseItem{}, false, newObservedFailure(
+		return session.ResponseItem{}, false, providerhttp.NewObservedFailure(
 			session.InvocationFailureOther,
 			"openai-responses response exceeded reasoning part limit",
 			respID,
@@ -290,7 +291,7 @@ func extractReasoningItem(item responses.ResponseOutputItemUnion, respID string)
 			continue
 		}
 		if !utf8.ValidString(raw) {
-			return session.ResponseItem{}, false, newObservedFailure(
+			return session.ResponseItem{}, false, providerhttp.NewObservedFailure(
 				session.InvocationFailureOther,
 				"openai-responses response contained invalid reasoning UTF-8",
 				respID,

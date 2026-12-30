@@ -139,7 +139,7 @@ repository root:
 ```sh
 go -C engine test ./kernel/session ./kernel/modelrequest -run 'Usage|Example'
 go -C engine test -race ./kernel/modelresilience ./kernel/sessionruntime
-cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/...
+cd engine && go test -race ./id ./kernel/... ./arch ./adapter/history/... ./adapter/kernel/...
 ```
 
 ## Provisional provider adapters and live smoke tests

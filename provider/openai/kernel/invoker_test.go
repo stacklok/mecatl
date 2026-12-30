@@ -3,7 +3,9 @@ package kernel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +28,15 @@ func newTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+func mustNew(t *testing.T, opts ...Option) *Invoker {
+	t.Helper()
+	inv, err := New(opts...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return inv
 }
 
 func TestInvokerStreamingSuccessAndKeepalive(t *testing.T) {
@@ -63,7 +74,7 @@ func TestInvokerStreamingSuccessAndKeepalive(t *testing.T) {
 		}
 	})
 
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -121,7 +132,7 @@ func TestInvokerLocalValidationMakesZeroHTTPRequests(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey("sk-test"),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -195,6 +206,14 @@ func TestInvokerSingleAttemptHTTPErrorsAndCredentialNonLeakage(t *testing.T) {
 			wantClass: session.InvocationFailureAuth,
 			wantExpl:  "openai-responses HTTP 403",
 			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, HTTPStatus: 403},
+		},
+		{
+			name:      "http_402_payment_required_quota",
+			status:    http.StatusPaymentRequired,
+			body:      fmt.Sprintf(`{"error":{"message":"pay up %s"}}`, bodyCanary),
+			wantClass: session.InvocationFailureQuota,
+			wantExpl:  "openai-responses HTTP 402",
+			wantMeta:  modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, ProviderUnhealthy: false, HTTPStatus: 402},
 		},
 		{
 			name:      "http_404_not_found",
@@ -386,7 +405,7 @@ func TestInvokerSingleAttemptHTTPErrorsAndCredentialNonLeakage(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			})
 
-			inv := New(
+			inv := mustNew(t,
 				WithAPIKey(apiKey),
 				WithBaseURL(srv.URL+"/v1"),
 				WithHTTPClient(srv.Client()),
@@ -455,7 +474,7 @@ func TestInvokerMidStreamCancellation(t *testing.T) {
 		close(released)
 	})
 
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey("sk-sentinel-never-leak-9f8e7d"),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -509,7 +528,7 @@ func TestInvokerHTTPClientTimeoutVsCallerContext(t *testing.T) {
 		client := srv.Client()
 		client.Timeout = 40 * time.Millisecond
 
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-sentinel-never-leak-9f8e7d"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(client),
@@ -547,7 +566,7 @@ func TestInvokerHTTPClientTimeoutVsCallerContext(t *testing.T) {
 		})
 		t.Cleanup(func() { close(unblock) })
 
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -572,7 +591,7 @@ func TestInvokerHTTPClientTimeoutVsCallerContext(t *testing.T) {
 			hits.Add(1)
 			w.WriteHeader(http.StatusOK)
 		})
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -601,7 +620,7 @@ func TestInvokerTruncatedEOFOverHTTP(t *testing.T) {
 		_, _ = w.Write([]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"output_index\":0,\"content_index\":0,\"delta\":\"partial\"}\n\n"))
 	})
 
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey("sk-test"),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -652,7 +671,7 @@ func TestInvokerResponseByteLimit(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			})
 
-			inv := New(
+			inv := mustNew(t,
 				WithAPIKey("sk-test"),
 				WithBaseURL(srv.URL+"/v1"),
 				WithHTTPClient(srv.Client()),
@@ -683,7 +702,7 @@ func TestInvokerResponseByteLimit(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte(body))
 		})
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -709,7 +728,7 @@ func TestInvokerDefaultClientRefusesRedirect(t *testing.T) {
 	})
 
 	// Deliberately omit WithHTTPClient so Invoker uses its default redirect-refusing client.
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey("sk-sentinel-never-leak-9f8e7d"),
 		WithBaseURL(redirector.URL+"/v1"),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
@@ -734,6 +753,195 @@ func TestInvokerDefaultClientRefusesRedirect(t *testing.T) {
 	}
 }
 
+func TestNewBaseURLValidation(t *testing.T) {
+	const apiKey = "sk-sentinel-never-leak-9f8e7d"
+
+	invalid := []struct {
+		name string
+		url  string
+		leak string
+	}{
+		{"bad_scheme", "ftp://leak-host.example/v1", "leak-host"},
+		{"unparsable", "http://[::1", "::1"},
+		{"missing_host", "https:///v1", ""},
+		{"http_non_loopback", "http://leak-host.example/v1", "leak-host"},
+		{"userinfo", "https://user:url-secret-77@leak-host.example/v1", "url-secret-77"},
+		{"query", "https://leak-host.example/v1?token=url-secret-77", "url-secret-77"},
+		{"fragment", "https://leak-host.example/v1#url-secret-77", "url-secret-77"},
+		{"bare_fragment", "https://leak-host.example/v1#", "leak-host"},
+	}
+	for _, tc := range invalid {
+		t.Run("rejects_"+tc.name, func(t *testing.T) {
+			inv, err := New(WithAPIKey(apiKey), WithBaseURL(tc.url))
+			if err == nil || inv != nil {
+				t.Fatalf("New = (%v, %v), want (nil, error)", inv, err)
+			}
+			for _, leak := range []string{apiKey, "never-leak-9f8e7d", tc.url, tc.leak} {
+				if leak != "" && strings.Contains(err.Error(), leak) {
+					t.Errorf("error %q leaked %q", err, leak)
+				}
+			}
+			if !strings.HasPrefix(err.Error(), APIFlavor+" ") {
+				t.Errorf("error %q lacks %q prefix", err, APIFlavor)
+			}
+		})
+	}
+
+	valid := map[string]string{
+		"omitted":      "",
+		"default":      defaultBaseURL,
+		"https":        "https://gateway.example.test/v1",
+		"loopback_v4":  "http://127.0.0.1:8080/v1",
+		"loopback_v6":  "http://[::1]:8080/v1",
+		"localhost":    "http://localhost:8080/v1",
+		"https_custom": "https://gateway.example.test:8443/openai/v1",
+	}
+	for name, u := range valid {
+		t.Run("accepts_"+name, func(t *testing.T) {
+			opts := []Option{WithAPIKey(apiKey)}
+			if name != "omitted" {
+				opts = append(opts, WithBaseURL(u))
+			}
+			if inv, err := New(opts...); err != nil || inv == nil {
+				t.Fatalf("New = (%v, %v), want invoker", inv, err)
+			}
+		})
+	}
+	t.Run("accepts_explicit_empty", func(t *testing.T) {
+		if inv, err := New(WithBaseURL("")); err != nil || inv == nil {
+			t.Fatalf("New = (%v, %v), want invoker", inv, err)
+		}
+	})
+}
+
+func TestInvokerCustomClientRedirectPolicy(t *testing.T) {
+	newRedirectFixture := func(t *testing.T) (redirectorURL string, targetHits *atomic.Int32) {
+		t.Helper()
+		targetHits = new(atomic.Int32)
+		target := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			targetHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		})
+		redirector := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+"/v1/responses", http.StatusFound)
+		})
+		return redirector.URL, targetHits
+	}
+
+	t.Run("nil_check_redirect_refuses_without_mutating_caller", func(t *testing.T) {
+		redirectorURL, targetHits := newRedirectFixture(t)
+		client := &http.Client{}
+		inv := mustNew(t,
+			WithAPIKey("sk-sentinel-never-leak-9f8e7d"),
+			WithBaseURL(redirectorURL+"/v1"),
+			WithHTTPClient(client),
+			WithRequestOption(option.WithUnsafeAllowHTTP()),
+		)
+		out, err := inv.Invoke(context.Background(), buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"}), nil)
+		if err != nil {
+			t.Fatalf("Invoke err = %v, want Failure outcome", err)
+		}
+		if client.CheckRedirect != nil {
+			t.Fatal("caller's *http.Client.CheckRedirect was mutated")
+		}
+		if targetHits.Load() != 0 {
+			t.Fatalf("redirect target received %d hits, want 0", targetHits.Load())
+		}
+		if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
+			t.Fatalf("expected InvocationFailureTransport, got %+v", out)
+		}
+		if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses redirect refused" {
+			t.Errorf("Explanation = %v", out.Failure.Explanation)
+		}
+	})
+
+	t.Run("explicit_check_redirect_preserved", func(t *testing.T) {
+		redirectorURL, targetHits := newRedirectFixture(t)
+		errCustom := errors.New("custom redirect policy")
+		var calls atomic.Int32
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			calls.Add(1)
+			return errCustom
+		}}
+		inv := mustNew(t,
+			WithAPIKey("sk-test"),
+			WithBaseURL(redirectorURL+"/v1"),
+			WithHTTPClient(client),
+			WithRequestOption(option.WithUnsafeAllowHTTP()),
+		)
+		out, err := inv.Invoke(context.Background(), buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"}), nil)
+		if err != nil {
+			t.Fatalf("Invoke err = %v, want Failure outcome", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("explicit CheckRedirect calls = %d, want 1", calls.Load())
+		}
+		if targetHits.Load() != 0 {
+			t.Fatalf("redirect target received %d hits, want 0", targetHits.Load())
+		}
+		if out.Failure == nil || out.Failure.Explanation == nil || *out.Failure.Explanation == "openai-responses redirect refused" {
+			t.Fatalf("Failure = %+v, want the explicit policy to replace default refusal", out.Failure)
+		}
+	})
+}
+
+// countingBody counts raw response body bytes read beneath the adapter's
+// response cap.
+type countingBody struct {
+	io.ReadCloser
+	n *atomic.Int64
+}
+
+func (b countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n.Add(int64(n))
+	return n, err
+}
+
+func TestInvokerHTTPErrorBodyCappedAtOneMiB(t *testing.T) {
+	const errorCap = 1 << 20
+	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(strings.Repeat("a", 4*errorCap)))
+	})
+	var read atomic.Int64
+	// WithRequestOption middleware runs inside the adapter's response cap, so it
+	// observes raw bytes pulled from the wire. (openai-go swaps in its own
+	// loopback transport for http:// fixtures, so a custom Transport cannot.)
+	countRaw := func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		res, err := next(req)
+		if err == nil && res != nil && res.Body != nil {
+			res.Body = countingBody{ReadCloser: res.Body, n: &read}
+		}
+		return res, err
+	}
+	inv := mustNew(t,
+		WithAPIKey("sk-test"),
+		WithBaseURL(srv.URL+"/v1"),
+		WithHTTPClient(srv.Client()),
+		WithRequestOption(option.WithUnsafeAllowHTTP(), option.WithMiddleware(countRaw)),
+	)
+
+	out, err := inv.Invoke(context.Background(), buildTestRequest(t, requestFixtureConfig{model: "gpt-4.1-mini"}), nil)
+	if err != nil {
+		t.Fatalf("Invoke err = %v, want Failure outcome", err)
+	}
+	if out.Failure == nil || out.Failure.Class != session.InvocationFailureTransport {
+		t.Fatalf("expected InvocationFailureTransport, got %+v", out)
+	}
+	if out.FailureMetadata == nil || *out.FailureMetadata != (modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent, ProviderUnhealthy: false}) {
+		t.Fatalf("FailureMetadata = %+v, want permanent/healthy", out.FailureMetadata)
+	}
+	if out.Failure.Explanation == nil || *out.Failure.Explanation != "openai-responses response exceeded byte limit" {
+		t.Errorf("Explanation = %v", out.Failure.Explanation)
+	}
+	// http.MaxBytesReader reads one byte past its limit to detect overflow.
+	if got := read.Load(); got < errorCap || got > errorCap+1 {
+		t.Errorf("raw bytes read = %d, want about %d", got, errorCap)
+	}
+}
+
 func TestInvokerLoopbackSSEFailureAndUntrustedTLS(t *testing.T) {
 	t.Run("loopback_sse_error_event", func(t *testing.T) {
 		const canary = "secret-sse-canary-881"
@@ -741,7 +949,7 @@ func TestInvokerLoopbackSSEFailureAndUntrustedTLS(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprintf(w, "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"boom %s\"}\n\n", canary)
 		})
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -771,7 +979,7 @@ func TestInvokerLoopbackSSEFailureAndUntrustedTLS(t *testing.T) {
 		t.Cleanup(tlsSrv.Close)
 
 		// Default HTTP client does not trust httptest's self-signed certificate.
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(tlsSrv.URL+"/v1"),
 		)
@@ -816,7 +1024,7 @@ func TestInvokerAmbientEnvIsolation(t *testing.T) {
 		_, _ = w.Write([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_env\",\"status\":\"completed\",\"output\":[{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"clean\"}]}]}}\n\n"))
 	})
 
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey(""),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -847,7 +1055,7 @@ func TestInvokerConcurrentInvoke(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":0,\"response\":{\"id\":\"resp_%s\",\"status\":\"completed\",\"output\":[{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"reply-%s\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n", model, model)
 	})
 
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey("sk-concurrent"),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -909,7 +1117,7 @@ func TestInvokerSessionIDHeader(t *testing.T) {
 		completedSSE(w)
 	})
 	newInv := func(extra ...option.RequestOption) *Invoker {
-		return New(
+		return mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
