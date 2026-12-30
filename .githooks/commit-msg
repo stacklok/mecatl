@@ -1,0 +1,32 @@
+#!/bin/sh
+# Enforce DCO Signed-off-by trailer on local commits.
+# Enable once per clone with: task hooks:install (or: git config core.hooksPath .githooks)
+set -eu
+
+if [ "$#" -lt 1 ] || [ ! -f "$1" ]; then
+  echo "commit-msg: missing commit message file argument" >&2
+  exit 1
+fi
+
+# Allow merge commits (git merge has no -s/--signoff flag; DCO exempts merges).
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+if git interpret-trailers --parse "$1" |
+  grep -Eq '^Signed-off-by: [^[:space:]<][^<]* <[^[:space:]<>@]+@[^[:space:]<>@]+>$'; then
+  exit 0
+fi
+
+cat >&2 <<'EOF'
+commit-msg: missing DCO sign-off trailer (Signed-off-by: Name <email>).
+
+Re-run with -s / --signoff:
+  git commit -s ...
+
+Or amend an existing commit:
+  git commit --amend --no-edit --signoff
+
+See CONTRIBUTING.md for DCO details.
+EOF
+exit 1

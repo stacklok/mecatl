@@ -92,7 +92,8 @@ explain how parts fit together, read the chapter for that area from
 - Shell is POSIX `/bin/sh`. For `gh`, put multiline Markdown in a scratch file and
   use `--body-file`; don't build Markdown with Bash-only syntax, `eval`, or command
   substitution.
-- Stage explicit paths, never `git add -A`. End commits with `Co-Authored-By`.
+- Stage explicit paths, never `git add -A`. Sign off every commit for DCO
+  (`git commit -s` / `Signed-off-by`) and end commits with `Co-Authored-By`.
   Humans alone merge PRs.
 - Generated files change only via `task generate`, never by hand.
 - `docs/drafts/` holds proposals and work records, not current behavior; don't rely

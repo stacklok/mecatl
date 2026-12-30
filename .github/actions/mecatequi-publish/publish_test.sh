@@ -158,10 +158,12 @@ test_normal_path_allowed() {
     EXIT_CLASS=clean \
     PATCH_PATH="${work}/run.patch" \
     SUMMARY_PATH="${work}/summary.json"
-  if [ -e "${work}/PR_CREATED" ]; then
-    pass "patch touching a normal source path proceeds to PR creation (gate is specific)"
-  else
+  if [ ! -e "${work}/PR_CREATED" ]; then
     bad "an allowed-path patch did NOT reach PR creation (gate over-broad?)"
+  elif called "git commit -s " "${work}/calls.log"; then
+    pass "patch touching a normal source path proceeds to PR creation with DCO signoff (-s)"
+  else
+    bad "publish.sh committed without -s (DCO Signed-off-by missing)"
   fi
   rm -rf "${work}"
 }
