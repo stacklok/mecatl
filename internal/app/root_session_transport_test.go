@@ -19,6 +19,7 @@ import (
 	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
 	openaioption "github.com/openai/openai-go/v4/option"
 
+	"github.com/stacklok/mecatl/contracts/sessionaffinity"
 	agents "github.com/stacklok/mecatl/engine/adapter/agentfs"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
@@ -123,8 +124,8 @@ func TestRootSessionProviderCorrelation_Scenario2_ProviderAttemptsCarryBothIDs(t
 					t.Fatalf("provider attempts = %d, want initial plus at least one retry", len(got))
 				}
 				for i, headers := range got {
-					if headers.Get("X-Mecatl-Session-ID") != correlation.active || headers.Get(rootSessionIDHeader) != correlation.root {
-						t.Fatalf("attempt %d correlation = active %q root %q", i+1, headers.Get("X-Mecatl-Session-ID"), headers.Get(rootSessionIDHeader))
+					if headers.Get("X-Mecatl-Session-ID") != correlation.active || headers.Get(sessionaffinity.RootHeaderName) != correlation.root {
+						t.Fatalf("attempt %d correlation = active %q root %q", i+1, headers.Get("X-Mecatl-Session-ID"), headers.Get(sessionaffinity.RootHeaderName))
 					}
 				}
 			})
@@ -196,7 +197,7 @@ func TestRootSessionProviderCorrelation_Scenario2_ConcurrentProviderIsolation(t 
 						close(release[stage])
 					}
 				}
-				observed = append(observed, observedRequest{payload, req.Header.Get("X-Mecatl-Session-ID"), req.Header.Get(rootSessionIDHeader)})
+				observed = append(observed, observedRequest{payload, req.Header.Get("X-Mecatl-Session-ID"), req.Header.Get(sessionaffinity.RootHeaderName)})
 				mu.Unlock()
 				if stage >= len(release) {
 					handlerErr <- fmt.Errorf("payload %q made unexpected attempt %d", payload, stage+1)
@@ -320,9 +321,9 @@ func TestRootSessionProviderCorrelation_OpenAIEncryptedContentFallback(t *testin
 		t.Fatalf("inference requests = %d, want initial plus cleaned replay", len(captured))
 	}
 	for i, request := range captured {
-		if request.header.Get("X-Mecatl-Session-ID") != "active-session" || request.header.Get(rootSessionIDHeader) != "root-session" {
+		if request.header.Get("X-Mecatl-Session-ID") != "active-session" || request.header.Get(sessionaffinity.RootHeaderName) != "root-session" {
 			t.Errorf("inference request %d correlation = active %q root %q", i+1,
-				request.header.Get("X-Mecatl-Session-ID"), request.header.Get(rootSessionIDHeader))
+				request.header.Get("X-Mecatl-Session-ID"), request.header.Get(sessionaffinity.RootHeaderName))
 		}
 	}
 	for i, wantReasoning := range []int{1, 0} {
@@ -353,7 +354,7 @@ func TestRootSessionProviderCorrelation_Scenario2_OpenCodeRefusesRedirects(t *te
 	var active, root string
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		active = req.Header.Get("X-Mecatl-Session-ID")
-		root = req.Header.Get(rootSessionIDHeader)
+		root = req.Header.Get(sessionaffinity.RootHeaderName)
 		w.Header().Set("Location", target.URL)
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
@@ -388,7 +389,7 @@ func TestRootSessionProviderCorrelation_Scenario2_InvalidRootFailsOpen(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			var root, active string
 			base := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				root, active = req.Header.Get(rootSessionIDHeader), req.Header.Get("X-Mecatl-Session-ID")
+				root, active = req.Header.Get(sessionaffinity.RootHeaderName), req.Header.Get("X-Mecatl-Session-ID")
 				return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: http.NoBody, Request: req}, nil
 			})}
 			client := withRootSessionCorrelation(base)
@@ -397,7 +398,7 @@ func TestRootSessionProviderCorrelation_Scenario2_InvalidRootFailsOpen(t *testin
 				ctx = port.WithRootSessionID(ctx, tc.root)
 			}
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.test", nil)
-			req.Header.Set(rootSessionIDHeader, "spoofed")
+			req.Header.Set(sessionaffinity.RootHeaderName, "spoofed")
 			req.Header.Set("X-Mecatl-Session-ID", "active")
 			resp, err := client.Do(req)
 			if err != nil || resp.StatusCode != http.StatusNoContent {
@@ -406,7 +407,7 @@ func TestRootSessionProviderCorrelation_Scenario2_InvalidRootFailsOpen(t *testin
 			if root != tc.want || active != "active" {
 				t.Fatalf("headers = root %q active %q, want root %q active unchanged", root, active, tc.want)
 			}
-			if base.Transport == client.Transport || req.Header.Get(rootSessionIDHeader) != "spoofed" {
+			if base.Transport == client.Transport || req.Header.Get(sessionaffinity.RootHeaderName) != "spoofed" {
 				t.Fatal("decorator mutated shared client or request")
 			}
 		})
@@ -416,7 +417,7 @@ func TestRootSessionProviderCorrelation_Scenario2_InvalidRootFailsOpen(t *testin
 func TestRootSessionProviderCorrelation_Scenario3_LLMRouterCarriesRoot(t *testing.T) {
 	var active, root string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		active, root = req.Header.Get("X-Mecatl-Session-ID"), req.Header.Get(rootSessionIDHeader)
+		active, root = req.Header.Get("X-Mecatl-Session-ID"), req.Header.Get(sessionaffinity.RootHeaderName)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte(`event: response.created
 data: {"type":"response.created","sequence_number":0,"response":{"id":"response-router","status":"in_progress","output":[]}}
@@ -531,7 +532,7 @@ func (p correlationObservingProvider) Stream(ctx context.Context, req port.LLMRe
 func TestRootSessionProviderCorrelation_Scenario3_JevCarriesRoot(t *testing.T) {
 	var pairs [][2]string
 	srv := newJevCorrelationServer(t, func(req *http.Request) {
-		pairs = append(pairs, [2]string{req.Header.Get(rootSessionIDHeader), req.Header.Get("X-Mecatl-Session-ID")})
+		pairs = append(pairs, [2]string{req.Header.Get(sessionaffinity.RootHeaderName), req.Header.Get("X-Mecatl-Session-ID")})
 	})
 	cfg := Config{RouterBackend: routerBackendJev, TypesafeAPIKey: "secret", RouterJevBaseURL: srv.URL,
 		RouterCategories: []permconfig.RouterCategory{{Name: "small", Description: "small", Model: "model"}}}
@@ -559,7 +560,7 @@ func TestRootSessionProviderCorrelation_Scenario3_JevRefusesRedirects(t *testing
 	defer target.Close()
 	var root string
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		root = req.Header.Get(rootSessionIDHeader)
+		root = req.Header.Get(sessionaffinity.RootHeaderName)
 		w.Header().Set("Location", target.URL)
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
@@ -578,7 +579,7 @@ func TestRootSessionProviderCorrelation_Scenario3_JevRefusesRedirects(t *testing
 
 func TestRootSessionProviderCorrelation_Scenario3_JevInvalidRootFailsOpen(t *testing.T) {
 	var root string
-	srv := newJevCorrelationServer(t, func(req *http.Request) { root = req.Header.Get(rootSessionIDHeader) })
+	srv := newJevCorrelationServer(t, func(req *http.Request) { root = req.Header.Get(sessionaffinity.RootHeaderName) })
 	cfg := Config{RouterBackend: routerBackendJev, TypesafeAPIKey: "secret", RouterJevBaseURL: srv.URL,
 		RouterCategories: []permconfig.RouterCategory{{Name: "small", Description: "small", Model: "model"}}}
 	if err := prepareJevRouter(&cfg); err != nil {
@@ -726,9 +727,9 @@ func TestRootSessionProviderCorrelation_Scenario2_EveryEntryCarriesBothIDs(t *te
 			}
 			wantActive, wantRoot := active, root
 			for i, headers := range got {
-				if headers.Get("X-Mecatl-Session-ID") != wantActive || headers.Get(rootSessionIDHeader) != wantRoot {
+				if headers.Get("X-Mecatl-Session-ID") != wantActive || headers.Get(sessionaffinity.RootHeaderName) != wantRoot {
 					t.Fatalf("request %d correlation = active %q root %q, want active %q root %q",
-						i+1, headers.Get("X-Mecatl-Session-ID"), headers.Get(rootSessionIDHeader), wantActive, wantRoot)
+						i+1, headers.Get("X-Mecatl-Session-ID"), headers.Get(sessionaffinity.RootHeaderName), wantActive, wantRoot)
 				}
 			}
 		})

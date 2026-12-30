@@ -17,6 +17,7 @@ import (
 	"time"
 
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
+	"github.com/stacklok/mecatl/contracts/sessionaffinity"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
@@ -284,9 +285,9 @@ func TestOpenAICodexOptionsSurviveEveryRemint(t *testing.T) {
 			req.header.Get("X-Stainless-Retry-Count") != "0" {
 			t.Errorf("request %d lost one or more fixed request-policy values", i)
 		}
-		if req.header.Get("X-Mecatl-Session-ID") != "active-session" || req.header.Get(rootSessionIDHeader) != "root-session" {
+		if req.header.Get("X-Mecatl-Session-ID") != "active-session" || req.header.Get(sessionaffinity.RootHeaderName) != "root-session" {
 			t.Errorf("request %d correlation = active %q root %q", i,
-				req.header.Get("X-Mecatl-Session-ID"), req.header.Get(rootSessionIDHeader))
+				req.header.Get("X-Mecatl-Session-ID"), req.header.Get(sessionaffinity.RootHeaderName))
 		}
 	}
 }

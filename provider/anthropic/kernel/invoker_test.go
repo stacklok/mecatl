@@ -632,25 +632,25 @@ func TestInvokerSessionIDHeader(t *testing.T) {
 
 	t.Run("stamped_from_request_id", func(t *testing.T) {
 		h := invoke(t, modelexec.WithRequestID(context.Background(), reqID), newTestInvoker(t, srv))
-		if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != reqID.RunID().SessionID().String() {
-			t.Fatalf("%s = %v", sessionIDHeaderName, v)
+		if v := h.Values(providerhttp.SessionHeaderName); len(v) != 1 || v[0] != reqID.RunID().SessionID().String() {
+			t.Fatalf("%s = %v", providerhttp.SessionHeaderName, v)
 		}
 	})
 	t.Run("absent_without_request_id", func(t *testing.T) {
-		if v := invoke(t, context.Background(), newTestInvoker(t, srv)).Values(sessionIDHeaderName); len(v) != 0 {
-			t.Fatalf("%s = %v, want absent", sessionIDHeaderName, v)
+		if v := invoke(t, context.Background(), newTestInvoker(t, srv)).Values(providerhttp.SessionHeaderName); len(v) != 0 {
+			t.Fatalf("%s = %v, want absent", providerhttp.SessionHeaderName, v)
 		}
 	})
 	t.Run("overrides_static_header_across_calls", func(t *testing.T) {
-		inv := newTestInvoker(t, srv, WithRequestOption(option.WithHeader(sessionIDHeaderName, "static-forged")))
+		inv := newTestInvoker(t, srv, WithRequestOption(option.WithHeader(providerhttp.SessionHeaderName, "static-forged")))
 		other := testRequestID(t, "SES2222222222222222222222")
 		for _, id := range []session.ModelRequestID{reqID, other, reqID} {
 			h := invoke(t, modelexec.WithRequestID(context.Background(), id), inv)
-			if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != id.RunID().SessionID().String() {
-				t.Fatalf("%s = %v, want [%s]", sessionIDHeaderName, v, id.RunID().SessionID())
+			if v := h.Values(providerhttp.SessionHeaderName); len(v) != 1 || v[0] != id.RunID().SessionID().String() {
+				t.Fatalf("%s = %v, want [%s]", providerhttp.SessionHeaderName, v, id.RunID().SessionID())
 			}
 		}
-		if v := invoke(t, context.Background(), inv).Get(sessionIDHeaderName); v != "static-forged" {
+		if v := invoke(t, context.Background(), inv).Get(providerhttp.SessionHeaderName); v != "static-forged" {
 			t.Fatalf("static header = %q, want static-forged", v)
 		}
 	})
@@ -663,27 +663,8 @@ func TestInvokerSessionIDHeader(t *testing.T) {
 		mu.Lock()
 		h := got[len(got)-1]
 		mu.Unlock()
-		if h.Get(sessionIDHeaderName) == "" || h.Get("anthropic-beta") != "thinking-binding-controls-2026-08-01" {
+		if h.Get(providerhttp.SessionHeaderName) == "" || h.Get("anthropic-beta") != "thinking-binding-controls-2026-08-01" {
 			t.Fatalf("headers = %v", h)
 		}
 	})
-}
-
-func TestValidSessionHeaderValue(t *testing.T) {
-	for value, want := range map[string]bool{
-		"":                       false,
-		"a":                      true,
-		"a b~!":                  true,
-		strings.Repeat("a", 256): true,
-		strings.Repeat("a", 257): false,
-		" a":                     false,
-		"a ":                     false,
-		"a\x1fb":                 false,
-		"a\x7fb":                 false,
-		"a\u00e9b":               false,
-	} {
-		if got := validSessionHeaderValue(value); got != want {
-			t.Errorf("validSessionHeaderValue(%q) = %v, want %v", value, got, want)
-		}
-	}
 }

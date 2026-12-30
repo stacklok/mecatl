@@ -17,6 +17,7 @@ import (
 
 	"github.com/openai/openai-go/v4/option"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -1138,67 +1139,38 @@ func TestInvokerSessionIDHeader(t *testing.T) {
 
 	t.Run("stamped_from_request_id", func(t *testing.T) {
 		h := invoke(t, modelexec.WithRequestID(context.Background(), reqID), newInv())
-		if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != wantSID {
-			t.Fatalf("%s = %v, want [%s]", sessionIDHeaderName, v, wantSID)
+		if v := h.Values(providerhttp.SessionHeaderName); len(v) != 1 || v[0] != wantSID {
+			t.Fatalf("%s = %v, want [%s]", providerhttp.SessionHeaderName, v, wantSID)
 		}
 	})
 	t.Run("absent_without_request_id", func(t *testing.T) {
 		h := invoke(t, context.Background(), newInv())
-		if v := h.Values(sessionIDHeaderName); len(v) != 0 {
-			t.Fatalf("%s = %v, want absent", sessionIDHeaderName, v)
+		if v := h.Values(providerhttp.SessionHeaderName); len(v) != 0 {
+			t.Fatalf("%s = %v, want absent", providerhttp.SessionHeaderName, v)
 		}
 	})
 	t.Run("absent_when_request_id_cleared", func(t *testing.T) {
 		ctx := modelexec.WithRequestID(modelexec.WithRequestID(context.Background(), reqID), session.ModelRequestID{})
 		h := invoke(t, ctx, newInv())
-		if v := h.Values(sessionIDHeaderName); len(v) != 0 {
-			t.Fatalf("%s = %v, want absent", sessionIDHeaderName, v)
+		if v := h.Values(providerhttp.SessionHeaderName); len(v) != 0 {
+			t.Fatalf("%s = %v, want absent", providerhttp.SessionHeaderName, v)
 		}
 	})
 	t.Run("overrides_static_extra_header_across_calls", func(t *testing.T) {
-		extra := []option.RequestOption{option.WithHeader(sessionIDHeaderName, "static-forged")}
+		extra := []option.RequestOption{option.WithHeader(providerhttp.SessionHeaderName, "static-forged")}
 		inv := newInv(extra...)
 		other := testRequestID(t, "SES2222222222222222222222")
 		for _, id := range []session.ModelRequestID{reqID, other, reqID} {
 			h := invoke(t, modelexec.WithRequestID(context.Background(), id), inv)
 			want := id.RunID().SessionID().String()
-			if v := h.Values(sessionIDHeaderName); len(v) != 1 || v[0] != want {
-				t.Fatalf("%s = %v, want [%s]", sessionIDHeaderName, v, want)
+			if v := h.Values(providerhttp.SessionHeaderName); len(v) != 1 || v[0] != want {
+				t.Fatalf("%s = %v, want [%s]", providerhttp.SessionHeaderName, v, want)
 			}
 		}
 		// Without a request identity, the static extra option is untouched.
 		h := invoke(t, context.Background(), inv)
-		if v := h.Get(sessionIDHeaderName); v != "static-forged" {
+		if v := h.Get(providerhttp.SessionHeaderName); v != "static-forged" {
 			t.Fatalf("static header = %q, want static-forged (extra must not be mutated)", v)
 		}
 	})
-}
-
-func TestValidSessionHeaderValue(t *testing.T) {
-	cases := []struct {
-		name  string
-		value string
-		want  bool
-	}{
-		{"empty", "", false},
-		{"single", "a", true},
-		{"printable_ascii_with_inner_space", "a b~!", true},
-		{"256_bytes", strings.Repeat("a", 256), true},
-		{"257_bytes", strings.Repeat("a", 257), false},
-		{"leading_space", " a", false},
-		{"trailing_space", "a ", false},
-		{"only_space", " ", false},
-		{"control_char", "a\x1fb", false},
-		{"newline", "a\nb", false},
-		{"del", "a\x7fb", false},
-		{"non_ascii", "a\u00e9b", false},
-		{"tilde_boundary", "~", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := validSessionHeaderValue(tc.value); got != tc.want {
-				t.Errorf("validSessionHeaderValue(%q) = %v, want %v", tc.value, got, tc.want)
-			}
-		})
-	}
 }

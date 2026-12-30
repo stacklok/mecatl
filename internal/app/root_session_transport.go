@@ -9,8 +9,6 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 )
 
-const rootSessionIDHeader = "X-Mecatl-Root-Session-ID"
-
 // withRootSessionCorrelation clones client and installs the final inference
 // transport policy without changing the caller's shared client.
 func withRootSessionCorrelation(client *http.Client) *http.Client {
@@ -40,9 +38,9 @@ func rootSessionCorrelationMiddleware() openaioption.Middleware {
 		if out.Header == nil {
 			out.Header = make(http.Header)
 		}
-		out.Header.Del(rootSessionIDHeader)
+		out.Header.Del(sessionaffinity.RootHeaderName)
 		if id, ok := port.RootSessionIDFromContext(req.Context()); ok && sessionaffinity.ValidValue(string(id)) {
-			out.Header.Set(rootSessionIDHeader, string(id))
+			out.Header.Set(sessionaffinity.RootHeaderName, string(id))
 		}
 		return next(out)
 	}
@@ -65,9 +63,9 @@ func (t sessionCorrelationRoundTripper) RoundTrip(req *http.Request) (*http.Resp
 	if out.Header == nil {
 		out.Header = make(http.Header)
 	}
-	out.Header.Del(rootSessionIDHeader)
+	out.Header.Del(sessionaffinity.RootHeaderName)
 	if id, ok := port.RootSessionIDFromContext(req.Context()); ok && sessionaffinity.ValidValue(string(id)) {
-		out.Header.Set(rootSessionIDHeader, string(id))
+		out.Header.Set(sessionaffinity.RootHeaderName, string(id))
 	}
 	if t.includeActive {
 		out.Header.Del(sessionaffinity.HeaderName)

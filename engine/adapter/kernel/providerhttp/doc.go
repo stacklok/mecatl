@@ -4,7 +4,9 @@
 // so they bound and classify upstream traffic identically.
 //
 // Core entry points cover client/transport protection ([GuardHTTPClient],
-// [CapResponseBody], [ValidateBaseURL]) and failure/evidence mapping
+// [CapResponseBody], [ValidateBaseURL]), session-affinity header validation
+// ([SessionHeaderName], [RootSessionHeaderName], [MaxSessionHeaderBytes],
+// [ValidSessionHeaderValue]), and failure/evidence mapping
 // ([DefaultFailureMetadata], [ClassifyHTTPStatus], [ParseRetryAfter],
 // [ClassifyTransportError], [NewObservedFailure], [CorrelationEvidence],
 // [SafeToken]). Provider-specific envelope parsing and overrides stay in each
