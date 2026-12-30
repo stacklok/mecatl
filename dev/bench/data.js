@@ -492610,6 +492610,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798650053437,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a4c87be7073b70340b08546ae7cb455c1ba9c39a",
+          "message": "fix(ci): resolve SIGPIPE and borrowed-schedule acquire flakes (#3476) (#3479)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T10:58:30-08:00",
+          "tree_id": "fc49b2890a959175ad2350ff68d5b4f8cd7b08b4",
+          "url": "https://github.com/stacklok/mecatl/commit/a4c87be7073b70340b08546ae7cb455c1ba9c39a"
+        },
+        "date": 1798657910819,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -709373,6 +709407,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798657904135,
+  "lastUpdate": 1798657911940,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
