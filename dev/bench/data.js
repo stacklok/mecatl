@@ -546801,6 +546801,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798660645525,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97c6c3f6ce1e2deaebd96949b0441b1c697deb34",
+          "message": "chore: enforce DCO sign-off in AGENTS.md, publish.sh, and git hook (#3483)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T21:20:18Z",
+          "tree_id": "ea653976286ce2b7adffcc9b6155f60267fb7379",
+          "url": "https://github.com/stacklok/mecatl/commit/97c6c3f6ce1e2deaebd96949b0441b1c697deb34"
+        },
+        "date": 1798666384582,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13199.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12909,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680.5,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -710429,6 +710468,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798666377729,
+  "lastUpdate": 1798666385502,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
