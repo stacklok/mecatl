@@ -547198,6 +547198,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798666384582,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "13665fb8e3dcc7bd33fed9b2215fb484f63c6847",
+          "message": "feat(kernel): share session-affinity header helpers via providerhttp (#3397) (#3482)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T21:37:28Z",
+          "tree_id": "879d6a08f3dc9c2086100acebc41e42cdd67650b",
+          "url": "https://github.com/stacklok/mecatl/commit/13665fb8e3dcc7bd33fed9b2215fb484f63c6847"
+        },
+        "date": 1798667424108,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -710940,6 +710979,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798667415540,
+  "lastUpdate": 1798667425062,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
