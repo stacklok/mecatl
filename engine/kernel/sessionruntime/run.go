@@ -866,17 +866,18 @@ func halt(paused bool, err error) (bool, bool, error) { return false, paused, er
 
 // prepareNextTurn builds the next model turn's Interaction, invoking
 // Config.PrepareTurn (when configured) outside gate.Commit before composing its
-// returned authoring closure into modelexec.StepInput.Prepare.
-func (r *SessionRuntime) prepareNextTurn(run *Run, turn int) (cont, paused bool, err error) {
+// returned authoring closure into modelexec.StepInput.Prepare. A non-nil err
+// stops the turn (with paused set when closeout paused on uncertain commit).
+func (r *SessionRuntime) prepareNextTurn(run *Run, turn int) (paused bool, err error) {
 	var basePrepare func(*session.SessionCommit) error
 	if turn == 1 {
 		basePrepare = run.prepare
 	}
 	var authorFn func(*Authoring) error
 	if r.cfg.PrepareTurn != nil {
-		authorFn, cont, paused, err = r.runTurnPreparer(run, turn)
-		if !cont {
-			return false, paused, err
+		authorFn, paused, err = r.runTurnPreparer(run, turn)
+		if err != nil {
+			return paused, err
 		}
 	}
 	prepare := basePrepare
@@ -895,26 +896,26 @@ func (r *SessionRuntime) prepareNextTurn(run *Run, turn int) (cont, paused bool,
 		return r.failTurnPrepare(run, err)
 	}
 	run.it = it
-	return true, false, nil
+	return false, nil
 }
 
 // runTurnPreparer runs Config.PrepareTurn with run.ctx outside gate.Commit and
 // classifies ownership loss, reload, cancellation, or error outcomes.
-func (r *SessionRuntime) runTurnPreparer(run *Run, turn int) (func(*Authoring) error, bool, bool, error) {
+func (r *SessionRuntime) runTurnPreparer(run *Run, turn int) (authorFn func(*Authoring) error, paused bool, err error) {
 	if lost := r.handle.Context().Err(); lost != nil {
-		return nil, false, false, lost
+		return nil, false, lost
 	}
 	if r.gate.ReloadRequired() {
 		run.res.ReloadRequired = true
-		return nil, false, false, session.ErrReloadRequired
+		return nil, false, session.ErrReloadRequired
 	}
 	snap, err := r.gate.Snapshot()
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, err
 	}
 	if run.ctx.Err() != nil {
-		cont, paused, err := r.cancelTurnPrepare(run)
-		return nil, cont, paused, err
+		paused, err = r.cancelTurnPrepare(run)
+		return nil, paused, err
 	}
 
 	in := TurnPrepareInput{
@@ -923,31 +924,31 @@ func (r *SessionRuntime) runTurnPreparer(run *Run, turn int) (func(*Authoring) e
 		Turn:     turn,
 		Limits:   r.cfg.Session.Policy.PayloadLimits,
 	}
-	authorFn, err := r.cfg.PrepareTurn(run.ctx, in)
+	authorFn, err = r.cfg.PrepareTurn(run.ctx, in)
 	if lost := r.handle.Context().Err(); lost != nil {
-		return nil, false, false, cmp.Or(err, lost)
+		return nil, false, cmp.Or(err, lost)
 	}
 	if run.ctx.Err() != nil {
-		cont, paused, err := r.cancelTurnPrepare(run)
-		return nil, cont, paused, err
+		paused, err = r.cancelTurnPrepare(run)
+		return nil, paused, err
 	}
 	if err != nil {
-		cont, paused, err := r.failTurnPrepare(run, err)
-		return nil, cont, paused, err
+		paused, err = r.failTurnPrepare(run, err)
+		return nil, paused, err
 	}
-	return authorFn, true, false, nil
+	return authorFn, false, nil
 }
 
 // cancelTurnPrepare handles a canceled run.ctx before or during PrepareTurn.
-func (r *SessionRuntime) cancelTurnPrepare(run *Run) (cont, paused bool, err error) {
+func (r *SessionRuntime) cancelTurnPrepare(run *Run) (paused bool, err error) {
 	if run.acceptedRun() != (session.RunID{}) {
 		if r.gate.ShuttingDown() {
-			return false, false, resourcegroup.ErrGroupShuttingDown
+			return false, resourcegroup.ErrGroupShuttingDown
 		}
-		return halt(r.closeRunCancelled(run, nil, nil))
+		return r.closeRunCancelled(run, nil, nil)
 	}
 	_, primary := runCancelOutcome(run)
-	return false, false, primary
+	return false, primary
 }
 
 // endReasonForErr maps a non-cancellation turn-preparation or request-commit
@@ -962,14 +963,14 @@ func endReasonForErr(err error) session.RunEndedReason {
 
 // failTurnPrepare handles a non-cancellation error from PrepareTurn or
 // newInteraction; see Config.PrepareTurn.
-func (r *SessionRuntime) failTurnPrepare(run *Run, err error) (cont, paused bool, closeErr error) {
+func (r *SessionRuntime) failTurnPrepare(run *Run, err error) (paused bool, closeErr error) {
 	if run.acceptedRun() == (session.RunID{}) {
-		return false, false, err
+		return false, err
 	}
 	if errors.Is(err, resourcegroup.ErrGroupShuttingDown) && r.gate.ShuttingDown() {
-		return false, false, err
+		return false, err
 	}
-	return halt(r.closeRun(run, endReasonForErr(err), err, nil, nil))
+	return r.closeRun(run, endReasonForErr(err), err, nil, nil)
 }
 
 // driveModel prepares (when it == nil), runs, or resumes the current model
@@ -977,7 +978,7 @@ func (r *SessionRuntime) failTurnPrepare(run *Run, err error) (cont, paused bool
 // pendingCalls.
 func (r *SessionRuntime) driveModel(run *Run, retry bool) (cont, paused bool, err error) {
 	if !retry && run.it == nil {
-		if cont, paused, err := r.prepareNextTurn(run, run.res.Turns+1); !cont {
+		if paused, err := r.prepareNextTurn(run, run.res.Turns+1); err != nil {
 			return false, paused, err
 		}
 	}
