@@ -12,9 +12,10 @@ onlyBuiltDependencies:
 overrides:
   source-map-js@<1.2.2: ^1.2.2
   vite@>=8.2.0 <8.2.4: ^8.2.4
-  # GHSA-g3hv-75wg-m249: API Extractor still pins vulnerable minimatch 10.
-  # Remove this scoped override when upstream adopts a patched version.
-  "@microsoft/api-extractor>minimatch@<11.0.1": ^11.0.1
+  # GHSA-p9q2-3w37-w9wr: API Extractor's ~11.0.9 range allows vulnerable
+  # minimatch <11.0.25, reached only at build time and never shipped in the SDK.
+  # Remove this scoped override when upstream requires >=11.0.25.
+  "@microsoft/api-extractor>minimatch@<11.0.25": ^11.0.25
   # GHSA-rfgr-cjwv-66j6: semver 7.0.0-7.8.5, reached only through API Extractor
   # and its @rushstack packages at build time, never shipped in the SDK. Not
   # scoped to one parent because @rushstack/node-core-library pulls it too.
