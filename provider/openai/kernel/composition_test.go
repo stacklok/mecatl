@@ -406,7 +406,7 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}
 
 	limits, sessPolicy, histPolicy := compositionPolicies()
-	inv := New(
+	inv := mustNew(t,
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -740,7 +740,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("mgr.Load: %v", err)
 		}
 		_, sessPolicy, histPolicy := compositionPolicies()
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -800,7 +800,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("mgr.Load: %v", err)
 		}
 		_, sessPolicy, histPolicy := compositionPolicies()
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey(apiKey),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -930,7 +930,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 					t.Fatalf("mgr.Load: %v", err)
 				}
 				_, sessPolicy, histPolicy := compositionPolicies()
-				inv := New(
+				inv := mustNew(t,
 					WithAPIKey(apiKey),
 					WithBaseURL(srv.URL+"/v1"),
 					WithHTTPClient(srv.Client()),
@@ -1040,7 +1040,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}
 		_, sessPolicy, histPolicy := compositionPolicies()
 		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -1103,7 +1103,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}
 		_, sessPolicy, histPolicy := compositionPolicies()
 		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -1204,7 +1204,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		}
 		_, sessPolicy, histPolicy := compositionPolicies()
 		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -1343,7 +1343,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("mgr.Load: %v", err)
 		}
 		_, sessPolicy, histPolicy := compositionPolicies()
-		inv := New(
+		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
@@ -1457,7 +1457,7 @@ func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
 		t.Fatalf("mgr.Load: %v", err)
 	}
 	_, sessPolicy, histPolicy := compositionPolicies()
-	obs := &observingInvoker{inner: New(
+	obs := &observingInvoker{inner: mustNew(t,
 		WithAPIKey("sk-test"),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
@@ -1601,7 +1601,7 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	}
 
 	_, sessPolicy, histPolicy := compositionPolicies()
-	openai := New(
+	openai := mustNew(t,
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),

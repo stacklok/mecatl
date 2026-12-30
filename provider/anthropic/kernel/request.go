@@ -9,7 +9,6 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
-	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -76,12 +75,6 @@ func localFailure(explanation string) *session.InvocationFailure {
 	return &session.InvocationFailure{
 		Class:       session.InvocationFailureLocal,
 		Explanation: &explanation,
-	}
-}
-
-func localFailureMetadata() *modelexec.FailureMetadata {
-	return &modelexec.FailureMetadata{
-		RetryDisposition: modelexec.RetryDispositionPermanent,
 	}
 }
 

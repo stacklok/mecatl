@@ -7,6 +7,7 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/respjson"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
@@ -299,7 +300,7 @@ func (t *streamTranslator) abortProtocol() {
 }
 
 func (t *streamTranslator) abort(class session.InvocationFailureClass, explanation string, disposition modelexec.RetryDisposition) {
-	t.abortFail = newObservedFailure(class, explanation, t.messageID)
+	t.abortFail = providerhttp.NewObservedFailure(class, explanation, t.messageID)
 	t.abortMeta = &modelexec.FailureMetadata{RetryDisposition: disposition}
 }
 

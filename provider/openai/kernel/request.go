@@ -8,7 +8,6 @@ import (
 	"github.com/openai/openai-go/v4/responses"
 	"github.com/openai/openai-go/v4/shared"
 
-	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
@@ -78,12 +77,6 @@ func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *sessio
 	params.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: input}
 
 	return params, nil
-}
-
-func localFailureMetadata() *modelexec.FailureMetadata {
-	return &modelexec.FailureMetadata{
-		RetryDisposition: modelexec.RetryDispositionPermanent,
-	}
 }
 
 // --- File-private helpers ---

@@ -15,10 +15,13 @@ production entry points unchanged unless Joe explicitly approves integration.
   `provider/anthropic/kernel` (in `go.work`, so breaking `engine/kernel/*`
   changes must update them in the same PR and block `provider/openai` and
   `provider/anthropic` standalone qualification until `engine` is released).
-  Before adding a 3rd kernel provider adapter or wiring `#2667` into production
-  hosts, consolidate the shared transport/error helpers, `sessionruntime`
-  composition testkit, constructor/options parity, pre-commit settings
-  validation, and adapter-owned `PrivateReplay` selection tracked in `#3471`.
+  Shared HTTP client guards, base-URL validation, response-body caps, and
+  sanitized failure-classification helpers live in
+  `engine/adapter/kernel/providerhttp` (and `provider/{openai,anthropic}/kernel.New`
+  share `(*Invoker, error)` constructor parity). Before adding a 3rd kernel
+  provider adapter or wiring `#2667` into production hosts, consolidate the
+  remaining `#3471` items (`sessionruntime` composition testkit, options parity,
+  pre-commit settings validation, and adapter-owned `PrivateReplay` selection).
 - **Pre-production greenfield:** no production users or persisted session data
   exist yet. Evolve APIs, schemas, and persisted formats directly in place
   (updating in-repo callers such as `provider/openai/kernel` and
@@ -30,7 +33,7 @@ production entry points unchanged unless Joe explicitly approves integration.
 
 These conventions apply to `engine/kernel/` and kernel-specific changes in
 `internal/dtogen/`, `provider/anthropic/kernel/`, `provider/openai/kernel/`,
-`adapters/history/`, and `engine/adapter/history/`.
+`adapters/history/`, `engine/adapter/history/`, and `engine/adapter/kernel/`.
 
 - Put persistence DTOs, versioned schemas, generated codecs, and payload-local
   validation in the owning layer's `format` subpackage (`history/format`,

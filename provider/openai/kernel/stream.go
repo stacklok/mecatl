@@ -7,6 +7,7 @@ import (
 
 	"github.com/openai/openai-go/v4/responses"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
@@ -83,7 +84,7 @@ func (t *streamTranslator) finish() modelexec.Outcome {
 	}
 	t.done = true
 	t.outcome = modelexec.Outcome{
-		Failure: newObservedFailure(
+		Failure: providerhttp.NewObservedFailure(
 			session.InvocationFailureTransport,
 			"openai-responses stream ended without terminal event",
 			t.responseID,
@@ -124,7 +125,7 @@ func (t *streamTranslator) handleErrorEvent(ev responses.ResponseStreamEventUnio
 	}
 	class, meta := classifyInBandProviderError(fields)
 	t.outcome = modelexec.Outcome{
-		Failure: newObservedFailure(
+		Failure: providerhttp.NewObservedFailure(
 			class,
 			failedStreamExplanation("openai-responses stream error", fields.code),
 			t.responseID,
@@ -181,7 +182,7 @@ func (t *streamTranslator) handleFailedEvent(ev responses.ResponseStreamEventUni
 	}
 	class, meta := classifyInBandProviderError(fields)
 	t.outcome = modelexec.Outcome{
-		Failure: newObservedFailure(
+		Failure: providerhttp.NewObservedFailure(
 			class,
 			failedStreamExplanation("openai-responses stream failed", fields.code),
 			respID,

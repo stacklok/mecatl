@@ -17,6 +17,7 @@ import (
 	"github.com/stacklok/mecatl/engine/adapter/history/mem"
 	"github.com/stacklok/mecatl/engine/kernel/codec"
 	"github.com/stacklok/mecatl/engine/kernel/history"
+	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
 	modelrequestformat "github.com/stacklok/mecatl/engine/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/engine/kernel/session"
@@ -663,9 +664,6 @@ func TestBaseURLValidation(t *testing.T) {
 		"http://[::1]:8080",
 	} {
 		t.Run("accept_"+ok, func(t *testing.T) {
-			if err := validateBaseURL(ok); err != nil {
-				t.Errorf("validateBaseURL = %v, want nil", err)
-			}
 			mustNew(t, WithBaseURL(ok))
 		})
 	}
@@ -686,9 +684,6 @@ func TestBaseURLValidation(t *testing.T) {
 		"://bad",
 	} {
 		t.Run("reject_"+bad, func(t *testing.T) {
-			if err := validateBaseURL(bad); err == nil {
-				t.Fatalf("validateBaseURL(%q) = nil, want error", bad)
-			}
 			inv, err := New(WithBaseURL(bad), WithAPIKey("sk-secret"))
 			if err == nil || inv != nil {
 				t.Fatalf("New(%q) = (%v, %v), want (nil, error)", bad, inv, err)
@@ -715,6 +710,10 @@ func TestInvokeFailsClosedBeforeNetwork(t *testing.T) {
 		t.Fatalf("Invoke err = %v", err)
 	}
 	assertLocalFailure(t, out.Failure)
+	wantMeta := modelexec.FailureMetadata{RetryDisposition: modelexec.RetryDispositionPermanent}
+	if out.FailureMetadata == nil || *out.FailureMetadata != wantMeta {
+		t.Errorf("FailureMetadata = %+v, want %+v", out.FailureMetadata, wantMeta)
+	}
 }
 
 func TestNewTransportIsolation(t *testing.T) {

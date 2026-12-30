@@ -14,6 +14,7 @@ import (
 	sdk "github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/respjson"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
@@ -40,7 +41,7 @@ func buildModelResponse(blocks []*wireBlock, stopReason, messageID string, trans
 		}
 	}
 
-	evidence := correlationEvidence(messageID)
+	evidence := providerhttp.CorrelationEvidence(messageID)
 	if detail := transforms.detail(); detail != "" {
 		if evidence == nil {
 			evidence = &session.ObservedEvidence{}
@@ -205,7 +206,7 @@ func buildResponseItem(b *wireBlock, limit bool, messageID string) (session.Resp
 		if limit {
 			return session.ResponseItem{}, false, nil
 		}
-		return session.ResponseItem{}, false, newObservedFailure(session.InvocationFailureUpstream, explanation, messageID)
+		return session.ResponseItem{}, false, providerhttp.NewObservedFailure(session.InvocationFailureUpstream, explanation, messageID)
 	}
 	switch b.kind {
 	case blockText:

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp"
 	"github.com/stacklok/mecatl/engine/kernel/groupstorage"
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/modelrequest"
@@ -188,7 +189,7 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 	httpClient := &http.Client{
 		Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errRedirectRefused
+			return providerhttp.ErrRedirectRefused
 		},
 	}
 	defer httpClient.CloseIdleConnections()
