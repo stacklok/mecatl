@@ -103,7 +103,7 @@ func TestBuildSoulSourceDefaultOnAndDisable(t *testing.T) {
 		if src != nil {
 			t.Fatalf("buildSoulSource(Config{NoSoul:true}) = %v, want nil (soul disabled)", src)
 		}
-		asm := buildInstructionAssembler(nil, nil, src, session.InstructionTrustTierUser, nil, nil, false)
+		asm := buildInstructionAssembler(nil, nil, src, session.InstructionTrustTierUser, nil, nil, false, false)
 		if _, ok := asm.(prompt.RootAssembler); !ok {
 			t.Fatalf("with nil soul + nil memStore, buildInstructionAssembler returned %T, want a bare prompt.RootAssembler (typed-nil guard)", asm)
 		}

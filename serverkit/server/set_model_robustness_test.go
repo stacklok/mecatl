@@ -249,3 +249,58 @@ func TestSetModeAndSetModelReasoningRollbackOnSaveFailure(t *testing.T) {
 		t.Fatalf("SetMode(plan) retained reasoning: %+v", switched.Conversation.Messages[1])
 	}
 }
+
+// TestSetModeAndSetModelRollbackLiveSessionOnSaveFailure registers a live
+// session (s.runs[id].sess), so SetMode and SetModel mutate that object rather
+// than a throwaway store snapshot. A failed save must put the labels and the
+// pre-switch messages (with their reasoning) back on the live object.
+func TestSetModeAndSetModelRollbackLiveSessionOnSaveFailure(t *testing.T) {
+	ctx := context.Background()
+	probe := &modelSwitchProbe{}
+	store := &setModelSaveFailStore{Store: memstore.New()}
+	svc := modelSwitchService(t, store, probe)
+
+	sel := server.ProviderSelector{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "low"}
+	created, err := svc.CreateSessionWithProvider(ctx, session.ModeDefault, session.Limits{}, sel)
+	if err != nil {
+		t.Fatalf("CreateSessionWithProvider: %v", err)
+	}
+	live, err := store.Load(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	asst := session.NewAssistantMessage("reply", "thinking-blob", nil)
+	asst.ReasoningItemID = "rs_1"
+	live.Conversation.Messages = []session.Message{session.NewUserMessage("hi"), asst}
+	if err := store.Save(ctx, live); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	t.Cleanup(svc.RegisterLiveSessionForTest(live))
+
+	assertLive := func(step string, mode session.PermissionMode, model string) {
+		t.Helper()
+		m := live.Conversation.Messages[1]
+		if live.Mode != mode || live.ModelID != model || live.ProviderID != "openai" || live.ReasoningEffort != "low" {
+			t.Fatalf("%s: live session mode=%q selector=%s/%s/%s, want %q openai/%s/low", step, live.Mode, live.ProviderID, live.ModelID, live.ReasoningEffort, mode, model)
+		}
+		if m.Reasoning != "thinking-blob" || m.ReasoningItemID != "rs_1" {
+			t.Fatalf("%s: live assistant reasoning = %q/%q, want thinking-blob/rs_1", step, m.Reasoning, m.ReasoningItemID)
+		}
+	}
+
+	store.fail.Store(true)
+	_, err = svc.SetMode(ctx, created.ID, session.ModePlan)
+	store.fail.Store(false)
+	if !errors.Is(err, errSetModelSave) {
+		t.Fatalf("SetMode(save fail) = %v, want persist error", err)
+	}
+	assertLive("failed SetMode", session.ModeDefault, "gpt-5")
+
+	store.fail.Store(true)
+	_, err = svc.SetModel(ctx, created.ID, server.ModelSwitch{ModelID: strp("gpt-5-mini")})
+	store.fail.Store(false)
+	if !errors.Is(err, errSetModelSave) {
+		t.Fatalf("SetModel(save fail) = %v, want persist error", err)
+	}
+	assertLive("failed SetModel", session.ModeDefault, "gpt-5")
+}

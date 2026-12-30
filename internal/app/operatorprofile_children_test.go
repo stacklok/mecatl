@@ -87,7 +87,7 @@ func TestSpecialistNameContainingJudgeRetainsHarnessContext(t *testing.T) {
 	}
 
 	judge := childEngineDepsForProvider(cfg, "parallel-judge", provider, testProviderModel("m"), fixedDefaultWindow, tool.NewCatalog(), prompt.Config{}, nil)
-	if judge.OperatorProfileSource != nil || judge.Instructions != nil {
+	if judge.Instructions != nil {
 		t.Fatal("internal parallel judge inherited user-facing context")
 	}
 }

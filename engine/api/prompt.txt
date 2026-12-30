@@ -70,7 +70,6 @@ func DefaultTone() string
 func DiscoverScopes(ctx context.Context, a InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error)
 func EnvBlock(env Env) string
 func HasScopedDiscovery(a InstructionAssembler) bool
-func IsInjectedTurn0Fragment(text string) bool
 func NewDirCommandExpander(source tool.Workspace, dirs ...string) *DirCommandExpander
 func NewMultiAssembler(assemblers ...InstructionAssembler) MultiAssembler
 func NewMultiExpander(expanders ...CommandExpander) *MultiExpander
@@ -83,7 +82,7 @@ type CommandExpander interface{Expand(ctx context.Context, input string) (string
 type CommandLister interface{List(ctx context.Context) ([]Command, error)}
 type CommandPostExpansionSource interface{CommandBodyWithPost(ctx context.Context, name string) (body string, post string, found bool, err error)}
 type CommandSource interface{CommandBody(ctx context.Context, name string) (body string, found bool, err error); ListCommands(ctx context.Context) ([]Command, error)}
-type Config struct{Role string; Tone string; Safety string; CommitCoauthor *bool; Tools []tool.ToolSpec; Env Env; OperatorProfile OperatorProfileConfig; ProjectInstructionHierarchy bool; PlanApprovalUnavailable bool}
+type Config struct{Role string; Tone string; Safety string; CommitCoauthor *bool; Tools []tool.ToolSpec; Env Env; ProjectInstructionHierarchy bool; PlanApprovalUnavailable bool}
 type DirCommandExpander struct{}
 type Env struct{Cwd string; OS string; Model string; Date string; Mode string; Shell string; GitStatus string}
 type InstructionAdmitter interface{AdmitsInstruction(meta session.InstructionMeta) bool}
@@ -95,7 +94,6 @@ type MultiAssembler struct{Assemblers []InstructionAssembler}
 type MultiExpander struct{}
 type NoopExpander struct{}
 type OperatorProfileAssembler struct{Src OperatorProfileSource; HasRetrievalTools bool; MaxEntries int; MaxBytes int; MaxRunes int}
-type OperatorProfileConfig struct{Entries []tool.MemoryEntry; MaxEntries int; MaxBytes int; MaxRunes int}
 type OperatorProfileSource interface{List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)}
 type RenderedInstruction struct{Text string; Meta session.InstructionMeta}
 type RootAssembler struct{Source tool.WorkspaceReader; SourceID string; ExecPrefix session.SourcePath}

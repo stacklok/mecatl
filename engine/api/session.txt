@@ -338,6 +338,7 @@ func ForkSnapshot(c *Conversation) []Message
 func GrantTypeFromClaims(claims map[string]any) GrantType
 func IncarnationFingerprint(inc IncarnationID, id SessionID, owner *Principal) string
 func IsGenuineUserPrompt(m Message) bool
+func IsHarnessInstruction(m Message) bool
 func IsSynthesisedSummary(text string) bool
 func LegacyIncarnationID(id SessionID, createdAtUnixNano int64, owner *Principal) IncarnationID
 func NetworkCorrelationDigest(kind string, value string) (string, bool)

@@ -472,9 +472,9 @@ data: {"type":"session.init","seq":1}
 ```
 
 The route has no request body. It persists failed-step retry intent before
-launch and adds no user message. Persisted conversation/tool state is reused
-while live turn-0 instructions, operator profile, and system-prompt sources are
-re-resolved. Normal `/prompt` requests are rejected while intent is pending. A
+launch and adds no user message. Persisted conversation/tool state and frozen
+turn-0 `InitialContext` (re-checked against current trust and source admission)
+are reused while volatile system-prompt sources are re-resolved. Normal `/prompt` requests are rejected while intent is pending. A
 clean pre-turn brake leaves it pending; cancellation clears it. A `409` means
 the server rejected eligibility. Retrying after `VISIBLE` output is an explicit
 operator choice; automated clients should use the narrower typed

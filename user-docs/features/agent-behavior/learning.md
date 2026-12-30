@@ -170,8 +170,8 @@ Abandon does not roll back linked proposals or skills.
 
 Use the memory tools to inspect and manage the resulting facts. Values remain
 bounded and secret-shaped credentials or role/directive overrides are rejected.
-The live operator profile is injected as data into model requests; it does not
-enter conversation history or the cache-stable prefix, and it cannot change
+The operator profile is snapshotted at session start as a bounded turn-0 data
+fragment outside conversation history; it reloads on compaction and cannot change
 permissions or tools.
 
 ## Limitations

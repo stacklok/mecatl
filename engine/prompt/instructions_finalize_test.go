@@ -14,6 +14,13 @@ import (
 	"github.com/stacklok/mecatl/engine/tool"
 )
 
+// scriptedOperatorProfile is a fixed prompt.OperatorProfileSource.
+type scriptedOperatorProfile struct{ entries []tool.MemoryEntry }
+
+func (s scriptedOperatorProfile) List(context.Context, string) ([]tool.MemoryEntry, error) {
+	return s.entries, nil
+}
+
 // customRendered is a custom (non-built-in) assembler returning pre-rendered items.
 type customRendered struct {
 	items []prompt.RenderedInstruction

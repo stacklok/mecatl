@@ -251,15 +251,11 @@ type Deps struct {
 	// prompt.Build (the v1 default: coding-agent role/tone/safety + tool
 	// inventory), byte-identical to v0.0.1. A host that needs a fully host-owned
 	// system prompt (e.g. a non-coding agent) supplies a prompt.Builder here; it
-	// receives the same Config the loop builds (Tools + volatile Env and live
-	// operator profile filled per turn) and returns the Layered prompt. Only the
+	// receives the same Config the loop builds (Tools + volatile Env filled per
+	// turn) and returns the Layered prompt. Only the
 	// MAIN loop's buildRequest routes through this field — the compaction summarizer
 	// (cascade.go) builds its own prompt.Layered directly and is unaffected.
 	PromptBuilder prompt.Builder
-	// OperatorProfileSource supplies full durable user facts. When non-nil it is
-	// read before every model request; failures are fail-soft and retain the last
-	// good snapshot within the run.
-	OperatorProfileSource prompt.OperatorProfileSource
 
 	// Model is the provider model identifier sent on every request.
 	Model string
@@ -881,9 +877,6 @@ type Run struct {
 	warnedInstructionError    bool
 	warnedInstructionUnmapped bool
 	warnedInstructionReplace  bool
-	operatorProfile           []tool.MemoryEntry
-	operatorProfileLoaded     bool
-	operatorProfileWarned     bool
 	// reviewRoot is the delegation-root contextual trajectory and reviewer binding.
 	// Child runs inherit the same pointer through private RunRequest fields; no
 	// conversation content crosses that seam.
@@ -3116,7 +3109,6 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 	if cfg.Env.Cwd == "" {
 		cfg.Env.Cwd = env.Workspace().Root()
 	}
-	e.refreshOperatorProfile(ctx, r, &cfg)
 	// Idempotent; guarantees fail-closed revocation precedes any request.
 	e.initRunInstructions(ctx, r, sess, env)
 	if r.targetedInstructions {
@@ -3525,7 +3517,7 @@ func noteOpenTurnInstructionTargets(r *Run, sess *session.Session, env tool.Envi
 // isPersistedNestedInstruction reports whether m is a delivered nested
 // project-instruction message (not a notice).
 func isPersistedNestedInstruction(m session.Message) bool {
-	return m.Role == session.RoleUser && m.UserPromptProvenance == session.UserPromptProvenanceHarness && m.Instruction != nil && !m.Instruction.IsNotice()
+	return session.IsHarnessInstruction(m) && !m.Instruction.IsNotice()
 }
 
 // seedPersistedInstructionScopes restores admitted delivered nested entries
@@ -3818,27 +3810,6 @@ func requestMessages(fragments, persisted []session.Message) []session.Message {
 	msgs := make([]session.Message, 0, len(fragments)+len(persisted))
 	msgs = append(msgs, fragments...)
 	return append(msgs, persisted...)
-}
-
-func (e *Engine) refreshOperatorProfile(ctx context.Context, r *Run, cfg *prompt.Config) {
-	if e.deps.OperatorProfileSource == nil {
-		return
-	}
-	entries, err := e.deps.OperatorProfileSource.List(ctx, "user/")
-	if err != nil {
-		if !r.operatorProfileWarned {
-			r.operatorProfileWarned = true
-			r.diag.Log(ctx, port.LevelWarn, "operator-profile refresh failed; continuing with last good snapshot", "error", err)
-		}
-	} else {
-		r.operatorProfile = append(r.operatorProfile[:0], entries...)
-		r.operatorProfileLoaded = true
-	}
-	if r.operatorProfileLoaded {
-		cfg.OperatorProfile.Entries = append([]tool.MemoryEntry(nil), r.operatorProfile...)
-	} else {
-		cfg.OperatorProfile.Entries = nil
-	}
 }
 
 func (r *Run) noteLateAuxiliaryUsageDropLocked() bool {

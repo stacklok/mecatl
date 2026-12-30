@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	// DefaultOperatorProfileMaxEntries caps full facts included on each request.
+	// DefaultOperatorProfileMaxEntries caps full facts included in the turn-0 profile.
 	DefaultOperatorProfileMaxEntries = 32
 	// DefaultOperatorProfileMaxBytes caps the complete rendered profile block.
 	DefaultOperatorProfileMaxBytes = 8 * 1024
@@ -25,14 +25,6 @@ const (
 // MemoryStore List shape. Lifecycle metadata is deliberately not required.
 type OperatorProfileSource interface {
 	List(ctx context.Context, prefix string) ([]tool.MemoryEntry, error)
-}
-
-// OperatorProfileConfig is the operator-profile input to Builder.
-type OperatorProfileConfig struct {
-	Entries    []tool.MemoryEntry
-	MaxEntries int
-	MaxBytes   int
-	MaxRunes   int
 }
 
 // OperatorProfileAssembler renders the capped user-scoped operator profile as a
@@ -81,12 +73,7 @@ func (a OperatorProfileAssembler) AssembleInitial(ctx context.Context, _ *sessio
 	if a.HasRetrievalTools {
 		hint = operatorProfileRetrievalHint
 	}
-	text := renderOperatorProfileWithHint(OperatorProfileConfig{
-		Entries:    entries,
-		MaxEntries: a.MaxEntries,
-		MaxBytes:   a.MaxBytes,
-		MaxRunes:   a.MaxRunes,
-	}, hint)
+	text := renderOperatorProfile(entries, a.MaxEntries, a.MaxBytes, a.MaxRunes, hint)
 	if text == "" {
 		return nil, nil
 	}
@@ -124,26 +111,21 @@ type profileFooter struct {
 	Hint    string `json:"hint"`
 }
 
-func renderOperatorProfile(cfg OperatorProfileConfig, tools []tool.ToolSpec) string {
-	return renderOperatorProfileWithHint(cfg, operatorProfileHint(tools))
-}
-
-func renderOperatorProfileWithHint(cfg OperatorProfileConfig, hint string) string {
-	maxEntries := cfg.MaxEntries
+// renderOperatorProfile renders entries under the data fence; a non-positive
+// bound selects its default.
+func renderOperatorProfile(entries []tool.MemoryEntry, maxEntries, maxBytes, maxRunes int, hint string) string {
 	if maxEntries <= 0 {
 		maxEntries = DefaultOperatorProfileMaxEntries
 	}
-	maxBytes := cfg.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = DefaultOperatorProfileMaxBytes
 	}
-	maxRunes := cfg.MaxRunes
 	if maxRunes <= 0 {
 		maxRunes = DefaultOperatorProfileMaxRunes
 	}
 
-	active := make([]tool.MemoryEntry, 0, len(cfg.Entries))
-	for _, entry := range cfg.Entries {
+	active := make([]tool.MemoryEntry, 0, len(entries))
+	for _, entry := range entries {
 		if !operatorProfileEntryAllowed(entry) {
 			continue
 		}
@@ -181,18 +163,6 @@ func renderOperatorProfileWithHint(cfg OperatorProfileConfig, hint string) strin
 		return ""
 	}
 	return encodeOperatorProfile(selected, len(active)-len(selected), hint)
-}
-
-func operatorProfileHint(specs []tool.ToolSpec) string {
-	search, recall := false, false
-	for _, spec := range specs {
-		search = search || spec.Name == "SearchUserModel"
-		recall = recall || spec.Name == "RecallUser"
-	}
-	if search && recall {
-		return operatorProfileRetrievalHint
-	}
-	return operatorProfileGenericHint
 }
 
 func operatorProfileEntryAllowed(entry tool.MemoryEntry) bool {

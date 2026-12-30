@@ -188,13 +188,20 @@ type InitialContext struct {
 }
 
 // Messages returns the fragments as user-role request messages, in order.
+// Each message carries UserPromptProvenanceHarness and a non-aliasing copy of
+// its fragment's Meta in Instruction, so consumers identify harness-delivered
+// turn-0 context by metadata (see IsGenuineUserPrompt) rather than by text.
 func (c InitialContext) Messages() []Message {
 	if len(c.Fragments) == 0 {
 		return nil
 	}
 	out := make([]Message, len(c.Fragments))
 	for i, f := range c.Fragments {
-		out[i] = NewUserMessage(f.Text)
+		msg := NewUserMessage(f.Text)
+		msg.UserPromptProvenance = UserPromptProvenanceHarness
+		meta := f.Meta
+		msg.Instruction = &meta
+		out[i] = msg
 	}
 	return out
 }

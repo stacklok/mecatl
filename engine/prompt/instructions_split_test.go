@@ -170,8 +170,9 @@ func TestRootAssemblerSplitsRootAndNestedScopes(t *testing.T) {
 		if m.Text != want.header+"\n"+want.body+"\n</project-instructions>" || m.Meta != want.meta || !m.HasGuidance() {
 			t.Fatalf("root %d: %+v", i, m)
 		}
-		if !prompt.IsInjectedTurn0Fragment(m.Text) {
-			t.Fatalf("root %d not recognized as turn-0 fragment: %q", i, m.Text)
+		msg := session.InitialContext{Fragments: []session.InitialContextFragment{m.InitialContextFragment()}}.Messages()[0]
+		if session.IsGenuineUserPrompt(msg) {
+			t.Fatalf("root %d turn-0 message classified as genuine user prompt: %+v", i, msg)
 		}
 	}
 

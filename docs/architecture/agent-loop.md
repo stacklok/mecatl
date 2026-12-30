@@ -153,7 +153,7 @@ prompt-cache breakpoint between the layers, so per-turn values stay out of the f
   role, the default tone, commit attribution guidance, tool-usage hints derived from
   the live tool set, and the tool inventory.
 - **Volatile suffix:** the `<env>` block (working directory, model, mode, date, Git
-  status), the operator profile, the project-instruction scope note, the plan-mode
+  status), the project-instruction scope note, the plan-mode
   reminder, and a no-shell note when the environment has no command runner.
 
 The default tone (`defaultTone` in `engine/prompt/builder.go`) asks for a concise
@@ -162,13 +162,13 @@ minimum-change ladder, read-before-edit, checks at trust boundaries, and confirm
 hard-to-reverse actions stay on regardless. Composition in `internal/app` appends a
 task-persistence clause to the role for every model, plus the plan-mode posture.
 
-The optional `prompt.OperatorProfileSource`, wired by composition to the user-model
-store, is reread before every request and rendered as a bounded JSONL block fenced as
-data. A failed read warns once and reuses the run's last good snapshot; profile text
-is never persisted into the conversation. Starting-folder project instructions, rules,
-the soul file, and the memory index are persisted with the session as frozen
+Starting-folder project instructions, rules, the soul file, the memory index, and the
+optional operator profile are persisted with the session as frozen
 `Session.InitialContext` fragments (outside `Session.Conversation` and transcripts)
-and placed ahead of the conversation on each request. They remain frozen across
+and placed ahead of the conversation on each request. The operator profile
+(`prompt.OperatorProfileAssembler`, backed by a `prompt.OperatorProfileSource` that
+composition wires to the user-model store) is a bounded JSONL block fenced as data;
+a failed source read is fail-soft and yields no fragment. They remain frozen across
 turns, reopen, and cold restarts until revoked by a trust or source change or
 reloaded by compaction. Nested project instructions discovered mid-run by structured file tools are instead
 appended to `Session.Conversation` as harness user messages (carrying `InstructionMeta`)

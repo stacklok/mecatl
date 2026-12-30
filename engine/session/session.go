@@ -1388,9 +1388,10 @@ func (s *Session) Rehome(ref EnvironmentRef) error {
 // set_mode while running must defer it (apply on the next prompt). Setting the
 // mode it already has is a no-op success.
 //
-// When mode changes, prior assistant reasoning blobs are cleared across
-// Conversation.Messages because mode switches alter the request prefix (system
-// prompt and/or tools) and invalidate provider thinking-block bindings.
+// When mode changes, prior assistant reasoning blobs are cleared across a
+// detached copy of Conversation.Messages (the prior slice is never mutated in
+// place) because mode switches alter the request prefix (system prompt and/or
+// tools) and invalidate provider thinking-block bindings.
 func (s *Session) SetMode(mode PermissionMode) error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: SetMode from %q", ErrIllegalTransition, s.State)
@@ -1412,8 +1413,9 @@ func (s *Session) SetMode(mode PermissionMode) error {
 // session already has is a no-op success.
 //
 // Changing providerID or modelID clears prior assistant reasoning blobs across
-// Conversation.Messages because reasoning signatures are model-bound. Changing
-// only reasoningEffort preserves prior reasoning.
+// a detached copy of Conversation.Messages (the prior slice is never mutated in
+// place) because reasoning signatures are model-bound. Changing only
+// reasoningEffort preserves prior reasoning.
 func (s *Session) SetModelSelection(providerID, modelID, reasoningEffort string) error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: SetModelSelection from %q", ErrIllegalTransition, s.State)

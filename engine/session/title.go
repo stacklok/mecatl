@@ -9,19 +9,15 @@ import (
 
 // This file is the domain home for the "genuine user prompt" predicate and the
 // session-title helpers. It exists because engine/session is the domain LEAF and
-// CANNOT import engine/agent (where isGenuineUserTurn lived) or engine/prompt
-// (where IsInjectedTurn0Fragment lives) — the layering rule pins it to $gostd.
+// CANNOT import engine/agent (where isGenuineUserTurn lived) — the layering rule
+// pins it to $gostd.
 //
 // Two read-time consumers of Title — the server layer's lazy ListSessions/
 // GetSession fallback (serverkit/server) and the event-sourced Fold
 // (engine/adapter/eventsource) — can import engine/session but NOT engine/agent,
 // so the predicate they need (a genuine user prompt vs a synthesised compaction
 // summary) must live HERE, exported. The loop's own isGenuineUserTurn (engine/
-// agent/compaction.go) DELEGATES its synthesised-summary arm to
-// session.IsSynthesisedSummary and keeps its prompt.IsInjectedTurn0Fragment arm
-// (defense-in-depth for legacy/persisted turn-0 fragments; those
-// are ephemeral, never persisted, so that arm is not load-bearing for persisted
-// history — which is exactly why session.IsGenuineUserPrompt does NOT need it).
+// agent/compaction.go) delegates to session.IsGenuineUserPrompt.
 
 // CompactionSummaryMarker prefixes the synthesised paths-summary message BOTH
 // compactors emit (a RoleUser message). Tier4SummaryMarker prefixes the cascade's
@@ -137,14 +133,11 @@ func IsSynthesisedSummary(text string) bool {
 // background notice, or delivered project instruction. Empty-text and
 // multimodal user messages remain genuine.
 //
-// It deliberately does NOT check prompt.IsInjectedTurn0Fragment: the domain leaf
-// cannot import engine/prompt, and the turn-0 fragments are
-// EPHEMERAL (prepended to the request per-run, never persisted into
-// Conversation.Messages), so they do not appear in the persisted history the two
-// read-time consumers (the lazy fallback + Fold) walk. The loop's OWN
-// isGenuineUserTurn (engine/agent/compaction.go) keeps that arm as
-// defense-in-depth for legacy history; this domain predicate is for the persisted
-// read path and is correct without it.
+// Harness-delivered instructions — turn-0 InitialContext.Messages fragments and
+// persisted nested deliveries or notices — are excluded by metadata
+// (UserPromptProvenanceHarness with non-nil Instruction), never by text, so a
+// principal prompt that happens to begin with an instruction header or tag is
+// still genuine.
 func IsGenuineUserPrompt(m Message) bool {
 	if m.Role != RoleUser || IsSynthesisedSummary(m.Text) {
 		return false
@@ -152,7 +145,7 @@ func IsGenuineUserPrompt(m Message) bool {
 	if m.Text == NoProgressNudgeText || m.Text == NoProgressExtractiveNudgeText {
 		return false
 	}
-	if isProjectInstructionMessage(m) {
+	if IsHarnessInstruction(m) {
 		return false
 	}
 	return !isHarnessBackgroundNotice(m.Text)

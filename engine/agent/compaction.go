@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 )
 
@@ -278,40 +277,18 @@ func snapCutToRecentUserTurn(msgs []session.Message, cut int, floor int) int {
 
 // isGenuineUserTurn reports whether m is a GENUINE user instruction — the thing
 // the compaction pin and the verbatim-tail back-snap must anchor on — as opposed
-// to the two classes of harness-authored RoleUser message that can ride in the same
-// history:
+// to harness-authored RoleUser messages (synthesised compaction summaries,
+// harness-delivered instructions) that can ride in the same history.
 //
-//   - synthesised compaction summaries (the paths-summary and the tier-4 LLM
-//     summary), recognised by session.IsSynthesisedSummary (the domain-leaf export;
-//     the markers live there as session.CompactionSummaryMarker /
-//     session.Tier4SummaryMarker) — this arm is LOAD-BEARING: a re-compaction must
-//     not anchor the pin/back-snap on a PRIOR summary;
-//   - turn-0 context fragments (project instructions / soul / memory index /
-//     user model), recognised by prompt.IsInjectedTurn0Fragment, which matches
-//     the CURRENT rendered fragment forms (e.g. "<project-instructions "), not
-//     any older pre-ephemeral text. These fragments are EPHEMERAL — prepended
-//     to the request per-run, never persisted into Conversation.Messages — so
-//     they normally do not appear here at all. This arm is therefore
-//     DEFENSE-IN-DEPTH: it keeps the predicate correct if a persisted history
-//     ever carries a currently-rendered fragment, so the pin never anchors on
-//     it instead of the user's real goal.
-//
-// Without the synthesised-summary skip the pin would anchor on the FIRST RoleUser
-// message — which on a re-compaction could be a prior summary, or in legacy
-// persisted history an injected fragment — so the genuine first instruction would
-// fall into the summarised middle and be dropped (the "I don't have the original
-// task" bug). The count of leading injected fragments is config-variable (0–4+), so
-// a positional "first N" cannot work; the anchor must be
-// content-identified.
+// It is session.IsGenuineUserPrompt, which owns the classification, so the loop
+// agrees with the title's read-time consumers (DeriveTitle, eventsource.Fold) on
+// every message. The summary skip is LOAD-BEARING: without it a re-compaction
+// would anchor the pin on the FIRST RoleUser message, possibly a PRIOR summary, so
+// the genuine first instruction would fall into the summarised middle and be
+// dropped (the "I don't have the original task" bug). The count of leading
+// harness messages is config-variable, so a positional "first N" cannot work.
 func isGenuineUserTurn(m session.Message) bool {
-	// Widens session.IsGenuineUserPrompt with prompt.IsInjectedTurn0Fragment
-	// (defense-in-depth for currently-rendered fragments; turn-0 fragments are
-	// ephemeral so they don't appear in persisted history today, but this arm
-	// keeps the predicate sound if that ever changes). The two predicates MUST
-	// agree on every persisted message — session.IsGenuineUserPrompt is the
-	// subset the title's read-time consumers (DeriveTitle, eventsource.Fold)
-	// use.
-	return session.IsGenuineUserPrompt(m) && !prompt.IsInjectedTurn0Fragment(m.Text)
+	return session.IsGenuineUserPrompt(m)
 }
 
 // isRecentUserTurn reports whether m is a genuine user instruction the back-snap

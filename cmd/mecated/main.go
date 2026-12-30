@@ -293,8 +293,8 @@ type config struct {
 	soulStrict  bool
 
 	// User model (issue #14): a user-scoped, cross-project memory of
-	// durable FACTS about the operator (explicit user-memory tools plus a live
-	// bounded operator profile in the volatile system suffix). ON by default at the conventional
+	// durable FACTS about the operator (explicit user-memory tools plus a
+	// bounded operator profile frozen as a turn-0 fragment). ON by default at the conventional
 	// ~/.config/mecatl/usermodel; noUserModel disables it; userModelDir overrides
 	// the dir. learningAdmissionInterval is the process-wide automatic-reflection
 	// debounce; userModelConsolidateInterval independently authorizes the process-wide
@@ -1839,7 +1839,7 @@ func parseFlagsModeOut(mode commandMode, argv []string, out io.Writer) (*flag.Fl
 	fs.BoolVar(&cfg.soulStrict, "soul-strict", false, "omit a soul whose content hash differs from its recorded baseline. Use --approve-soul to record a new baseline.")
 
 	fs.StringVar(&cfg.userModelDir, "user-model-dir", "", "directory for user-scoped facts shared across projects. Default is the conventional XDG location. It supplies user-memory tools and a bounded operator profile; agent behavior comes from the soul and system rules.")
-	fs.BoolVar(&cfg.noUserModel, "no-user-model", false, "disable the user-model entirely (explicit tools and live operator profile)")
+	fs.BoolVar(&cfg.noUserModel, "no-user-model", false, "disable the user-model entirely (explicit tools and operator profile)")
 	fs.IntVar(&cfg.learningAdmissionInterval, "learning-admission-interval", 1, "process-wide automatic-learning debounce: admit every Nth eligible reflection (0 or 1 admits every eligible reflection)")
 	fs.DurationVar(&cfg.userModelConsolidateInterval, "user-model-consolidate-interval", 0, "independent process-wide interval for background consolidation (dream) of the cross-project user-model store's user/ namespace; 0 disables. Requires the user-model store and provider; learning.mode (including a project off ceiling) does not gate this explicit maintenance schedule")
 

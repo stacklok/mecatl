@@ -5621,8 +5621,9 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 	}
 	if err := s.saveSession(ctx, sess); err != nil {
 		// Put the labels and pre-switch messages back; the registered engine is now
-		// stale against them and run entry rebuilds it.
-		_ = sess.SetModelSelection(prior.ProviderID, prior.ModelID, prior.ReasoningEffort)
+		// stale against them and run entry rebuilds it. SetModelSelection detaches
+		// Conversation.Messages without mutating priorMessages.
+		sess.ProviderID, sess.ModelID, sess.ReasoningEffort = prior.ProviderID, prior.ModelID, prior.ReasoningEffort
 		sess.Conversation.Messages = priorMessages
 		return nil, fmt.Errorf("server: persist session: %w", err)
 	}
