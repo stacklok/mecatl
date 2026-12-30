@@ -2,7 +2,9 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 )
@@ -85,11 +87,11 @@ func TestInitialContextValueMethods(t *testing.T) {
 	}
 
 	same := ic.Clone()
-	same.Assembled, same.ProjectAdmitted = false, true
+	same.Assembled, same.ProjectAdmitted, same.ReloadPending = false, true, true
 	same.Fragments[0].Meta.Bytes = 99
 	same.Fragments[0].Meta.SourceID = "other"
 	if !ic.EqualContent(same) {
-		t.Fatal("EqualContent must ignore Assembled, ProjectAdmitted, and Meta other than Provenance")
+		t.Fatal("EqualContent must ignore Assembled, ProjectAdmitted, ReloadPending, and Meta other than Provenance")
 	}
 	if !rootFragment("ws", "root").HasGuidance() {
 		t.Fatal("content fragment must report HasGuidance")
@@ -149,6 +151,16 @@ func TestSessionInitialContextIsDetached(t *testing.T) {
 	got.Fragments[0].Text = "reader mutation"
 	if s.InitialContext().Fragments[0].Text != "root" {
 		t.Fatal("InitialContext aliases the aggregate")
+	}
+	s.RestoreInitialContext(InitialContext{ReloadPending: true})
+	if s.InitialContext().ReloadPending {
+		t.Fatal("RestoreInitialContext kept ReloadPending on unassembled context")
+	}
+	if err := s.ReplaceInitialContext(InitialContext{ReloadPending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if s.InitialContext().ReloadPending {
+		t.Fatal("ReplaceInitialContext kept ReloadPending on unassembled context")
 	}
 }
 
@@ -213,6 +225,82 @@ func TestReplaceInitialContextClearsReasoningOnlyOnContentChange(t *testing.T) {
 		}
 	})
 
+	assistant := func(n int, tools bool) Message {
+		var calls []ToolCall
+		if tools {
+			call := NewToolCall(ToolCallID(fmt.Sprintf("c%d", n)), "Read", nil)
+			call.ItemID = fmt.Sprintf("fc_%d", n)
+			calls = []ToolCall{call}
+		}
+		m := NewAssistantMessage("", fmt.Sprintf("blob-%d", n), calls)
+		m.ReasoningItemID, m.ProviderPhase = fmt.Sprintf("rs_%d", n), "commentary"
+		return m
+	}
+	tool := func(n int) Message {
+		return NewToolMessage(ToolResult{CallID: ToolCallID(fmt.Sprintf("c%d", n)), Content: "ok"})
+	}
+	nested := Message{Role: RoleUser, Text: "nested", UserPromptProvenance: UserPromptProvenanceHarness, Instruction: &InstructionMeta{Provenance: InstructionProvenanceProject}}
+	for _, tc := range []struct {
+		name         string
+		state        State
+		retryPending bool
+		history      []Message
+		// preserved lists the indexes whose reasoning must survive.
+		preserved []int
+	}{
+		{"awaiting trailing open tool loop keeps its reasoning",
+			StateAwaiting, false, []Message{NewUserMessage("u1"), assistant(1, false), NewUserMessage("u2"), assistant(2, true), tool(2)}, []int{3}},
+		{"running open tool loop with nested instruction keeps every step",
+			StateRunning, false, []Message{NewUserMessage("u1"), assistant(1, false), NewUserMessage("u2"), assistant(2, true), tool(2), nested, assistant(3, true), tool(3)}, []int{3, 6}},
+		{"awaiting tool loop parked before its result keeps its reasoning",
+			StateAwaiting, false, []Message{NewUserMessage("u1"), assistant(1, false), NewUserMessage("u2"), assistant(2, true)}, []int{3}},
+		{"failed-step retry open tool loop keeps its reasoning",
+			StateIdle, true, []Message{NewUserMessage("u1"), assistant(1, false), NewUserMessage("u2"), assistant(2, true), tool(2)}, []int{3}},
+		{"idle session clears trailing tool loop reasoning",
+			StateIdle, false, []Message{NewUserMessage("u1"), assistant(1, false), NewUserMessage("u2"), assistant(2, true), tool(2)}, nil},
+		{"awaiting completed tool turn clears all",
+			StateAwaiting, false, []Message{NewUserMessage("u1"), assistant(1, true), tool(1), assistant(2, false)}, nil},
+		{"running completed tool turn then new prompt clears all",
+			StateRunning, false, []Message{NewUserMessage("u1"), assistant(1, true), tool(1), assistant(2, false), NewUserMessage("u2")}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newInitialContextSession(t)
+			s.RestoreInitialContext(base)
+			s.State = tc.state
+			s.retryPending = tc.retryPending
+			s.Conversation.Messages = tc.history
+			changed := InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "edited")}, Assembled: true}
+			if err := s.ReplaceInitialContext(changed); err != nil {
+				t.Fatal(err)
+			}
+			assertReasoning(t, s.Conversation.Messages, func(i int) bool { return !slices.Contains(tc.preserved, i) })
+			assertReasoning(t, tc.history, func(int) bool { return false })
+		})
+	}
+
+	t.Run("revoke in awaiting keeps open tool loop reasoning and idle clears all", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			state     State
+			preserved []int
+		}{
+			{"awaiting", StateAwaiting, []int{3}},
+			{"idle", StateIdle, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := newInitialContextSession(t)
+				s.RestoreInitialContext(base)
+				s.State = tc.state
+				s.Conversation.Messages = []Message{NewUserMessage("u1"), assistant(1, false), NewUserMessage("u2"), assistant(2, true)}
+				changed, initialChanged, err := s.RevokeProjectInstructions(nil, nil, func(InstructionMeta) bool { return false })
+				if err != nil || !changed || !initialChanged {
+					t.Fatalf("RevokeProjectInstructions = (%v, %v, %v), want (true, true, nil)", changed, initialChanged, err)
+				}
+				assertReasoning(t, s.Conversation.Messages, func(i int) bool { return !slices.Contains(tc.preserved, i) })
+			})
+		}
+	})
+
 	t.Run("empty conversation has nothing to clear", func(t *testing.T) {
 		s := newInitialContextSession(t)
 		if err := s.ReplaceInitialContext(base); err != nil || s.Conversation.Messages != nil {
@@ -240,14 +328,18 @@ func TestInvalidateInitialContext(t *testing.T) {
 		s.State = state
 		return s
 	}
+	rootKey := InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}
 	for _, state := range []State{StateIdle, StateCompleted, StateFailed, StateCancelled} {
 		s := seed(t, state)
+		s.RestoreInitialContext(InitialContext{
+			Fragments: []InitialContextFragment{rootFragment("ws", "root")}, ProjectAdmitted: true, Assembled: true, ReloadPending: true,
+		})
 		if err := s.InvalidateInitialContext(); err != nil {
 			t.Fatalf("%s: %v", state, err)
 		}
 		ic := s.InitialContext()
-		if ic.Assembled || !ic.ProjectAdmitted || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
-			t.Fatalf("%s: InitialContext = %+v, want unassembled with fragments retained", state, ic)
+		if ic.Assembled || ic.ReloadPending || !ic.ProjectAdmitted || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
+			t.Fatalf("%s: InitialContext = %+v, want unassembled without ReloadPending and fragments retained", state, ic)
 		}
 		snap := s.InstructionSnapshot()
 		if len(snap.Entries) != 1 || snap.ReplaceWinner != "ws" || !snap.DiscoveryExhausted || len(snap.VisitedScopes) != 2 {
@@ -266,7 +358,38 @@ func TestInvalidateInitialContext(t *testing.T) {
 			assertReasoning(t, s.Conversation.Messages, func(int) bool { return false })
 		}
 	}
-	for _, state := range []State{StateRunning, StateAwaiting, StateAuthorizing} {
+	t.Run("running sets ReloadPending and keeps assembled prefix and root entries", func(t *testing.T) {
+		s := seed(t, StateRunning)
+		if err := s.InvalidateInitialContext(); err != nil {
+			t.Fatalf("running: %v", err)
+		}
+		ic := s.InitialContext()
+		if !ic.Assembled || !ic.ReloadPending || !ic.ProjectAdmitted || len(ic.Fragments) != 1 || ic.Fragments[0].Text != "root" {
+			t.Fatalf("running: InitialContext = %+v, want assembled with ReloadPending and fragments retained", ic)
+		}
+		snap := s.InstructionSnapshot()
+		if len(snap.Entries) != 3 || snap.ReplaceWinner != "ws" || !snap.DiscoveryExhausted || len(snap.VisitedScopes) != 2 {
+			t.Fatalf("running: snapshot = %+v, want root and nested entries preserved", snap)
+		}
+		if _, ok := snap.Entries[rootKey]; !ok {
+			t.Fatal("running: root entry dropped mid-run")
+		}
+		if _, ok := snap.Entries[nestedKey]; !ok {
+			t.Fatal("running: nested entry lost")
+		}
+	})
+	t.Run("running with unassembled context leaves ReloadPending false", func(t *testing.T) {
+		s := seed(t, StateRunning)
+		s.RestoreInitialContext(InitialContext{Fragments: []InitialContextFragment{rootFragment("ws", "root")}, ProjectAdmitted: true})
+		if err := s.InvalidateInitialContext(); err != nil {
+			t.Fatalf("running unassembled: %v", err)
+		}
+		ic := s.InitialContext()
+		if ic.Assembled || ic.ReloadPending || len(ic.Fragments) != 1 {
+			t.Fatalf("running unassembled: InitialContext = %+v", ic)
+		}
+	})
+	for _, state := range []State{StateAwaiting, StateAuthorizing} {
 		s := seed(t, state)
 		if err := s.InvalidateInitialContext(); !errors.Is(err, ErrIllegalTransition) {
 			t.Fatalf("%s: err = %v, want ErrIllegalTransition", state, err)

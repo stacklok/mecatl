@@ -84,9 +84,10 @@ type InstructionMeta struct {
 	// TrustTier is the trust decision that admitted the instruction. Empty or
 	// unrecognized values fail closed as InstructionTrustTierUnknown.
 	TrustTier InstructionTrustTier `json:"trust_tier,omitempty"`
-	// DeliveredInRunID records the RunID during which a mid-run nested
-	// delivery or auto-compaction reload introduced this content, so resuming
-	// that same parked RunID does not treat it as run-start-reviewed guidance.
+	// DeliveredInRunID records the RunID during which a mid-run nested delivery
+	// or resumed-run initial-context re-assembly introduced this content, so
+	// resuming that same parked RunID does not treat it as run-start-reviewed
+	// guidance.
 	DeliveredInRunID string `json:"delivered_in_run_id,omitempty"`
 }
 
@@ -181,6 +182,11 @@ type InitialContext struct {
 	// Assembled is true once the fragments were assembled without error;
 	// false means the next run must (re)assemble them.
 	Assembled bool `json:"assembled,omitempty"`
+	// ReloadPending marks an assembled prefix to be re-assembled at the next
+	// fresh run start (used by mid-run auto-compaction so the active run,
+	// fork:true children, and parked-run continuations keep the live prefix
+	// verbatim). Always false when Assembled is false.
+	ReloadPending bool `json:"reload_pending,omitempty"`
 }
 
 // Messages returns the fragments as user-role request messages, in order.
@@ -327,16 +333,24 @@ func (s *Session) InitialContext() InitialContext { return s.initialContext.Clon
 // restore seam for snapshot adapters and enforces no lifecycle guard and no
 // reasoning invalidation: the restored conversation was recorded against it.
 func (s *Session) RestoreInitialContext(ic InitialContext) {
-	s.initialContext = ic.Clone()
+	ic = ic.Clone()
+	if !ic.Assembled {
+		ic.ReloadPending = false
+	}
+	s.initialContext = ic
 }
 
 // ReplaceInitialContext installs a newly assembled turn-0 prefix. It owns the
 // reasoning invariant: when the conversation is non-empty and the new prefix
 // differs in content (EqualContent), Reasoning and ReasoningItemID are cleared
-// on every message, since provider reasoning blobs are bound to the prefix they
-// were produced under; ProviderPhase and ToolCall.ItemID are preserved. It is
-// legal from idle, running, and awaiting, and rejected from terminal and
-// authorizing states and while a workspace enrollment is pending.
+// on completed prior turns, since provider reasoning blobs are bound to the
+// prefix they were produced under. While the session is continuing an active
+// turn (running, awaiting approval, or retrying a failed step), reasoning on a
+// trailing open tool-use turn is preserved because providers require it to
+// continue that loop; in idle state all reasoning is cleared. ProviderPhase and
+// ToolCall.ItemID are always preserved. It is legal from idle, running, and
+// awaiting, and rejected from terminal and authorizing states and while a
+// workspace enrollment is pending.
 func (s *Session) ReplaceInitialContext(ic InitialContext) error {
 	if err := s.rejectWhileWorkspaceEnrollmentPending("ReplaceInitialContext"); err != nil {
 		return err
@@ -345,27 +359,65 @@ func (s *Session) ReplaceInitialContext(ic InitialContext) error {
 		return fmt.Errorf("%w: ReplaceInitialContext from %q", ErrIllegalTransition, s.State)
 	}
 	if len(s.Conversation.Messages) > 0 && !s.initialContext.EqualContent(ic) {
-		s.Conversation.Messages = clearReasoningFrom(s.Conversation.Messages, 0)
+		s.Conversation.Messages = s.clearInitialContextReasoning(s.Conversation.Messages)
 	}
-	s.initialContext = ic.Clone()
+	ic = ic.Clone()
+	if !ic.Assembled {
+		ic.ReloadPending = false
+	}
+	s.initialContext = ic
 	return nil
 }
 
-// InvalidateInitialContext marks the turn-0 prefix for re-assembly on the next
-// run (the manual-compaction seam) and drops root-scope (Scope ".") discovery
-// entries so the root is re-read. Fragments are retained, so that run's
-// ReplaceInitialContext decides reasoning invalidation; nested entries and
-// ReplaceWinner are preserved. Like ReplaceHistoryAtBoundary
-// it is legal from idle and all terminal states, and rejected from running,
-// awaiting, and authorizing and while a workspace enrollment is pending.
+// inActiveTurn reports whether the session is continuing an in-progress turn
+// (running, awaiting approval, or retrying a failed model step).
+func (s *Session) inActiveTurn() bool {
+	return s.State == StateRunning || s.State == StateAwaiting || s.retryPending
+}
+
+// clearInitialContextReasoning clears Reasoning and ReasoningItemID on prior
+// turns when the turn-0 prefix changes, preserving a trailing open tool-use
+// turn while the session is continuing an active turn.
+func (s *Session) clearInitialContextReasoning(messages []Message) []Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	limit := len(messages)
+	if s.inActiveTurn() {
+		limit = openToolLoopStart(messages)
+	}
+	if limit == 0 {
+		return messages
+	}
+	return clearReasoningRange(messages, 0, limit)
+}
+
+// InvalidateInitialContext marks the turn-0 prefix for re-assembly. From idle
+// and terminal states (manual compaction), it clears Assembled and ReloadPending
+// and drops root-scope (Scope ".") discovery entries so the very next entry
+// re-reads starting guidance. From StateRunning (mid-run automatic compaction),
+// it sets ReloadPending while keeping Assembled and root discovery entries
+// intact, so the active run, fork:true children, and parked-run continuations
+// keep the live prefix and budget accounting verbatim until the next fresh run.
+// Fragments are always retained so the next ReplaceInitialContext decides
+// reasoning invalidation; nested entries and ReplaceWinner are preserved. It is
+// rejected from awaiting and authorizing and while a workspace enrollment is
+// pending.
 func (s *Session) InvalidateInitialContext() error {
 	if err := s.rejectWhileWorkspaceEnrollmentPending("InvalidateInitialContext"); err != nil {
 		return err
 	}
-	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
+	if s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: InvalidateInitialContext from %q", ErrIllegalTransition, s.State)
 	}
+	if s.State == StateRunning {
+		if s.initialContext.Assembled {
+			s.initialContext.ReloadPending = true
+		}
+		return nil
+	}
 	s.initialContext.Assembled = false
+	s.initialContext.ReloadPending = false
 	maps.DeleteFunc(s.instructionSnapshot.Entries, func(key InstructionKey, _ InstructionEntry) bool {
 		return key.Scope == "."
 	})

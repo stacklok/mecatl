@@ -197,6 +197,7 @@ type initialContextDTO struct {
 	Fragments       []session.InitialContextFragment `json:"fragments,omitempty"`
 	ProjectAdmitted bool                             `json:"project_admitted,omitempty"`
 	Assembled       bool                             `json:"assembled,omitempty"`
+	ReloadPending   bool                             `json:"reload_pending,omitempty"`
 }
 
 // instructionStateDTO mirrors session.InstructionSnapshot with its maps as
@@ -230,16 +231,26 @@ func toInitialContextDTO(ic session.InitialContext) *initialContextDTO {
 	if !ic.Assembled && !ic.ProjectAdmitted && len(ic.Fragments) == 0 {
 		return nil
 	}
-	return &initialContextDTO{Fragments: ic.Fragments, ProjectAdmitted: ic.ProjectAdmitted, Assembled: ic.Assembled}
+	return &initialContextDTO{
+		Fragments:       ic.Fragments,
+		ProjectAdmitted: ic.ProjectAdmitted,
+		Assembled:       ic.Assembled,
+		ReloadPending:   ic.Assembled && ic.ReloadPending,
+	}
 }
 
 // fromInitialContextDTO restores an initial context, normalizing unrecognized
-// provenance and trust tiers to their fail-closed unknown values.
+// provenance and trust tiers to their fail-closed unknown values and clearing
+// ReloadPending when Assembled is false.
 func fromInitialContextDTO(dto *initialContextDTO) session.InitialContext {
 	if dto == nil {
 		return session.InitialContext{}
 	}
-	ic := session.InitialContext{ProjectAdmitted: dto.ProjectAdmitted, Assembled: dto.Assembled}
+	ic := session.InitialContext{
+		ProjectAdmitted: dto.ProjectAdmitted,
+		Assembled:       dto.Assembled,
+		ReloadPending:   dto.Assembled && dto.ReloadPending,
+	}
 	if len(dto.Fragments) > 0 {
 		ic.Fragments = make([]session.InitialContextFragment, len(dto.Fragments))
 	}

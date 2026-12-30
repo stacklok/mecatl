@@ -338,14 +338,21 @@ func TestInstructionAdmissionGates(t *testing.T) {
 	idle := customScoped{source: "c@1"} // scoped discoverer without target scoping
 	targeted := customScoped{source: "c@1", targeted: true}
 	multi := prompt.NewMultiAssembler(prompt.RulesAssembler{}, idle, root)
-	rulesOnly := prompt.RulesAssembler{}
+	rulesOnly := prompt.RulesAssembler{} // nil source: claims nothing
+	plain := customRendered{}            // non-admitter: keeps source-less fragments only
+	liveRules := prompt.RulesAssembler{Src: fakeRulesSource{}, TrustTier: session.InstructionTrustTierProject}
+	liveSoul := prompt.SoulAssembler{Src: fakeSoulSource{}, TrustTier: session.InstructionTrustTierUser}
 	admitter := customAdmitter{source: "a@1"} // admitter without scoped discovery
 
 	meta := func(source string, scope session.ExecPath, provenance string) session.InstructionMeta {
 		return session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: source, Scope: scope}, Provenance: provenance}
 	}
+	tiered := func(provenance string, tier session.InstructionTrustTier) session.InstructionMeta {
+		return session.InstructionMeta{Provenance: provenance, TrustTier: tier}
+	}
 	globalNotice := session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget}
 	project := prompt.InstructionProvenanceProject
+	custom := prompt.InstructionProvenanceCustom
 
 	cases := []struct {
 		name                    string
@@ -355,14 +362,24 @@ func TestInstructionAdmissionGates(t *testing.T) {
 	}{
 		{"nil", nil, meta("ws@1", ".", project), false, false, false},
 		{"nil global notice", nil, globalNotice, false, false, false},
-		{"non-scoped source-less rules", rulesOnly, meta("", ".", prompt.InstructionProvenanceRules), false, false, true},
+		{"non-scoped source-less rules", rulesOnly, meta("", ".", prompt.InstructionProvenanceRules), false, false, false},
+		{"non-admitter source-less rules", plain, meta("", ".", prompt.InstructionProvenanceRules), false, false, true},
+		{"non-admitter source-less soul", plain, meta("", ".", prompt.InstructionProvenanceSoul), false, false, true},
+		{"non-admitter sourced", plain, meta("ws@1", ".", project), false, false, false},
+		{"non-admitter global notice", plain, globalNotice, false, false, true},
+		{"live rules source-less project tier", liveRules, tiered(prompt.InstructionProvenanceRules, session.InstructionTrustTierProject), true, false, true},
+		{"live rules tier mismatch", liveRules, tiered(prompt.InstructionProvenanceRules, session.InstructionTrustTierUser), false, false, false},
+		{"live rules wrong provenance", liveRules, tiered(prompt.InstructionProvenanceSoul, session.InstructionTrustTierProject), false, false, false},
+		{"live rules custom source-less", liveRules, tiered(custom, session.InstructionTrustTierUnknown), false, false, true},
 		{"non-scoped sourced", rulesOnly, meta("ws@1", ".", project), false, false, false},
 		{"non-scoped global notice", rulesOnly, globalNotice, false, false, true},
 		{"root own source turn 0", root, meta("ws@1", ".", project), true, true, true},
 		{"root own source nested", root, meta("ws@1", "pkg", project), true, true, true},
 		{"root mismatched source", root, meta("other@1", ".", project), false, false, false},
 		{"root source-less project", root, meta("", ".", project), false, false, false},
-		{"root source-less rules", root, meta("", ".", prompt.InstructionProvenanceRules), false, false, true},
+		{"root source-less rules", root, meta("", ".", prompt.InstructionProvenanceRules), false, false, false},
+		{"root source-less custom", root, meta("", ".", custom), false, false, true},
+		{"root source-less unknown", root, meta("", ".", prompt.InstructionProvenanceUnknown), false, false, true},
 		{"root global notice", root, globalNotice, false, true, true},
 		{"root own source empty provenance", root, meta("ws@1", ".", ""), true, true, true},
 		{"root own source custom provenance", root, meta("ws@1", ".", prompt.InstructionProvenanceCustom), false, false, false},
@@ -372,7 +389,8 @@ func TestInstructionAdmissionGates(t *testing.T) {
 		{"admitter own source", admitter, meta("a@1", ".", prompt.InstructionProvenanceCustom), true, false, true},
 		{"admitter mismatched source", admitter, meta("x@1", ".", prompt.InstructionProvenanceCustom), false, false, false},
 		{"admitter source-less project", admitter, meta("", ".", project), false, false, false},
-		{"admitter source-less rules", admitter, meta("", ".", prompt.InstructionProvenanceRules), false, false, true},
+		{"admitter source-less rules", admitter, meta("", ".", prompt.InstructionProvenanceRules), false, false, false},
+		{"admitter source-less custom", admitter, meta("", ".", custom), false, false, true},
 		{"admitter global notice", admitter, globalNotice, false, false, true},
 		{"multi admitter child source", prompt.NewMultiAssembler(admitter), meta("a@1", ".", prompt.InstructionProvenanceCustom), true, false, true},
 		{"untargeted scoped own source", idle, meta("c@1", ".", project), true, false, true},
@@ -381,7 +399,14 @@ func TestInstructionAdmissionGates(t *testing.T) {
 		{"multi untargeted child source", multi, meta("c@1", ".", project), true, true, true},
 		{"multi root child source", multi, meta("ws@1", "pkg", project), true, true, true},
 		{"multi unknown source", multi, meta("x@1", ".", project), false, false, false},
-		{"multi source-less soul", multi, meta("", ".", prompt.InstructionProvenanceSoul), false, false, true},
+		{"multi source-less soul", multi, meta("", ".", prompt.InstructionProvenanceSoul), false, false, false},
+		{"multi source-less custom", multi, meta("", ".", custom), false, false, true},
+		{"multi source-less unknown", multi, meta("", ".", prompt.InstructionProvenanceUnknown), false, false, true},
+		{"multi source-less future built-in fails closed", multi, meta("", ".", "future_builtin"), false, false, false},
+		{"multi live soul", prompt.NewMultiAssembler(root, liveSoul), tiered(prompt.InstructionProvenanceSoul, session.InstructionTrustTierUser), true, false, true},
+		{"multi live soul removed", prompt.NewMultiAssembler(root), tiered(prompt.InstructionProvenanceSoul, session.InstructionTrustTierUser), false, false, false},
+		{"multi nil-source soul", prompt.NewMultiAssembler(root, prompt.SoulAssembler{TrustTier: session.InstructionTrustTierUser}), tiered(prompt.InstructionProvenanceSoul, session.InstructionTrustTierUser), false, false, false},
+		{"multi non-admitter child source-less custom", prompt.NewMultiAssembler(plain), meta("", ".", custom), false, false, true},
 		{"untargeted multi child source", prompt.NewMultiAssembler(idle), meta("c@1", ".", project), true, false, true},
 	}
 	for _, tc := range cases {

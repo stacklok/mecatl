@@ -356,12 +356,11 @@ func (r *Run) positiveInstruction(provenance, text string) bool {
 // establishReviewPrincipal publishes the run's admitted instructions to the
 // review root: the turn-0 fragments followed by the admitted persisted nested
 // project instructions in sess. A root the run owns is refreshed (bumping the
-// principal revision only on change), so mid-run nested guidance and
-// compaction-reloaded turn-0 guidance are visible to later reviews in the same
-// run. PositiveVerdict is pinned to the project and rules content admitted at
-// run start (runStartPositiveDigests), for owned and shared roots alike, so
-// guidance written during the run stays advisory. A shared root keeps its
-// first instructions.
+// principal revision only on change), so mid-run nested guidance is visible to
+// later reviews in the same run. PositiveVerdict is pinned to the project and
+// rules content admitted at run start (runStartPositiveDigests), for owned and
+// shared roots alike, so guidance written during the run stays advisory. A
+// shared root keeps its first instructions.
 func (e *Engine) establishReviewPrincipal(r *Run, sess *session.Session) {
 	if e.deps.Role != "" || r.reviewRoot == nil {
 		return

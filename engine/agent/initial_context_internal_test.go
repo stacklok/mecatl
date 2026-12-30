@@ -13,6 +13,7 @@ import (
 
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memledger"
+	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/sessnap"
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
@@ -25,6 +26,20 @@ func (s mutableRulesSource) ListRules(context.Context) ([]prompt.Rule, error) {
 	return []prompt.Rule{{Name: "style", Body: *s.body, Origin: prompt.RuleOriginProject}}, nil
 }
 
+type (
+	soulSrc      struct{}
+	memorySrc    struct{}
+	userModelSrc struct{}
+)
+
+func (soulSrc) Load(context.Context) (string, error) { return "soul", nil }
+func (memorySrc) Index(context.Context) ([]tool.MemoryEntry, error) {
+	return []tool.MemoryEntry{{Key: "k/memory", Description: "MEMORY-ENTRY"}}, nil
+}
+func (userModelSrc) Index(context.Context) ([]tool.MemoryEntry, error) {
+	return []tool.MemoryEntry{{Key: "k/user", Description: "USER-MODEL-ENTRY"}}, nil
+}
+
 func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	ws := memfs.NewWorkspace("/ws")
 	root := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
@@ -34,7 +49,20 @@ func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	}
 	userRules := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules, TrustTier: session.InstructionTrustTierUser}}
 	projectRules := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules, TrustTier: session.InstructionTrustTierProject}}
+	soul := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceSoul, TrustTier: session.InstructionTrustTierUser}}
+	memory := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory, TrustTier: session.InstructionTrustTierUser}}
+	userModel := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceUserModel, TrustTier: session.InstructionTrustTierUser}}
 	unknownTier := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceCustom}}
+	ruleBody := "rule"
+	rulesSrc := mutableRulesSource{body: &ruleBody}
+	withRules := prompt.NewMultiAssembler(root, prompt.RulesAssembler{Src: rulesSrc, TrustTier: session.InstructionTrustTierProject}, prompt.RulesAssembler{Src: rulesSrc, TrustTier: session.InstructionTrustTierUser})
+	withUserRulesOnly := prompt.NewMultiAssembler(root, prompt.RulesAssembler{Src: rulesSrc, TrustTier: session.InstructionTrustTierUser})
+	withProjectRulesOnly := prompt.NewMultiAssembler(root, prompt.RulesAssembler{Src: rulesSrc, TrustTier: session.InstructionTrustTierProject})
+	nilSrc := prompt.NewMultiAssembler(root, prompt.RulesAssembler{TrustTier: session.InstructionTrustTierProject}, prompt.RulesAssembler{TrustTier: session.InstructionTrustTierUser},
+		prompt.SoulAssembler{TrustTier: session.InstructionTrustTierUser}, prompt.MemoryIndexAssembler{}, prompt.UserModelAssembler{})
+	withGlobals := prompt.NewMultiAssembler(root, prompt.SoulAssembler{Src: soulSrc{}, TrustTier: session.InstructionTrustTierUser},
+		prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}})
+	withProjectSoul := prompt.NewMultiAssembler(root, prompt.SoulAssembler{Src: soulSrc{}, TrustTier: session.InstructionTrustTierProject})
 	untieredProject := session.InitialContextFragment{
 		Meta: session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: "ws", Scope: "."}, Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser}}
 	globalNotice := session.InitialContextFragment{Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeMetadataBudget}}
@@ -48,17 +76,39 @@ func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	}{
 		{"admitted current source", root, true, project("ws"), true},
 		{"admitted removed source", root, true, project("gone"), false},
-		{"admitted project rules", root, true, projectRules, true},
+		{"admitted project rules", withRules, true, projectRules, true},
+		{"admitted project rules bare root", root, true, projectRules, false},
+		{"admitted project rules tier mismatch", withUserRulesOnly, true, projectRules, false},
+		{"admitted project rules nil sources", nilSrc, true, projectRules, false},
+		{"admitted user rules", withRules, true, userRules, true},
+		{"admitted user rules nil sources", nilSrc, true, userRules, false},
+		{"admitted soul", withGlobals, true, soul, true},
+		{"admitted soul bare root", root, true, soul, false},
+		{"admitted soul nil sources", nilSrc, true, soul, false},
+		{"admitted soul tier mismatch", withProjectSoul, true, soul, false},
+		{"admitted memory", withGlobals, true, memory, true},
+		{"admitted memory bare root", root, true, memory, false},
+		{"admitted memory nil sources", nilSrc, true, memory, false},
+		{"admitted user model", withGlobals, true, userModel, true},
+		{"admitted user model bare root", root, true, userModel, false},
+		{"admitted user model nil sources", nilSrc, true, userModel, false},
 		{"admitted unknown tier", root, true, unknownTier, true},
 		{"admitted sourced notice", root, true, sourcedNotice, true},
 		{"denied project", root, false, project("ws"), false},
 		{"denied project provenance with user tier", root, false, untieredProject, false},
-		{"denied project rules", root, false, projectRules, false},
+		{"denied project rules", withProjectRulesOnly, false, projectRules, false},
 		{"denied unknown tier", root, false, unknownTier, false},
-		{"denied user rules", root, false, userRules, true},
+		{"denied user rules", withRules, false, userRules, true},
+		{"denied user rules bare root", root, false, userRules, false},
+		{"denied user rules nil sources", nilSrc, false, userRules, false},
+		{"denied soul", withGlobals, false, soul, true},
+		{"denied soul bare root", root, false, soul, false},
+		{"denied memory", withGlobals, false, memory, true},
+		{"denied user model", withGlobals, false, userModel, true},
 		{"denied global notice", root, false, globalNotice, true},
 		{"denied sourced notice", root, false, sourcedNotice, false},
 		{"no assembler", nil, true, userRules, false},
+		{"non-admitter keeps source-less", fixedInstructions{}, false, userRules, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keep := keepInitialFilter(tc.asm, tc.admitted)
@@ -69,135 +119,214 @@ func TestKeepInitialFilterFailsClosed(t *testing.T) {
 	}
 }
 
-// TestAutoCompactionReloadsInitialContext drives maybeCompact after an
-// in-run edit of root AGENTS.md or a project rule: the reload refreshes the
-// InitialContext and the live discovery snapshot, keeps carried-forward nested
-// guidance verbatim, clears reasoning only when the prefix content changed,
-// and grants PositiveVerdict only to content admitted at run start, for owned
-// and shared review roots alike.
-func TestAutoCompactionReloadsInitialContext(t *testing.T) {
+// TestAutoCompactionDefersInitialContextReload drives maybeCompact during an
+// open tool loop after an in-run edit of root AGENTS.md or a project rule. The
+// active run keeps its turn-0 prefix, review facts, root budget snapshot, and
+// the open turn's reasoning, while the session's InitialContext is marked
+// ReloadPending (staying Assembled with root discovery entries intact) and
+// persisted so fork:true children still inherit the live prefix verbatim. The
+// next fresh run reloads the edited guidance, keeps carried-forward nested
+// guidance verbatim, clears reasoning only when the prefix content changed, and
+// admits the reloaded guidance.
+func TestAutoCompactionDefersInitialContextReload(t *testing.T) {
 	for _, edit := range []string{"none", "root", "rules"} {
-		for _, owned := range []bool{true, false} {
-			t.Run(fmt.Sprintf("edit=%s owned=%v", edit, owned), func(t *testing.T) {
-				ctx := t.Context()
-				ws := memfs.NewWorkspace("/ws")
-				for name, body := range map[string]string{"AGENTS.md": "ROOT-V1", "engine/AGENTS.md": "ENGINE-RULES", "engine/x.txt": "x"} {
-					if err := ws.Write(ctx, name, []byte(body)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				ruleBody := "RULE-V1"
-				instructions := prompt.NewMultiAssembler(
-					prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
-					prompt.RulesAssembler{Src: mutableRulesSource{body: &ruleBody}, TrustTier: session.InstructionTrustTierProject},
-				)
-				e := NewEngine(Deps{
-					Catalog: tool.NewCatalog(), Instructions: instructions,
-					Compactor: HeuristicCompactor{KeepLastTurns: 3}, ContextWindow: func() int { return 400 }, CompactionRatio: 0.8,
-				})
-				sess := session.New("reload", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
-				if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
+		t.Run("edit="+edit, func(t *testing.T) {
+			ctx := t.Context()
+			ws := memfs.NewWorkspace("/ws")
+			for name, body := range map[string]string{"AGENTS.md": "ROOT-V1", "engine/AGENTS.md": "ENGINE-RULES", "engine/x.txt": "x"} {
+				if err := ws.Write(ctx, name, []byte(body)); err != nil {
 					t.Fatal(err)
 				}
-				if err := sess.RecordHarnessInstruction("ENGINE-RULES", session.InstructionMeta{
-					InstructionKey: session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"},
-					File:           "engine/AGENTS.md", Bytes: len("ENGINE-RULES"), Provenance: session.InstructionProvenanceProject,
-				}); err != nil {
-					t.Fatal(err)
-				}
-				for i := 0; i < 30; i++ {
-					id := session.ToolCallID(fmt.Sprintf("big%d", i))
-					sess.Conversation.Append(session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall(id, "Read", json.RawMessage(`{"path":"engine/x.txt"}`))}))
-					sess.Conversation.Append(session.NewToolMessage(session.NewToolResult(id, strings.Repeat("data ", 120))))
-				}
-				sess.Conversation.Append(session.NewAssistantMessage("ok", "", nil))
-				sess.Conversation.Append(session.NewUserMessage("continue"))
-
-				r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 64)}
-				if owned {
-					r.reviewRoot, r.ownsReviewRoot = newReviewRoot(nil, nil, nil), true
-				}
-				env := testEnvironment(ws, nil)
-				e.initRunInstructions(ctx, r, sess, env)
-				before := sess.InitialContext()
-				if !before.Assembled || len(before.Fragments) != 2 {
-					t.Fatalf("run-start InitialContext = %+v", before)
-				}
-				// Reasoning produced under the frozen prefix (the first assembly
-				// itself invalidates any older reasoning).
-				sess.Conversation.Messages[len(sess.Conversation.Messages)-2].Reasoning = "REASONING"
-				switch edit {
-				case "root":
-					if err := ws.Write(ctx, "AGENTS.md", []byte("ROOT-V2")); err != nil {
-						t.Fatal(err)
-					}
-				case "rules":
-					ruleBody = "RULE-V2"
-				}
-				if err := sess.BeginTurn(); err != nil {
-					t.Fatal(err)
-				}
-				req := e.buildRequest(ctx, r, sess, env)
-				if !e.maybeCompact(ctx, r, sess, 0, &req) {
-					t.Fatal("compaction did not run")
-				}
-
-				after := sess.InitialContext()
-				changed := edit != "none"
-				if !after.Assembled || after.EqualContent(before) == changed {
-					t.Fatalf("reloaded InitialContext = %+v (changed=%v)", after, changed)
-				}
-				if !reflect.DeepEqual(r.initialFragments, after.Fragments) || !reflect.DeepEqual(req.Messages[:2], after.Messages()) {
-					t.Fatalf("run fragments/request not refreshed: run=%+v req=%+v", r.initialFragments, req.Messages[:2])
-				}
-				r.instructionScopes.mu.Lock()
-				live := r.instructionScopes.snapshot.Clone()
-				r.instructionScopes.mu.Unlock()
-				if !reflect.DeepEqual(live, sess.InstructionSnapshot()) {
-					t.Fatalf("live scopes snapshot %+v diverged from session %+v", live, sess.InstructionSnapshot())
-				}
-				if _, ok := live.Entries[session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}]; !ok {
-					t.Fatalf("carried-forward nested scope not re-seeded: %+v", live.Entries)
-				}
-				nested := 0
-				reasoning := false
-				for _, m := range sess.Conversation.Messages {
-					if isPersistedNestedInstruction(m) && m.Text == "ENGINE-RULES" {
-						nested++
-					}
-					reasoning = reasoning || m.Reasoning != ""
-				}
-				if nested != 1 {
-					t.Fatalf("nested guidance not carried forward verbatim: %+v", sess.Conversation.Messages)
-				}
-				if reasoning == changed {
-					t.Fatalf("reasoning retained=%v, want %v", reasoning, !changed)
-				}
-
-				if !owned {
-					r.reviewRoot = newReviewRoot(nil, nil, nil)
-					e.establishReviewPrincipal(r, sess)
-				}
-				facts, _, _ := r.reviewRoot.principalSnapshotWithRevision()
-				if len(facts) != 3 {
-					t.Fatalf("facts = %+v, want root, rules, nested", facts)
-				}
-				want := []bool{edit != "root", edit != "rules", true}
-				for i, fact := range facts {
-					if fact.PositiveVerdict != want[i] {
-						t.Fatalf("fact %d (%s) PositiveVerdict = %v, want %v", i, fact.Statement, fact.PositiveVerdict, want[i])
-					}
-				}
+			}
+			ruleBody := "RULE-V1"
+			instructions := prompt.NewMultiAssembler(
+				prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
+				prompt.RulesAssembler{Src: mutableRulesSource{body: &ruleBody}, TrustTier: session.InstructionTrustTierProject},
+			)
+			store := memstore.New()
+			e := NewEngine(Deps{
+				Catalog: tool.NewCatalog(), Instructions: instructions, Store: store,
+				Compactor: HeuristicCompactor{KeepLastTurns: 3}, ContextWindow: func() int { return 400 }, CompactionRatio: 0.8,
 			})
-		}
+			sess := session.New("reload", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+			sess.BeginRunFor("run-1", nil)
+			if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			nestedKey := session.InstructionKey{SourceID: "ws", Directory: "engine", Scope: "engine"}
+			if err := sess.RecordHarnessInstruction("ENGINE-RULES", session.InstructionMeta{
+				InstructionKey: nestedKey,
+				File:           "engine/AGENTS.md", Bytes: len("ENGINE-RULES"), Provenance: session.InstructionProvenanceProject,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 30; i++ {
+				id := session.ToolCallID(fmt.Sprintf("big%d", i))
+				sess.Conversation.Append(session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall(id, "Read", json.RawMessage(`{"path":"engine/x.txt"}`))}))
+				sess.Conversation.Append(session.NewToolMessage(session.NewToolResult(id, strings.Repeat("data ", 120))))
+			}
+			sess.Conversation.Append(session.NewAssistantMessage("ok", "", nil))
+			sess.Conversation.Append(session.NewUserMessage("continue"))
+
+			newRun := func() *Run {
+				return &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 64), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
+			}
+			verdicts := func(r *Run) map[string]bool {
+				facts, _, _ := r.reviewRoot.principalSnapshotWithRevision()
+				out := make(map[string]bool, len(facts))
+				for _, fact := range facts {
+					for _, marker := range []string{"ROOT-V1", "ROOT-V2", "RULE-V1", "RULE-V2", "ENGINE-RULES"} {
+						if strings.Contains(fact.Statement, marker) {
+							out[marker] = fact.PositiveVerdict
+						}
+					}
+				}
+				return out
+			}
+			r := newRun()
+			env := testEnvironment(ws, nil)
+			e.initRunInstructions(ctx, r, sess, env)
+			before, beforeFrags := sess.InitialContext(), slices.Clone(r.initialFragments)
+			if !before.Assembled || len(before.Fragments) != 2 {
+				t.Fatalf("run-start InitialContext = %+v", before)
+			}
+			rootKey := session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}
+			if _, ok := sess.InstructionSnapshot().Entries[rootKey]; !ok {
+				t.Fatalf("run-start snapshot lacks the root entry: %+v", sess.InstructionSnapshot())
+			}
+			// An open tool loop whose reasoning was produced under the frozen
+			// prefix (the first assembly itself invalidates any older reasoning).
+			open := session.NewAssistantMessage("", "OPEN-REASONING", []session.ToolCall{session.NewToolCall("open", "Read", json.RawMessage(`{"path":"engine/x.txt"}`))})
+			open.ReasoningItemID = "rs_open"
+			sess.Conversation.Append(open)
+			sess.Conversation.Append(session.NewToolMessage(session.NewToolResult("open", "x")))
+			switch edit {
+			case "root":
+				if err := ws.Write(ctx, "AGENTS.md", []byte("ROOT-V2")); err != nil {
+					t.Fatal(err)
+				}
+			case "rules":
+				ruleBody = "RULE-V2"
+			}
+			if err := sess.BeginTurn(); err != nil {
+				t.Fatal(err)
+			}
+			req := e.buildRequest(ctx, r, sess, env)
+			if !e.maybeCompact(ctx, r, sess, 0, &req) {
+				t.Fatal("compaction did not run")
+			}
+
+			// The active run keeps its prefix and review facts.
+			if !reflect.DeepEqual(r.initialFragments, beforeFrags) || !reflect.DeepEqual(req.Messages[:2], before.Messages()) {
+				t.Fatalf("run fragments/request changed mid-run: run=%+v req=%+v", r.initialFragments, req.Messages[:2])
+			}
+			if got, want := verdicts(r), map[string]bool{"ROOT-V1": true, "RULE-V1": true, "ENGINE-RULES": true}; !maps.Equal(got, want) {
+				t.Fatalf("mid-run verdicts = %v, want %v", got, want)
+			}
+			after := sess.InitialContext()
+			if !after.Assembled || !after.ReloadPending || !reflect.DeepEqual(after.Fragments, before.Fragments) {
+				t.Fatalf("compacted InitialContext = %+v, want assembled+ReloadPending with fragments retained", after)
+			}
+			r.instructionScopes.mu.Lock()
+			live := r.instructionScopes.snapshot.Clone()
+			r.instructionScopes.mu.Unlock()
+			if !reflect.DeepEqual(live, sess.InstructionSnapshot()) {
+				t.Fatalf("live scopes snapshot %+v diverged from session %+v", live, sess.InstructionSnapshot())
+			}
+			if _, ok := live.Entries[rootKey]; !ok {
+				t.Fatalf("root entry dropped mid-run: %+v", live.Entries)
+			}
+			if _, ok := live.Entries[nestedKey]; !ok {
+				t.Fatalf("nested entry lost: %+v", live.Entries)
+			}
+			// A fork:true subagent started later in the same run inherits the
+			// parent's live prefix verbatim (never re-reading edited disk guidance)
+			// with ReloadPending cleared and the root snapshot entry preserved.
+			forkChild := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}})
+			_, forkState := forkChildInstructions(ctx, forkChild, env, parentCaps{forkSession: sess}, nil)
+			if !forkState.initial.Assembled || forkState.initial.ReloadPending || len(forkState.initial.Fragments) != 1 || !strings.Contains(forkState.initial.Fragments[0].Text, "ROOT-V1") {
+				t.Fatalf("fork child InitialContext = %+v, want frozen ROOT-V1 without ReloadPending", forkState.initial)
+			}
+			if _, ok := forkState.snapshot.Entries[rootKey]; !ok {
+				t.Fatalf("fork child snapshot lost root entry: %+v", forkState.snapshot.Entries)
+			}
+			foundOpen := false
+			for _, m := range sess.Conversation.Messages {
+				if len(m.ToolCalls) == 1 && m.ToolCalls[0].ID == "open" {
+					foundOpen = true
+					if m.Reasoning != "OPEN-REASONING" || m.ReasoningItemID != "rs_open" {
+						t.Fatalf("open tool-use turn lost reasoning mid-run: %+v", m)
+					}
+				}
+			}
+			if !foundOpen {
+				t.Fatalf("open tool-use turn missing after compaction: %+v", sess.Conversation.Messages)
+			}
+			stored, err := store.Load(ctx, sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if storedIC := stored.InitialContext(); !storedIC.Assembled || !storedIC.ReloadPending || len(stored.Conversation.Messages) != len(sess.Conversation.Messages) {
+				t.Fatalf("compaction not persisted: ic=%+v messages=%d", storedIC, len(stored.Conversation.Messages))
+			}
+			storedEntries := stored.InstructionSnapshot().Entries
+			if _, ok := storedEntries[rootKey]; !ok {
+				t.Fatalf("persisted snapshot lost root entry: %+v", storedEntries)
+			}
+			if _, ok := storedEntries[nestedKey]; !ok {
+				t.Fatalf("persisted snapshot lost nested entry: %+v", storedEntries)
+			}
+
+			// Finish the loop; the next run reloads the edited guidance.
+			sess.Conversation.Append(session.NewAssistantMessage("done", "DONE-REASONING", nil))
+			if err := sess.Complete(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.Reopen(); err != nil {
+				t.Fatal(err)
+			}
+			sess.BeginRunFor("run-2", nil)
+			r2 := newRun()
+			e.initRunInstructions(ctx, r2, sess, env)
+			changed := edit != "none"
+			next := sess.InitialContext()
+			if !next.Assembled || next.ReloadPending || next.EqualContent(before) == changed || !reflect.DeepEqual(r2.initialFragments, next.Fragments) {
+				t.Fatalf("next-run InitialContext = %+v (changed=%v)", next, changed)
+			}
+			nested := 0
+			reasoning := false
+			for _, m := range sess.Conversation.Messages {
+				if isPersistedNestedInstruction(m) && m.Text == "ENGINE-RULES" {
+					nested++
+				}
+				reasoning = reasoning || m.Reasoning != ""
+			}
+			if nested != 1 {
+				t.Fatalf("nested guidance not carried forward verbatim: %+v", sess.Conversation.Messages)
+			}
+			if reasoning == changed {
+				t.Fatalf("reasoning retained=%v, want %v", reasoning, !changed)
+			}
+			want := map[string]bool{"ROOT-V1": true, "RULE-V1": true, "ENGINE-RULES": true}
+			switch edit {
+			case "root":
+				want = map[string]bool{"ROOT-V2": true, "RULE-V1": true, "ENGINE-RULES": true}
+			case "rules":
+				want = map[string]bool{"ROOT-V1": true, "RULE-V2": true, "ENGINE-RULES": true}
+			}
+			if got := verdicts(r2); !maps.Equal(got, want) {
+				t.Fatalf("next-run verdicts = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
-// TestResumedRunKeepsMidRunInstructionsAdvisory pins that guidance first seen
-// during a run (an auto-compaction reload of edited AGENTS.md and rules, or a
-// mid-run nested delivery) earns no PositiveVerdict when that same RunID is
-// resumed from an approval park, continuously or after a cold restart, and
-// earns it only once a fresh run admits it at run start.
+// TestResumedRunKeepsMidRunInstructionsAdvisory pins that when a run that
+// auto-compacted mid-run (setting ReloadPending) parks on an approval and
+// resumes under the same RunID, continuously or after a cold restart, it keeps
+// its pre-park turn-0 prefix and reasoning byte-identical (deferring reload of
+// edited AGENTS.md and rules until a fresh run) while a mid-run nested delivery
+// stays advisory until the next fresh run admits all guidance at run start.
 func TestResumedRunKeepsMidRunInstructionsAdvisory(t *testing.T) {
 	for _, cold := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cold=%v", cold), func(t *testing.T) {
@@ -244,7 +373,7 @@ func TestResumedRunKeepsMidRunInstructionsAdvisory(t *testing.T) {
 				facts, _, _ := r.reviewRoot.principalSnapshotWithRevision()
 				out := make(map[string]bool, len(facts))
 				for _, fact := range facts {
-					for _, marker := range []string{"ROOT-V2", "RULE-V2", "ENGINE-RULES", "WEB-RULES"} {
+					for _, marker := range []string{"ROOT-V1", "ROOT-V2", "RULE-V1", "RULE-V2", "ENGINE-RULES", "WEB-RULES"} {
 						if strings.Contains(fact.Statement, marker) {
 							out[marker] = fact.PositiveVerdict
 						}
@@ -266,20 +395,22 @@ func TestResumedRunKeepsMidRunInstructionsAdvisory(t *testing.T) {
 			if !e.maybeCompact(ctx, r1, sess, 0, &req) {
 				t.Fatal("compaction did not run")
 			}
-			for _, frag := range sess.InitialContext().Fragments {
-				if frag.Meta.DeliveredInRunID != "run-1" {
-					t.Fatalf("reloaded fragment %q DeliveredInRunID = %q, want run-1", frag.Text, frag.Meta.DeliveredInRunID)
-				}
+			if ic := sess.InitialContext(); !ic.Assembled || !ic.ReloadPending {
+				t.Fatalf("auto-compaction InitialContext = %+v, want Assembled && ReloadPending", ic)
 			}
 			r1.noteInstructionTargets(ws.Root(), session.NewToolCall("read", "Read", json.RawMessage(`{"path":"web/y.txt"}`)))
 			e.flushPendingInstructions(ctx, r1, sess)
-			want := map[string]bool{"ROOT-V2": false, "RULE-V2": false, "ENGINE-RULES": true, "WEB-RULES": false}
-			if got := verdicts(r1); !maps.Equal(got, want) {
+			if got, want := verdicts(r1), map[string]bool{"ROOT-V1": true, "RULE-V1": true, "ENGINE-RULES": true, "WEB-RULES": false}; !maps.Equal(got, want) {
 				t.Fatalf("run-1 verdicts = %v, want %v", got, want)
 			}
 
-			// Park the same run on an Ask.
-			sess.Conversation.Append(session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall("w1", "Write", json.RawMessage(`{"path":"out.txt","content":"x"}`))}))
+			// A completed turn, then park the same run on an Ask in an open
+			// tool-use turn.
+			sess.Conversation.Append(session.NewAssistantMessage("interim", "OLD-REASONING", nil))
+			sess.Conversation.Append(session.NewUserMessage("go on"))
+			open := session.NewAssistantMessage("", "OPEN-REASONING", []session.ToolCall{session.NewToolCall("w1", "Write", json.RawMessage(`{"path":"out.txt","content":"x"}`))})
+			open.ReasoningItemID = "rs_open"
+			sess.Conversation.Append(open)
 			if err := sess.PauseForApproval(session.PendingAsk{AskID: "ask-1", Tool: "Write", Call: "w1"}); err != nil {
 				t.Fatal(err)
 			}
@@ -296,14 +427,31 @@ func TestResumedRunKeepsMidRunInstructionsAdvisory(t *testing.T) {
 				t.Fatalf("parked session RunID=%q state=%q", sess.RunID(), sess.State)
 			}
 
-			// Resuming run-1 must not elevate guidance first seen during it.
+			// Resuming run-1 keeps the pre-park prefix and reasoning byte-identical
+			// (ReloadPending stays set for the next fresh run) and keeps mid-run
+			// nested guidance advisory.
+			beforeResume := sess.InitialContext()
 			r2 := newRun()
+			r2.resumedRun = true
 			e.initRunInstructions(ctx, r2, sess, env)
+			resumed := sess.InitialContext()
+			if !resumed.Assembled || !resumed.ReloadPending || !reflect.DeepEqual(resumed, beforeResume) {
+				t.Fatalf("resumed run changed InitialContext = %+v, want %+v", resumed, beforeResume)
+			}
+			want := map[string]bool{"ROOT-V1": true, "RULE-V1": true, "ENGINE-RULES": true, "WEB-RULES": false}
 			if got := verdicts(r2); !maps.Equal(got, want) {
 				t.Fatalf("resumed run-1 verdicts = %v, want %v", got, want)
 			}
+			msgs := sess.Conversation.Messages
+			if m := msgs[len(msgs)-3]; m.Text != "interim" || m.Reasoning != "OLD-REASONING" {
+				t.Fatalf("completed turn lost reasoning on byte-identical resume: %+v", m)
+			}
+			if m := msgs[len(msgs)-1]; m.Reasoning != "OPEN-REASONING" || m.ReasoningItemID != "rs_open" {
+				t.Fatalf("open tool-use turn lost reasoning: %+v", m)
+			}
 
-			// A fresh run admits it all at run start.
+			// A fresh run reloads the edited guidance, clears ReloadPending and
+			// stale reasoning, and admits everything at run start.
 			if _, err := sess.ResumeWith(); err != nil {
 				t.Fatal(err)
 			}
@@ -318,81 +466,17 @@ func TestResumedRunKeepsMidRunInstructionsAdvisory(t *testing.T) {
 			sess.BeginRunFor("run-2", nil)
 			r3 := newRun()
 			e.initRunInstructions(ctx, r3, sess, env)
+			if next := sess.InitialContext(); !next.Assembled || next.ReloadPending {
+				t.Fatalf("fresh run InitialContext = %+v, want Assembled && !ReloadPending", next)
+			}
+			if m := sess.Conversation.Messages[len(sess.Conversation.Messages)-5]; m.Text != "interim" || m.Reasoning != "" {
+				t.Fatalf("fresh run did not clear reasoning after prefix reload: %+v", m)
+			}
 			want = map[string]bool{"ROOT-V2": true, "RULE-V2": true, "ENGINE-RULES": true, "WEB-RULES": true}
 			if got := verdicts(r3); !maps.Equal(got, want) {
 				t.Fatalf("run-2 verdicts = %v, want %v", got, want)
 			}
 		})
-	}
-}
-
-// reloadFailingAssembler fails turn-0 assembly while *fail is set.
-type reloadFailingAssembler struct {
-	prompt.RootAssembler
-	fail *bool
-}
-
-func (a reloadFailingAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
-	if *a.fail {
-		return nil, fmt.Errorf("transient assembly failure")
-	}
-	return a.RootAssembler.AssembleInitial(ctx, state, maxContentBytes)
-}
-
-// TestAutoCompactionReloadErrorKeepsPriorInitialContext pins that a failed
-// post-compaction reload keeps the frozen InitialContext, the run's turn-0
-// fragments, and the discovery snapshot intact.
-func TestAutoCompactionReloadErrorKeepsPriorInitialContext(t *testing.T) {
-	ctx := t.Context()
-	ws := memfs.NewWorkspace("/ws")
-	for name, body := range map[string]string{"AGENTS.md": "ROOT-V1", "engine/x.txt": "x"} {
-		if err := ws.Write(ctx, name, []byte(body)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	fail := false
-	e := NewEngine(Deps{
-		Catalog: tool.NewCatalog(), Instructions: reloadFailingAssembler{RootAssembler: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, fail: &fail},
-		Compactor: HeuristicCompactor{KeepLastTurns: 3}, ContextWindow: func() int { return 400 }, CompactionRatio: 0.8,
-	})
-	sess := session.New("reload-error", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
-	if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 30; i++ {
-		id := session.ToolCallID(fmt.Sprintf("big%d", i))
-		sess.Conversation.Append(session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall(id, "Read", json.RawMessage(`{"path":"engine/x.txt"}`))}))
-		sess.Conversation.Append(session.NewToolMessage(session.NewToolResult(id, strings.Repeat("data ", 120))))
-	}
-	sess.Conversation.Append(session.NewAssistantMessage("ok", "", nil))
-	sess.Conversation.Append(session.NewUserMessage("continue"))
-
-	r := &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 64)}
-	env := testEnvironment(ws, nil)
-	e.initRunInstructions(ctx, r, sess, env)
-	before, beforeSnap, beforeFrags := sess.InitialContext(), sess.InstructionSnapshot(), slices.Clone(r.initialFragments)
-	if !before.Assembled || len(before.Fragments) != 1 {
-		t.Fatalf("run-start InitialContext = %+v", before)
-	}
-	if err := ws.Write(ctx, "AGENTS.md", []byte("ROOT-V2")); err != nil {
-		t.Fatal(err)
-	}
-	fail = true
-	if err := sess.BeginTurn(); err != nil {
-		t.Fatal(err)
-	}
-	req := e.buildRequest(ctx, r, sess, env)
-	if !e.maybeCompact(ctx, r, sess, 0, &req) {
-		t.Fatal("compaction did not run")
-	}
-	if after := sess.InitialContext(); !reflect.DeepEqual(after, before) {
-		t.Fatalf("failed reload changed InitialContext:\n got %+v\nwant %+v", after, before)
-	}
-	if !reflect.DeepEqual(r.initialFragments, beforeFrags) {
-		t.Fatalf("failed reload changed run fragments: %+v", r.initialFragments)
-	}
-	if !reflect.DeepEqual(sess.InstructionSnapshot(), beforeSnap) {
-		t.Fatalf("failed reload changed discovery snapshot:\n got %+v\nwant %+v", sess.InstructionSnapshot(), beforeSnap)
 	}
 }
 
@@ -854,5 +938,102 @@ func TestResumedContinuationTrustFlipKeepsNewGuidanceAdvisory(t *testing.T) {
 	eTrusted.initRunInstructions(ctx, r2, sess, env)
 	if got, want := verdicts(r2), map[string]bool{"ROOT-TRUST-FLIP": true, "RULE-AT-START": true}; !maps.Equal(got, want) {
 		t.Fatalf("run-2 verdicts = %v, want %v", got, want)
+	}
+}
+
+// TestRunStartRevokesFrozenGlobalFragmentsNoLongerClaimed pins that frozen
+// rules, soul, memory, and user_model fragments are revoked at run start, so
+// InitialContext is re-assembled rather than reused, when their contributor is
+// removed, kept with a nil source, or re-stamped with a different trust tier.
+func TestRunStartRevokesFrozenGlobalFragmentsNoLongerClaimed(t *testing.T) {
+	ctx := t.Context()
+	ws := memfs.NewWorkspace("/ws")
+	if err := ws.Write(ctx, "AGENTS.md", []byte("ROOT")); err != nil {
+		t.Fatal(err)
+	}
+	ruleBody := "RULE"
+	root := prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}
+	project, user := session.InstructionTrustTierProject, session.InstructionTrustTierUser
+	rules := func(src prompt.RulesSource, tier session.InstructionTrustTier) prompt.InstructionAssembler {
+		return prompt.RulesAssembler{Src: src, TrustTier: tier}
+	}
+	soul := func(src prompt.SoulSource, tier session.InstructionTrustTier) prompt.InstructionAssembler {
+		return prompt.SoulAssembler{Src: src, TrustTier: tier}
+	}
+	build := func(r, s prompt.InstructionAssembler, m, u prompt.InstructionAssembler) prompt.InstructionAssembler {
+		return prompt.NewMultiAssembler(root, r, s, m, u)
+	}
+	frozen := build(
+		rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project),
+		prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}},
+	)
+
+	for _, tc := range []struct {
+		name string
+		next prompt.InstructionAssembler
+		want map[string]session.InstructionTrustTier // provenance -> tier of the surviving fragment; absent means revoked
+	}{
+		{"rules removed", prompt.NewMultiAssembler(root, soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+			map[string]session.InstructionTrustTier{"project": project, "soul": project, "memory": user, "user_model": user}},
+		{"soul removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+			map[string]session.InstructionTrustTier{"project": project, "rules": project, "memory": user, "user_model": user}},
+		{"memory removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project), prompt.UserModelAssembler{Src: userModelSrc{}}),
+			map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": project, "user_model": user}},
+		{"user model removed", prompt.NewMultiAssembler(root, rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}),
+			map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": project, "memory": user}},
+		{"all nil sources", build(rules(nil, project), soul(nil, project), prompt.MemoryIndexAssembler{}, prompt.UserModelAssembler{}),
+			map[string]session.InstructionTrustTier{"project": project}},
+		{"rules tier flips", build(rules(mutableRulesSource{body: &ruleBody}, user), soul(soulSrc{}, project), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+			map[string]session.InstructionTrustTier{"project": project, "rules": user, "soul": project, "memory": user, "user_model": user}},
+		{"soul tier flips", build(rules(mutableRulesSource{body: &ruleBody}, project), soul(soulSrc{}, user), prompt.MemoryIndexAssembler{Src: memorySrc{}}, prompt.UserModelAssembler{Src: userModelSrc{}}),
+			map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": user, "memory": user, "user_model": user}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := session.New("revoke", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{}, time.Unix(0, 0))
+			env := testEnvironment(ws, nil)
+			newRun := func(e *Engine) *Run {
+				return &Run{diag: e.deps.Diagnostics, events: make(chan session.Event, 16), reviewRoot: newReviewRoot(nil, nil, nil), ownsReviewRoot: true}
+			}
+			byProvenance := func(frags []session.InitialContextFragment) map[string]session.InstructionTrustTier {
+				out := make(map[string]session.InstructionTrustTier, len(frags))
+				for _, f := range frags {
+					if _, dup := out[f.Meta.Provenance]; dup {
+						t.Fatalf("duplicate %q fragment: %+v", f.Meta.Provenance, frags)
+					}
+					out[f.Meta.Provenance] = f.Meta.TrustTier
+				}
+				return out
+			}
+
+			sess.BeginRunFor("run-1", nil)
+			first := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: frozen})
+			first.initRunInstructions(ctx, newRun(first), sess, env)
+			ic := sess.InitialContext()
+			if want := map[string]session.InstructionTrustTier{"project": project, "rules": project, "soul": project, "memory": user, "user_model": user}; !ic.Assembled || !maps.Equal(byProvenance(ic.Fragments), want) {
+				t.Fatalf("frozen InitialContext = %+v", ic)
+			}
+			if err := sess.RecordPrincipalPromptWithParts("task", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			sess.Conversation.Append(session.NewAssistantMessage("done", "", nil))
+			if err := sess.Complete(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.Reopen(); err != nil {
+				t.Fatal(err)
+			}
+
+			sess.BeginRunFor("run-2", nil)
+			second := NewEngine(Deps{Catalog: tool.NewCatalog(), Instructions: tc.next})
+			r := newRun(second)
+			second.initRunInstructions(ctx, r, sess, env)
+			next := sess.InitialContext()
+			if !next.Assembled || !maps.Equal(byProvenance(next.Fragments), tc.want) {
+				t.Fatalf("next InitialContext = %+v, want provenances/tiers %v", next, tc.want)
+			}
+			if !reflect.DeepEqual(r.initialFragments, next.Fragments) {
+				t.Fatalf("run fragments %+v differ from recorded %+v", r.initialFragments, next.Fragments)
+			}
+		})
 	}
 }

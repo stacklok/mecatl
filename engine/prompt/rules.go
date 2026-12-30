@@ -46,7 +46,16 @@ type RulesAssembler struct {
 }
 
 // Compile-time assertion that RulesAssembler satisfies the interface.
-var _ InstructionAssembler = RulesAssembler{}
+var (
+	_ InstructionAssembler = RulesAssembler{}
+	_ InstructionAdmitter  = RulesAssembler{}
+)
+
+// AdmitsInstruction claims source-less rules guidance matching this assembler's
+// TrustTier when a RulesSource is configured.
+func (a RulesAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceRules, a.TrustTier)
+}
 
 // AssembleInitial renders the discovered rules into one instruction under the
 // rules fence and caps; the project-instruction budget does not apply.

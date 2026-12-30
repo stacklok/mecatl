@@ -84,8 +84,10 @@ func cloneCompactionParts(parts []session.Content) []session.Content {
 
 // CompactSession runs the configured Compactor once at a session turn boundary,
 // regardless of the automatic compaction threshold. It creates no conversation
-// turn. Empty, identical, and non-reducing candidates are successful no-ops.
-// Invalid tool pairing and compactor failures are returned without mutation.
+// turn. Empty, identical, and non-reducing candidates are successful no-ops that
+// leave history unchanged but still invalidate frozen initial context, so the
+// next run reloads starting guidance. Invalid tool pairing and compactor
+// failures are returned without mutating history or initial context.
 func (e *Engine) CompactSession(ctx context.Context, sess *session.Session) (ManualCompactionResult, error) {
 	if sess == nil {
 		return ManualCompactionResult{}, fmt.Errorf("agent: compact session: nil session")
@@ -101,8 +103,15 @@ func (e *Engine) CompactSession(ctx context.Context, sess *session.Session) (Man
 	// The caller already owns this aggregate at a legal turn boundary, so returned
 	// accounting is recorded synchronously even when compaction itself fails.
 	sess.RecordAuxiliaryUsage(usage)
-	if err != nil || !result.Changed {
+	if err != nil {
 		return result, err
+	}
+	if !result.Changed {
+		// A successful no-op still reloads starting guidance on the next run.
+		if err := sess.InvalidateInitialContext(); err != nil {
+			return ManualCompactionResult{}, err
+		}
+		return result, nil
 	}
 	if err := sess.ReplaceHistoryAtBoundary(candidate); err != nil {
 		return ManualCompactionResult{}, err

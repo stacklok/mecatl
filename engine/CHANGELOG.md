@@ -33,6 +33,10 @@ API snapshots live in [`engine/api/`](./api/).
   `prompt.AdmitInstructionSource`, `prompt.AdmitNestedInstruction`,
   `prompt.AdmitInitialInstruction`, `prompt.RootAssembler.DiscoverScopes`,
   `prompt.RootAssembler.AdmitsInstruction`,
+  `prompt.RulesAssembler.AdmitsInstruction`,
+  `prompt.SoulAssembler.AdmitsInstruction`,
+  `prompt.MemoryIndexAssembler.AdmitsInstruction`,
+  `prompt.UserModelAssembler.AdmitsInstruction`,
   `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
   `prompt.MultiAssembler.AdmitsInstruction`. Added (minor).
 - **Unified typed instruction delivery and persisted `InitialContext`**: adds
@@ -41,7 +45,7 @@ API snapshots live in [`engine/api/`](./api/).
   (`Unknown`, `User`, `Project`; carried as `session.InstructionMeta.TrustTier`) and
   `session.NormalizeInstructionTrustTier`,
   `session.InitialContextFragment` (`HasGuidance`), `session.InitialContext`
-  (`Assembled`, `Messages`, `EqualContent`, `Clone`),
+  (`Assembled`, `ReloadPending`, `Messages`, `EqualContent`, `Clone`),
   `session.InstructionSnapshot.ReplaceWinner`, `Clone`, and `Prune`,
   `session.Session.InitialContext`, `session.Session.RestoreInitialContext`,
   `session.Session.ReplaceInitialContext`,
@@ -59,10 +63,15 @@ API snapshots live in [`engine/api/`](./api/).
   (`InstructionSnapshot`, without transient `Unavailable` entries) are now
   persisted with the session via `sessnap` and reused verbatim across turns,
   `Reopen`, and cold restarts until revoked by a trust or source change or
-  reloaded by compaction. Automatic compaction reloads `InitialContext` inline
-  (pinning run-start guardrail authority across parked-run resumes via
-  `InstructionMeta.DeliveredInRunID`), `Engine.CompactSession` invalidates
-  `InitialContext` for reload on the next run, and `Session.Rehome` clears both
+  reloaded by compaction. `Engine.CompactSession` invalidates `InitialContext`
+  for immediate reload on the next run; mid-run automatic compaction sets
+  `InitialContext.ReloadPending` while leaving `Assembled`, the active run's
+  prefix, root discovery entries, `fork:true` inheritance, and parked-run
+  continuations intact until the next fresh run (re-assembly during a resumed
+  run, such as after a prior assembly failure or trust change, keeps newly
+  reloaded guidance advisory via `InstructionMeta.DeliveredInRunID` and
+  preserves reasoning on a trailing open tool-use turn), and `Session.Rehome`
+  clears both
   when moving to a different `EnvironmentRef`. Custom `port.SessionStore`
   implementations that do not serialize through `sessnap` must persist
   `InitialContext` and `InstructionSnapshot` to preserve cold-restart parity.

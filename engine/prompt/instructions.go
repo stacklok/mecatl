@@ -97,10 +97,12 @@ type InstructionAssembler interface {
 }
 
 // InstructionAdmitter decides whether persisted instruction metadata still
-// belongs to an active admitted source. An empty meta.Provenance asks whether
-// an active source owns meta.SourceID regardless of provenance; a non-empty
-// meta.Provenance restricts admission to sources that may emit that provenance
-// tier (project vs non-project).
+// belongs to an active admitted source. For source-keyed metadata
+// (meta.SourceID != ""), an empty meta.Provenance asks whether an active source
+// owns meta.SourceID regardless of provenance, while a non-empty meta.Provenance
+// restricts admission to sources that may emit that provenance tier. Built-in
+// source-less assemblers claim their own fragments by provenance and trust tier;
+// see AdmitInitialInstruction for the gate.
 type InstructionAdmitter interface {
 	AdmitsInstruction(meta session.InstructionMeta) bool
 }
@@ -255,15 +257,35 @@ func AdmitNestedInstruction(a InstructionAssembler, meta session.InstructionMeta
 	if meta.IsNotice() && meta.SourceID == "" {
 		return true
 	}
+	if meta.SourceID == "" {
+		return false
+	}
 	return d.AdmitsInstruction(meta)
+}
+
+// claimsSourceLess reports whether meta describes a source-less turn-0 fragment
+// with the given provenance and trust tier.
+func claimsSourceLess(meta session.InstructionMeta, provenance string, tier session.InstructionTrustTier) bool {
+	return meta.SourceID == "" && meta.Scope == "" && meta.Provenance == provenance && meta.TrustTier == tier
+}
+
+// isUnclaimedSourceLessProvenance reports whether provenance is custom or
+// unknown, the only source-less provenances kept unclaimed by an
+// InstructionAdmitter. All other provenances fail closed and must be claimed.
+func isUnclaimedSourceLessProvenance(provenance string) bool {
+	switch provenance {
+	case "", InstructionProvenanceCustom, InstructionProvenanceUnknown:
+		return true
+	}
+	return false
 }
 
 // AdmitInitialInstruction is the top-level gate for persisted turn-0
 // fragments. Source-less notices are kept whenever a exists. For an
-// InstructionAdmitter (scoped or not), source-keyed metadata must be claimed
-// by a current source and source-less project guidance is rejected; other
-// source-less fragments (rules, soul, memory) are kept. A non-admitter has no
-// sources, so only source-less fragments are kept.
+// InstructionAdmitter (scoped or not), sourced metadata and every provenance
+// other than custom/unknown must be claimed by a current source, while custom
+// or unknown source-less fragments are kept. A non-admitter has no sources, so
+// only source-less fragments are kept.
 func AdmitInitialInstruction(a InstructionAssembler, meta session.InstructionMeta) bool {
 	if a == nil {
 		return false
@@ -274,8 +296,8 @@ func AdmitInitialInstruction(a InstructionAssembler, meta session.InstructionMet
 	if _, ok := a.(InstructionAdmitter); !ok {
 		return meta.SourceID == ""
 	}
-	if meta.SourceID == "" {
-		return meta.Provenance != InstructionProvenanceProject
+	if meta.SourceID == "" && isUnclaimedSourceLessProvenance(meta.Provenance) {
+		return true
 	}
 	return AdmitInstructionSource(a, meta)
 }

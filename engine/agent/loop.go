@@ -850,10 +850,12 @@ type Run struct {
 	// turn of this run but never written into Conversation.Messages. They are the
 	// session's frozen InitialContext (initialFragments carries the fragments'
 	// provenance and trust tier), resolved at run start by resolveInitialContext
-	// and replaced only by reloadInitialContext, so the prefix is byte-stable
-	// across runs, reopen, and cold restart. Nested scopes discovered mid-run are
-	// never added here: they are appended to the conversation at the turn boundary
-	// (flushPendingInstructions), keeping the request prefix append-only.
+	// and unchanged for the rest of the run (compaction only marks the session's
+	// InitialContext for reload; see Session.InvalidateInitialContext), so the
+	// prefix is byte-stable across turns, runs, reopen, and cold restart. Nested
+	// scopes discovered mid-run are never added here: they are appended to the
+	// conversation at the turn boundary (flushPendingInstructions), keeping the
+	// request prefix append-only.
 	fragments           []session.Message
 	initialFragments    []session.InitialContextFragment
 	instructionScopes   *instructionScopes
@@ -3192,9 +3194,9 @@ func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bo
 // keepInitialFilter returns the run's turn-0 admission predicate for persisted
 // InitialContext fragment metadata. It fails closed: with no assembler nothing
 // is kept; when project ingestion is denied only explicitly user-tier,
-// non-project guidance and source-less harness notices survive; when admitted,
-// project guidance and source-keyed notices must still be claimed by a current
-// source.
+// non-project guidance and source-less harness notices survive; every kept
+// non-notice fragment, and every source-keyed notice, must still be claimed by
+// a current source via prompt.AdmitInitialInstruction.
 func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted bool) func(session.InstructionMeta) bool {
 	if assembly == nil {
 		return nil
@@ -3206,19 +3208,10 @@ func keepInitialFilter(assembly prompt.InstructionAssembler, currentAdmitted boo
 			}
 			return currentAdmitted && prompt.AdmitInitialInstruction(assembly, meta)
 		}
-		if !currentAdmitted {
-			if meta.Provenance == session.InstructionProvenanceProject || meta.TrustTier != session.InstructionTrustTierUser {
-				return false
-			}
-			if meta.SourceID != "" {
-				return prompt.AdmitInitialInstruction(assembly, meta)
-			}
-			return true
+		if !currentAdmitted && (meta.Provenance == session.InstructionProvenanceProject || meta.TrustTier != session.InstructionTrustTierUser) {
+			return false
 		}
-		if meta.Provenance == session.InstructionProvenanceProject || meta.SourceID != "" {
-			return prompt.AdmitInitialInstruction(assembly, meta)
-		}
-		return true
+		return prompt.AdmitInitialInstruction(assembly, meta)
 	}
 }
 
@@ -3365,21 +3358,24 @@ func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.
 }
 
 // resolveInitialContext sets the run's turn-0 fragments. An assembled
-// InitialContext whose admission still matches is reused verbatim with no
-// assembly; otherwise (first run, invalidated, legacy, a prior assembly error,
-// a trust flip, or a revoked source) it is re-assembled. An
-// assembly error records the fragments actually sent, plus an unavailable
-// notice, unassembled so the next run retries; recording what was sent keeps
-// the reasoning invariant of ReplaceInitialContext exact. Re-assembly while
-// resuming the same RunID stamps guidance absent at that run's start as
-// delivered in it, so it stays advisory (see positiveInstructionDigests).
+// InitialContext whose admission still matches and is not pending reload (or
+// is continuing an in-flight parked/retried run) is reused verbatim with no
+// assembly; otherwise (first run, invalidated, reload pending on a fresh run,
+// legacy, a prior assembly error, a trust flip, or a revoked source) it is
+// re-assembled. An assembly error records the fragments actually sent, plus an
+// unavailable notice, unassembled so the next run retries; recording what was
+// sent keeps the reasoning invariant of ReplaceInitialContext exact.
+// Re-assembly while resuming the same RunID stamps guidance absent at that
+// run's start as delivered in it, so it stays advisory (see
+// positiveInstructionDigests).
 func (e *Engine) resolveInitialContext(ctx context.Context, r *Run, sess *session.Session, keepNested func(string) bool, keepInitial func(session.InstructionMeta) bool, currentAdmitted, initialChanged bool) {
 	if r.instructionAssembly == nil {
 		return
 	}
 	limit := e.deps.ProjectInstructionMaxBytes
 	ic := sess.InitialContext()
-	if ic.Assembled && ic.ProjectAdmitted == currentAdmitted && !initialChanged {
+	isContinuation := r.resumedRun || sess.State == session.StateAwaiting
+	if ic.Assembled && (!ic.ReloadPending || isContinuation) && ic.ProjectAdmitted == currentAdmitted && !initialChanged {
 		snap := sess.InstructionSnapshot()
 		if r.seedPersistedInstructionScopes(sess.Conversation.Messages, &snap, limit) {
 			sess.ReplaceInstructionSnapshot(snap)
@@ -3447,56 +3443,6 @@ func stampMidRunFragments(frags, prior []session.InitialContextFragment, runID s
 			frags[i].Meta.DeliveredInRunID = runID
 		}
 	}
-}
-
-// reloadInitialContext re-assembles and freezes the turn-0 prefix after
-// automatic compaction rewrote history, so the compacted session continues from
-// current starting guidance. It is fail-soft: an assembly error keeps the
-// existing context. runStartPositiveDigests is deliberately not refreshed.
-func (e *Engine) reloadInitialContext(ctx context.Context, r *Run, sess *session.Session) {
-	if r.instructionAssembly == nil {
-		return
-	}
-	currentAdmitted := !e.deps.ProjectIngestionDenied
-	keepNested := instructionSourceFilter(r.instructionAssembly, r.targetedInstructions)
-	current := sess.InstructionSnapshot()
-	scopes := r.instructionScopes
-	if scopes != nil {
-		scopes.mu.Lock()
-		current = scopes.snapshot.Clone()
-		scopes.mu.Unlock()
-	}
-	rendered, fresh, aerr := r.prepareSnapshotForTurn0Assembly(ctx, r.instructionAssembly, sess.Conversation.Messages, current, e.deps.ProjectInstructionMaxBytes, keepNested)
-	if aerr != nil {
-		r.diag.Log(ctx, port.LevelWarn, "instruction-fragment reload after compaction failed; keeping prior turn-0 fragments")
-		return
-	}
-	frags := filterRenderedToInitialFragments(rendered, keepInitialFilter(r.instructionAssembly, currentAdmitted))
-	if runID := sess.RunID(); runID != "" {
-		// Content first seen mid-run must stay advisory if this same run is
-		// resumed after a park or a cold restart.
-		for i := range frags {
-			prov := frags[i].Meta.Provenance
-			if !frags[i].Meta.IsNotice() && isPositiveInstructionProvenance(prov) && !r.positiveInstruction(prov, frags[i].Text) {
-				frags[i].Meta.DeliveredInRunID = runID
-			}
-		}
-	}
-	ic := session.InitialContext{Fragments: frags, ProjectAdmitted: currentAdmitted, Assembled: true}
-	if err := sess.ReplaceInitialContext(ic); err != nil {
-		r.diag.Log(ctx, port.LevelWarn, "initial instruction context could not be recorded", "error", err)
-		return
-	}
-	stripUnavailableEntries(&fresh)
-	sess.ReplaceInstructionSnapshot(fresh)
-	if scopes != nil {
-		scopes.mu.Lock()
-		scopes.snapshot = fresh.Clone()
-		scopes.mu.Unlock()
-	}
-	r.setInitialFragments(ic.Fragments)
-	e.save(ctx, r, sess)
-	e.establishReviewPrincipal(r, sess)
 }
 
 // warnInitialFragments surfaces the turn-0 truncation, omission, replacement,
@@ -4057,10 +4003,15 @@ func (e *Engine) maybeCompact(ctx context.Context, r *Run, sess *session.Session
 		r.diag.Log(ctx, port.LevelWarn, "compaction produced history the session rejected; continuing without compaction", "error", err)
 		return false
 	}
+	// Reload the turn-0 prefix at the next fresh run start, not now: see
+	// Session.InvalidateInitialContext.
+	if err := sess.InvalidateInitialContext(); err != nil {
+		r.diag.Log(ctx, port.LevelWarn, "initial instruction context invalidation after compaction failed", "error", err)
+	}
+	e.save(ctx, r, sess)
 	// The system prompt and advertised tools were already assembled and
-	// measured; keep them and rebuild only the messages: the reloaded turn-0
+	// measured; keep them and rebuild only the messages: the unchanged turn-0
 	// prefix and the compacted history.
-	e.reloadInitialContext(ctx, r, sess)
 	req.Messages = requestMessages(r.fragments, sess.Conversation.Messages)
 	e.emit(r, session.Event{Type: session.EvCompaction, Turn: turnIdx, Text: result.Summary})
 	// Emit the durable non-destructive archive of the span the replace just dropped.

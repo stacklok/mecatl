@@ -56,7 +56,16 @@ type MemoryIndexAssembler struct {
 }
 
 // Compile-time assertion that MemoryIndexAssembler satisfies the interface.
-var _ InstructionAssembler = MemoryIndexAssembler{}
+var (
+	_ InstructionAssembler = MemoryIndexAssembler{}
+	_ InstructionAdmitter  = MemoryIndexAssembler{}
+)
+
+// AdmitsInstruction claims source-less user-tier memory-index guidance when a
+// MemoryIndexSource is configured.
+func (a MemoryIndexAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceMemory, session.InstructionTrustTierUser)
+}
 
 // AssembleInitial renders the capped tier-0 index into one user-tier
 // instruction under the memory-index fence; the project-instruction budget does

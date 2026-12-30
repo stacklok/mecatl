@@ -114,6 +114,25 @@ func TestInstructionStateRoundTripIsDeterministic(t *testing.T) {
 	if !bytes.Equal(first, again) {
 		t.Fatalf("restore/marshal not stable:\n%s\n%s", first, again)
 	}
+
+	// ReloadPending round-trips on an assembled prefix and keeps root entries.
+	pendingIC := assembledInitialContext()
+	pendingIC.ReloadPending = true
+	s.RestoreInitialContext(pendingIC)
+	pendingWire, err := Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingRestored, err := Unmarshal(pendingWire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingRestored.InitialContext(); !got.Assembled || !got.ReloadPending || !got.EqualContent(pendingIC) {
+		t.Fatalf("pending InitialContext = %+v", got)
+	}
+	if _, ok := pendingRestored.InstructionSnapshot().Entries[session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}]; !ok {
+		t.Fatalf("root entry dropped while Assembled && ReloadPending: %+v", pendingRestored.InstructionSnapshot().Entries)
+	}
 }
 
 func TestEmptyInstructionStateIsOmitted(t *testing.T) {
@@ -163,16 +182,17 @@ func TestLegacySnapshotRestoresUnassembledAndDropsOrphanedRootEntries(t *testing
 		`{"source_id":"ws","directory":".","scope":".","file":"AGENTS.md","bytes":4,"examined":true},` +
 		`{"source_id":"ws","directory":"engine","scope":"engine","bytes":6,"examined":true}]}`
 	for name, initial := range map[string]string{
-		"absent":      "",
-		"unassembled": `{"fragments":[{"text":"root","meta":{"provenance":"project","trust_tier":"project"}}],"project_admitted":true}`,
+		"absent":                     "",
+		"unassembled":                `{"fragments":[{"text":"root","meta":{"provenance":"project","trust_tier":"project"}}],"project_admitted":true}`,
+		"unassembled_reload_pending": `{"fragments":[{"text":"root","meta":{"provenance":"project","trust_tier":"project"}}],"project_admitted":true,"reload_pending":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			restored, err := Unmarshal(snapshotWith(t, initial, state))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if restored.InitialContext().Assembled {
-				t.Fatal("legacy/unassembled snapshot restored assembled")
+			if ic := restored.InitialContext(); ic.Assembled || ic.ReloadPending {
+				t.Fatalf("legacy/unassembled snapshot restored assembled or reload-pending: %+v", ic)
 			}
 			snap := restored.InstructionSnapshot()
 			if len(snap.Entries) != 1 {

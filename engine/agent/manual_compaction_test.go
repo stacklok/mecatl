@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 )
 
@@ -153,6 +155,141 @@ func TestEngineCompactSessionRejectsActiveStatesBeforeCompactor(t *testing.T) {
 		if compactor.calls != 0 {
 			t.Fatalf("awaiting=%t compactor called %d times", awaiting, compactor.calls)
 		}
+	}
+}
+
+var (
+	manualRootKey   = session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}
+	manualNestedKey = session.InstructionKey{SourceID: "ws", Directory: "web", Scope: "web"}
+)
+
+// frozenInstructionSession returns an idle session carrying an assembled
+// InitialContext and root plus nested discovery entries.
+func frozenInstructionSession(t *testing.T) *session.Session {
+	t.Helper()
+	sess := manualSession(t)
+	sess.RestoreInitialContext(session.InitialContext{
+		Fragments: []session.InitialContextFragment{{Text: "ROOT-V1", Meta: session.InstructionMeta{InstructionKey: manualRootKey}}},
+		Assembled: true,
+	})
+	sess.ReplaceInstructionSnapshot(session.InstructionSnapshot{Entries: map[session.InstructionKey]session.InstructionEntry{
+		manualRootKey:   {Examined: true, Bytes: 7},
+		manualNestedKey: {Examined: true, Bytes: 9},
+	}})
+	return sess
+}
+
+func requireFrozenInstructions(t *testing.T, sess *session.Session) {
+	t.Helper()
+	if ic := sess.InitialContext(); !ic.Assembled || len(ic.Fragments) != 1 {
+		t.Fatalf("InitialContext = %+v, want untouched assembled prefix", ic)
+	}
+	if entries := sess.InstructionSnapshot().Entries; len(entries) != 2 {
+		t.Fatalf("snapshot entries = %v, want root and nested kept", entries)
+	}
+}
+
+func TestEngineCompactSessionNoOpInvalidatesInitialContext(t *testing.T) {
+	sess := frozenInstructionSession(t)
+	before := session.CloneMessages(sess.Conversation.Messages)
+	eng := agent.NewEngine(agent.Deps{Compactor: &manualCompactor{}, TokenCounter: textLengthCounter{}})
+	result, err := eng.CompactSession(context.Background(), sess)
+	if err != nil || result.Changed {
+		t.Fatalf("CompactSession = %+v, %v; want successful no-op", result, err)
+	}
+	if !reflect.DeepEqual(sess.Conversation.Messages, before) {
+		t.Fatal("no-op mutated history")
+	}
+	ic := sess.InitialContext()
+	if ic.Assembled || len(ic.Fragments) != 1 {
+		t.Fatalf("InitialContext = %+v, want unassembled with fragments retained", ic)
+	}
+	entries := sess.InstructionSnapshot().Entries
+	if _, ok := entries[manualRootKey]; ok {
+		t.Fatal("root snapshot entry survived no-op compaction")
+	}
+	if _, ok := entries[manualNestedKey]; !ok {
+		t.Fatal("nested snapshot entry dropped by no-op compaction")
+	}
+}
+
+func TestEngineCompactSessionNoOpReloadsEditedStartingGuidance(t *testing.T) {
+	ws := prefixWorkspace(t, map[string]string{"AGENTS.md": "ROOT-V1", "engine/AGENTS.md": "ENGINE-RULES", "engine/x.go": "package x"})
+	env := agent.EnvForWS(ws, nil)
+	deps := agent.Deps{Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}}
+	rec := &prefixRecorder{}
+	sess := newSession(t, session.Limits{})
+	runInitialContext(t, rec, sess, env, deps, "one", mockllm.ToolCallTurn(toolCall("r1", "Read", `{"path":"engine/x.go"}`)), mockllm.TextTurn("done"))
+	if err := ws.Write(t.Context(), "AGENTS.md", []byte("ROOT-V2")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without a compaction pass the frozen prefix is reused verbatim.
+	reopen(t, sess)
+	r2 := runInitialContext(t, rec, sess, env, deps, "frozen", mockllm.TextTurn("done"))
+	assertTurn0(t, "frozen", r2[0], "ROOT-V1")
+	reopen(t, sess)
+
+	if res, err := newEngine(agent.Deps{Compactor: &manualCompactor{}, TokenCounter: textLengthCounter{}}).CompactSession(t.Context(), sess); err != nil || res.Changed {
+		t.Fatalf("CompactSession = %+v, %v; want successful no-op", res, err)
+	}
+	r3 := runInitialContext(t, rec, sess, env, deps, "reloaded", mockllm.TextTurn("done"))
+	assertTurn0(t, "reloaded", r3[0], "ROOT-V2")
+	if countRequestText(r3[0], "ROOT-V1") != 0 || countRequestText(r3[0], "ENGINE-RULES") != 1 {
+		t.Fatalf("reloaded request = %v", r3[0].Messages)
+	}
+}
+
+func TestEngineCompactSessionCompactorErrorKeepsInitialContext(t *testing.T) {
+	sess := frozenInstructionSession(t)
+	boom := errors.New("compact failed")
+	eng := agent.NewEngine(agent.Deps{Compactor: &manualCompactor{err: boom}, TokenCounter: textLengthCounter{}})
+	if _, err := eng.CompactSession(context.Background(), sess); !errors.Is(err, boom) {
+		t.Fatalf("error = %v, want %v", err, boom)
+	}
+	requireFrozenInstructions(t, sess)
+}
+
+func TestEngineCompactSessionNoOpIllegalInstructionStateKeepsInitialContext(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T) *session.Session
+	}{
+		{"pending workspace enrollment", func(t *testing.T) *session.Session {
+			sess := frozenInstructionSession(t)
+			if err := sess.BindAuthority(session.Authority{Provenance: "test"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.BeginWorkspaceEnrollment(session.PendingWorkspaceEnrollment{ID: "enroll_1", RequiredServices: 1, ExpiresAt: time.Unix(100, 0)}); err != nil {
+				t.Fatal(err)
+			}
+			return sess
+		}},
+		{"authorizing", func(t *testing.T) *session.Session {
+			sess := frozenInstructionSession(t)
+			call := session.NewToolCall("call", "protected", nil)
+			if err := sess.BeginTurn(); err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.RecordAssistant(session.NewAssistantMessage("", "", []session.ToolCall{call})); err != nil {
+				t.Fatal(err)
+			}
+			authorization := session.ExternalAuthorization{ID: "authorization", DisplayName: "Calendar", Binding: "binding", ExpiresAt: time.Now().Add(time.Hour)}
+			if err := sess.PauseForAuthorization(session.PendingAuthorization{Authorization: authorization, Call: call}); err != nil {
+				t.Fatal(err)
+			}
+			return sess
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := tc.setup(t)
+			eng := agent.NewEngine(agent.Deps{Compactor: &manualCompactor{}, TokenCounter: textLengthCounter{}})
+			if _, err := eng.CompactSession(context.Background(), sess); !errors.Is(err, session.ErrIllegalTransition) {
+				t.Fatalf("error = %v, want ErrIllegalTransition", err)
+			}
+			requireFrozenInstructions(t, sess)
+		})
 	}
 }
 

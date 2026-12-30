@@ -45,7 +45,16 @@ type SoulAssembler struct {
 }
 
 // Compile-time assertion that SoulAssembler satisfies the interface.
-var _ InstructionAssembler = SoulAssembler{}
+var (
+	_ InstructionAssembler = SoulAssembler{}
+	_ InstructionAdmitter  = SoulAssembler{}
+)
+
+// AdmitsInstruction claims source-less soul guidance matching this assembler's
+// TrustTier when a SoulSource is configured.
+func (a SoulAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceSoul, a.TrustTier)
+}
 
 // AssembleInitial renders the soul body into one instruction under the soul
 // fence; the project-instruction budget does not apply.

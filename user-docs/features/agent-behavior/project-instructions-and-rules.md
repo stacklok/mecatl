@@ -96,11 +96,11 @@ restart. Further file operations can still discover unvisited directories.
 Starting guidance is persisted outside the conversation transcript so human
 transcripts stay clean. Nested guidance discovered mid-run is appended to the
 conversation as hidden harness messages so the prefix stays append-only across
-turns, restarts, and compaction. Automatic compaction refreshes starting
-guidance inline, and manual compaction (`/compact`) reloads starting guidance on
-the next turn, while carried-forward nested instructions remain frozen. If
-project admission changes or a source is deselected, Mecatl revokes the
-disallowed starting and nested guidance before the next model request.
+turns, restarts, and compaction. Automatic and manual (`/compact`) compaction
+mark starting guidance to reload on the next turn, without changing the current
+turn's starting guidance, while carried-forward nested instructions remain
+frozen. If project admission changes or a source is deselected, Mecatl revokes
+the disallowed starting and nested guidance before the next model request.
 Explicitly reading an instruction file produces an ordinary saved tool result.
 
 The operator setting `harness_context.project_instruction_max_bytes` limits

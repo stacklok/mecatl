@@ -111,8 +111,9 @@ Both compactors preserve a usable conversation:
 A successful compaction emits a compaction event and archives the pre-compaction
 conversation in the durable event log when one is configured. The archive lets
 operators reconstruct earlier context even though the active session history is
-shorter. Automatic compaction also refreshes starting instructions inline while
-keeping carried-forward nested instructions frozen.
+shorter. Automatic compaction also marks frozen starting instructions to reload
+on the next turn. The current turn keeps its starting instructions unchanged,
+and carried-forward nested instructions stay frozen.
 
 ## Compact manually in `mecatui`
 

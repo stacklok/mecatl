@@ -20,6 +20,7 @@
     method func (*SourceExpander).Expand(ctx context.Context, input string) (string, bool, error)
     method func (*SourceExpander).List(ctx context.Context) ([]Command, error)
     method func (Layered).Render() string
+    method func (MemoryIndexAssembler).AdmitsInstruction(meta session.InstructionMeta) bool
     method func (MemoryIndexAssembler).AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error)
     method func (MultiAssembler).AdmitsInstruction(meta session.InstructionMeta) bool
     method func (MultiAssembler).AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error)
@@ -35,8 +36,11 @@
     method func (RootAssembler).AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error)
     method func (RootAssembler).DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error)
     method func (RootAssembler).TargetScoped() bool
+    method func (RulesAssembler).AdmitsInstruction(meta session.InstructionMeta) bool
     method func (RulesAssembler).AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error)
+    method func (SoulAssembler).AdmitsInstruction(meta session.InstructionMeta) bool
     method func (SoulAssembler).AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error)
+    method func (UserModelAssembler).AdmitsInstruction(meta session.InstructionMeta) bool
     method func (UserModelAssembler).AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error)
 const DefaultOperatorProfileMaxBytes untyped int = 8192
 const DefaultOperatorProfileMaxEntries untyped int = 32

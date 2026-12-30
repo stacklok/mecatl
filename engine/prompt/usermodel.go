@@ -59,7 +59,16 @@ type UserModelAssembler struct {
 }
 
 // Compile-time assertion that UserModelAssembler satisfies the interface.
-var _ InstructionAssembler = UserModelAssembler{}
+var (
+	_ InstructionAssembler = UserModelAssembler{}
+	_ InstructionAdmitter  = UserModelAssembler{}
+)
+
+// AdmitsInstruction claims source-less user-tier user-model guidance when a
+// UserModelSource is configured.
+func (a UserModelAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceUserModel, session.InstructionTrustTierUser)
+}
 
 // AssembleInitial renders the capped user-model into one user-tier instruction
 // under the user-model fence; the project-instruction budget does not apply.

@@ -781,8 +781,9 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 // ReplaceWinner that keepInitialSource or keepNestedSource reject (see
 // InstructionSnapshot.Prune, which also owns nil-predicate semantics);
 // keepInitialSource and keepNestedSource are memoized per unique sourceID.
-// Reasoning is cleared from the first dropped message, or from every message
-// when the initial context changed (initialChanged; see ReplaceInitialContext).
+// Reasoning is cleared from the first dropped message, or across prior turns
+// when the initial context changed (initialChanged; see ReplaceInitialContext,
+// which owns the open tool-use exception).
 //
 // Unlike ReplaceHistory it is legal from idle, running, and awaiting: removing
 // standalone user-role instruction messages never alters tool-call/result
@@ -823,7 +824,7 @@ func (s *Session) RevokeProjectInstructions(
 	}
 	if initialChanged {
 		s.initialContext.Fragments = fragments
-		stripped = clearReasoningFrom(stripped, 0)
+		stripped = s.clearInitialContextReasoning(stripped)
 	}
 	s.Conversation.Messages = stripped
 	if messagesChanged && !nestedEntryDropped {

@@ -120,7 +120,7 @@ type countingGlobalInstructions struct{ calls *int }
 
 func (c countingGlobalInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	*c.calls++
-	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceSoul}, Text: "global guidance"}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: "global guidance"}}, nil
 }
 
 func TestInertRootInMultiKeepsGlobalContributor(t *testing.T) {

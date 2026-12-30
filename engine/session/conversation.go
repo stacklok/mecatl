@@ -382,22 +382,48 @@ func stripProjectInstructions(messages []Message, memoKeep func(string) bool) ([
 	if firstDrop < 0 {
 		return messages, false
 	}
-	detachClearingReasoning(filtered, firstDrop)
+	detachClearingReasoningRange(filtered, firstDrop, len(filtered))
 	return filtered, true
 }
 
-// clearReasoningFrom returns a detached copy of messages with Reasoning and
-// ReasoningItemID cleared at or after index from. The input is never mutated.
-func clearReasoningFrom(messages []Message, from int) []Message {
+// clearReasoningRange returns a detached copy of messages with Reasoning and
+// ReasoningItemID cleared on indexes in [from, to). The input is never mutated.
+func clearReasoningRange(messages []Message, from, to int) []Message {
 	out := slices.Clone(messages)
-	detachClearingReasoning(out, from)
+	detachClearingReasoningRange(out, from, to)
 	return out
 }
 
-// detachClearingReasoning gives every message in the caller-owned slice its own
-// Instruction, ToolCalls, and Parts, and clears Reasoning and ReasoningItemID at
-// or after index from, preserving ProviderPhase and ToolCall.ItemID.
-func detachClearingReasoning(messages []Message, from int) {
+// openToolLoopStart returns the index of the first message of the trailing
+// turn when that turn is an open tool-use loop: its last assistant message
+// requested tools and is followed only by tool results or harness-injected
+// instructions, or the run is parked awaiting their approval. It returns
+// len(messages) when no tool loop is open.
+func openToolLoopStart(messages []Message) int {
+	start := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if (m.Role == RoleUser && m.Instruction == nil) || m.Role == RoleSystem {
+			start = i + 1
+			break
+		}
+	}
+	for i := len(messages) - 1; i >= start; i-- {
+		if messages[i].Role == RoleAssistant {
+			if len(messages[i].ToolCalls) > 0 {
+				return start
+			}
+			break
+		}
+	}
+	return len(messages)
+}
+
+// detachClearingReasoningRange gives every message in the caller-owned slice
+// its own Instruction, ToolCalls, and Parts, and clears Reasoning and
+// ReasoningItemID on indexes in [from, to), preserving ProviderPhase and
+// ToolCall.ItemID.
+func detachClearingReasoningRange(messages []Message, from, to int) {
 	for i := range messages {
 		messages[i].Instruction = messages[i].Instruction.Clone()
 		if len(messages[i].ToolCalls) > 0 {
@@ -406,7 +432,7 @@ func detachClearingReasoning(messages []Message, from int) {
 		if len(messages[i].Parts) > 0 {
 			messages[i].Parts = slices.Clone(messages[i].Parts)
 		}
-		if i >= from {
+		if from <= i && i < to {
 			messages[i].Reasoning = ""
 			messages[i].ReasoningItemID = ""
 		}
