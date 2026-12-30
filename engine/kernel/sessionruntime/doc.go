@@ -8,7 +8,8 @@
 // resourcegroup.Load). A runtime executes one exclusive active operation at a
 // time:
 //   - StartRun / ActiveRun / *Run: multi-turn model → tool → model execution
-//     via modelexec.Interaction and toolexec.Batch.
+//     via modelexec.Interaction and toolexec.Batch, with optional pre-turn
+//     authoring via Config.PrepareTurn.
 //   - Commit / WaitCommit / RetryCommit: out-of-band record authoring via
 //     Authoring.
 //   - CloseInterruptedRun: explicit closeout of a foreign active run already

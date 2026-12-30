@@ -13,7 +13,7 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/session"
 )
 
-// --- Package-internal closeout helpers (shared with recovery.go) ---
+// --- Package-internal closeout helpers (shared with run.go and recovery.go) ---
 
 // rejectedForLimits reports a batch rejected for limits before any storage
 // append, so falling back to a smaller batch never re-authors an attempted one.
@@ -191,6 +191,22 @@ func (*SessionRuntime) afterCloseout(run *Run, res session.CommitResult, err err
 	return false, run.primaryErr
 }
 
+// runCancelOutcome classifies run's canceled operation context into the
+// closeout reason and primary error: Cancel ends with RunEndedCancelled and
+// context.Canceled; Shutdown with RunEndedInterrupted and an error matching
+// both context.Canceled and resourcegroup.ErrGroupShuttingDown. Any other
+// cause fails closed as RunEndedInterrupted with the context's error.
+func runCancelOutcome(run *Run) (session.RunEndedReason, error) {
+	cause := context.Cause(run.ctx)
+	switch {
+	case errors.Is(cause, errRunCancelled):
+		return session.RunEndedCancelled, run.ctx.Err()
+	case errors.Is(cause, errRunShutdown):
+		return session.RunEndedInterrupted, errors.Join(run.ctx.Err(), resourcegroup.ErrGroupShuttingDown)
+	}
+	return session.RunEndedInterrupted, run.ctx.Err()
+}
+
 // --- File-private closeout helpers ---
 
 // Static, payload-free closeout diagnostics for settlement-timeout
@@ -224,20 +240,4 @@ func (r *SessionRuntime) settlementAbandonment(run *Run) (*string, map[session.R
 		return new(toolAbandonedExplanation), calls
 	}
 	return nil, calls
-}
-
-// runCancelOutcome classifies run's canceled operation context into the
-// closeout reason and primary error: Cancel ends with RunEndedCancelled and
-// context.Canceled; Shutdown with RunEndedInterrupted and an error matching
-// both context.Canceled and resourcegroup.ErrGroupShuttingDown. Any other
-// cause fails closed as RunEndedInterrupted with the context's error.
-func runCancelOutcome(run *Run) (session.RunEndedReason, error) {
-	cause := context.Cause(run.ctx)
-	switch {
-	case errors.Is(cause, errRunCancelled):
-		return session.RunEndedCancelled, run.ctx.Err()
-	case errors.Is(cause, errRunShutdown):
-		return session.RunEndedInterrupted, errors.Join(run.ctx.Err(), resourcegroup.ErrGroupShuttingDown)
-	}
-	return session.RunEndedInterrupted, run.ctx.Err()
 }

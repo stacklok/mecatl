@@ -73,8 +73,9 @@ out-of-band `Commit`/`WaitCommit`/`RetryCommit`, optional `Config.CommitRetry`
 automatic retry of uncertain commits (single-attempt `Create` and manual
 `RetryCommit`), non-blocking `StartRun` driving
 multi-turn `model → tool → model` runs (executing response tool phases via
-`toolexec.Batch` with optional `ToolExecutor` and `MaxTurns`, `ActiveRun`,
-and scoped `*Run` handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
+`toolexec.Batch` with optional `ToolExecutor` and `MaxTurns`, optional
+`Config.PrepareTurn` pre-turn authoring, `ActiveRun`, and scoped `*Run`
+handles: `Status`, `Wait`, `RetryCommit`, `Cancel`), unified
 `Subscribe` event streams with atomic snapshot and bounded in-RAM
 `ProvisionalInvocation` handoff plus unread progress coalescing and lag handling,
 ephemeral `EventCommitStatus` retry status, bounded post-cancellation settlement
