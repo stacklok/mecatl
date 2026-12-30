@@ -492252,6 +492252,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798605826588,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fdd10599f489dd1602b927546ada427e0478df63",
+          "message": "feat(anthropic): add provisional Anthropic Messages kernel adapter (#3366) (#3472)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T08:48:31-08:00",
+          "tree_id": "5df5feabdacc4135f9947f658ae92643d07adc1f",
+          "url": "https://github.com/stacklok/mecatl/commit/fdd10599f489dd1602b927546ada427e0478df63"
+        },
+        "date": 1798650053437,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -708862,6 +708896,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798650047003,
+  "lastUpdate": 1798650054258,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
