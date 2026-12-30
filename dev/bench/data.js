@@ -491894,6 +491894,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798583282358,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "80368462aa653adf73a990046a3d47ac4bd95286",
+          "message": "fix(sdk): force minimatch >=11.0.25 for API Extractor (GHSA-p9q2-3w37-w9wr) (#3473)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-30T04:30:21Z",
+          "tree_id": "9c7983f683b4b61b31673bf0f3fb7bc541ff329f",
+          "url": "https://github.com/stacklok/mecatl/commit/80368462aa653adf73a990046a3d47ac4bd95286"
+        },
+        "date": 1798605826588,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -708351,6 +708385,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798605819817,
+  "lastUpdate": 1798605827888,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
