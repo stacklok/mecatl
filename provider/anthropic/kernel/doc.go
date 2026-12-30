@@ -10,13 +10,15 @@
 // When the Invoke context carries a modelexec request identity
 // (modelexec.RequestIDFromContext), outbound requests send X-Mecatl-Session-ID
 // as a non-authoritative routing and correlation hint, overriding any static
-// header from WithRequestOption. On limit stop reasons, unclosed tool_use and
-// unclosed or unsigned thinking blocks are omitted so replayed history stays
+// header from WithRequestOption. On limit stop reasons, incomplete tool_use,
+// thinking, and redacted_thinking blocks are omitted so replayed history stays
 // valid.
 //
 // Adapter-owned ModelSettings.Options are authored and read through
-// ModelOptions. Thinking and redacted_thinking blocks replay through
-// ResponseItem.Private under Adapter and PrivateVersion.
+// ModelOptions. Signed thinking and redacted_thinking blocks replay through
+// ResponseItem.Private under Adapter and PrivateVersion. Closed unsigned
+// thinking with text is kept as display-only reasoning without Private and is
+// never replayed.
 //
 // Provisional: isolated kernel-experiment adapter (#3366), not wired into
 // agent.Engine or provider/anthropic's port.LLMProvider. Revisit during

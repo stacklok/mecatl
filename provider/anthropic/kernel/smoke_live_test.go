@@ -60,7 +60,9 @@ func openRouterLiveTarget(key string) liveTarget {
 // resolveLiveTargets reads the live-smoke environment. An explicit
 // MECATL_KERNEL_LIVE_TARGET yields exactly that target or an error naming what
 // is missing. Without it, every configured provider key yields one target in
-// the fixed order anthropic, openrouter; no keys yields no targets (skip).
+// the fixed order anthropic, openrouter; no keys yields no targets (skip). An
+// unset target with MECATL_KERNEL_LIVE_API_KEY set is an error, since that key
+// only applies to the custom target.
 // MECATL_KERNEL_LIVE_BASE_URL and MECATL_KERNEL_LIVE_MODEL override the
 // defaults only for a single target, so one provider's URL is never paired
 // with another provider's key.
@@ -99,6 +101,9 @@ func resolveLiveTargets() ([]liveTarget, error) {
 		}
 		return []liveTarget{{name: liveTargetCustom, apiKey: key, baseURL: baseURL, model: model, route: liveTargetCustom}}, nil
 	case "":
+		if os.Getenv("MECATL_KERNEL_LIVE_API_KEY") != "" {
+			return nil, fmt.Errorf("MECATL_KERNEL_LIVE_API_KEY requires MECATL_KERNEL_LIVE_TARGET=%s", liveTargetCustom)
+		}
 		if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
 			targets = append(targets, anthropicLiveTarget(key))
 		}
@@ -549,6 +554,21 @@ func TestResolveLiveTargets(t *testing.T) {
 			name:    "unset both keys with override requires explicit target",
 			env:     map[string]string{"ANTHROPIC_API_KEY": anthropicKey, "OPENROUTER_API_KEY": openRouterKey, "MECATL_KERNEL_LIVE_BASE_URL": "https://gw.example.test"},
 			wantErr: []string{"MECATL_KERNEL_LIVE_TARGET"},
+		},
+		{
+			name:    "unset target with custom key requires custom target",
+			env:     map[string]string{"MECATL_KERNEL_LIVE_API_KEY": customKey},
+			wantErr: []string{"MECATL_KERNEL_LIVE_API_KEY", "MECATL_KERNEL_LIVE_TARGET=custom"},
+		},
+		{
+			name:    "unset target with custom and anthropic keys requires custom target",
+			env:     map[string]string{"MECATL_KERNEL_LIVE_API_KEY": customKey, "ANTHROPIC_API_KEY": anthropicKey},
+			wantErr: []string{"MECATL_KERNEL_LIVE_API_KEY", "MECATL_KERNEL_LIVE_TARGET=custom"},
+		},
+		{
+			name: "explicit anthropic ignores ambient custom key",
+			env:  map[string]string{"MECATL_KERNEL_LIVE_TARGET": "anthropic", "ANTHROPIC_API_KEY": anthropicKey, "MECATL_KERNEL_LIVE_API_KEY": customKey},
+			want: []liveTarget{anthropicLiveTarget(anthropicKey)},
 		},
 		{
 			name: "unset no keys",

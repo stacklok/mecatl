@@ -218,8 +218,19 @@ func buildResponseItem(b *wireBlock, limit bool, messageID string) (session.Resp
 		}}, true, nil
 
 	case blockThinking:
-		if !b.closed || len(b.signature) == 0 || !utf8.Valid(b.signature) {
+		if !b.closed || !utf8.Valid(b.signature) {
 			return dropOrFail("anthropic-messages response contained incomplete thinking block")
+		}
+		if len(b.signature) == 0 {
+			// Unsigned thinking is display-only: without a Private envelope it
+			// is never replayed.
+			if len(b.content) == 0 {
+				return session.ResponseItem{}, false, nil
+			}
+			return session.ResponseItem{Content: &session.ResponseContent{
+				Kind:  session.ResponseContentReasoning,
+				Parts: []session.ContentPart{{Text: new(string(b.content))}},
+			}}, true, nil
 		}
 		var parts []session.ContentPart
 		if len(b.content) > 0 {

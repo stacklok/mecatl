@@ -207,6 +207,19 @@ func assertPrivate(t *testing.T, item session.ResponseItem, kind, data string) {
 	}
 }
 
+func assertDisplayOnlyReasoning(t *testing.T, item session.ResponseItem, text string) {
+	t.Helper()
+	if item.Content == nil || item.Content.Kind != session.ResponseContentReasoning {
+		t.Fatalf("item = %+v, want reasoning content", item)
+	}
+	if got := partText(t, item); got != text {
+		t.Errorf("reasoning text = %q, want %q", got, text)
+	}
+	if item.Private != nil {
+		t.Errorf("Private = %+v, want nil (display-only)", item.Private)
+	}
+}
+
 func TestStreamFullTurnFixture(t *testing.T) {
 	var progress []modelexec.Progress
 	out := invokeSSE(t, loadFixture(t, "full_turn.sse"), func(p modelexec.Progress) { progress = append(progress, p) })
@@ -337,8 +350,8 @@ func TestStreamLimitTruncationFixture(t *testing.T) {
 	if resp.Terminal != session.ResponseTerminalLimit || deref(resp.ProviderStopReason) != "max_tokens" {
 		t.Errorf("terminal = %q / %q", resp.Terminal, deref(resp.ProviderStopReason))
 	}
-	if len(resp.Items) != 2 {
-		t.Fatalf("Items = %+v, want completed thinking + text only", resp.Items)
+	if len(resp.Items) != 3 {
+		t.Fatalf("Items = %+v, want signed thinking + text + display-only thinking", resp.Items)
 	}
 	if partText(t, resp.Items[0]) != "done " {
 		t.Errorf("item 0 text = %q", partText(t, resp.Items[0]))
@@ -347,6 +360,7 @@ func TestStreamLimitTruncationFixture(t *testing.T) {
 	if partText(t, resp.Items[1]) != "kept" {
 		t.Errorf("item 1 text = %q", partText(t, resp.Items[1]))
 	}
+	assertDisplayOnlyReasoning(t, resp.Items[2], "unsigned")
 	b := singleBucket(t, out.Usage)
 	assertCounter(t, "Input", b.Counters.Input, n(7))
 	assertCounter(t, "Output", b.Counters.Output, n(64))
@@ -402,11 +416,11 @@ func TestStreamStopReasonMapping(t *testing.T) {
 
 func TestStreamIncompleteBlocksFailClosedOnNonLimit(t *testing.T) {
 	cases := map[string]string{
-		"unsigned_thinking": blockStart(0, `{"type":"thinking","thinking":"x","signature":""}`) + blockStop(0),
-		"unclosed_thinking": blockStart(0, `{"type":"thinking","thinking":"x","signature":"sig"}`),
-		"unclosed_redacted": blockStart(0, `{"type":"redacted_thinking","data":"d"}`),
-		"empty_redacted":    blockStart(0, `{"type":"redacted_thinking","data":""}`) + blockStop(0),
-		"unclosed_tool_use": blockStart(0, `{"type":"tool_use","id":"toolu_x","name":"x","input":{}}`),
+		"unclosed_thinking":          blockStart(0, `{"type":"thinking","thinking":"x","signature":"sig"}`),
+		"unclosed_unsigned_thinking": blockStart(0, `{"type":"thinking","thinking":"x","signature":""}`),
+		"unclosed_redacted":          blockStart(0, `{"type":"redacted_thinking","data":"d"}`),
+		"empty_redacted":             blockStart(0, `{"type":"redacted_thinking","data":""}`) + blockStop(0),
+		"unclosed_tool_use":          blockStart(0, `{"type":"tool_use","id":"toolu_x","name":"x","input":{}}`),
 	}
 	for name, blocks := range cases {
 		for _, stop := range []string{`"end_turn"`, `"refusal"`, `"pause_turn"`} {
@@ -422,6 +436,49 @@ func TestStreamIncompleteBlocksFailClosedOnNonLimit(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestStreamUnsignedThinking(t *testing.T) {
+	t.Run("closed_with_text_kept_display_only", func(t *testing.T) {
+		body := msgStart("msg_u1", `{"input_tokens":4}`) +
+			blockStart(0, `{"type":"thinking","thinking":"","signature":""}`) +
+			blockDelta(0, `{"type":"thinking_delta","thinking":"musing"}`) + blockStop(0) +
+			textBlock(1, "answer") + endTurn()
+		out := invokeSSE(t, body, nil)
+		if out.Response == nil || out.Response.Terminal != session.ResponseTerminalNormal || len(out.Response.Items) != 2 {
+			t.Fatalf("Outcome = %+v", out)
+		}
+		assertDisplayOnlyReasoning(t, out.Response.Items[0], "musing")
+		if partText(t, out.Response.Items[1]) != "answer" {
+			t.Errorf("item 1 text = %q", partText(t, out.Response.Items[1]))
+		}
+	})
+	t.Run("closed_empty_omitted", func(t *testing.T) {
+		body := msgStart("msg_u2", `{"input_tokens":4}`) +
+			blockStart(0, `{"type":"thinking","thinking":"","signature":""}`) + blockStop(0) +
+			textBlock(1, "answer") + endTurn()
+		out := invokeSSE(t, body, nil)
+		if out.Response == nil || len(out.Response.Items) != 1 || partText(t, out.Response.Items[0]) != "answer" {
+			t.Fatalf("Outcome = %+v, want only the text item", out)
+		}
+	})
+	t.Run("unclosed_on_max_tokens_dropped", func(t *testing.T) {
+		body := msgStart("msg_u3", `{"input_tokens":4}`) +
+			textBlock(0, "answer") +
+			blockStart(1, `{"type":"thinking","thinking":"cut","signature":""}`) +
+			msgDelta(`"max_tokens"`, `{"output_tokens":3}`) + msgStopFrame
+		out := invokeSSE(t, body, nil)
+		if out.Response == nil || out.Response.Terminal != session.ResponseTerminalLimit ||
+			len(out.Response.Items) != 1 || partText(t, out.Response.Items[0]) != "answer" {
+			t.Fatalf("Outcome = %+v, want limit response with only the text item", out)
+		}
+	})
+	t.Run("unclosed_on_end_turn_fails_closed", func(t *testing.T) {
+		body := msgStart("msg_u4", `{"input_tokens":4}`) +
+			blockStart(0, `{"type":"thinking","thinking":"cut","signature":""}`) + endTurn()
+		out := invokeSSE(t, body, nil)
+		assertFailure(t, out, session.InvocationFailureUpstream, modelexec.RetryDispositionUnknown, "")
+	})
 }
 
 func TestStreamUsageAccounting(t *testing.T) {

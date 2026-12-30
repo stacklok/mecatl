@@ -1065,19 +1065,64 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 		}
 		snap := snapshot(t, rt)
 		resp := committedResponses(snap)
-		if len(resp) != 1 || len(resp[0].Items) != 2 {
-			t.Fatalf("committed responses = %+v, want one with completed thinking + text", resp)
+		if len(resp) != 1 || len(resp[0].Items) != 3 {
+			t.Fatalf("committed responses = %+v, want one with signed thinking + text + display-only thinking", resp)
 		}
 		assertPrivate(t, resp[0].Items[0], PrivateKindThinking, "SIG-COMPLETE")
 		if partText(t, resp[0].Items[1]) != "kept" || deref(resp[0].ProviderStopReason) != "max_tokens" {
 			t.Errorf("item 1 = %q stop=%q", partText(t, resp[0].Items[1]), deref(resp[0].ProviderStopReason))
 		}
+		assertDisplayOnlyReasoning(t, resp[0].Items[2], "unsigned")
 		usage := committedUsage(snap)
 		if len(usage) != 1 {
 			t.Fatalf("usage records = %d, want 1", len(usage))
 		}
 		assertCounter(t, "Input", usage[0].Counters.Input, n(7))
 		assertCounter(t, "Output", usage[0].Counters.Output, n(64))
+	})
+
+	t.Run("unsigned_thinking_kept_in_history_not_replayed", func(t *testing.T) {
+		var turn atomic.Int32
+		var wire wireLog
+		srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			wire.record(r)
+			if turn.Add(1) == 1 {
+				writeSSE(w, loadFixture(t, "limit_truncation.sse"))
+				return
+			}
+			writeSSE(w, finalTextTurn("msg_after_limit", "Done.", 30)...)
+		})
+		_, rt := newRT(t, srv.URL, srv.Client())
+		ctx := context.Background()
+		params := privateReplayParams(thinkingBinding(t, "outcome-route", testModel))
+		if res, err := runToEnd(ctx, t, rt, userRun("first", params, 4)); err != nil || res.EndReason != session.RunEndedLimit {
+			t.Fatalf("first run = %+v, %v", res, err)
+		}
+		if res, err := runToEnd(ctx, t, rt, userRun("second", params, 4)); err != nil || res.EndReason != session.RunEndedCompleted {
+			t.Fatalf("second run = %+v, %v", res, err)
+		}
+
+		resp := committedResponses(snapshot(t, rt))
+		if len(resp) != 2 || len(resp[0].Items) != 3 {
+			t.Fatalf("committed responses = %+v, want limit response with 3 items then final", resp)
+		}
+		assertDisplayOnlyReasoning(t, resp[0].Items[2], "unsigned")
+
+		bodies, raws, _ := wire.snapshot()
+		if len(bodies) != 2 {
+			t.Fatalf("wire requests = %d, want 2", len(bodies))
+		}
+		msgs, _ := bodies[1]["messages"].([]any)
+		if len(msgs) != 3 {
+			t.Fatalf("second request messages = %s, want user, assistant, user", mustJSON(t, msgs))
+		}
+		assertJSON(t, msgs[1], `{"role":"assistant","content":[
+			{"type":"thinking","thinking":"done ","signature":"SIG-COMPLETE"},
+			{"type":"text","text":"kept"}
+		]}`)
+		if bytes.Contains(raws[1], []byte("unsigned")) {
+			t.Errorf("second request replayed display-only thinking: %s", raws[1])
+		}
 	})
 
 	t.Run("bare_refusal", func(t *testing.T) {
