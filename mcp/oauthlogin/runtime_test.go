@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -885,6 +886,670 @@ func TestPinCallbackPathUsesFixedPathEphemeralPort(t *testing.T) {
 // policy (ambient probes never exhaust the attempt budget).
 func TestPinCallbackPathUnauthenticatedFloodDoesNotSpendAttempts(t *testing.T) {
 	assertUnauthenticatedFloodDoesNotSpendAttempts(t, Options{PinCallbackPath: true}, "pinned-path")
+}
+
+func TestCallbackPathUnauthenticatedFloodDoesNotSpendAttempts(t *testing.T) {
+	assertUnauthenticatedFloodDoesNotSpendAttempts(t, Options{CallbackPath: "/auth/callback"}, "custom-path")
+}
+
+func TestCallbackPathAuthenticatedRejectionIsTerminal(t *testing.T) {
+	var redirect string
+	runtime, err := New(Options{
+		CallbackPath: "/auth/callback",
+		Launcher: launcherFunc(func(_ context.Context, _ string) error {
+			rejected, _ := http.NewRequest(http.MethodGet, redirect+"?state=s", nil)
+			if got := request(t, rejected).status; got != http.StatusBadRequest {
+				t.Fatalf("rejection status = %d", got)
+			}
+			valid, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "late", "s", testIssuer), nil)
+			if got := request(t, valid).status; got != http.StatusGone {
+				t.Fatalf("late valid status = %d", got)
+			}
+			return nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runtime.Authorize(context.Background(), testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+		redirect = got
+		_, err := present(ctx, "https://as.example.test/authorize?state=s")
+		return err
+	})
+	var rejected *CallbackRejectedError
+	if !errors.As(err, &rejected) || rejected.Reason != reasonNoCode || !errors.Is(err, ErrAuthorizationFailed) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestCallbackOptionValidation(t *testing.T) {
+	validMaxPath := "/" + strings.Repeat("a", maxCallbackPathBytes-1)
+	for _, opts := range []Options{
+		{CallbackPath: "/auth/callback"},
+		{CallbackPath: validMaxPath},
+		{CallbackPort: minCallbackPort},
+		{CallbackPort: maxCallbackPort},
+		{CallbackPath: "/auth/callback", CallbackPort: 1455},
+		{PinCallbackPath: true, CallbackPort: 1455},
+	} {
+		if _, err := New(opts); err != nil {
+			t.Errorf("New(%+v) unexpectedly failed: %v", opts, err)
+		}
+	}
+
+	invalidCases := []struct {
+		name string
+		opts Options
+	}{
+		{name: "RedirectURL with CallbackPath", opts: Options{RedirectURL: ExactRedirectURL, CallbackPath: "/auth/callback"}},
+		{name: "RedirectURL with CallbackPort", opts: Options{RedirectURL: ExactRedirectURL, CallbackPort: 1455}},
+		{name: "PinCallbackPath with CallbackPath", opts: Options{PinCallbackPath: true, CallbackPath: "/auth/callback"}},
+		{name: "port negative", opts: Options{CallbackPort: -1}},
+		{name: "port 1", opts: Options{CallbackPort: 1}},
+		{name: "port 80", opts: Options{CallbackPort: 80}},
+		{name: "port 443", opts: Options{CallbackPort: 443}},
+		{name: "port 1023", opts: Options{CallbackPort: 1023}},
+		{name: "port 65536", opts: Options{CallbackPort: 65536}},
+		{name: "port 100000", opts: Options{CallbackPort: 100000}},
+		{name: "path root", opts: Options{CallbackPath: "/"}},
+		{name: "path missing leading slash", opts: Options{CallbackPath: "auth/callback"}},
+		{name: "path trailing slash", opts: Options{CallbackPath: "/auth/callback/"}},
+		{name: "path double slash", opts: Options{CallbackPath: "/auth//callback"}},
+		{name: "path scheme-relative", opts: Options{CallbackPath: "//evil.example/callback"}},
+		{name: "path dot segment", opts: Options{CallbackPath: "/auth/./callback"}},
+		{name: "path dotdot segment", opts: Options{CallbackPath: "/auth/../callback"}},
+		{name: "path embedded dotdot", opts: Options{CallbackPath: "/auth/..foo"}},
+		{name: "path query", opts: Options{CallbackPath: "/auth/callback?x=1"}},
+		{name: "path fragment", opts: Options{CallbackPath: "/auth/callback#frag"}},
+		{name: "path space", opts: Options{CallbackPath: "/auth/call back"}},
+		{name: "path tab", opts: Options{CallbackPath: "/auth/callback\t"}},
+		{name: "path crlf", opts: Options{CallbackPath: "/auth/callback\r\n"}},
+		{name: "path percent encoded", opts: Options{CallbackPath: "/auth/%63allback"}},
+		{name: "path backslash", opts: Options{CallbackPath: "/auth\\callback"}},
+		{name: "path non-ASCII", opts: Options{CallbackPath: "/auth/café"}},
+		{name: "path escaped by URL round-trip", opts: Options{CallbackPath: "/auth/[callback]"}},
+		{name: "path oversized", opts: Options{CallbackPath: "/" + strings.Repeat("a", maxCallbackPathBytes)}},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New(tc.opts)
+			if err == nil {
+				t.Fatalf("New(%+v) accepted invalid options", tc.opts)
+			}
+			msg := err.Error()
+			if tc.opts.CallbackPath != "" && strings.Contains(msg, tc.opts.CallbackPath) {
+				t.Fatalf("validation error leaked CallbackPath: %q", msg)
+			}
+			if tc.opts.CallbackPort != 0 && strings.Contains(msg, strconv.Itoa(tc.opts.CallbackPort)) {
+				t.Fatalf("validation error leaked CallbackPort: %q", msg)
+			}
+		})
+	}
+}
+
+func TestAuthorizeWithCallbackPathRejectsCustomCallbackOptions(t *testing.T) {
+	regPath := callbackPrefix + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{5}, callbackBytes))
+	for _, tc := range []struct {
+		name string
+		opts Options
+	}{
+		{name: "CallbackPath", opts: Options{CallbackPath: "/auth/callback"}},
+		{name: "CallbackPort", opts: Options{CallbackPort: 1455}},
+		{name: "PinCallbackPath and CallbackPort", opts: Options{PinCallbackPath: true, CallbackPort: 1455}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime, err := New(tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime.listen = func(context.Context, string, string) (net.Listener, error) {
+				t.Fatal("listener must not bind when AuthorizeWithCallbackPath rejects runtime options")
+				return nil, nil
+			}
+			called := false
+			err = runtime.AuthorizeWithCallbackPath(context.Background(), testIssuer, regPath, func(context.Context, string, func(context.Context, string) (Result, error)) error {
+				called = true
+				return nil
+			})
+			if err == nil || called {
+				t.Fatalf("err = %v, called = %v; want rejection before authorize", err, called)
+			}
+		})
+	}
+}
+
+func TestCallbackPathEphemeralPort(t *testing.T) {
+	var redirect string
+	var validResp responseSnapshot
+	var bindNetwork, bindAddress string
+	runtime, err := New(Options{
+		CallbackPath: "/auth/callback",
+		Launcher: launcherFunc(func(_ context.Context, _ string) error {
+			parsed, err := url.Parse(redirect)
+			if err != nil {
+				return err
+			}
+			wrongHost, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "bad", "s", testIssuer), nil)
+			wrongHost.Host = "localhost:" + parsed.Port()
+			if got := request(t, wrongHost); got.status != http.StatusNotFound {
+				t.Fatalf("wrong-host status = %d, want 404", got.status)
+			} else {
+				assertSecurityHeaders(t, got.header)
+			}
+			wrongPath, _ := http.NewRequest(http.MethodGet, "http://"+parsed.Host+"/oauth/callback?code=bad&state=s", nil)
+			if got := request(t, wrongPath).status; got != http.StatusNotFound {
+				t.Fatalf("wrong-path status = %d, want 404", got)
+			}
+			valid, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "good", "s", testIssuer), nil)
+			validResp = request(t, valid)
+			if validResp.status != http.StatusOK {
+				t.Fatalf("valid status = %d, want 200", validResp.status)
+			}
+			return nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	realListen := runtime.listen
+	runtime.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
+		bindNetwork, bindAddress = network, address
+		return realListen(ctx, network, address)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+		redirect = got
+		parsed, err := url.Parse(got)
+		if err != nil {
+			return err
+		}
+		if parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" || parsed.Path != "/auth/callback" {
+			t.Fatalf("redirect = %q, want http://127.0.0.1:<port>/auth/callback", got)
+		}
+		result, err := present(ctx, "https://as.example.test/authorize?state=s")
+		if err != nil {
+			return err
+		}
+		if result != (Result{Code: "good", State: "s", Iss: testIssuer}) {
+			t.Fatalf("result = %#v", result)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bindNetwork != "tcp4" || bindAddress != "127.0.0.1:0" {
+		t.Fatalf("listen(%q, %q), want (\"tcp4\", \"127.0.0.1:0\")", bindNetwork, bindAddress)
+	}
+	if validResp.body != successHTML {
+		t.Fatalf("valid body = %q", validResp.body)
+	}
+	assertSecurityHeaders(t, validResp.header)
+
+	parsed, err := url.Parse(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", parsed.Host)
+	if err != nil {
+		t.Fatalf("ephemeral callback port was not released: %v", err)
+	}
+	_ = listener.Close()
+}
+
+func probeFreeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("probe free loopback port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func runWithFreeExplicitPort(t *testing.T, attempt func(port int) error) {
+	t.Helper()
+	for range 5 {
+		port := probeFreeLoopbackPort(t)
+		err := attempt(port)
+		var bind *CallbackBindError
+		if errors.As(err, &bind) && bind.Reason == CallbackBindAddressInUse {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Skip("could not acquire an uncontested explicit loopback port after 5 probes")
+}
+
+func TestCallbackPortExplicitBindAndRelease(t *testing.T) {
+	var boundAddr string
+	runWithFreeExplicitPort(t, func(port int) error {
+		wantAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		wantRedirect := "http://" + wantAddr + "/auth/callback"
+		var redirect string
+		var bindNetwork, bindAddress string
+		runtime, err := New(Options{
+			CallbackPath: "/auth/callback",
+			CallbackPort: port,
+			Launcher: launcherFunc(func(_ context.Context, _ string) error {
+				wrongHost, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "bad", "s", testIssuer), nil)
+				wrongHost.Host = "localhost:" + strconv.Itoa(port)
+				if got := request(t, wrongHost).status; got != http.StatusNotFound {
+					t.Fatalf("localhost Host status = %d, want 404", got)
+				}
+				missingPort, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "bad", "s", testIssuer), nil)
+				missingPort.Host = "127.0.0.1"
+				if got := request(t, missingPort).status; got != http.StatusNotFound {
+					t.Fatalf("missing-port Host status = %d, want 404", got)
+				}
+				valid, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "good", "s", testIssuer), nil)
+				if got := request(t, valid); got.status != http.StatusOK || got.body != successHTML {
+					t.Fatalf("valid response = %d %q", got.status, got.body)
+				} else {
+					assertSecurityHeaders(t, got.header)
+				}
+				return nil
+			}),
+		})
+		if err != nil {
+			return err
+		}
+		realListen := runtime.listen
+		runtime.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
+			bindNetwork, bindAddress = network, address
+			return realListen(ctx, network, address)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+			redirect = got
+			if got != wantRedirect {
+				t.Fatalf("redirect = %q, want %q", got, wantRedirect)
+			}
+			result, err := present(ctx, "https://as.example.test/authorize?state=s")
+			if err != nil {
+				return err
+			}
+			if result != (Result{Code: "good", State: "s", Iss: testIssuer}) {
+				t.Fatalf("result = %#v", result)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if bindNetwork != "tcp4" || bindAddress != wantAddr {
+			t.Fatalf("listen(%q, %q), want (\"tcp4\", %q)", bindNetwork, bindAddress, wantAddr)
+		}
+		boundAddr = wantAddr
+		return nil
+	})
+
+	listener, err := net.Listen("tcp4", boundAddr)
+	if err != nil {
+		t.Fatalf("explicit callback port %s was not released after completion: %v", boundAddr, err)
+	}
+	_ = listener.Close()
+}
+
+func TestCallbackPortCancellationReleasesListener(t *testing.T) {
+	var boundAddr string
+	runWithFreeExplicitPort(t, func(port int) error {
+		wantAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		started := make(chan struct{})
+		runtime, err := New(Options{
+			CallbackPath: "/auth/callback",
+			CallbackPort: port,
+			Launcher: launcherFunc(func(context.Context, string) error {
+				close(started)
+				return nil
+			}),
+		})
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- runtime.Authorize(ctx, testIssuer, func(ctx context.Context, _ string, present func(context.Context, string) (Result, error)) error {
+				_, err := present(ctx, "https://as.example.test/authorize?state=s")
+				return err
+			})
+		}()
+		select {
+		case <-started:
+			cancel()
+			err = <-done
+		case err = <-done:
+			cancel()
+			return err
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel error = %v, want context.Canceled", err)
+		}
+		boundAddr = wantAddr
+		return nil
+	})
+
+	listener, err := net.Listen("tcp4", boundAddr)
+	if err != nil {
+		t.Fatalf("explicit callback port %s was not released after cancellation: %v", boundAddr, err)
+	}
+	_ = listener.Close()
+}
+
+func TestCallbackPortRejectsOccupiedPort(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("occupy loopback port: %v", err)
+	}
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+
+	runtime, err := New(Options{
+		CallbackPath: "/auth/callback",
+		CallbackPort: port,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	err = runtime.Authorize(context.Background(), testIssuer, func(context.Context, string, func(context.Context, string) (Result, error)) error {
+		called = true
+		return nil
+	})
+	if err == nil || called {
+		t.Fatalf("occupied-port result = %v, authorize called = %v", err, called)
+	}
+	var bind *CallbackBindError
+	if !errors.As(err, &bind) || bind.Reason != CallbackBindAddressInUse || !errors.Is(err, ErrAuthorizationFailed) {
+		t.Fatalf("error = %v, want address-in-use CallbackBindError", err)
+	}
+	if strings.Contains(err.Error(), "/auth/callback") || strings.Contains(err.Error(), strconv.Itoa(port)) {
+		t.Fatalf("error leaked callback path or port: %v", err)
+	}
+}
+
+func TestCallbackPortOrthogonality(t *testing.T) {
+	t.Run("random path keeps bounded attempt policy", func(t *testing.T) {
+		runWithFreeExplicitPort(t, func(port int) error {
+			wantAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+			var redirect string
+			var bindNetwork, bindAddress string
+			runtime, err := New(Options{
+				CallbackPort: port,
+				Launcher: launcherFunc(func(_ context.Context, _ string) error {
+					for range maxRequestAttempts {
+						req, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "c", "wrong-state", testIssuer), nil)
+						request(t, req)
+					}
+					return nil
+				}),
+			})
+			if err != nil {
+				return err
+			}
+			realListen := runtime.listen
+			runtime.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
+				bindNetwork, bindAddress = network, address
+				return realListen(ctx, network, address)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+				redirect = got
+				parsed, parseErr := url.Parse(got)
+				if parseErr != nil {
+					return parseErr
+				}
+				if parsed.Host != wantAddr || !regexp.MustCompile(`^/oauth/callback/[A-Za-z0-9_-]{43}$`).MatchString(parsed.Path) {
+					t.Fatalf("redirect = %q, want http://%s/oauth/callback/<random>", got, wantAddr)
+				}
+				_, err := present(ctx, "https://as.example.test/authorize?state=s")
+				return err
+			})
+			var bind *CallbackBindError
+			if errors.As(err, &bind) && bind.Reason == CallbackBindAddressInUse {
+				return err
+			}
+			if !errors.Is(err, ErrCallbackAttempts) {
+				t.Fatalf("error = %v, want ErrCallbackAttempts", err)
+			}
+			if bindNetwork != "tcp4" || bindAddress != wantAddr {
+				t.Fatalf("listen(%q, %q), want (\"tcp4\", %q)", bindNetwork, bindAddress, wantAddr)
+			}
+			return nil
+		})
+	})
+
+	t.Run("PinCallbackPath binds explicit port", func(t *testing.T) {
+		runWithFreeExplicitPort(t, func(port int) error {
+			wantAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+			wantRedirect := "http://" + wantAddr + "/oauth/callback"
+			var redirect string
+			var bindNetwork, bindAddress string
+			runtime, err := New(Options{
+				PinCallbackPath: true,
+				CallbackPort:    port,
+				Launcher: launcherFunc(func(_ context.Context, _ string) error {
+					valid, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "good", "s", testIssuer), nil)
+					if got := request(t, valid).status; got != http.StatusOK {
+						t.Fatalf("valid status = %d", got)
+					}
+					return nil
+				}),
+			})
+			if err != nil {
+				return err
+			}
+			realListen := runtime.listen
+			runtime.listen = func(ctx context.Context, network, address string) (net.Listener, error) {
+				bindNetwork, bindAddress = network, address
+				return realListen(ctx, network, address)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+				redirect = got
+				if got != wantRedirect {
+					t.Fatalf("redirect = %q, want %q", got, wantRedirect)
+				}
+				result, err := present(ctx, "https://as.example.test/authorize?state=s")
+				if err != nil {
+					return err
+				}
+				if result.Code != "good" {
+					t.Fatalf("result = %#v", result)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if bindNetwork != "tcp4" || bindAddress != wantAddr {
+				t.Fatalf("listen(%q, %q), want (\"tcp4\", %q)", bindNetwork, bindAddress, wantAddr)
+			}
+			return nil
+		})
+	})
+}
+
+func TestCallbackCapturesClientID(t *testing.T) {
+	tests := []struct {
+		name   string
+		query  url.Values
+		expect Result
+	}{
+		{
+			name:   "with iss and client_id",
+			query:  url.Values{"code": {"code-1"}, "state": {"s"}, "iss": {testIssuer}, "client_id": {"oaiapp_test123"}},
+			expect: Result{Code: "code-1", State: "s", Iss: testIssuer, ClientID: "oaiapp_test123"},
+		},
+		{
+			name:   "without iss with client_id",
+			query:  url.Values{"code": {"code-2"}, "state": {"s"}, "client_id": {"oaiapp_test456"}},
+			expect: Result{Code: "code-2", State: "s", Iss: "", ClientID: "oaiapp_test456"},
+		},
+		{
+			name:   "without client_id",
+			query:  url.Values{"code": {"code-3"}, "state": {"s"}, "iss": {testIssuer}},
+			expect: Result{Code: "code-3", State: "s", Iss: testIssuer, ClientID: ""},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var redirect string
+			runtime, err := New(Options{
+				CallbackPath: "/auth/callback",
+				Launcher: launcherFunc(func(_ context.Context, _ string) error {
+					req, _ := http.NewRequest(http.MethodGet, redirect+"?"+tc.query.Encode(), nil)
+					if got := request(t, req).status; got != http.StatusOK {
+						t.Fatalf("callback status = %d", got)
+					}
+					return nil
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+				redirect = got
+				result, err := present(ctx, "https://as.example.test/authorize?state=s")
+				if err != nil {
+					return err
+				}
+				if result != tc.expect {
+					t.Fatalf("result = %#v, want %#v", result, tc.expect)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCallbackRejectsInvalidClientIDThenAcceptsValid(t *testing.T) {
+	tests := map[string]func(string) string{
+		"empty client_id": func(redirect string) string {
+			return redirect + "?code=c&state=s&client_id="
+		},
+		"duplicate client_id": func(redirect string) string {
+			return redirect + "?code=c&state=s&client_id=a&client_id=b"
+		},
+		"oversized client_id": func(redirect string) string {
+			return redirect + "?code=c&state=s&client_id=" + strings.Repeat("x", maxQueryValueBytes+1)
+		},
+		"wrong state with client_id": func(redirect string) string {
+			return redirect + "?code=c&state=wrong-state&client_id=oaiapp_probe"
+		},
+	}
+
+	for name, badURL := range tests {
+		t.Run(name, func(t *testing.T) {
+			var redirect string
+			runtime, err := New(Options{
+				CallbackPath: "/auth/callback",
+				Launcher: launcherFunc(func(_ context.Context, _ string) error {
+					badReq, _ := http.NewRequest(http.MethodGet, badURL(redirect), nil)
+					badResp := request(t, badReq)
+					if badResp.status != http.StatusBadRequest || badResp.body != failureHTML {
+						t.Fatalf("invalid client_id response = %d %q, want 400", badResp.status, badResp.body)
+					}
+					assertSecurityHeaders(t, badResp.header)
+
+					validReq, _ := http.NewRequest(http.MethodGet, callbackURL(redirect, "good", "s", testIssuer)+"&client_id=oaiapp_good", nil)
+					if got := request(t, validReq).status; got != http.StatusOK {
+						t.Fatalf("valid status = %d, want 200", got)
+					}
+					return nil
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+				redirect = got
+				result, err := present(ctx, "https://as.example.test/authorize?state=s")
+				if err != nil {
+					return err
+				}
+				want := Result{Code: "good", State: "s", Iss: testIssuer, ClientID: "oaiapp_good"}
+				if result != want {
+					t.Fatalf("result = %#v, want %#v", result, want)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCallbackErrorWithAndWithoutClientID(t *testing.T) {
+	tests := []struct {
+		name  string
+		query url.Values
+	}{
+		{
+			name:  "without client_id",
+			query: url.Values{"error": {"access_denied"}, "state": {"s"}},
+		},
+		{
+			name:  "with client_id",
+			query: url.Values{"error": {"access_denied"}, "state": {"s"}, "client_id": {"oaiapp_ignored"}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var redirect string
+			var gotResult Result
+			runtime, err := New(Options{
+				CallbackPath: "/auth/callback",
+				Launcher: launcherFunc(func(_ context.Context, _ string) error {
+					req, _ := http.NewRequest(http.MethodGet, redirect+"?"+tc.query.Encode(), nil)
+					if got := request(t, req); got.status != http.StatusBadRequest || got.body != failureHTML {
+						t.Fatalf("error callback response = %d %q", got.status, got.body)
+					}
+					return nil
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			err = runtime.Authorize(ctx, testIssuer, func(ctx context.Context, got string, present func(context.Context, string) (Result, error)) error {
+				redirect = got
+				result, presentErr := present(ctx, "https://as.example.test/authorize?state=s")
+				gotResult = result
+				return presentErr
+			})
+			var provider *AuthorizationErrorResponse
+			if !errors.As(err, &provider) || provider.Code != "access_denied" || !errors.Is(err, ErrAuthorizationFailed) {
+				t.Fatalf("error = %v, want access_denied *AuthorizationErrorResponse", err)
+			}
+			if gotResult != (Result{}) {
+				t.Fatalf("result on error callback = %#v, want zero Result", gotResult)
+			}
+		})
+	}
 }
 
 // TestPinCallbackPathAndRedirectURLAreMutuallyExclusive proves New refuses the

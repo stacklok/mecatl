@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	stdpath "path"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,9 +20,12 @@ import (
 )
 
 const (
-	callbackPrefix  = "/oauth/callback/"
-	callbackBytes   = 32
-	shutdownTimeout = time.Second
+	callbackPrefix       = "/oauth/callback/"
+	callbackBytes        = 32
+	maxCallbackPathBytes = 256
+	minCallbackPort      = 1024
+	maxCallbackPort      = 65535
+	shutdownTimeout      = time.Second
 
 	// fixedCallbackPath is the well-known, pre-registerable callback path shared by
 	// ExactRedirectURL (fixed path + fixed port) and Options.PinCallbackPath (fixed
@@ -93,23 +98,42 @@ type Options struct {
 	// general-purpose OIDC or ToolHive-compatible target with no obligation to
 	// implement RFC 8252 loopback dynamic-port matching) — it reintroduces local
 	// port-squatting exposure that PinCallbackPath does not (see its doc comment).
-	// Mutually exclusive with PinCallbackPath. Empty preserves the random-path,
-	// ephemeral-port default.
+	// Mutually exclusive with PinCallbackPath, CallbackPath, and CallbackPort.
+	// Empty preserves the random-path default.
 	RedirectURL string
 
 	// PinCallbackPath fixes the callback's PATH to the same well-known value
-	// ExactRedirectURL uses, while still binding an EPHEMERAL port. Use this for a
-	// target whose authorization server implements RFC 8252 §7.3 loopback dynamic-
-	// port matching — the AS accepts any port for a registered loopback redirect_uri
-	// as long as the path matches — which lets a client register one fixed
-	// redirect_uri while every login still gets its own unpredictable port,
-	// preserving the squatting resistance a fixed port gives up. Mutually exclusive
-	// with RedirectURL: New rejects setting both rather than silently picking one.
-	// A per-call explicit callback path (AuthorizeWithCallbackPath, used for DCR's
-	// own registration-bound path) always takes priority over this option, since
-	// that path — not this well-known one — is what a DCR client actually
-	// registered; see resolveCallbackMode's case order.
+	// ExactRedirectURL uses, while still binding an EPHEMERAL port unless
+	// CallbackPort is also set. Use this for a target whose authorization server
+	// implements RFC 8252 §7.3 loopback dynamic-port matching — the AS accepts any
+	// port for a registered loopback redirect_uri as long as the path matches —
+	// which lets a client register one fixed redirect_uri while every login still
+	// gets its own unpredictable port, preserving the squatting resistance a fixed
+	// port gives up. Mutually exclusive with RedirectURL and CallbackPath: New
+	// rejects the combination rather than silently picking one. A per-call explicit
+	// callback path (AuthorizeWithCallbackPath, used for DCR's own registration-
+	// bound path) always takes priority over this option, since that path — not
+	// this well-known one — is what a DCR client actually registered; see
+	// resolveCallbackMode's case order.
 	PinCallbackPath bool
+
+	// CallbackPath fixes an exact custom loopback callback path (for example
+	// "/auth/callback"). New accepts only a clean absolute path of at most 256
+	// bytes: not "/", printable ASCII (0x21..0x7E) without '?', '#', '%', '\', or
+	// "..", and canonical under url.Parse. Mutually exclusive with RedirectURL and
+	// PinCallbackPath. Like those, it is a public route, so ambient probes do not
+	// consume the attempt budget (see resolveCallbackMode). Incompatible with
+	// AuthorizeWithCallbackPath.
+	CallbackPath string
+
+	// CallbackPort binds Authorize to an explicit IPv4 loopback port (1024..65535)
+	// instead of an ephemeral one (0); New rejects any other value. Use this only
+	// when an operator must forward a known port (such as ssh -L
+	// <port>:127.0.0.1:<port>); a fixed port gives up the squatting resistance of
+	// RFC 8252 ephemeral ports. Mutually exclusive with RedirectURL; combines with
+	// CallbackPath, PinCallbackPath, or the default random path. Incompatible with
+	// AuthorizeWithCallbackPath.
+	CallbackPort int
 }
 
 // Result is the validated loopback authorization response.
@@ -117,6 +141,12 @@ type Result struct {
 	Code  string
 	State string
 	Iss   string
+
+	// ClientID is the optional client_id callback parameter, or "" when omitted. It
+	// is front-channel data bound only by state, not signed by the authorization
+	// server: callers must validate it and not persist it as a durable client
+	// identity until the token exchange or ID-token check verifies it.
+	ClientID string
 }
 
 // AuthorizeFunc performs the controller-owned OAuth operation. It may call present once.
@@ -135,16 +165,8 @@ type Runtime struct {
 
 // New constructs an opt-in loopback runtime.
 func New(opts Options) (*Runtime, error) {
-	if opts.NoBrowser && opts.URLWriter == nil {
-		return nil, errors.New("no-browser OAuth login requires a URL writer")
-	}
-	if opts.RedirectURL != "" {
-		if _, ok := fixedRedirect(opts.RedirectURL); !ok {
-			return nil, errors.New("OAuth redirect URL is invalid")
-		}
-	}
-	if opts.RedirectURL != "" && opts.PinCallbackPath {
-		return nil, errors.New("OAuth redirect URL and pinned callback path are mutually exclusive")
+	if err := validateOptions(opts); err != nil {
+		return nil, err
 	}
 	launcher := opts.Launcher
 	if launcher == nil {
@@ -161,15 +183,48 @@ func New(opts Options) (*Runtime, error) {
 	}, nil
 }
 
+func validateOptions(opts Options) error {
+	if opts.NoBrowser && opts.URLWriter == nil {
+		return errors.New("no-browser OAuth login requires a URL writer")
+	}
+	if opts.RedirectURL != "" {
+		if _, ok := fixedRedirect(opts.RedirectURL); !ok {
+			return errors.New("OAuth redirect URL is invalid")
+		}
+		if opts.PinCallbackPath {
+			return errors.New("OAuth redirect URL and pinned callback path are mutually exclusive")
+		}
+		if opts.CallbackPath != "" {
+			return errors.New("OAuth redirect URL and callback path are mutually exclusive")
+		}
+		if opts.CallbackPort != 0 {
+			return errors.New("OAuth redirect URL and callback port are mutually exclusive")
+		}
+	}
+	if opts.PinCallbackPath && opts.CallbackPath != "" {
+		return errors.New("OAuth pinned callback path and callback path are mutually exclusive")
+	}
+	if opts.CallbackPath != "" && !validCustomCallbackPath(opts.CallbackPath) {
+		return errors.New("OAuth callback path is invalid")
+	}
+	if opts.CallbackPort != 0 && (opts.CallbackPort < minCallbackPort || opts.CallbackPort > maxCallbackPort) {
+		return errors.New("OAuth callback port is invalid")
+	}
+	return nil
+}
+
 // Authorize runs one loopback authorization interaction. Calls on the same Runtime are serialized.
 func (r *Runtime) Authorize(ctx context.Context, expectedIssuer string, authorize AuthorizeFunc) error {
 	return r.authorize(ctx, expectedIssuer, "", authorize)
 }
 
 // AuthorizeWithCallbackPath runs one loopback authorization interaction using a
-// registration-bound random callback path and a fresh ephemeral IPv4 port.
+// registration-bound random callback path and a fresh ephemeral IPv4 port. It
+// fails closed on a Runtime configured with RedirectURL, CallbackPath, or
+// CallbackPort, so registration-bound DCR logins stay ephemeral; a shared DCR
+// Runtime that needs an explicit port must use a separate Runtime.
 func (r *Runtime) AuthorizeWithCallbackPath(ctx context.Context, expectedIssuer, callbackPath string, authorize AuthorizeFunc) error {
-	if r == nil || r.opts.RedirectURL != "" || !validCallbackPath(callbackPath) {
+	if r == nil || r.opts.RedirectURL != "" || r.opts.CallbackPath != "" || r.opts.CallbackPort != 0 || !validCallbackPath(callbackPath) {
 		return errors.New("OAuth callback path is invalid")
 	}
 	return r.authorize(ctx, expectedIssuer, callbackPath, authorize)
@@ -355,6 +410,37 @@ func validCallbackPath(path string) bool {
 	return err == nil && len(raw) == callbackBytes && base64.RawURLEncoding.EncodeToString(raw) == encoded
 }
 
+func validCustomCallbackPath(p string) bool {
+	if p == "" || len(p) > maxCallbackPathBytes || p[0] != '/' || p == "/" {
+		return false
+	}
+	if stdpath.Clean(p) != p || strings.Contains(p, "..") || strings.ContainsAny(p, "?#%\\") {
+		return false
+	}
+	for i := range len(p) {
+		if p[i] < 0x21 || p[i] > 0x7E {
+			return false
+		}
+	}
+	return roundTripsCanonicalPath(p)
+}
+
+func roundTripsCanonicalPath(p string) bool {
+	u, err := url.Parse("http://127.0.0.1:1" + p)
+	return err == nil &&
+		u.Scheme == "http" &&
+		u.Host == "127.0.0.1:1" &&
+		u.Path == p &&
+		u.EscapedPath() == p &&
+		u.RawPath == "" &&
+		u.RawQuery == "" &&
+		u.Fragment == ""
+}
+
+func loopbackAddress(port int) string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
 // callbackMode bundles the callback path, bind address, Host-header match, any
 // pre-computed redirect URL, and attempt policy resolveCallbackMode picks for one
 // authorize call. A struct, rather than resolveCallbackMode returning its five
@@ -377,20 +463,22 @@ type callbackMode struct {
 // AuthorizeWithCallbackPath — DCR's own registration-bound path) wins second, ahead
 // of PinCallbackPath, because that path — not the well-known PinCallbackPath one —
 // is what a DCR client actually registered with the authorization server;
-// PinCallbackPath (fixed path, ephemeral port) is third; a fresh random path with an
-// ephemeral port is the default when none of the above apply.
+// Options.CallbackPath (custom pre-configured path) and PinCallbackPath (fixed
+// well-known path) come next; a fresh random path is the default when none of the
+// above apply. The default bind address comes from Options.CallbackPort (ephemeral
+// 127.0.0.1:0 when 0, or explicit 127.0.0.1:<port> when non-zero).
 //
-// Attempt policy is independent of that priority: only Options.RedirectURL and
-// PinCallbackPath are genuinely PUBLIC, pre-registered routes (attemptFixedRoute —
-// ambient probes never exhaust the attempt budget, since a real client can keep
-// retrying a public path indefinitely). callbackPath and the random default are both
-// unguessable, capability-bearing paths — a callbackPath is durable and reused
-// across logins rather than single-use, which makes it a MORE valuable target for a
-// local co-resident process that manages to observe it once, not less — so both
-// keep the bounded attemptMatchingRoute lockout callback.go's ServeHTTP applies to
-// state-secret probing.
+// Attempt policy is independent of that priority: Options.RedirectURL,
+// Options.CallbackPath, and PinCallbackPath are genuinely PUBLIC, pre-configured
+// routes (attemptFixedRoute — ambient probes never exhaust the attempt budget,
+// since a real client can keep retrying a public path indefinitely). callbackPath
+// and the random default are both unguessable, capability-bearing paths — a
+// callbackPath is durable and reused across logins rather than single-use, which
+// makes it a MORE valuable target for a local co-resident process that manages to
+// observe it once, not less — so both keep the bounded attemptMatchingRoute
+// lockout callback.go's ServeHTTP applies to state-secret probing.
 func resolveCallbackMode(opts Options, callbackPath string, random io.Reader) (callbackMode, error) {
-	mode := callbackMode{address: "127.0.0.1:0", attemptPolicy: attemptMatchingRoute}
+	mode := callbackMode{address: loopbackAddress(opts.CallbackPort), attemptPolicy: attemptMatchingRoute}
 	switch {
 	case opts.RedirectURL != "":
 		fixed, _ := fixedRedirect(opts.RedirectURL)
@@ -401,6 +489,9 @@ func resolveCallbackMode(opts Options, callbackPath string, random io.Reader) (c
 		mode.attemptPolicy = attemptFixedRoute
 	case callbackPath != "":
 		mode.path = callbackPath
+	case opts.CallbackPath != "":
+		mode.path = opts.CallbackPath
+		mode.attemptPolicy = attemptFixedRoute
 	case opts.PinCallbackPath:
 		mode.path = fixedCallbackPath
 		mode.attemptPolicy = attemptFixedRoute

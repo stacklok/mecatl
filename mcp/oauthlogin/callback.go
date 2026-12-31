@@ -279,7 +279,12 @@ func (f *callbackFlow) validate(r *http.Request) (callbackOutcome, rejection, bo
 	if !hasCode {
 		return callbackOutcome{}, rejectAuthenticated(reasonNoCode), false
 	}
-	return callbackOutcome{result: Result{Code: query.Get("code"), State: state, Iss: issuer}}, reject(http.StatusOK, ""), true
+	return callbackOutcome{result: Result{
+		Code:     query.Get("code"),
+		State:    state,
+		Iss:      issuer,
+		ClientID: query.Get("client_id"),
+	}}, reject(http.StatusOK, ""), true
 }
 
 func (f *callbackFlow) recordRejection(reason string) {
