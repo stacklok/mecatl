@@ -495832,6 +495832,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798752400139,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f87b334f57f9b2677fe6bfa5bab96433924a9d16",
+          "message": "ci(kernel): separate kernel CI, Taskfile, and golangci-lint config (#3489) (#3501)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T23:42:34Z",
+          "tree_id": "17f809a43319aa336ec597ee8c9581e17466c284",
+          "url": "https://github.com/stacklok/mecatl/commit/f87b334f57f9b2677fe6bfa5bab96433924a9d16"
+        },
+        "date": 1798761352354,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -713972,6 +714006,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798761346494,
+  "lastUpdate": 1798761353068,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
