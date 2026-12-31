@@ -548786,6 +548786,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798738102631,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e10479bc8231d6108453fae8a0897022e9f0efe2",
+          "message": "refactor(kernel): extract isolated kernel and provisional adapters into kernel module (#3481) (#3495)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T12:45:12-08:00",
+          "tree_id": "654e91a7d3014899129d9ad5af1e920c87f40e8d",
+          "url": "https://github.com/stacklok/mecatl/commit/e10479bc8231d6108453fae8a0897022e9f0efe2"
+        },
+        "date": 1798750686865,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13168.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12878,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -712984,6 +713023,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798750680940,
+  "lastUpdate": 1798750687784,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
