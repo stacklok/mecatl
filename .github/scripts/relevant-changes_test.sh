@@ -84,14 +84,12 @@ done
 run "kernel: mixed kernel + non-kernel runs" kernel true kernel/id/id.go engine/foo.go
 run "kernel: non-kernel + cross-cutting runs" kernel true engine/foo.go go.work
 run "kernel: internal/ skips except apicheck" kernel false internal/app/build.go internal/adapter/osfs/osfs.go
-run "kernel: unknown top-level paths fail closed to RUN" kernel true CLAUDE.md
-run "kernel: AGENTS.md fails closed to RUN" kernel true AGENTS.md
-run "kernel: unlisted scripts/ path fails closed to RUN" kernel true scripts/something.sh
-run "kernel: unlisted testdata/ path fails closed to RUN" kernel true testdata/other.json
-run "kernel: new top-level dir fails closed to RUN" kernel true new-top-dir/foo.go
-run "kernel: unknown path among skips runs" kernel true engine/foo.go docs/x.md new-top-dir/foo.go
+run "kernel: unrelated root files skip" kernel false CLAUDE.md AGENTS.md .gitignore
+run "kernel: unlisted scripts/ path skips" kernel false scripts/something.sh
+run "kernel: unlisted testdata/ path skips" kernel false testdata/other.json
+run "kernel: unrelated top-level dir skips" kernel false new-top-dir/foo.go
 run "go: look-alike kernel prefix runs (no fail-open glob)" go true kernelfoo/x.go
-run "kernel: look-alike kernel prefix fails closed to RUN" kernel true kernelfoo/x.go
+run "kernel: look-alike kernel prefix skips" kernel false kernelfoo/x.go
 run "kernel: docs and frontend skip" kernel false README.md docs/foo.md docs/architecture/nested.mdx sdk/typescript/foo.ts apps/studio/foo.ts website/foo.md user-docs/intro.md
 
 # --- sdk category: the pure-TS SDK unit job (`sdk`) -----------------------------

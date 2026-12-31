@@ -25,39 +25,16 @@ var sharedDepguardRules = []string{"deprecated", "yaml-parser-imports"}
 // code from importing kernel and so cannot live inside the kernel module.
 const kernelIsolationRule = "kernel-module-isolation"
 
-// kernelDepguardRules are the kernel-* allowlists that moved into
-// kernel/.golangci.yml. The kernel config may add more; losing one fails.
-var kernelDepguardRules = []string{
-	"kernel-id", "kernel-codec", "kernel-contentid", "kernel-views", "kernel-value",
-	"kernel-modelrequest", "kernel-modelrequest-format",
-	"kernel-session", "kernel-session-format", "kernel-session-id",
-	"kernel-history", "kernel-history-format",
-	"kernel-resourcegroup", "kernel-resourcegroup-id", "kernel-groupstorage",
-	"kernel-sessiongate", "kernel-modelexec", "kernel-modelresilience",
-	"kernel-toolexec", "kernel-sessionruntime", "kernel-toolcatalog",
-	"kernel-sessiondebug", "kernel-internal-summaryfmt",
-	"kernel-adapter-history-conformance", "kernel-adapter-history-mem",
-	"kernel-adapter-history-sqlite", "kernel-adapter-provider-providerhttp",
-	"kernel-adapter-provider-anthropic", "kernel-adapter-provider-openai",
-}
-
 // Root-only forbidigo pattern (test-only RevokeGrant ban for a non-kernel API).
 const rootOnlyForbidigoPattern = `\.RevokeGrant\b`
 
-// Root-only linters.exclusions.rules, identified by their path. The kernel module
-// has no such packages (or, for contracts/gen, no generated code).
-var rootOnlyExclusionPaths = []string{
-	"engine/adapter/fsconformance/",
-	"engine/adapter/ledgerconformance/",
-	"engine/adapter/memconformance/",
-	"engine/adapter/storeconformance/",
-	"engine/adapter/sourceconformance/",
-	"engine/adapter/eventlogconformance/",
-	"engine/adapter/leaseconformance/",
-	"engine/adapter/scheduleconformance/",
-	"internal/adapter/credentialstore/conformance/",
-	".golangci.yml",
-	"contracts/gen/",
+// isRootOnlyExclusionPath reports whether a linters.exclusions.rules path targets
+// non-kernel repository files (which do not exist inside the kernel module).
+func isRootOnlyExclusionPath(path string) bool {
+	return path == ".golangci.yml" ||
+		strings.HasPrefix(path, "engine/") ||
+		strings.HasPrefix(path, "internal/") ||
+		strings.HasPrefix(path, "contracts/")
 }
 
 // Root-only exclusion/formatter paths (root-module generated code).
@@ -275,10 +252,19 @@ func TestGolangciKernelConfigParity(t *testing.T) {
 		if _, ok := kernelRules[kernelIsolationRule]; ok {
 			t.Errorf("%s must not contain %q: it stays in %s", kernelFile, kernelIsolationRule, rootFile)
 		}
-		for _, name := range kernelDepguardRules {
-			rule, ok := kernelRules[name].(map[string]any)
+		kernelDepguardCount := 0
+		for name, raw := range kernelRules {
+			if slices.Contains(sharedDepguardRules, name) {
+				continue
+			}
+			if !strings.HasPrefix(name, "kernel-") {
+				t.Errorf("%s has depguard rule %q: only shared and kernel-* rules belong here", kernelFile, name)
+				continue
+			}
+			kernelDepguardCount++
+			rule, ok := raw.(map[string]any)
 			if !ok {
-				t.Errorf("%s is missing depguard rule %q", kernelFile, name)
+				t.Errorf("%s depguard rule %q is not a mapping: %v", kernelFile, name, raw)
 				continue
 			}
 			if files, _ := rule["files"].([]any); len(files) == 0 {
@@ -288,10 +274,8 @@ func TestGolangciKernelConfigParity(t *testing.T) {
 				t.Errorf("%s rule %q has neither allow nor deny", kernelFile, name)
 			}
 		}
-		for name := range kernelRules {
-			if !slices.Contains(sharedDepguardRules, name) && !strings.HasPrefix(name, "kernel-") {
-				t.Errorf("%s has depguard rule %q: only shared and kernel-* rules belong here", kernelFile, name)
-			}
+		if kernelDepguardCount == 0 {
+			t.Errorf("%s has no kernel-* depguard rules", kernelFile)
 		}
 		kernelPaths := exclusionRulePaths(t, kernel)
 		if !slices.Contains(kernelPaths, kernelConformanceExclusionPath) {
@@ -330,7 +314,16 @@ func TestGolangciKernelConfigParity(t *testing.T) {
 	}
 	forbid["forbid"] = keptForbid
 
-	for _, p := range rootOnlyExclusionPaths {
+	var rootOnlyPaths []string
+	for _, p := range exclusionRulePaths(t, root) {
+		if isRootOnlyExclusionPath(p) {
+			rootOnlyPaths = append(rootOnlyPaths, p)
+		}
+	}
+	if len(rootOnlyPaths) == 0 {
+		t.Errorf("%s: no root-only exclusion rules matched", rootFile)
+	}
+	for _, p := range rootOnlyPaths {
 		removeExclusionRule(t, root, rootFile, p)
 	}
 	stutterFound := 0

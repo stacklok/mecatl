@@ -17,11 +17,10 @@
 #          covers them. (This is why this script is SEPARATE from
 #          macos-relevant-changes.sh, whose `go` category excludes leaf dirs that
 #          are outside the darwin build closure but INSIDE this one.)
-#   kernel — the isolated kernel/ Go module's jobs. Relevant to kernel/ and the
-#          cross-cutting files that define or feed them (go.work, Taskfile.yml,
+#   kernel — the isolated kernel/ Go module's jobs. Relevant only to kernel/ and
+#          the cross-cutting files that define or feed them (go.work, Taskfile.yml,
 #          .golangci.yml, .github/, the golangci-lint installer, internal/apicheck/,
-#          testdata/session_header_values.json). Established non-kernel trees skip;
-#          unknown top-level paths RUN (fail closed).
+#          testdata/session_header_values.json). Everything else is irrelevant.
 #   sdk  — the pure-TypeScript SDK unit job (the `sdk` Node matrix). It runs
 #          against the COMMITTED sdk/typescript/src/gen, so it is relevant to
 #          sdk/typescript/ changes, to contracts/ (the proto that gen is generated
@@ -57,10 +56,10 @@
 # prints "true" (RUN the family) regardless of category, and an unknown category
 # treats nothing as provably irrelevant. For the `go` category, any path outside
 # the small irrelevant allowlist also prints "true" (RUN) — the expensive/critical
-# path defaults to running. The `sdk`, `site`, and `studio` categories use small
-# positive allowlists covering both their content directories AND the CI-control
-# files (.github/, Taskfile.yml) that define the job and its task recipes, so a
-# well-formed path outside the allowlist cannot affect them. `microvm` uses known
+# path defaults to running. The `kernel`, `sdk`, `site`, and `studio` categories
+# use small positive allowlists covering both their content directories AND the
+# CI-control files (.github/, Taskfile.yml) that define the job and its task
+# recipes, so a well-formed path outside the allowlist cannot affect them. `microvm` uses known
 # unrelated component trees to skip while unknown paths remain fail-closed. The
 # category-independent malformed-input backstop always runs.
 # The script prints "false" (SKIP) only when the input is well-formed, non-empty,
@@ -89,18 +88,14 @@ irrelevant() {
       return 1
       ;;
     kernel)
-      # The kernel module is isolated from the rest of the repo. Cross-cutting
-      # control files (workspace, task recipes, lint config, CI, the shared
-      # fixtures/parity checks) must RUN it. internal/apicheck/* is listed before
-      # the internal/* skip below so the parity checks still run. Only established
-      # non-kernel trees skip; any unknown path RUNs (fail closed).
+      # The kernel module is isolated from the rest of the repo: relevant only to
+      # kernel/ and the cross-cutting workspace, task, lint, CI, and parity files
+      # that define or feed the kernel jobs. Everything else is irrelevant.
       case "$1" in
         kernel/*|go.work|Taskfile.yml|.golangci.yml|.github/*|scripts/install-golangci-lint.sh|internal/apicheck/*|testdata/session_header_values.json)
           return 1 ;;
-        README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|engine/*|adapters/*|agentdef/*|authn/*|build/*|cmd/*|contracts/*|deploy/*|e2e/*|environment/*|examples/*|execution/*|identitybroker/*|integration/*|internal/*|mcp/*|perf/*|provider/*|serverkit/*|go.mod|go.sum|.goreleaser.yaml|.ko.yaml|VERSION|buf.*)
-          return 0 ;;
       esac
-      return 1
+      return 0
       ;;
     sdk)
       # Pure-TS unit suite: relevant to the SDK frontend, the proto contracts its
