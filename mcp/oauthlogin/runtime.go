@@ -88,8 +88,13 @@ type BrowserLauncher interface {
 // Options configures a Runtime.
 type Options struct {
 	NoBrowser bool
+
+	// URLWriter receives the OAuth authorization URL and operator prompt when
+	// NoBrowser is true. Required when NoBrowser is true (New rejects nil); unused
+	// when NoBrowser is false.
 	URLWriter io.Writer
-	Launcher  BrowserLauncher
+
+	Launcher BrowserLauncher
 
 	// RedirectURL enables an explicitly configured callback with a FIXED PORT as
 	// well as a fixed path. Only the package's fixed redirect constants
