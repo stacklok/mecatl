@@ -495116,6 +495116,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798738094623,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e10479bc8231d6108453fae8a0897022e9f0efe2",
+          "message": "refactor(kernel): extract isolated kernel and provisional adapters into kernel module (#3481) (#3495)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T12:45:12-08:00",
+          "tree_id": "654e91a7d3014899129d9ad5af1e920c87f40e8d",
+          "url": "https://github.com/stacklok/mecatl/commit/e10479bc8231d6108453fae8a0897022e9f0efe2"
+        },
+        "date": 1798750679998,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -712950,6 +712984,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798750673958,
+  "lastUpdate": 1798750680940,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
