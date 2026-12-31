@@ -495474,6 +495474,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798750679998,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b77154522f68d173eb5c0a45b9ec24219f392f15",
+          "message": "feat(oauthlogin): add opt-in CallbackPath, CallbackPort, and ClientID capture (#3490) (#3496)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T21:13:52Z",
+          "tree_id": "bcb866d77acc478f49ac01c82fccad8f2cd2eb91",
+          "url": "https://github.com/stacklok/mecatl/commit/b77154522f68d173eb5c0a45b9ec24219f392f15"
+        },
+        "date": 1798752400139,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -713461,6 +713495,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798752394648,
+  "lastUpdate": 1798752401387,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
