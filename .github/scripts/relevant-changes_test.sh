@@ -77,13 +77,14 @@ for path in engine/agent/loop.go cmd/mecated/main.go internal/app/build.go serve
 done
 for path in go.work Taskfile.yml .golangci.yml .github/workflows/ci.yml .github/scripts/relevant-changes.sh \
   scripts/install-golangci-lint.sh internal/apicheck/golangci_parity_test.go \
+  internal/yamlguard/yaml_parser_import_test.go \
   testdata/session_header_values.json; do
   run "go: cross-cutting $path runs" go true "$path"
   run "kernel: cross-cutting $path runs" kernel true "$path"
 done
 run "kernel: mixed kernel + non-kernel runs" kernel true kernel/id/id.go engine/foo.go
 run "kernel: non-kernel + cross-cutting runs" kernel true engine/foo.go go.work
-run "kernel: internal/ skips except apicheck" kernel false internal/app/build.go internal/adapter/osfs/osfs.go
+run "kernel: internal/ skips except apicheck and yamlguard" kernel false internal/app/build.go internal/adapter/osfs/osfs.go
 run "kernel: unrelated root files skip" kernel false CLAUDE.md AGENTS.md .gitignore
 run "kernel: unlisted scripts/ path skips" kernel false scripts/something.sh
 run "kernel: unlisted testdata/ path skips" kernel false testdata/other.json

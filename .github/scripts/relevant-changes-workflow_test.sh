@@ -152,6 +152,7 @@ kernel_block="$(job_block kernel)"
 for command in 'cd kernel && golangci-lint run --allow-parallel-runners --timeout=10m ./...' 'task kernel:test:standalone' \
   'task kernel:generate:check' 'task kernel:lint:cgo' \
   "go test -count=1 ./internal/apicheck -run '^(TestKernel|TestNoWorkspaceModule|TestSessionHeaderVectorCopiesMatchCanonical|TestGolangciKernelConfigParity)'" \
+  'go test -count=1 ./internal/yamlguard' \
   'task test:workspace-sync' \
   'cd kernel && GOWORK=off govulncheck -format json ./...'; do
   grep -Fq "$command" <<<"$kernel_block" || fail "the Kernel job must run: $command"

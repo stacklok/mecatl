@@ -1607,6 +1607,9 @@ jobs:
       - name: Kernel contract, layout, vector-parity, and golangci-parity guards
         run: go test -count=1 ./internal/apicheck -run '^(TestKernel|TestNoWorkspaceModule|TestSessionHeaderVectorCopiesMatchCanonical|TestGolangciKernelConfigParity)'
 
+      - name: YAML parser import guard
+        run: go test -count=1 ./internal/yamlguard
+
       - name: Test workspace task infrastructure
         run: PATH="$(go env GOROOT)/bin:$PATH" python3 .github/scripts/workspace-tests_test.py
 

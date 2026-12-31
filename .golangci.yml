@@ -91,6 +91,8 @@ linters:
               desc: 'direct production YAML parsing must use github.com/goccy/go-yaml'
             - pkg: go.yaml.in/yaml/v3
               desc: 'direct production YAML parsing must use github.com/goccy/go-yaml'
+            - pkg: go.yaml.in/yaml/v4
+              desc: 'direct production YAML parsing must use github.com/goccy/go-yaml'
             - pkg: gopkg.in/yaml.v2
               desc: 'direct production YAML parsing must use github.com/goccy/go-yaml'
             - pkg: gopkg.in/yaml.v3

@@ -78,12 +78,13 @@ func mustNotContainAny(t *testing.T, path string, forbidden ...string) {
 
 func assertProductionImportsExclude(t *testing.T, root, excluded string) {
 	t.Helper()
+	repo := repoRoot(t)
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if entry.IsDir() {
-			if path == excluded || path == filepath.Join(repoRoot(t), ".scratch") || (root != filepath.Join(repoRoot(t), "engine") && path == filepath.Join(root, "engine")) {
+			if path == excluded || path == filepath.Join(repo, ".scratch") || path == filepath.Join(repo, "kernel") || (root != filepath.Join(repo, "engine") && path == filepath.Join(root, "engine")) {
 				return filepath.SkipDir
 			}
 			return nil

@@ -20,7 +20,8 @@
 #   kernel — the isolated kernel/ Go module's jobs. Relevant only to kernel/ and
 #          the cross-cutting files that define or feed them (go.work, Taskfile.yml,
 #          .golangci.yml, .github/, the golangci-lint installer, internal/apicheck/,
-#          testdata/session_header_values.json). Everything else is irrelevant.
+#          internal/yamlguard/, testdata/session_header_values.json). Everything
+#          else is irrelevant.
 #   sdk  — the pure-TypeScript SDK unit job (the `sdk` Node matrix). It runs
 #          against the COMMITTED sdk/typescript/src/gen, so it is relevant to
 #          sdk/typescript/ changes, to contracts/ (the proto that gen is generated
@@ -92,7 +93,7 @@ irrelevant() {
       # kernel/ and the cross-cutting workspace, task, lint, CI, and parity files
       # that define or feed the kernel jobs. Everything else is irrelevant.
       case "$1" in
-        kernel/*|go.work|Taskfile.yml|.golangci.yml|.github/*|scripts/install-golangci-lint.sh|internal/apicheck/*|testdata/session_header_values.json)
+        kernel/*|go.work|Taskfile.yml|.golangci.yml|.github/*|scripts/install-golangci-lint.sh|internal/apicheck/*|internal/yamlguard/*|testdata/session_header_values.json)
           return 1 ;;
       esac
       return 0
