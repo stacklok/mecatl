@@ -191,19 +191,19 @@ func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
 		return b.finish(err)
 	}
 
-	classes := make([]Concurrency, len(b.calls))
+	concurrencies := make([]Concurrency, len(b.calls))
 	ordinals := make([]uint64, len(b.calls))
 	for i := range b.calls {
 		b.calls[i].view = views[i]
 		ordinals[i] = b.calls[i].id.RequestRelative()
-		cls := b.exec.Classify(ClassifyInput{Call: views[i]})
-		if !cls.Valid() {
+		concurrency := b.exec.Classify(ClassifyInput{Call: views[i]})
+		if !concurrency.Valid() {
 			return b.finish(ErrCaptureFailed)
 		}
-		b.calls[i].class = cls
-		classes[i] = cls
+		b.calls[i].concurrency = concurrency
+		concurrencies[i] = concurrency
 	}
-	b.waves = partitionWaves(classes, ordinals)
+	b.waves = partitionWaves(concurrencies, ordinals)
 	b.waveIdx = 0
 	b.startWave()
 	return b.driveWaves(opCtx)
@@ -305,7 +305,7 @@ const (
 type batchCall struct {
 	id          session.RequestedCallID
 	view        session.RequestedCallView
-	class       Concurrency
+	concurrency Concurrency
 	state       callState
 	invPrevHead history.CommitRef
 	invHead     history.CommitRef
@@ -435,14 +435,14 @@ func (b *Batch) lookupRequestedCalls(snap session.Snapshot) ([]session.Requested
 // wave, the next read runs as a 1-call bridge wave carrying all
 // maxPrerequisites edges and collapsing the barrier to that single call so
 // subsequent reads resume concurrently without exceeding the schema bound.
-func partitionWaves(classes []Concurrency, ordinals []uint64) []waveSpec {
+func partitionWaves(concurrencies []Concurrency, ordinals []uint64) []waveSpec {
 	var waves []waveSpec
 	var barrier []uint64
-	for i := 0; i < len(classes); {
+	for i := 0; i < len(concurrencies); {
 		start := i
 		var end int
 		switch {
-		case classes[i] == ConcurrencySerial:
+		case concurrencies[i] == ConcurrencySerial:
 			end = i + 1
 		case len(barrier) == maxPrerequisites:
 			// 1-call bridge wave collapses a full maxPrerequisites barrier into
@@ -450,7 +450,7 @@ func partitionWaves(classes []Concurrency, ordinals []uint64) []waveSpec {
 			end = i + 1
 		default:
 			end = i + 1
-			for end < len(classes) && classes[end] == ConcurrencyParallelRead && end-start < maxPrerequisites {
+			for end < len(concurrencies) && concurrencies[end] == ConcurrencyParallelRead && end-start < maxPrerequisites {
 				end++
 			}
 		}
@@ -743,7 +743,7 @@ func (b *Batch) launchCall(opCtx context.Context, idx int) (paused bool, pauseEr
 		Call:        b.calls[idx].view,
 		Snapshot:    snap,
 		Limits:      b.limits,
-		Concurrency: b.calls[idx].class,
+		Concurrency: b.calls[idx].concurrency,
 	})
 	b.nextLaunch = idx + 1
 	if err != nil {

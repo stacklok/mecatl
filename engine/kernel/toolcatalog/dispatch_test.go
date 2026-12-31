@@ -460,17 +460,17 @@ func TestDispatchBatchRejectsReclassificationAfterUpdate(t *testing.T) {
 	calls := f.respond(t, [2]string{"subagent", readOnlyArgs}, [2]string{"subagent", readOnlyArgs})
 
 	var (
-		mu      sync.Mutex
-		classes []toolexec.Concurrency
-		once    sync.Once
+		mu            sync.Mutex
+		concurrencies []toolexec.Concurrency
+		once          sync.Once
 	)
 	exec := funcExec{
 		classify: func(in toolexec.ClassifyInput) toolexec.Concurrency {
-			cls := c.Classify(in)
+			concurrency := c.Classify(in)
 			mu.Lock()
-			classes = append(classes, cls)
+			concurrencies = append(concurrencies, concurrency)
 			mu.Unlock()
-			return cls
+			return concurrency
 		},
 		prepare: func(ctx context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
 			once.Do(func() {
@@ -489,10 +489,10 @@ func TestDispatchBatchRejectsReclassificationAfterUpdate(t *testing.T) {
 		t.Fatalf("Batch.Execute() = %+v, %v", res, err)
 	}
 	mu.Lock()
-	gotClasses := slices.Clone(classes)
+	gotConcurrencies := slices.Clone(concurrencies)
 	mu.Unlock()
-	if !slices.Equal(gotClasses, []toolexec.Concurrency{toolexec.ConcurrencyParallelRead, toolexec.ConcurrencyParallelRead}) {
-		t.Fatalf("scheduled classes = %v; want both parallel reads", gotClasses)
+	if !slices.Equal(gotConcurrencies, []toolexec.Concurrency{toolexec.ConcurrencyParallelRead, toolexec.ConcurrencyParallelRead}) {
+		t.Fatalf("scheduled concurrencies = %v; want both parallel reads", gotConcurrencies)
 	}
 	for _, call := range calls {
 		f.requireNotInvoked(t, call, session.ToolNotInvokedPolicyRejected)
@@ -538,11 +538,11 @@ func TestDispatchSwapBetweenClassifyAndPrepare(t *testing.T) {
 			f.commitCatalog(t, catalogOf(entry("read")))
 			calls := f.respond(t, [2]string{"read", readOnlyArgs})
 			replacement := &fakeAdapter{id: "a", classify: tc.classify}
-			var classes []toolexec.Concurrency
+			var concurrencies []toolexec.Concurrency
 			exec := funcExec{
 				classify: c.Classify,
 				prepare: func(ctx context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
-					classes = append(classes, in.Concurrency)
+					concurrencies = append(concurrencies, in.Concurrency)
 					if err := c.Unregister("a"); err != nil {
 						t.Error(err)
 					}
@@ -556,8 +556,8 @@ func TestDispatchSwapBetweenClassifyAndPrepare(t *testing.T) {
 			if _, err := f.runBatch(t, exec, calls); err != nil {
 				t.Fatalf("Batch.Execute() = %v", err)
 			}
-			if !slices.Equal(classes, []toolexec.Concurrency{toolexec.ConcurrencyParallelRead}) {
-				t.Fatalf("scheduled classes = %v; want one parallel read", classes)
+			if !slices.Equal(concurrencies, []toolexec.Concurrency{toolexec.ConcurrencyParallelRead}) {
+				t.Fatalf("scheduled concurrencies = %v; want one parallel read", concurrencies)
 			}
 			if tc.want == "" {
 				if got := f.returnedText(t, calls[0]); got != "ok:read" {
@@ -585,10 +585,10 @@ func TestPrepareRejectsUndefinedConcurrency(t *testing.T) {
 	f.commitCatalog(t, catalogOf(entry("read")))
 	calls := f.respond(t, [2]string{"read", `{}`})
 	snap := f.snapshot(t)
-	for _, cls := range []toolexec.Concurrency{-1, 2} {
-		in := toolexec.PrepareInput{Call: requested(t, snap, calls[0]), Snapshot: snap, Limits: limits(), Concurrency: cls}
+	for _, concurrency := range []toolexec.Concurrency{-1, 2} {
+		in := toolexec.PrepareInput{Call: requested(t, snap, calls[0]), Snapshot: snap, Limits: limits(), Concurrency: concurrency}
 		if _, err := c.Prepare(context.Background(), in); !errors.Is(err, toolcatalog.ErrInvalid) {
-			t.Fatalf("Prepare(Concurrency=%v) = %v; want ErrInvalid", cls, err)
+			t.Fatalf("Prepare(Concurrency=%v) = %v; want ErrInvalid", concurrency, err)
 		}
 	}
 	if ws.prepares.Load() != 0 {
