@@ -1199,7 +1199,8 @@ type Config struct {
 	// left the registry, and after a control that started no run. While a run is
 	// live the lease is held and renewed as before. The default, false, holds the
 	// lease for as long as the session stays loaded on this process, released only
-	// by CloseSession, drain and shutdown.
+	// by CloseSession, drain and shutdown. With either value, a prompt refused
+	// because the session awaits an approval gives back a lease it took itself.
 	//
 	// Turn it on for a service with several replicas behind a load balancer: the
 	// next turn of a finished conversation can then be served by any replica
@@ -1220,7 +1221,7 @@ type Config struct {
 	// fails with ErrSessionLeasedElsewhere if another replica won it first, so the
 	// client retries. An authorization or workspace enrollment control that starts
 	// no run gives back only a lease it took itself. A run that fails admission
-	// after it took the lease still keeps it.
+	// after it took the lease still keeps it, except for the refused prompt above.
 	//
 	// Live fan-out (Subscribe, StreamSessionLive) is process-local, so a client
 	// watching one replica does not see the events of a run on another; the
@@ -6689,11 +6690,24 @@ func (s *Service) startRunContentLocked(
 		return nil, err
 	}
 	st.serverOwnedPlanContinuation = serverOwnedPlanContinuation
+	// Deferred before the admission cleanup, so it runs after it: the lease stays
+	// while the provisional run is registered. ApprovePlan and the gRPC
+	// authorization relay take a lease hold before they wait for runEntryMu, so
+	// with LeaseReleaseWhenIdle the release goes through the path that respects it.
+	giveBackLease := false
+	defer func() {
+		if s.cfg.LeaseReleaseWhenIdle {
+			s.releaseControlLeaseLocked(id, giveBackLease)
+		} else if giveBackLease {
+			s.releaseLease(id)
+		}
+	}()
 	promoted := false
 	defer s.cleanupRunAdmission(id, st, &promoted)
 	// Cross-process single-writer gate: take the session lease after runEntryMu and
 	// before terminal recovery can mutate or persist the aggregate.
-	if err := s.acquireLease(admissionParent, id); err != nil {
+	tookLease, err := s.acquireControlLease(admissionParent, id)
+	if err != nil {
 		return nil, err
 	}
 	// Bind every fallible admission step to this exact hold. Renewal loss cancels
@@ -6724,12 +6738,16 @@ func (s *Service) startRunContentLocked(
 	if _, pending := sess.FailedStepRetryPending(); pending {
 		return nil, fmt.Errorf("%w: session %q has a pending failed-step retry", ErrFailedPrecondition, id)
 	}
-	// A restored session parked on an approval has no registered run, so the
-	// active-run gate above does not see it. Refuse the prompt as for a live
+	// A restored session parked on a tool or plan approval has no registered run,
+	// so the active-run gate above does not see it. Refuse the prompt as for a live
 	// parked run: launching would record it after the pending tool call, fail the
-	// run, and lose the approval. ApproveRun is the entry that resumes it.
+	// run, and lose the approval. Resolving the ask is what resumes the session, on
+	// any replica, so give back a lease taken only to refuse. The check waits for
+	// the lease because a prompt answers ErrSessionLeasedElsewhere while another
+	// replica holds the session.
 	if sess.State == session.StateAwaiting {
-		return nil, fmt.Errorf("%w: session %q is awaiting an approval; resolve it before sending a new prompt", ErrFailedPrecondition, id)
+		giveBackLease = tookLease
+		return nil, fmt.Errorf("%w: session %q has a pending tool or plan approval; resolve it before sending a new prompt", ErrFailedPrecondition, id)
 	}
 	// Open the identity broker session, converting the request's access token,
 	// before the funnel below can save anything: a refused token is answered
@@ -9981,15 +9999,17 @@ func (s *Service) mutationLeaseContext(parent context.Context, id session.Sessio
 // HOLD-FOR-SESSION-LIFE is the default and is deliberate: once Acquire succeeds
 // the lease is kept even if the caller's subsequent run-launch
 // (engineAndEnvironmentFor) fails — it is released by CloseSession / shutdown
-// (releaseLease), and a failed admission leaves it held. Config.LeaseReleaseWhenIdle
-// adds one more release point: releaseLeaseIfSettled, called once a run has
-// settled (terminal snapshot saved, run out of the registry) or a control
-// started none. A lease hold (holdLease) defers it across the two runs of an
-// accepted plan approval, so the lease a continuation re-enters through here is
-// still the one the plan run held. Without the option a release per run would
-// drop the lease between turns and let a competitor steal a session this process
-// is still driving across re-entries, so do not add a run-scoped release
-// anywhere else.
+// (releaseLease), and a failed admission leaves it held. The one exception is a
+// prompt refused because the session awaits an approval: it gives back a lease
+// it took, so that any replica can resolve the approval.
+// Config.LeaseReleaseWhenIdle adds one more release point:
+// releaseLeaseIfSettled, called once a run has settled (terminal snapshot saved,
+// run out of the registry) or a control started none. A lease hold (holdLease)
+// defers it across the two runs of an accepted plan approval, so the lease a
+// continuation re-enters through here is still the one the plan run held.
+// Without the option a release per run would drop the lease between turns and let
+// a competitor steal a session this process is still driving across re-entries,
+// so do not add a run-scoped release anywhere else.
 //
 // The Acquire RPC is bounded by leaseAcquireTimeout so a wedged backend cannot
 // stall run-entry indefinitely (this runs under s.runEntryMu on the hot path).
