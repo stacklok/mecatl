@@ -10,6 +10,11 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
+### Added
+
+- **`id.ID.Valid`**: adds `Valid() bool`, a zero-allocation syntax check that
+  shares its rules with `id.Parse`. Added (minor).
+
 ## [0.21.0] - 2026-12-17
 
 ### Added

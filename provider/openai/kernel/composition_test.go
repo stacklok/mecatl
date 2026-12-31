@@ -424,7 +424,7 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 		Invoker:           inv,
 		ToolExecutor:      exec,
 	}
-	rt, sid, err := sessionruntime.Create(ctx, group, rtCfg)
+	rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(rtCfg))
 	if err != nil {
 		t.Fatalf("sessionruntime.Create: %v", err)
 	}
@@ -609,7 +609,7 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coldMgr.Load: %v", err)
 	}
-	coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.Config{
+	coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.StaticConfig(sessionruntime.Config{
 		Session:           session.Config{Policy: sessPolicy, InstanceID: 2},
 		History:           histPolicy,
 		Clock:             wallClock{},
@@ -617,7 +617,7 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 		SettlementTimeout: 5 * time.Second,
 		Invoker:           coldInv,
 		ToolExecutor:      coldExec,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("sessionruntime.Load: %v", err)
 	}
@@ -747,14 +747,14 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 			History:           histPolicy,
 			Clock:             wallClock{},
 			CommitTimeout:     2 * time.Second,
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           inv,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -807,14 +807,14 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 			History:           histPolicy,
 			Clock:             wallClock{},
 			CommitTimeout:     2 * time.Second,
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           inv,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -938,14 +938,14 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 					WithClock(func() time.Time { return fixedNow }),
 					WithRequestOption(option.WithUnsafeAllowHTTP()),
 				)
-				rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+				rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 					Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 					History:           histPolicy,
 					Clock:             wallClock{},
 					CommitTimeout:     2 * time.Second,
 					SettlementTimeout: 5 * time.Second,
 					Invoker:           inv,
-				})
+				}))
 				if err != nil {
 					t.Fatalf("Create: %v", err)
 				}
@@ -1047,7 +1047,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 			History:           histPolicy,
 			Clock:             wallClock{},
@@ -1055,7 +1055,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           inv,
 			ToolExecutor:      exec,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -1110,7 +1110,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 			History:           histPolicy,
 			Clock:             wallClock{},
@@ -1118,7 +1118,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           inv,
 			ToolExecutor:      exec,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -1211,7 +1211,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 			History:           histPolicy,
 			Clock:             wallClock{},
@@ -1219,7 +1219,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           inv,
 			ToolExecutor:      exec,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -1350,14 +1350,14 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 			History:           histPolicy,
 			Clock:             wallClock{},
 			CommitTimeout:     2 * time.Second,
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           inv,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -1464,14 +1464,14 @@ func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
 		WithHTTPClient(srv.Client()),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
 	)}
-	rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.Config{
+	rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 		History:           histPolicy,
 		Clock:             wallClock{},
 		CommitTimeout:     2 * time.Second,
 		SettlementTimeout: 5 * time.Second,
 		Invoker:           obs,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -1623,14 +1623,14 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	}
 	obs := &observingInvoker{inner: resilient}
 
-	rt, sid, err := sessionruntime.Create(opCtx, group, sessionruntime.Config{
+	rt, sid, err := sessionruntime.Create(opCtx, group, sessionruntime.StaticConfig(sessionruntime.Config{
 		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
 		History:           histPolicy,
 		Clock:             wallClock{},
 		CommitTimeout:     2 * time.Second,
 		SettlementTimeout: 5 * time.Second,
 		Invoker:           obs,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("sessionruntime.Create: %v", err)
 	}

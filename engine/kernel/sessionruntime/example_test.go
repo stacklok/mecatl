@@ -62,7 +62,7 @@ func Example_twoResourceKinds() {
 		fmt.Println(err)
 		return
 	}
-	rt, sid, err := sessionruntime.Create(ctx, group, h.config())
+	rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(h.config()))
 	if err != nil {
 		fmt.Println(err)
 		return

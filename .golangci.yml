@@ -401,6 +401,22 @@ linters:
           deny:
             - pkg: os
               desc: 'session runtime must not access host state'
+        core-kernel-toolcatalog:
+          list-mode: strict
+          files:
+            - '**/engine/kernel/toolcatalog/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/engine/kernel/session/id$
+            - github.com/stacklok/mecatl/engine/kernel/toolexec$
+            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
+            - github.com/stacklok/mecatl/engine/kernel/views$
+          deny:
+            - pkg: os
+              desc: 'tool catalog must not access host state'
         core-kernel-sessiondebug:
           list-mode: strict
           files:

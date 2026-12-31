@@ -330,7 +330,7 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 			CommitTimeout:     time.Second,
 			SettlementTimeout: time.Hour,
 		}
-		rt, sid, err := Create(ctx, g, cfg)
+		rt, sid, err := Create(ctx, g, StaticConfig(cfg))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -612,7 +612,7 @@ func newToolCallRuntime(t *testing.T, invoked bool) (*SessionRuntime, session.Ru
 		CommitTimeout:     time.Second,
 		SettlementTimeout: time.Hour,
 	}
-	rt, sid, err := Create(ctx, g, cfg)
+	rt, sid, err := Create(ctx, g, StaticConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}

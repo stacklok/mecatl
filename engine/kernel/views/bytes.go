@@ -1,6 +1,7 @@
 package views
 
 import (
+	"bytes"
 	"iter"
 	"slices"
 )
@@ -47,4 +48,11 @@ func (v Bytes) All() iter.Seq2[int, byte] {
 // time and space for n bytes; its result is independent of the view's lifetime.
 func (v Bytes) Copy() []byte {
 	return slices.Clone(v.values)
+}
+
+// Equal reports whether v and other contain identical byte sequences. Nil/zero
+// and non-nil empty views are equal. Equal takes O(n) time and O(1) space
+// without allocating.
+func (v Bytes) Equal(other Bytes) bool {
+	return bytes.Equal(v.values, other.values)
 }

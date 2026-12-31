@@ -75,7 +75,7 @@ func (p *prepared) handoff(t *testing.T, inv modelexec.Invoker, tweak func(*sess
 	}
 	p.g = g
 	before := p.store.appends.Load()
-	if p.rt, err = sessionruntime.Load(ctx, g, p.sid, p.config()); err != nil {
+	if p.rt, err = sessionruntime.Load(ctx, g, p.sid, sessionruntime.StaticConfig(p.config())); err != nil {
 		t.Fatalf("successor sessionruntime.Load() = %v", err)
 	}
 	if got := p.store.appends.Load(); got != before {

@@ -4,9 +4,9 @@
 // session.Session to coordinate runs, storage commits, optional commit retries,
 // and live subscriptions.
 //
-// Obtain a runtime with Create or Load (which wrap resourcegroup.Create and
-// resourcegroup.Load). A runtime executes one exclusive active operation at a
-// time:
+// Obtain a runtime with Create, Load, or Get (which wrap resourcegroup.Create,
+// resourcegroup.Load, and resourcegroup.Get). A runtime executes one exclusive
+// active operation at a time:
 //   - StartRun / ActiveRun / *Run: multi-turn model → tool → model execution
 //     via modelexec.Interaction and toolexec.Batch, with optional pre-turn
 //     authoring via Config.PrepareTurn.

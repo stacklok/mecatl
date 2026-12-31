@@ -39,7 +39,7 @@ func NewRunID(sessionID sessionid.SessionID, component uint64) (RunID, error) {
 // Validate checks local identity validity without mutation or Session lookup.
 // It does not establish acceptance or monotonic allocation.
 func (v RunID) Validate() error {
-	if _, err := sessionid.ParseSessionID(v.sessionID.String()); err != nil {
+	if !v.sessionID.Valid() {
 		return errors.New("invalid run session ID")
 	}
 	return v.validateOrdinal()

@@ -73,6 +73,51 @@ func TestZero(t *testing.T) {
 	}
 }
 
+func TestValid(t *testing.T) {
+	if !New("FOO").Valid() {
+		t.Fatal("generated ID must be valid")
+	}
+	if (ID{}).Valid() {
+		t.Fatal("zero ID must not be valid")
+	}
+	for name, text := range map[string]string{
+		"short length": "HST" + strings.Repeat("1", 21),
+		"long length":  "HST" + strings.Repeat("1", 23),
+		"lower kind":   "hst" + strings.Repeat("1", 22),
+		"digit kind":   "1ST" + strings.Repeat("1", 22),
+		"zero in body": "HST" + strings.Repeat("1", 21) + "0",
+		"high byte":    "HST" + strings.Repeat("1", 21) + "\xff",
+		"newline":      "HST" + strings.Repeat("1", 21) + "\n",
+	} {
+		if (ID{value: text}).Valid() {
+			t.Errorf("%s: ID{%q}.Valid() = true", name, text)
+		}
+	}
+}
+
+func TestValidAgreesWithParse(t *testing.T) {
+	for _, text := range []string{
+		"", "HST", "HST" + strings.Repeat("1", 22), "hst" + strings.Repeat("z", 22),
+		"HST" + strings.Repeat("1", 21) + "l", "HST" + strings.Repeat("z", 22),
+	} {
+		_, err := Parse(text)
+		if got := (ID{value: text}).Valid(); got != (err == nil) {
+			t.Errorf("%q: Valid() = %v, Parse error = %v", text, got, err)
+		}
+	}
+}
+
+func TestValidDoesNotAllocate(t *testing.T) {
+	v := New("HST")
+	if allocs := testing.AllocsPerRun(100, func() {
+		if !v.Valid() {
+			t.Fatal("expected valid")
+		}
+	}); allocs != 0 {
+		t.Errorf("Valid() allocs = %v, want 0", allocs)
+	}
+}
+
 func TestNewAlphabet(t *testing.T) {
 	const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 	for i := range len(alphabet) {

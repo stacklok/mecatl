@@ -5,6 +5,7 @@
     method func (SessionID).Equal(other SessionID) bool
     method func (SessionID).ResourceID() id.ID
     method func (SessionID).String() string
+    method func (SessionID).Valid() bool
 func NewSessionID() SessionID
 func ParseSessionID(s string) (SessionID, error)
 type SessionID struct{}

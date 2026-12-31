@@ -70,8 +70,10 @@ const RunStateDone RunState = 2
 const RunStatePaused RunState = 1
 const RunStateRunning RunState = 0
 func ComposeTurnPreparers(fns ...TurnPreparer) TurnPreparer
-func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, id.SessionID, error)
-func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, cfg Config) (*SessionRuntime, error)
+func Create(ctx context.Context, g *resourcegroup.Group, fn ConfigFunc) (*SessionRuntime, id.SessionID, error)
+func Get(g *resourcegroup.Group, id id.SessionID) (*SessionRuntime, bool, error)
+func Load(ctx context.Context, g *resourcegroup.Group, id id.SessionID, fn ConfigFunc) (*SessionRuntime, error)
+func StaticConfig(cfg Config) ConfigFunc
 type AbandonReason int
 type AbandonedWork struct{SessionID id.SessionID; RunID session.RunID; RequestID session.ModelRequestID; CallID session.RequestedCallID; Kind AbandonedWorkKind; Reason AbandonReason; Elapsed time.Duration}
 type AbandonedWorkKind int
@@ -84,6 +86,7 @@ type CommitStatusEvent struct{Source CommitSource; Run *Run; RunID session.RunID
 type CommitStatusPhase int
 type CommittedEvent struct{PrevHead history.CommitRef; Snapshot session.Snapshot; Source CommitSource; Run *Run; ReloadRequired bool}
 type Config struct{Session session.Config; History history.Policy; Clock resourcegroup.Clock; CommitTimeout time.Duration; CommitRetry CommitRetryPolicy; SettlementTimeout time.Duration; Observer Observer; Invoker modelexec.Invoker; ToolExecutor toolexec.Executor; PrepareTurn TurnPreparer}
+type ConfigFunc func(ctx context.Context, id id.SessionID) (Config, error)
 type Event struct{Kind EventKind; Committed *CommittedEvent; Reloaded *ReloadedEvent; ModelProgress *ModelProgressEvent; ProvisionalTruncated *ProvisionalTruncatedEvent; ProvisionalDiscarded *ProvisionalDiscardedEvent; RunStage *RunStageEvent; RunPaused *RunPausedEvent; RunEnded *RunEndedEvent; CommitStatus *CommitStatusEvent; WorkAbandoned *WorkAbandonedEvent}
 type EventKind int
 type ModelProgressEvent struct{Run *Run; RunID session.RunID; RequestID session.ModelRequestID; Progress modelexec.Progress}

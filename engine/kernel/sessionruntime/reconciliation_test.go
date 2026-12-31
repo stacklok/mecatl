@@ -52,7 +52,7 @@ func (p *prepared) loadOn(t *testing.T, m *resourcegroup.Manager) *sessionruntim
 	if err != nil {
 		t.Fatalf("successor group Load() = %v", err)
 	}
-	rt, err := sessionruntime.Load(ctx, g, p.sid, p.config())
+	rt, err := sessionruntime.Load(ctx, g, p.sid, sessionruntime.StaticConfig(p.config()))
 	if err != nil {
 		t.Fatalf("successor sessionruntime.Load() = %v", err)
 	}
@@ -345,7 +345,7 @@ func TestDelayedAppendFencedAfterTakeover(t *testing.T) {
 	if st := run.Status(); st.State != sessionruntime.RunStatePaused {
 		t.Fatalf("Status() after takeover = %+v", st)
 	}
-	rt, err := sessionruntime.Load(context.Background(), g, p.sid, p.config())
+	rt, err := sessionruntime.Load(context.Background(), g, p.sid, sessionruntime.StaticConfig(p.config()))
 	if err != nil {
 		t.Fatal(err)
 	}

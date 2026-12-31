@@ -49,6 +49,12 @@ func (v GroupID) ResourceID() resourceid.ID { return v.value }
 // String returns the full identity, or an empty string for zero.
 func (v GroupID) String() string { return v.value.String() }
 
+// Valid reports whether v is a well-formed group-kind identity. It is false for
+// the zero GroupID and does not allocate.
+func (v GroupID) Valid() bool {
+	return v.value.Valid() && v.value.Kind() == groupKind
+}
+
 // --- Package-internal caller surface ---
 
 // validateCBOR checks the domain kind after the child validates resource syntax.

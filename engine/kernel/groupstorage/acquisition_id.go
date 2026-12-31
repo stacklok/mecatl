@@ -39,6 +39,12 @@ func (v AcquisitionID) ResourceID() resourceid.ID { return v.value }
 // String returns the full identity, or an empty string when unset.
 func (v AcquisitionID) String() string { return v.value.String() }
 
+// Valid reports whether v is a well-formed ACQ-kind identity. It is false for
+// the zero AcquisitionID and does not allocate.
+func (v AcquisitionID) Valid() bool {
+	return v.value.Valid() && v.value.Kind() == acquisitionKind
+}
+
 // --- File-private state and helpers ---
 
 const acquisitionKind resourceid.Kind = "ACQ"

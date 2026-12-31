@@ -8,15 +8,40 @@ import (
 	"github.com/stacklok/mecatl/engine/kernel/modelexec"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/engine/kernel/session"
+	sessionid "github.com/stacklok/mecatl/engine/kernel/session/id"
 	"github.com/stacklok/mecatl/engine/kernel/sessiongate"
 	"github.com/stacklok/mecatl/engine/kernel/toolexec"
 )
 
+// ConfigFunc constructs a SessionRuntime Config for id on Create or a cold
+// Load. ctx is the hosting Group's ownership context (canceled on lease loss or
+// shutdown rather than a single caller's wait cancellation). On a resident Load
+// hit, ConfigFunc is not called; concurrent cold Loads invoke ConfigFunc once.
+//
+// Any error returned by ConfigFunc propagates verbatim and fails Create or Load
+// without leaving a resident slot behind. On a cold Load, ConfigFunc runs
+// before history replay, so id is not yet proven to exist or belong to the
+// group. If a subsequent step (Config.Validate, history replay, or root commit)
+// fails after ConfigFunc returns, ctx is not canceled for that single resource
+// and Shutdown does not run, so ConfigFunc should avoid irreversible host-side
+// registration until construction succeeds.
+//
+// Provisional: revisit post-replay loading hooks and host lifecycle attachment in #2667.
+type ConfigFunc func(ctx context.Context, id sessionid.SessionID) (Config, error)
+
+// StaticConfig wraps a prebuilt Config as a ConfigFunc.
+func StaticConfig(cfg Config) ConfigFunc {
+	return func(context.Context, sessionid.SessionID) (Config, error) {
+		return cfg, nil
+	}
+}
+
 // Config supplies the typed dependencies for constructing one SessionRuntime.
 // It is copied by Create and Load; shared state captured by Session.Now, Clock,
-// Invoker, ToolExecutor, and PrepareTurn remains caller-owned and must support
-// concurrent use across runtimes. A resident hit in Load returns the existing
-// runtime without applying a different Config.
+// Invoker, ToolExecutor, and PrepareTurn must support concurrent use across any
+// runtimes that share it, while per-runtime dependencies built by a ConfigFunc
+// are scoped to that single runtime. A resident hit in Load returns the
+// existing runtime without applying a different Config.
 type Config struct {
 	// Session supplies passive Session policy, writer identity, and optional clock.
 	Session session.Config

@@ -8,6 +8,7 @@
     ifacemethod func (Store).OpenGroup(ctx context.Context, gid id.GroupID) (Backend, error)
     method func (AcquisitionID).ResourceID() id.ID
     method func (AcquisitionID).String() string
+    method func (AcquisitionID).Valid() bool
     method func (MemberPageRequest).Validate(kind id.Kind) error
 func NewAcquisitionID() AcquisitionID
 func ParseAcquisitionID(s string) (AcquisitionID, error)

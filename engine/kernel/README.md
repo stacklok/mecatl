@@ -33,8 +33,8 @@ authority (`mem.New`) alongside its reusable conformance suite.
 [`resourcegroup`](resourcegroup/doc.go) implements generic local residency:
 `Manager` opens and renews group leases using an injected `Clock`, coalesces
 concurrent `Load` calls, and coordinates shutdown; `Group` hosts resident
-`Resource` instances through generic `Load` and `Create`, bounds teardown, and
-handles involuntary lease loss.
+`Resource` instances through generic `Load`, `Create`, and non-loading `Get`,
+bounds teardown, and handles involuntary lease loss.
 
 [`sessiongate`](sessiongate/doc.go) serializes a hosted Session's authoring,
 synchronous commit attempts with ordered `OnCommit` notification, explicit
@@ -68,7 +68,8 @@ commitment, final admission, at-most-once execution with strictly released
 bounded output and optional scrubbed `Diagnostic`, and disposition capture.
 
 [`sessionruntime`](sessionruntime/doc.go) is the live Session owner on
-`resourcegroup`: `Create`, `Load`, non-blocking `Snapshot`, idle-only
+`resourcegroup`: `Create` and cold `Load` building per-session dependencies
+through a `ConfigFunc`, non-loading `Get`, non-blocking `Snapshot`, idle-only
 out-of-band `Commit`/`WaitCommit`/`RetryCommit`, optional `Config.CommitRetry`
 automatic retry of uncertain commits (single-attempt `Create` and manual
 `RetryCommit`), non-blocking `StartRun` driving
@@ -86,6 +87,14 @@ that drains an interrupted run's closeout and admitted workers before closing
 subscriptions and the gate, then waits for abandoned calls to exit.
 The [two-kind example](sessionruntime/example_test.go) demonstrates coexisting
 resource kinds in one Group without registration.
+
+[`toolcatalog`](toolcatalog/doc.go) provides `Catalog`, one session's tool
+inventory bound 1:1 to its `SessionID`. It manages pluggable local tool
+`Adapter` bundles (`Register`, `Update`, `Unregister`), projects filtered
+`session.ToolCatalog` replacements for `sessionruntime.Config.PrepareTurn` under
+a closed `SyncPolicy` plus explicit `RequestSync`, and implements
+`toolexec.Executor` with accepted-catalog gating, per-call adapter pinning, and
+composable `PrepareInterceptor` and `ExecuteInterceptor` chains.
 
 [`sessiondebug`](sessiondebug/doc.go) renders records, snapshots, and
 `sessionruntime` events as opt-in, payload-bearing transcripts for tests and

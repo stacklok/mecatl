@@ -255,7 +255,7 @@ func TestCommitRetryCreateStaysSingleAttempt(t *testing.T) {
 		}
 	}
 	_, g := h.group(t)
-	rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+	rt, sid, err := sessionruntime.Create(context.Background(), g, sessionruntime.StaticConfig(h.config()))
 	if !errors.Is(err, session.ErrAcceptanceUnknown) || rt != nil || sid == (session.RunID{}).SessionID() {
 		t.Fatalf("Create() = %v, %v, %v; want nil, non-zero sid, ErrAcceptanceUnknown", rt, sid, err)
 	}

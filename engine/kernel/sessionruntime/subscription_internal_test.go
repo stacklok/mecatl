@@ -501,7 +501,7 @@ func frozenRuntime(t *testing.T, tweak func(*Config)) *SessionRuntime {
 		SettlementTimeout: time.Hour,
 	}
 	tweak(&cfg)
-	rt, _, err := Create(ctx, g, cfg)
+	rt, _, err := Create(ctx, g, StaticConfig(cfg))
 	if err != nil {
 		t.Fatalf("Create() = %v", err)
 	}

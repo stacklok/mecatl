@@ -281,7 +281,7 @@ func newPrepared(t *testing.T, inv modelexec.Invoker, tweak func(*sessionruntime
 // create adds a bound runtime with p's Invoker to g.
 func (p *prepared) create(t *testing.T, g *resourcegroup.Group) (*sessionruntime.SessionRuntime, sessionid.SessionID) {
 	t.Helper()
-	rt, sid, err := sessionruntime.Create(context.Background(), g, p.config())
+	rt, sid, err := sessionruntime.Create(context.Background(), g, sessionruntime.StaticConfig(p.config()))
 	if err != nil {
 		t.Fatalf("Create() = %v", err)
 	}

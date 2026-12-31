@@ -177,7 +177,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.SessionRuntime {
 	t.Helper()
 	limits := codec.Limits{MaxBytes: 16 * 1024, MaxStringBytes: 1024, MaxByteStringBytes: 1024, MaxArrayElements: 64, MaxMapPairs: 64, MaxDepth: 12, MaxNodes: 2048, MaxCollectionElements: 512}
-	rt, _, err := sessionruntime.Create(context.Background(), e.group, sessionruntime.Config{
+	rt, _, err := sessionruntime.Create(context.Background(), e.group, sessionruntime.StaticConfig(sessionruntime.Config{
 		Session: session.Config{
 			Policy:     session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16, SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 1 << 16, SoftMaxDecodedWork: 1 << 24, MaxRetainedRecords: 128, MaxPayloadBytes: 1 << 16, MaxDecodedWork: 1 << 24},
 			InstanceID: 1,
@@ -188,7 +188,7 @@ func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.Sessi
 		CommitTimeout:     commitTimeout,
 		SettlementTimeout: settlementTimeout,
 		Invoker:           inv,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("Create() = %v", err)
 	}

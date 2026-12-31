@@ -408,6 +408,54 @@ func TestLoadAfterShutdown(t *testing.T) {
 	if _, err := resourcegroup.Create(context.Background(), g, engineid.New(testKind), mustNotConstruct(t)); err != resourcegroup.ErrGroupShuttingDown {
 		t.Fatalf("Create() = %v", err)
 	}
+	if got, ok, err := resourcegroup.Get[*testResource](g, engineid.New(testKind)); got != nil || ok || err != resourcegroup.ErrGroupShuttingDown {
+		t.Fatalf("Get() = %v, %v, %v; want nil, false, ErrGroupShuttingDown", got, ok, err)
+	}
+}
+
+func TestGet(t *testing.T) {
+	h := newHarness(t)
+	g := h.load(h.manager())
+	id := engineid.New(testKind)
+
+	// Invalid arguments: nil group, zero group, zero id.
+	if got, ok, err := resourcegroup.Get[*testResource](nil, id); got != nil || ok || err != resourcegroup.ErrInvalid {
+		t.Fatalf("Get(nil g) = %v, %v, %v", got, ok, err)
+	}
+	if got, ok, err := resourcegroup.Get[*testResource](&resourcegroup.Group{}, id); got != nil || ok || err != resourcegroup.ErrInvalid {
+		t.Fatalf("Get(zero g) = %v, %v, %v", got, ok, err)
+	}
+	if got, ok, err := resourcegroup.Get[*testResource](g, engineid.ID{}); got != nil || ok || err != resourcegroup.ErrInvalid {
+		t.Fatalf("Get(zero id) = %v, %v, %v", got, ok, err)
+	}
+
+	// Absent resource returns (zero, false, nil) without triggering construction.
+	if got, ok, err := resourcegroup.Get[*testResource](g, id); got != nil || ok || err != nil {
+		t.Fatalf("Get(absent) = %v, %v, %v", got, ok, err)
+	}
+
+	// While constructing, Get is non-blocking and reports (zero, false, nil).
+	fn, _, entered, unblock := gatedConstructor()
+	created := goResult(func() (*testResource, error) { return resourcegroup.Create(context.Background(), g, id, fn) })
+	recv(t, entered)
+	if got, ok, err := resourcegroup.Get[*testResource](g, id); got != nil || ok || err != nil {
+		t.Fatalf("Get(constructing) = %v, %v, %v", got, ok, err)
+	}
+	close(unblock)
+	c := recv(t, created)
+	if c.err != nil || c.v == nil {
+		t.Fatalf("Create() = %v, %v", c.v, c.err)
+	}
+
+	// Resident hit returns (res, true, nil).
+	if got, ok, err := resourcegroup.Get[*testResource](g, id); got != c.v || !ok || err != nil {
+		t.Fatalf("Get(resident) = %p, %v, %v; want %p, true, nil", got, ok, err, c.v)
+	}
+
+	// Resident with different concrete type returns ErrResourceTypeMismatch.
+	if got, ok, err := resourcegroup.Get[*otherResource](g, id); got != nil || ok || err != resourcegroup.ErrResourceTypeMismatch {
+		t.Fatalf("Get(type mismatch) = %v, %v, %v", got, ok, err)
+	}
 }
 
 func TestHandle(t *testing.T) {

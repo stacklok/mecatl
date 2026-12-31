@@ -242,7 +242,7 @@ func canceledContext() context.Context {
 // mustCreate creates a session in g and fails the test on error.
 func mustCreate(t *testing.T, h *host, g *resourcegroup.Group) (*sessionruntime.SessionRuntime, sessionid.SessionID) {
 	t.Helper()
-	rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+	rt, sid, err := sessionruntime.Create(context.Background(), g, sessionruntime.StaticConfig(h.config()))
 	if err != nil {
 		t.Fatalf("Create() = %v", err)
 	}
@@ -312,24 +312,51 @@ func TestCreateRejectsInvalidInputBeforeAllocatingID(t *testing.T) {
 	noInstance.Session.InstanceID = 0
 	badHistory := h.config()
 	badHistory.History = history.Policy{}
+	errConfig := errors.New("config unavailable")
+	failing := func(context.Context, sessionid.SessionID) (sessionruntime.Config, error) {
+		return sessionruntime.Config{}, errConfig
+	}
 	for _, tc := range []struct {
-		name string
-		ctx  context.Context
-		g    *resourcegroup.Group
-		cfg  sessionruntime.Config
-		want error
+		name     string
+		ctx      context.Context
+		g        *resourcegroup.Group
+		fn       sessionruntime.ConfigFunc
+		preAlloc bool
+		want     error
 	}{
-		{"nil group", context.Background(), nil, h.config(), resourcegroup.ErrInvalid},
-		{"zero group", context.Background(), &resourcegroup.Group{}, h.config(), resourcegroup.ErrInvalid},
-		{"session policy", context.Background(), g, badSession, session.ErrInvalidPolicy},
-		{"instance ID", context.Background(), g, noInstance, session.ErrInvalidConfig},
-		{"history policy", context.Background(), g, badHistory, history.ErrInvalid},
-		{"canceled context", canceledContext(), g, h.config(), context.Canceled},
+		{"nil group", context.Background(), nil, sessionruntime.StaticConfig(h.config()), true, resourcegroup.ErrInvalid},
+		{"zero group", context.Background(), &resourcegroup.Group{}, sessionruntime.StaticConfig(h.config()), true, resourcegroup.ErrInvalid},
+		{"nil func", context.Background(), g, nil, true, resourcegroup.ErrInvalid},
+		{"func error", context.Background(), g, failing, false, errConfig},
+		{"session policy", context.Background(), g, sessionruntime.StaticConfig(badSession), false, session.ErrInvalidPolicy},
+		{"instance ID", context.Background(), g, sessionruntime.StaticConfig(noInstance), false, session.ErrInvalidConfig},
+		{"history policy", context.Background(), g, sessionruntime.StaticConfig(badHistory), false, history.ErrInvalid},
+		{"canceled context", canceledContext(), g, sessionruntime.StaticConfig(h.config()), true, context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt, sid, err := sessionruntime.Create(tc.ctx, tc.g, tc.cfg)
+			var seen sessionid.SessionID
+			fn := tc.fn
+			if fn != nil {
+				inner := fn
+				fn = func(ctx context.Context, id sessionid.SessionID) (sessionruntime.Config, error) {
+					seen = id
+					return inner(ctx, id)
+				}
+			}
+			rt, sid, err := sessionruntime.Create(tc.ctx, tc.g, fn)
 			if rt != nil || sid != (sessionid.SessionID{}) || !errors.Is(err, tc.want) {
 				t.Fatalf("Create() = %v, %v, %v; want zero, zero, %v", rt, sid, err, tc.want)
+			}
+			if tc.preAlloc && seen != (sessionid.SessionID{}) {
+				t.Fatalf("pre-allocation failure invoked ConfigFunc with %v", seen)
+			}
+			if tc.want == errConfig && err != errConfig {
+				t.Fatalf("Create() error = %v; want %v verbatim", err, errConfig)
+			}
+			if seen != (sessionid.SessionID{}) {
+				if got, ok, err := sessionruntime.Get(g, seen); got != nil || ok || err != nil {
+					t.Fatalf("failed Create left resident %v, %v, %v", got, ok, err)
+				}
 			}
 		})
 	}
@@ -364,7 +391,7 @@ func TestCreatePersistsRootCommitAndIndexesGroup(t *testing.T) {
 	// A resident Load returns the same runtime and does not apply a new Config.
 	other := h.config()
 	other.Session.InstanceID = 99
-	got, err := sessionruntime.Load(context.Background(), g, sid, other)
+	got, err := sessionruntime.Load(context.Background(), g, sid, sessionruntime.StaticConfig(other))
 	if err != nil || got != rt {
 		t.Fatalf("resident Load() = %p, %v; want %p", got, err, rt)
 	}
@@ -377,7 +404,7 @@ func TestCreateFailureAfterAllocationReturnsID(t *testing.T) {
 		if err := g.Shutdown(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+		rt, sid, err := sessionruntime.Create(context.Background(), g, sessionruntime.StaticConfig(h.config()))
 		if rt != nil || sid == (sessionid.SessionID{}) || !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
 			t.Fatalf("Create() = %v, %v, %v", rt, sid, err)
 		}
@@ -387,7 +414,7 @@ func TestCreateFailureAfterAllocationReturnsID(t *testing.T) {
 		errStorage := errors.New("storage unavailable")
 		h.wrap = func(b groupstorage.Backend) groupstorage.Backend { return failingAppend{b, errStorage} }
 		_, g := h.group(t)
-		rt, sid, err := sessionruntime.Create(context.Background(), g, h.config())
+		rt, sid, err := sessionruntime.Create(context.Background(), g, sessionruntime.StaticConfig(h.config()))
 		if rt != nil || sid == (sessionid.SessionID{}) || !errors.Is(err, errStorage) {
 			t.Fatalf("Create() = %v, %v, %v", rt, sid, err)
 		}
@@ -395,7 +422,7 @@ func TestCreateFailureAfterAllocationReturnsID(t *testing.T) {
 			t.Fatalf("failed root commit indexed the session: %v", err)
 		}
 		// The failed construction left no resident behind.
-		if _, err := sessionruntime.Load(context.Background(), g, sid, h.config()); !errors.Is(err, history.ErrNotFound) {
+		if _, err := sessionruntime.Load(context.Background(), g, sid, sessionruntime.StaticConfig(h.config())); !errors.Is(err, history.ErrNotFound) {
 			t.Fatalf("Load() = %v, want history.ErrNotFound", err)
 		}
 	})
@@ -426,34 +453,325 @@ func TestLoadValidatesBeforeLookup(t *testing.T) {
 	sid := sessionid.NewSessionID()
 	badConfig := h.config()
 	badConfig.Session.InstanceID = 0
+	var called atomic.Int32
+	counting := func(context.Context, sessionid.SessionID) (sessionruntime.Config, error) {
+		called.Add(1)
+		return h.config(), nil
+	}
 	for _, tc := range []struct {
 		name string
+		ctx  context.Context
 		g    *resourcegroup.Group
 		id   sessionid.SessionID
-		cfg  sessionruntime.Config
+		fn   sessionruntime.ConfigFunc
 		want error
 	}{
-		{"nil group", nil, sid, h.config(), resourcegroup.ErrInvalid},
-		{"zero group", &resourcegroup.Group{}, sid, h.config(), resourcegroup.ErrInvalid},
-		{"zero ID", g, sessionid.SessionID{}, h.config(), resourcegroup.ErrInvalid},
-		{"invalid config", g, sid, badConfig, session.ErrInvalidConfig},
+		{"nil group", context.Background(), nil, sid, counting, resourcegroup.ErrInvalid},
+		{"zero group", context.Background(), &resourcegroup.Group{}, sid, counting, resourcegroup.ErrInvalid},
+		{"zero ID", context.Background(), g, sessionid.SessionID{}, counting, resourcegroup.ErrInvalid},
+		{"nil func", context.Background(), g, sid, nil, resourcegroup.ErrInvalid},
+		{"nil func canceled context", canceledContext(), g, sid, nil, resourcegroup.ErrInvalid},
+		{"zero ID canceled context", canceledContext(), g, sessionid.SessionID{}, counting, resourcegroup.ErrInvalid},
+		{"invalid config", context.Background(), g, sid, sessionruntime.StaticConfig(badConfig), session.ErrInvalidConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if rt, err := sessionruntime.Load(context.Background(), tc.g, tc.id, tc.cfg); rt != nil || !errors.Is(err, tc.want) {
+			if rt, err := sessionruntime.Load(tc.ctx, tc.g, tc.id, tc.fn); rt != nil || !errors.Is(err, tc.want) {
 				t.Fatalf("Load() = %v, %v; want nil, %v", rt, err, tc.want)
 			}
 		})
 	}
-	// Validation precedes lookup, so a canceled context still reports argument errors.
-	if _, err := sessionruntime.Load(canceledContext(), g, sessionid.SessionID{}, h.config()); !errors.Is(err, resourcegroup.ErrInvalid) {
-		t.Fatalf("Load(canceled, zero ID) = %v", err)
+	if n := called.Load(); n != 0 {
+		t.Fatalf("ConfigFunc called %d times for rejected arguments", n)
 	}
+}
+
+func TestLoadInvalidConfigFailsBeforeReplayWithoutCaching(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	_, sid := mustCreate(t, h, g)
+	if err := g.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	m2 := h.manager(t)
+	g2, err := m2.Load(context.Background(), g.GroupID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	badConfig := h.config()
+	badConfig.Session.InstanceID = 0
+	// Unknown IDs would fail replay with history.ErrNotFound; Config.Validate wins,
+	// including for fields checked only by Config.Validate (not session.Load).
+	badTimeout := h.config()
+	badTimeout.CommitTimeout = 0
+	badSettlement := h.config()
+	badSettlement.SettlementTimeout = 0
+	for _, tc := range []struct {
+		name string
+		cfg  sessionruntime.Config
+		want error
+	}{
+		{"zero instance ID", badConfig, session.ErrInvalidConfig},
+		{"zero commit timeout", badTimeout, sessiongate.ErrInvalid},
+		{"zero settlement timeout", badSettlement, sessiongate.ErrInvalid},
+	} {
+		unknown := sessionid.NewSessionID()
+		if _, err := sessionruntime.Load(context.Background(), g2, unknown, sessionruntime.StaticConfig(tc.cfg)); !errors.Is(err, tc.want) {
+			t.Fatalf("Load(%s, unknown ID) = %v; want %v", tc.name, err, tc.want)
+		}
+		if _, ok, err := sessionruntime.Get(g2, unknown); ok || err != nil {
+			t.Fatalf("failed Load(%s) left resident: %v, %v", tc.name, ok, err)
+		}
+	}
+	if _, err := sessionruntime.Load(context.Background(), g2, sid, sessionruntime.StaticConfig(badTimeout)); !errors.Is(err, sessiongate.ErrInvalid) {
+		t.Fatalf("cold Load(zero commit timeout) = %v; want sessiongate.ErrInvalid", err)
+	}
+	if _, ok, err := sessionruntime.Get(g2, sid); ok || err != nil {
+		t.Fatalf("failed Load left resident: %v, %v", ok, err)
+	}
+	rt, err := sessionruntime.Load(context.Background(), g2, sid, sessionruntime.StaticConfig(h.config()))
+	if err != nil || rt == nil || rt.SessionID() != sid {
+		t.Fatalf("Load() after failure = %v, %v; want %v", rt, err, sid)
+	}
+}
+
+func TestCreateConfigFuncContractsAndWaiterCancellation(t *testing.T) {
+	h := newHost()
+	_, g := h.group(t)
+	var (
+		gotCtx  context.Context
+		gotID   sessionid.SessionID
+		entered = make(chan struct{})
+		release = make(chan struct{})
+	)
+	fn := func(ctx context.Context, id sessionid.SessionID) (sessionruntime.Config, error) {
+		gotCtx, gotID = ctx, id
+		close(entered)
+		<-release
+		return h.config(), nil
+	}
+	waiter, cancelWaiter := context.WithCancel(context.Background())
+	defer cancelWaiter()
+	type result struct {
+		rt  *sessionruntime.SessionRuntime
+		sid sessionid.SessionID
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		rt, sid, err := sessionruntime.Create(waiter, g, fn)
+		done <- result{rt, sid, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(testTimeout):
+		t.Fatal("ConfigFunc not called")
+	}
+	// Constructing sessions are not visible to Get.
+	if rt, ok, err := sessionruntime.Get(g, gotID); rt != nil || ok || err != nil {
+		t.Fatalf("Get() while constructing = %v, %v, %v; want nil, false, nil", rt, ok, err)
+	}
+	cancelWaiter()
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(testTimeout):
+		t.Fatal("Create did not return after waiter cancellation")
+	}
+	if res.rt != nil || !errors.Is(res.err, context.Canceled) || res.sid != gotID {
+		t.Fatalf("Create() = %v, %v, %v; want nil, %v, context.Canceled", res.rt, res.sid, res.err, gotID)
+	}
+	if err := gotCtx.Err(); err != nil {
+		t.Fatalf("ownership context canceled with the waiter: %v", err)
+	}
+	close(release)
+	rt, err := sessionruntime.Load(context.Background(), g, gotID, func(context.Context, sessionid.SessionID) (sessionruntime.Config, error) {
+		return sessionruntime.Config{}, errors.New("joined construction must not call a second ConfigFunc")
+	})
+	if err != nil || rt == nil || rt.SessionID() != gotID {
+		t.Fatalf("Load() joining construction = %v, %v", rt, err)
+	}
+	got, ok, err := sessionruntime.Get(g, gotID)
+	if err != nil || !ok || got != rt {
+		t.Fatalf("Get() = %v, %v, %v; want %p", got, ok, err, rt)
+	}
+	if err := gotCtx.Err(); err != nil {
+		t.Fatalf("ownership context ended before shutdown: %v", err)
+	}
+	if err := g.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(gotCtx.Err(), context.Canceled) {
+		t.Fatalf("ownership context after Group shutdown = %v; want canceled", gotCtx.Err())
+	}
+}
+
+func TestLoadConfigFuncCallCounts(t *testing.T) {
+	t.Run("resident hit never calls", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		rt, sid := mustCreate(t, h, g)
+		var calls atomic.Int32
+		got, err := sessionruntime.Load(context.Background(), g, sid, func(context.Context, sessionid.SessionID) (sessionruntime.Config, error) {
+			calls.Add(1)
+			return h.config(), nil
+		})
+		if err != nil || got != rt || calls.Load() != 0 {
+			t.Fatalf("resident Load() = %p, %v with %d calls; want %p, nil, 0", got, err, calls.Load(), rt)
+		}
+	})
+	t.Run("concurrent cold loads call once", func(t *testing.T) {
+		h := newHost()
+		ctx := context.Background()
+		mA := h.manager(t)
+		gid := groupid.NewGroupID()
+		gA, err := mA.Load(ctx, gid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sid := mustCreate(t, h, gA)
+		if err := mA.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		gB, err := h.manager(t).Load(ctx, gid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const loaders = 16
+		var (
+			calls   atomic.Int32
+			wg      sync.WaitGroup
+			start   = make(chan struct{})
+			entered = make(chan struct{})
+			release = make(chan struct{})
+			once    sync.Once
+			results [loaders]*sessionruntime.SessionRuntime
+			errs    [loaders]error
+		)
+		fn := func(_ context.Context, id sessionid.SessionID) (sessionruntime.Config, error) {
+			calls.Add(1)
+			once.Do(func() { close(entered) })
+			<-release
+			if id != sid {
+				return sessionruntime.Config{}, fmt.Errorf("ConfigFunc id = %v; want %v", id, sid)
+			}
+			return h.config(), nil
+		}
+		for i := range loaders {
+			wg.Go(func() {
+				<-start
+				results[i], errs[i] = sessionruntime.Load(ctx, gB, sid, fn)
+			})
+		}
+		close(start)
+		select {
+		case <-entered:
+		case <-time.After(testTimeout):
+			t.Fatal("ConfigFunc not called")
+		}
+		close(release)
+		wg.Wait()
+		for i := range loaders {
+			if errs[i] != nil || results[i] == nil || results[i] != results[0] {
+				t.Fatalf("Load #%d = %p, %v; want shared %p", i, results[i], errs[i], results[0])
+			}
+		}
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("ConfigFunc called %d times, want 1", n)
+		}
+	})
+	t.Run("error propagates and leaves no slot", func(t *testing.T) {
+		h := newHost()
+		ctx := context.Background()
+		_, g := h.group(t)
+		_, sid := mustCreate(t, h, g)
+		if err := g.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		g2, err := h.manager(t).Load(ctx, g.GroupID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		errConfig := errors.New("config unavailable")
+		rt, err := sessionruntime.Load(ctx, g2, sid, func(context.Context, sessionid.SessionID) (sessionruntime.Config, error) {
+			return sessionruntime.Config{}, errConfig
+		})
+		if rt != nil || err != errConfig {
+			t.Fatalf("Load() = %v, %v; want nil, %v verbatim", rt, err, errConfig)
+		}
+		if got, ok, err := sessionruntime.Get(g2, sid); got != nil || ok || err != nil {
+			t.Fatalf("failed Load left resident: %v, %v, %v", got, ok, err)
+		}
+		rt, err = sessionruntime.Load(ctx, g2, sid, sessionruntime.StaticConfig(h.config()))
+		if err != nil || rt == nil || rt.SessionID() != sid {
+			t.Fatalf("Load() after failure = %v, %v", rt, err)
+		}
+	})
+}
+
+func TestGet(t *testing.T) {
+	ctx := context.Background()
+	t.Run("invalid arguments", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		for _, tc := range []struct {
+			name string
+			g    *resourcegroup.Group
+			id   sessionid.SessionID
+		}{
+			{"nil group", nil, sessionid.NewSessionID()},
+			{"zero group", &resourcegroup.Group{}, sessionid.NewSessionID()},
+			{"zero ID", g, sessionid.SessionID{}},
+		} {
+			if rt, ok, err := sessionruntime.Get(tc.g, tc.id); rt != nil || ok || !errors.Is(err, resourcegroup.ErrInvalid) {
+				t.Fatalf("Get(%s) = %v, %v, %v; want nil, false, ErrInvalid", tc.name, rt, ok, err)
+			}
+		}
+	})
+	t.Run("absent", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		if rt, ok, err := sessionruntime.Get(g, sessionid.NewSessionID()); rt != nil || ok || err != nil {
+			t.Fatalf("Get() = %v, %v, %v; want nil, false, nil", rt, ok, err)
+		}
+	})
+	t.Run("resident", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		rt, sid := mustCreate(t, h, g)
+		if got, ok, err := sessionruntime.Get(g, sid); got != rt || !ok || err != nil {
+			t.Fatalf("Get() = %p, %v, %v; want %p, true, nil", got, ok, err, rt)
+		}
+	})
+	t.Run("wrong resource type", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		sid := sessionid.NewSessionID()
+		if _, err := resourcegroup.Create(ctx, g, sid.ResourceID(), func(*resourcegroup.Handle) (*environment, error) {
+			return &environment{}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rt, ok, err := sessionruntime.Get(g, sid); rt != nil || ok || !errors.Is(err, resourcegroup.ErrResourceTypeMismatch) {
+			t.Fatalf("Get() = %v, %v, %v; want nil, false, ErrResourceTypeMismatch", rt, ok, err)
+		}
+	})
+	t.Run("after shutdown", func(t *testing.T) {
+		h := newHost()
+		_, g := h.group(t)
+		_, sid := mustCreate(t, h, g)
+		if err := g.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if rt, ok, err := sessionruntime.Get(g, sid); rt != nil || ok || !errors.Is(err, resourcegroup.ErrGroupShuttingDown) {
+			t.Fatalf("Get() = %v, %v, %v; want nil, false, ErrGroupShuttingDown", rt, ok, err)
+		}
+	})
 }
 
 func TestLoadAbsentSessionIsNotFound(t *testing.T) {
 	h := newHost()
 	_, g := h.group(t)
-	rt, err := sessionruntime.Load(context.Background(), g, sessionid.NewSessionID(), h.config())
+	rt, err := sessionruntime.Load(context.Background(), g, sessionid.NewSessionID(), sessionruntime.StaticConfig(h.config()))
 	if rt != nil || !errors.Is(err, history.ErrNotFound) {
 		t.Fatalf("Load() = %v, %v; want nil, history.ErrNotFound", rt, err)
 	}
@@ -487,7 +805,7 @@ func TestConcurrentLoadCoalescesToOneRuntime(t *testing.T) {
 	for i := range loaders {
 		wg.Go(func() {
 			<-start
-			results[i], errs[i] = sessionruntime.Load(ctx, gB, sid, h.config())
+			results[i], errs[i] = sessionruntime.Load(ctx, gB, sid, sessionruntime.StaticConfig(h.config()))
 		})
 	}
 	close(start)
@@ -532,7 +850,7 @@ func TestHandoffRecoversSessionOnSecondManager(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Manager B Load() = %v", err)
 	}
-	rtB, err := sessionruntime.Load(ctx, gB, sid, h.config())
+	rtB, err := sessionruntime.Load(ctx, gB, sid, sessionruntime.StaticConfig(h.config()))
 	if err != nil {
 		t.Fatalf("sessionruntime.Load() = %v", err)
 	}
