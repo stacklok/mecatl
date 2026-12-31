@@ -14,5 +14,5 @@ this guidance.
   and read default field policy from DTO `view` tags.
   Context-bearing children require handwritten navigation, never an automatic
   adapter with missing scope. Source/layout/tag/docs changes require regeneration.
-- Regenerate through `task generate:data`; check with `task generate:data:check`.
+- Regenerate through `task kernel:generate`; check with `task kernel:generate:check`.
   See [README.md](README.md) for supported shapes and declaration syntax.

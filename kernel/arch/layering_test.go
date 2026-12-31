@@ -1,7 +1,7 @@
 // Package arch holds the whole-graph layering assertions for the kernel module's
 // core packages. It is test-only: these tests are the DAG half of the
 // machine-enforced layering rule; the per-file half is the depguard allowlist in
-// .golangci.yml. depguard catches a DIRECT forbidden import in any one core file;
+// kernel/.golangci.yml. depguard catches a DIRECT forbidden import in any one core file;
 // these tests catch what depguard cannot express: import CYCLES among the core
 // packages and the TRANSITIVE direction of dependencies (a core package must not
 // reach an adapter, another module, or an LLM SDK through ANY chain).

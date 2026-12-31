@@ -56,6 +56,8 @@ for cat in go sdk; do
   run "$cat: examples skip" "$cat" false examples/first-agent/main.go examples/first-agent-tool/main.go
   run "$cat: perf harness skips" "$cat" false perf/kpi/capture.go perf/scenarios/loop_bench_test.go perf/cmd/allocsgate/main.go
   run "$cat: e2e + deploy skip" "$cat" false e2e/k8s/suite_test.go deploy/helm/mecak8s/values_test.go
+  run "$cat: kernel module skips" "$cat" false kernel/id/id.go kernel/session/session.go kernel/go.mod kernel/go.sum
+  run "$cat: kernel + in-closure package runs" "$cat" true kernel/id/id.go internal/app/build.go
   run "$cat: Studio apps/ workspace skips" "$cat" false apps/web/src/main.tsx apps/server/src/app.ts apps/pnpm-lock.yaml
   run "$cat: Studio apps/ + in-closure package runs" "$cat" true apps/server/src/app.ts internal/app/build.go
   # A change mixing a terminal dir with an in-closure package still RUNS.

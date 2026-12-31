@@ -4,18 +4,24 @@
 # that family's runners. It answers ONE question per category: could any changed
 # path affect this category of job?
 #
-# Usage:  ... | bash relevant-changes.sh <go|sdk|site|studio|microvm|execution_shim|server_skew>
+# Usage:  ... | bash relevant-changes.sh <go|kernel|sdk|site|studio|microvm|execution_shim|server_skew>
 #
 #   go   — the Go build/test matrix (build, test-race-*, analysis/lint, vuln,
 #          fuzz-smoke, api-compat).
-#          Irrelevant paths are documentation, the docs/user-facing site, and the
-#          TypeScript SDK frontend (pure TS cannot change a Go binary or Go test).
+#          Irrelevant paths are documentation, the docs/user-facing site, the
+#          TypeScript SDK frontend (pure TS cannot change a Go binary or Go test),
+#          and the isolated kernel/ module (owned by the `kernel` category).
 #          EVERYTHING else — including contracts/ (proto is the codegen source for
 #          the Go bindings), cmd/, examples/, perf/, e2e/, and .github/ — is
 #          relevant, because the Linux `go test ./...` / `task build` closure
 #          covers them. (This is why this script is SEPARATE from
 #          macos-relevant-changes.sh, whose `go` category excludes leaf dirs that
 #          are outside the darwin build closure but INSIDE this one.)
+#   kernel — the isolated kernel/ Go module's jobs. Relevant to kernel/ and the
+#          cross-cutting files that define or feed them (go.work, Taskfile.yml,
+#          .golangci.yml, .github/, the golangci-lint installer, internal/apicheck/,
+#          testdata/session_header_values.json). Established non-kernel trees skip;
+#          unknown top-level paths RUN (fail closed).
 #   sdk  — the pure-TypeScript SDK unit job (the `sdk` Node matrix). It runs
 #          against the COMMITTED sdk/typescript/src/gen, so it is relevant to
 #          sdk/typescript/ changes, to contracts/ (the proto that gen is generated
@@ -77,7 +83,21 @@ irrelevant() {
       # a Go build or test reads; the `studio` category owns its checks. Anything
       # else RUNs.
       case "$1" in
-        README.md|docs/*.md|docs/*.mdx|user-docs/*|website/*|sdk/typescript/*|apps/*)
+        README.md|docs/*.md|docs/*.mdx|user-docs/*|website/*|sdk/typescript/*|apps/*|kernel/*)
+          return 0 ;;
+      esac
+      return 1
+      ;;
+    kernel)
+      # The kernel module is isolated from the rest of the repo. Cross-cutting
+      # control files (workspace, task recipes, lint config, CI, the shared
+      # fixtures/parity checks) must RUN it. internal/apicheck/* is listed before
+      # the internal/* skip below so the parity checks still run. Only established
+      # non-kernel trees skip; any unknown path RUNs (fail closed).
+      case "$1" in
+        kernel/*|go.work|Taskfile.yml|.golangci.yml|.github/*|scripts/install-golangci-lint.sh|internal/apicheck/*|testdata/session_header_values.json)
+          return 1 ;;
+        README.md|docs/*|user-docs/*|website/*|sdk/*|apps/*|engine/*|adapters/*|agentdef/*|authn/*|build/*|cmd/*|contracts/*|deploy/*|e2e/*|environment/*|examples/*|execution/*|identitybroker/*|integration/*|internal/*|mcp/*|perf/*|provider/*|serverkit/*|go.mod|go.sum|.goreleaser.yaml|.ko.yaml|VERSION|buf.*)
           return 0 ;;
       esac
       return 1

@@ -65,7 +65,9 @@ jobs:
       # Mecatl Studio (apps/) job; microvm_relevant gates the opt-in runtime's
       # nested-module checks. module_publication_relevant gates the public
       # proxy proof inside Build to module metadata and its CI controls.
+      # kernel_relevant gates the Kernel job and the kernel race shards.
       go_relevant: ${{ steps.classify.outputs.go_relevant }}
+      kernel_relevant: ${{ steps.classify.outputs.kernel_relevant }}
       sdk_relevant: ${{ steps.classify.outputs.sdk_relevant }}
       site_relevant: ${{ steps.classify.outputs.site_relevant }}
       studio_relevant: ${{ steps.classify.outputs.studio_relevant }}
@@ -99,6 +101,7 @@ jobs:
           # Fail closed: run each Linux job family unless the classifier proves the
           # change cannot affect it.
           go_relevant=true
+          kernel_relevant=true
           sdk_relevant=true
           site_relevant=true
           studio_relevant=true
@@ -157,6 +160,7 @@ jobs:
               relevant_classifier="$RUNNER_TEMP/relevant-changes.sh"
               if git show "$base:.github/scripts/relevant-changes.sh" > "$relevant_classifier"; then
                 go_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" go)" || go_relevant=true
+                kernel_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" kernel)" || kernel_relevant=true
                 sdk_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" sdk)" || sdk_relevant=true
                 site_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" site)" || site_relevant=true
                 studio_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" studio)" || studio_relevant=true
@@ -177,6 +181,7 @@ jobs:
             echo "macos_go=$macos_go"
             echo "macos_sdk=$macos_sdk"
             echo "go_relevant=$go_relevant"
+            echo "kernel_relevant=$kernel_relevant"
             echo "sdk_relevant=$sdk_relevant"
             echo "site_relevant=$site_relevant"
             echo "studio_relevant=$studio_relevant"
@@ -368,9 +373,8 @@ jobs:
 
       - name: Verify generated contracts are fresh
         run: |
-          task generate:data:check
-          task generate
-          git diff --exit-code -- contracts/gen sdk/typescript/src/gen cmd/mecatui/internal/timezones/zones.json
+          task generate:contracts
+          git diff --exit-code -- contracts/gen sdk/typescript/src/gen
 
       - name: Lint the executor protocol and check it for breaking changes
         env:
@@ -1027,17 +1031,6 @@ jobs:
       - name: go build (engine module)
         run: cd engine && go build ./...
 
-      - name: go build (kernel module)
-        run: cd kernel && go build ./...
-
-      # The workspace resolves any workspace module without a require, so only
-      # GOWORK=off proves the kernel module, tests included, builds on its own
-      # go.mod with zero dependencies on other mecatl modules.
-      - name: Check the kernel module without the workspace
-        env:
-          GOFLAGS: -mod=readonly
-        run: task test:kernel-standalone
-
       - name: go build (public persistence modules)
         run: |
           (cd internal/adaptersupport && go build ./...)
@@ -1280,10 +1273,11 @@ jobs:
     # (pinned by workspace-tests_test.py).
     strategy:
       fail-fast: false
-      # Docs-only and non-Go changes run one `skip` shard that only reports the
-      # change classification, instead of ten idle runners.
+      # The kernel shards (dtogen1-3, kernel) run when kernel_relevant is set and
+      # the others when go_relevant is; docs-only changes and changes relevant to
+      # neither run one `skip` shard that only reports the change classification.
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","tui1","tui2","tui3","app","server","root","modules"]' || '["skip"]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' && needs.changes.outputs.kernel_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","kernel","tui1","tui2","tui3","app","server","root","modules"]' || needs.changes.outputs.go_relevant == 'true' && '["tui1","tui2","tui3","app","server","root","modules"]' || needs.changes.outputs.kernel_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","kernel"]') || '["skip"]') }}
     # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
     # support only linux/amd64 and darwin/arm64.
     runs-on: ubuntu-24.04
@@ -1294,16 +1288,16 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
         run: test "$CHANGES_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
         with:
           persist-credentials: false
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: 3.54.0
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: setup-go
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
         with:
           go-version: 'stable'
           cache: false
@@ -1318,42 +1312,42 @@ jobs:
       # still mostly valid. Save only from main so PR runs don't evict it. Drafts
       # run -race too: a non-race build cannot reuse race objects.
       - name: Restore Go race cache
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
           key: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
           restore-keys: go-race-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-
       - name: Mark the restored Go race cache
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
         run: sh .github/scripts/go-cache-trim.sh mark ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
       # dtogen's tests run offline `go` children (GOPROXY=off) that load kernel
       # packages, so kernel's modules must be in the module cache even when the
       # restored cache missed them.
       - name: Download kernel modules for dtogen's offline builds
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && startsWith(matrix.shard, 'dtogen')
+        if: startsWith(matrix.shard, 'dtogen')
         working-directory: kernel
         run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
       # The infrastructure tests run on the `modules` shard, the one with the most slack.
       - name: Test workspace task infrastructure
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'modules'
+        if: matrix.shard == 'modules'
         run: task test:workspace-infrastructure
       - name: Test publication tooling and workspace inventory
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && matrix.shard == 'modules'
+        if: matrix.shard == 'modules'
         run: task test:module-publication-tools
       - name: Test modules
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
         env:
           SHARD: ${{ matrix.shard }}
         run: task --concurrency 3 test:race:shard SHARD="$SHARD"
       - name: Verify Go module metadata freshness
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
+        if: matrix.shard != 'skip'
         run: task test:module-metadata
       - name: Trim the Go race cache to what this shard used
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.shard != 'skip' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: sh .github/scripts/go-cache-trim.sh trim ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
       - name: Save Go race cache
-        if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.shard != 'skip' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
@@ -1414,8 +1408,9 @@ jobs:
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
           version: 3.54.0
+      # The Kernel job runs kernel:lint:cgo.
       - name: Reject new cgo dependencies
-        run: task lint:cgo
+        run: task lint:cgo:non-kernel
 
       # Reject a LIVE empty ${{ }} expression in a PARSED field of any workflow/action manifest
       # (issue #70). GitHub evaluates `${{ ... }}` inside parsed action.yml/workflow scalars, and
@@ -1508,9 +1503,6 @@ jobs:
       - name: golangci-lint (engine module)
         run: cd engine && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
-      - name: golangci-lint (kernel module)
-        run: cd kernel && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
-
       - name: golangci-lint (public persistence modules)
         run: |
           (cd internal/adaptersupport && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
@@ -1545,6 +1537,97 @@ jobs:
           (cd provider/anthropic && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd provider/openai && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
           (cd provider/openaichat && golangci-lint run --config ../../.golangci.yml --allow-parallel-runners --timeout=10m ./...)
+
+      - name: Save Go caches
+        uses: ./.github/actions/go-cache-save
+        with:
+          key: ${{ steps.go-cache.outputs.key }}
+          path: ${{ steps.go-cache.outputs.path }}
+          cache-hit: ${{ steps.go-cache.outputs.cache-hit }}
+
+  # The isolated kernel module's own gate: lint (kernel/.golangci.yml), the
+  # GOWORK=off standalone build and tests, DTO freshness, cgo, the kernel guards
+  # in internal/apicheck, and a strict govulncheck. Its race tests run in the
+  # Test job's dtogen1-3 and kernel shards. workspace-sync also runs in Build,
+  # because a non-kernel change can break cross-module synchronization too.
+  kernel:
+    name: Kernel
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.kernel_relevant == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: 3.54.0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
+      - id: go-cache
+        uses: ./.github/actions/go-cache-restore
+        with:
+          family: go-analysis
+
+      - id: golangci-version
+        run: echo "version=$(sh scripts/install-golangci-lint.sh --version)" >> "$GITHUB_OUTPUT"
+
+      # Install the same pinned release the Analysis job runs onto PATH.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ steps.golangci-version.outputs.version }}
+          install-only: true
+
+      # No --config: golangci-lint discovers kernel/.golangci.yml, which
+      # internal/apicheck keeps in parity with the root config.
+      - name: golangci-lint (kernel module)
+        run: cd kernel && golangci-lint run --allow-parallel-runners --timeout=10m ./...
+
+      # The workspace resolves any workspace module without a require, so only
+      # GOWORK=off proves the kernel module, tests included, builds on its own
+      # go.mod with zero dependencies on other mecatl modules.
+      - name: Build and check the kernel module without the workspace
+        env:
+          GOFLAGS: -mod=readonly
+        run: |
+          task kernel:build
+          task kernel:test:standalone
+
+      - name: Check generated kernel DTO operations are fresh
+        run: task kernel:generate:check
+
+      - name: Reject new cgo dependencies (kernel module)
+        run: task kernel:lint:cgo
+
+      - name: Kernel contract, layout, vector-parity, and golangci-parity guards
+        run: go test -count=1 ./internal/apicheck -run '^(TestKernel|TestNoWorkspaceModule|TestSessionHeaderVectorCopiesMatchCanonical|TestGolangciKernelConfigParity)'
+
+      - name: Test workspace task infrastructure
+        run: PATH="$(go env GOROOT)/bin:$PATH" python3 .github/scripts/workspace-tests_test.py
+
+      - name: Verify workspace dependency synchronization
+        run: task test:workspace-sync
+
+      # Same gate as the Vulnerabilities job; the kernel is strict, no allowlist.
+      - name: Test govulncheck gate
+        run: bash .github/scripts/govulncheck-gate_test.sh
+
+      - name: Install govulncheck (pinned)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: govulncheck (kernel module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd kernel && GOWORK=off govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save
@@ -1838,13 +1921,6 @@ jobs:
         run: |
           set -o pipefail
           cd engine && govulncheck -format json ./... \
-            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
-
-      - name: govulncheck (kernel module — strict, no allowlist)
-        shell: bash
-        run: |
-          set -o pipefail
-          cd kernel && GOWORK=off govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
 
       - name: govulncheck (agentdef module — strict, no allowlist)
@@ -2155,6 +2231,7 @@ jobs:
       - test
       - analysis
       - module-lint
+      - kernel
       - action-scripts
       - lint
       - fuzz-smoke
@@ -2183,11 +2260,12 @@ jobs:
           if needs.get("changes", {}).get("result") != "success":
               sys.exit("Change classification did not succeed")
           flags = needs["changes"]["outputs"]
-          flag_names = "docs_only go_relevant sdk_relevant studio_relevant site_relevant macos_go macos_sdk".split()
+          flag_names = "docs_only go_relevant kernel_relevant sdk_relevant studio_relevant site_relevant macos_go macos_sdk".split()
           if any(flags.get(name) not in ("true", "false") for name in flag_names):
               sys.exit("Missing or invalid change-classification flags")
           code = flags["docs_only"] != "true"
           go = flags["go_relevant"] == "true"
+          kernel = flags["kernel_relevant"] == "true"
           sdk = flags["sdk_relevant"] == "true"
           studio = flags["studio_relevant"] == "true"
           event = os.environ["EVENT_NAME"]
@@ -2198,6 +2276,7 @@ jobs:
           groups = [
               (True, "changes test lint studio-gate user-docs-gate docs domain-model"),
               (code and go, "build analysis module-lint action-scripts fuzz-smoke api-compat vuln"),
+              (code and kernel, "kernel"),
               (sdk, "sdk"),
               (code and (go or sdk), "sdk-integration sdk-deno sdk-browser slack-bot-example"),
               (code and (go or sdk or studio), "mecated"),

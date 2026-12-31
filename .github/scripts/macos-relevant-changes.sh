@@ -20,10 +20,11 @@
 # EVERY path is irrelevant. It never evaluates a path as shell code.
 #
 # Beyond docs/site/SDK, the "irrelevant" set includes TERMINAL leaf directories —
-# other command binaries, examples, the perf harness, e2e, deploy, and the
-# docs-lint tool — proven OUTSIDE the darwin+freebsd build/test closure of every
-# macOS job (see .github/scripts/macos-closure-guard.sh, which fails CI if any of
-# them ever enters that closure, so this list cannot silently drift fail-open).
+# other command binaries, examples, the perf harness, e2e, deploy, the isolated
+# kernel module, and the docs-lint tool — proven OUTSIDE the darwin+freebsd
+# build/test closure of every macOS job (see .github/scripts/macos-closure-guard.sh,
+# which fails CI if any of them ever enters that closure, so this list cannot
+# silently drift fail-open).
 #
 # Note on matching: POSIX `case` globs treat `*` as matching any string INCLUDING
 # `/`, so `docs/*.md` matches `docs/architecture/nested.md` too (same convention as
@@ -47,7 +48,7 @@ irrelevant() {
   case "$1" in
     README.md|docs/*.md|docs/*.mdx|user-docs/*|website/*|apps/*)
       return 0 ;;
-    cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|examples/*|perf/*|e2e/*|deploy/*)
+    cmd/mecademo/*|cmd/mecak8s/*|cmd/mecatequi/*|examples/*|perf/*|e2e/*|deploy/*|kernel/*)
       return 0 ;;
   esac
 

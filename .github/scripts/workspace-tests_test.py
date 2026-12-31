@@ -45,7 +45,10 @@ class WorkspaceTests(unittest.TestCase):
         for include in re.findall(r"^\s+taskfile: (.+)$", taskfile, re.MULTILINE):
             path = self.root / include
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("version: '3'\ntasks: {}\n")
+            if include == "kernel/Taskfile.yml":
+                shutil.copyfile(ROOT / include, path)
+            else:
+                path.write_text("version: '3'\ntasks: {}\n")
         shutil.copyfile(ROOT / "go.work", self.root / "go.work")
         parsed = self.run_command([GO, "work", "edit", "-json", "go.work"]).stdout
         self.modules = [Path(entry["DiskPath"]).as_posix()
@@ -57,6 +60,17 @@ class WorkspaceTests(unittest.TestCase):
         (other / "go.mod").write_text("module fixture.invalid/unrelated\n\ngo 1.27\n")
         self.unrelated = self.base / "unrelated.work"
         self.unrelated.write_text("go 1.27\n\nuse ./unrelated\n")
+
+    def use_include_safe_root(self):
+        # go-task v3 runs os/shell expansion on an included Taskfile's dir,
+        # which strips `$spaces` from the default fixture path. Tests that
+        # execute tasks delegated into `includes.kernel` still exercise spaces
+        # and single quotes without triggering that upstream go-task quirk.
+        target = self.base / "checkout 'with spaces"
+        self.root.rename(target)
+        self.root = target
+        if "FIXTURE_ROOT" in self.env:
+            self.env["FIXTURE_ROOT"] = str(self.root)
 
     def run_command(self, args, *, succeeds=True, env=None, cwd=None):
         result = subprocess.run(args, cwd=cwd or self.root, env=env or self.env,
@@ -148,6 +162,13 @@ sys.exit(1 if os.environ.get("FAIL_LEG") == ("tag" if tagged else module) else 0
 
     def test_ordinary_build_lint_and_microvm_selection(self):
         self.fake_go()
+        for ambient in ("", "off", str(self.unrelated)):
+            with self.subTest(task="microvm:build", ambient=ambient):
+                calls = self.dispatch("microvm:build", ambient, cwd=self.root / "provider/openai")
+                self.assertTrue(calls)
+                self.assertEqual({call["gowork"] for call in calls},
+                                 {str(self.root / "go.work") if not ambient else ambient})
+        self.use_include_safe_root()
         lint = self.root / ".tools/bin/golangci-lint"
         lint.parent.mkdir(parents=True)
         shutil.copyfile(self.base / "bin/go", lint)
@@ -156,7 +177,7 @@ sys.exit(1 if os.environ.get("FAIL_LEG") == ("tag" if tagged else module) else 0
         installer = self.root / "scripts/install-golangci-lint.sh"
         installer.parent.mkdir()
         installer.write_text("#!/bin/sh\nexit 0\n")
-        for task in ("build", "microvm:build", "lint", "lint:cgo"):
+        for task in ("build", "lint", "lint:cgo"):
             for ambient in ("", "off", str(self.unrelated)):
                 with self.subTest(task=task, ambient=ambient):
                     calls = self.dispatch(task, ambient, cwd=self.root / "provider/openai")
@@ -342,6 +363,7 @@ elif name == "cosign":
                 self.assertEqual(path.read_bytes(), before[path])
 
     def test_race_shards_run_exactly_the_race_suite(self):
+        self.use_include_safe_root()
         self.fake_go()
         root_module = "fixture.invalid/root"
         root_packages = [root_module] + [root_module + "/" + package for package in (
@@ -386,23 +408,37 @@ elif name == "cosign":
                     tested.append((call["module"], "./..."))
             return sorted(tested)
 
-        # Pin CI's matrix and the Taskfile's shard list to each other.
+        # Pin CI's three matrix lists (go and kernel relevant, go only, kernel
+        # only) and the root and kernel Taskfiles' shard lists to each other.
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        matrix = re.search(r"^        shard: \$\{\{ fromJSON\(.*'(\[[^']+\])' \|\| '\[\"skip\"\]'\) \}\}$",
+        matrix = re.search(r"^        shard: \$\{\{ fromJSON\((.*) \|\| '\[\"skip\"\]'\) \}\}$",
                            workflow, re.M)
-        self.assertIsNotNone(matrix, "ci.yml test matrix shard list not found")
-        shards = json.loads(matrix[1])
-        taskfile = (ROOT / "Taskfile.yml").read_text()
-        enum = re.search(r"^  test:race:shard:\n(?:    .*\n)*?\s+enum: \[([^\]]+)\]", taskfile, re.M)
-        self.assertIsNotNone(enum, "test:race:shard SHARD enum not found")
-        self.assertEqual(shards, [name.strip() for name in enum[1].split(",")])
+        self.assertIsNotNone(matrix, "ci.yml test matrix shard expression not found")
+        lists = [json.loads(literal) for literal in re.findall(r"'(\[[^']+\])'", matrix[1])]
+        self.assertEqual(len(lists), 3, matrix[1])
+        both, non_kernel, kernel = lists
 
-        sharded = []
-        for shard in shards:
-            calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
-            self.assertTrue(calls, shard)
-            sharded += calls
-        self.assertEqual(sorted(sharded), units(self.dispatch("test:race", "")))
+        def enum_of(text):
+            enum = re.search(r"^  test:race:shard:\n(?:    .*\n)*?\s+enum: \[([^\]]+)\]", text, re.M)
+            self.assertIsNotNone(enum, "test:race:shard SHARD enum not found")
+            return [name.strip() for name in enum[1].split(",")]
+
+        self.assertEqual(both, enum_of((ROOT / "Taskfile.yml").read_text()))
+        self.assertEqual(kernel, enum_of((ROOT / "kernel/Taskfile.yml").read_text()))
+        self.assertFalse(set(kernel) & set(non_kernel))
+        self.assertCountEqual(both, kernel + non_kernel)
+
+        def run_shards(shards):
+            sharded = []
+            for shard in shards:
+                calls = units(self.dispatch("test:race:shard", "", f"SHARD={shard}"))
+                self.assertTrue(calls, shard)
+                sharded += calls
+            return sorted(sharded)
+
+        self.assertEqual(run_shards(both), units(self.dispatch("test:race", "")))
+        self.assertEqual(run_shards(kernel), units(self.dispatch("kernel:test:race", "")))
+        self.assertFalse([unit for unit in run_shards(non_kernel) if unit[0] == "kernel"])
         self.dispatch("test:race:shard", "", "SHARD=unknown", succeeds=False)
 
     def test_nested_and_tag_failures_propagate(self):
@@ -722,6 +758,135 @@ elif name == "cosign":
         self.assertIn("fixture.invalid/supplement v1.0.0/go.mod h1:", sums)
         self.assertEqual(before, {path: path.read_bytes() if path.exists() else None
                                   for path in metadata})
+
+    def test_kernel_include_preserves_root_globals(self):
+        # Task v3 merges an included Taskfile's top-level vars and env into the
+        # root Taskfile globally; kernel/Taskfile.yml must never leak unprefixed
+        # top-level vars or top-level env into root globals.
+        kernel_text = (ROOT / "kernel/Taskfile.yml").read_text()
+        self.assertIsNone(re.search(r"^env:", kernel_text, re.M),
+                          "kernel/Taskfile.yml must not declare top-level env:")
+        vars_block = re.search(r"^vars:\n((?:[ \t]+.*\n|\n)*)", kernel_text, re.M)
+        self.assertIsNotNone(vars_block, "kernel/Taskfile.yml vars: block not found")
+        top_vars = re.findall(r"^  ([A-Za-z0-9_]+):", vars_block.group(1), re.M)
+        self.assertTrue(top_vars, "expected KERNEL_-prefixed top-level vars in kernel/Taskfile.yml")
+        for name in top_vars:
+            self.assertTrue(name.startswith("KERNEL_"),
+                            f"kernel/Taskfile.yml top-level var {name!r} must be KERNEL_-prefixed")
+
+        # Runtime check: compare root GOWORK, RACE_CGO, and GO_MODULES with the
+        # real kernel/Taskfile.yml included versus a minimal empty stub, and
+        # assert KERNEL_RACE_CGO matches root RACE_CGO.
+        probe = (
+            "\n  _probe_root_globals:\n"
+            "    silent: true\n"
+            "    cmds:\n"
+            "      - printf 'GOWORK=%s\\nRACE_CGO=%s\\nGO_MODULES=%s\\n' "
+            "\"$GOWORK\" '{{.RACE_CGO}}' '{{join \",\" .GO_MODULES}}'\n"
+            "\n  _probe_kernel_race_cgo:\n"
+            "    silent: true\n"
+            "    cmds:\n"
+            "      - printf 'RACE_CGO=%s\\nKERNEL_RACE_CGO=%s\\n' '{{.RACE_CGO}}' '{{.KERNEL_RACE_CGO}}'\n"
+        )
+        root_tf = self.root / "Taskfile.yml"
+        root_tf.write_text(root_tf.read_text() + probe)
+        env = dict(self.env)
+        env.pop("GOWORK", None)
+        race_cgo_lines = self.run_command([TASK, "_probe_kernel_race_cgo"], env=env).stdout.splitlines()
+        self.assertEqual(len(race_cgo_lines), 2)
+        self.assertEqual(race_cgo_lines[0].split("=", 1)[1], race_cgo_lines[1].split("=", 1)[1])
+        with_kernel = self.run_command([TASK, "_probe_root_globals"], env=env).stdout
+        (self.root / "kernel/Taskfile.yml").write_text("version: '3'\ntasks: {}\n")
+        with_stub = self.run_command([TASK, "_probe_root_globals"], env=env).stdout
+        self.assertEqual(with_kernel, with_stub)
+        self.assertIn(f"GOWORK={self.root / 'go.work'}\n", with_kernel)
+
+    def test_root_to_kernel_delegation_contract(self):
+        self.use_include_safe_root()
+        # Every root `task: kernel:*` reference must resolve to a real public
+        # task in kernel/Taskfile.yml, and every delegating root task must
+        # dry-run cleanly so kernel-only edits cannot silently break root tasks.
+        root_text = (ROOT / "Taskfile.yml").read_text()
+        referenced = sorted(set(re.findall(r"task:\s*(kernel:[A-Za-z0-9:_-]+)", root_text)))
+        self.assertTrue(referenced, "expected root Taskfile.yml to delegate to kernel:* tasks")
+        listed = json.loads(self.run_command([TASK, "--list-all", "--json"]).stdout)
+        public_tasks = {entry["name"] for entry in listed["tasks"]}
+        for target in referenced:
+            self.assertIn(target, public_tasks, f"root Taskfile delegates to missing task {target}")
+
+        # Satisfy executable preconditions and stub sdk:* tasks referenced by
+        # check:pr so every root->kernel delegation can dry-run offline.
+        lint_bin = self.root / ".tools/bin/golangci-lint"
+        lint_bin.parent.mkdir(parents=True, exist_ok=True)
+        lint_bin.write_text("#!/bin/sh\nexit 0\n")
+        lint_bin.chmod(0o755)
+        sdk_tasks = sorted(set(re.findall(r"task:\s*sdk:([A-Za-z0-9:_-]+)", root_text)))
+        sdk_stub = "version: '3'\ntasks:\n" + "".join(
+            f"  {name}:\n    cmds: ['true']\n" for name in sdk_tasks
+        )
+        (self.root / "sdk/typescript/Taskfile.yml").write_text(sdk_stub)
+        for root_task, extra_args, expected_markers in (
+            ("build", (), ("[kernel:build]",)),
+            ("lint", (), ("[kernel:lint]",)),
+            ("lint:fix", (), ("[kernel:lint:fix]",)),
+            ("vuln", (), ("[kernel:vuln]",)),
+            ("test:cover", (), ("[kernel:cover]",)),
+            ("generate", (), ("[kernel:generate]",)),
+            ("check:pr", (), ("[kernel:generate:check]",)),
+            ("lint:cgo", (), ("kernel:lint:cgo",)),
+            ("test:race:shard", ("SHARD=dtogen1",), ("[kernel:_race-split-dtogen]", "part=1")),
+            ("test:race:shard", ("SHARD=dtogen2",), ("[kernel:_race-split-dtogen]", "part=2")),
+            ("test:race:shard", ("SHARD=dtogen3",), ("[kernel:_race-split-dtogen]", "part=3")),
+            ("test:race:shard", ("SHARD=kernel",), ("[kernel:_race-shard-kernel]",)),
+        ):
+            with self.subTest(root_task=root_task, extra_args=extra_args):
+                res = self.run_command([TASK, "--dry", "--verbose", root_task, *extra_args])
+                combined = res.stdout + res.stderr
+                for marker in expected_markers:
+                    self.assertIn(marker, combined)
+
+        # Direct invocation inside kernel/ must work identically (including
+        # quoting of KERNEL_REPO_ROOT with spaces and single quotes).
+        for kernel_task, extra_args in (
+            ("build", ()),
+            ("test", ()),
+            ("test:race", ()),
+            ("test:standalone", ()),
+            ("generate", ()),
+            ("generate:check", ()),
+            ("lint", ()),
+            ("lint:fix", ()),
+            ("lint:cgo", ()),
+            ("vuln", ()),
+            ("cover", ()),
+            ("test:race:shard", ("SHARD=kernel",)),
+        ):
+            with self.subTest(direct_kernel_task=kernel_task, extra_args=extra_args):
+                res = self.run_command([TASK, "--dry", kernel_task, *extra_args],
+                                       cwd=self.root / "kernel")
+                if kernel_task in ("lint", "lint:fix"):
+                    self.assertNotIn("--config", res.stdout + res.stderr,
+                                     f"kernel:{kernel_task} must auto-discover kernel/.golangci.yml")
+
+        # Standalone, generate, and vuln kernel tasks must force GOWORK=off even
+        # when an ambient workspace is set.
+        self.fake_go()
+        self.env["MODULE_PACKAGES"] = json.dumps({
+            "kernel": ["fixture.invalid/kernel", "fixture.invalid/kernel/id",
+                       "fixture.invalid/kernel/internal/dtogen"],
+        })
+        for standalone_task in ("kernel:test:standalone", "kernel:generate",
+                                "kernel:generate:check", "kernel:vuln"):
+            with self.subTest(standalone_task=standalone_task):
+                calls = self.dispatch(standalone_task, str(self.unrelated))
+                self.assertTrue(calls, standalone_task)
+                go_calls = [c for c in calls if c["module"] == "kernel"]
+                self.assertTrue(go_calls, calls)
+                # kernel:vuln pipes GOWORK=off govulncheck into `go run ../.github/scripts/govulncheck-gate.go`.
+                primary_calls = ([c for c in go_calls if "govulncheck@v1.8.0" in " ".join(c["args"])]
+                                 if standalone_task == "kernel:vuln" else go_calls)
+                self.assertTrue(primary_calls, go_calls)
+                self.assertEqual({c["gowork"] for c in primary_calls}, {"off"})
 
 
 if __name__ == "__main__":

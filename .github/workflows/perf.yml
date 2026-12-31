@@ -70,8 +70,10 @@
 name: perf
 
 on:
-  # Keep this allowlist aligned with .github/scripts/docs-only-changes.sh.
-  # GitHub skips the workflow only when every changed path is documentation-only.
+  # Keep the documentation entries aligned with .github/scripts/docs-only-changes.sh.
+  # GitHub skips the workflow only when every changed path is documentation-only
+  # or under kernel/. kernel/** is added beyond docs-only-changes.sh because the
+  # kernel module is isolated from the legacy engine/TUI benchmarks until #2667.
   push:
     branches: [main]
     paths-ignore:
@@ -81,6 +83,7 @@ on:
       - 'user-docs/**/*.mdx'
       - 'user-docs/_category_.json'
       - 'user-docs/**/_category_.json'
+      - 'kernel/**'
   pull_request:
     paths-ignore:
       - README.md
@@ -89,6 +92,7 @@ on:
       - 'user-docs/**/*.mdx'
       - 'user-docs/_category_.json'
       - 'user-docs/**/_category_.json'
+      - 'kernel/**'
   # Manual re-drive or explicitly confirmed baseline refresh on main only.
   workflow_dispatch:
     inputs:
