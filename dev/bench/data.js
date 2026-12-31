@@ -549183,6 +549183,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798750686865,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b77154522f68d173eb5c0a45b9ec24219f392f15",
+          "message": "feat(oauthlogin): add opt-in CallbackPath, CallbackPort, and ClientID capture (#3490) (#3496)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T21:13:52Z",
+          "tree_id": "bcb866d77acc478f49ac01c82fccad8f2cd2eb91",
+          "url": "https://github.com/stacklok/mecatl/commit/b77154522f68d173eb5c0a45b9ec24219f392f15"
+        },
+        "date": 1798752406698,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13196,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12907,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -713495,6 +713534,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798752401387,
+  "lastUpdate": 1798752407922,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
