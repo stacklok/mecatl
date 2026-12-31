@@ -13,21 +13,16 @@ import (
 	"testing"
 )
 
-// kernelLayoutRoots are the seven trees governed by engine/kernel/AGENTS.md's
-// outside-in declaration order and section-banner convention.
+// kernelLayoutRoots are the trees governed by kernel/AGENTS.md's outside-in
+// declaration order and section-banner convention: the kernel module (including
+// its internal DTO generator).
 var kernelLayoutRoots = []string{
-	"engine/kernel",
-	"engine/adapter/history",
-	"engine/adapter/kernel",
-	"internal/dtogen",
-	"provider/anthropic/kernel",
-	"provider/openai/kernel",
-	"adapters/history",
+	"kernel",
 }
 
 // TestKernelOutsideInLayout enforces the lightweight outside-in declaration
 // order, section-banner, and package-level file-private boundary rules across
-// the seven kernel-governed trees (see engine/kernel/AGENTS.md).
+// the kernel module (see kernel/AGENTS.md).
 func TestKernelOutsideInLayout(t *testing.T) {
 	t.Parallel()
 	repo := repoRoot(t)

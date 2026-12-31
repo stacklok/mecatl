@@ -43,8 +43,8 @@ establish that the production engine captures it through the kernel.
 Evidence: [legacy message/media DTOs](../../../../engine/adapter/sessnap/sessnap.go),
 [prompt expansion, hooks, and ephemeral fragments](../../../../engine/agent/loop.go),
 [model-request manifest producer](../../../../engine/agent/request_manifest.go),
-[kernel media](../../../../engine/kernel/session/media.go), and
-[kernel tool definitions](../../../../engine/kernel/session/tool_definition.go).
+[kernel media](../../../../kernel/session/media.go), and
+[kernel tool definitions](../../../../kernel/session/tool_definition.go).
 
 The legacy [`InstructionSnapshot`](../../../../engine/session/instructions.go)
 explicitly excludes discovered directories, scopes, partial/unavailable flags,
@@ -65,14 +65,14 @@ Evidence: [snapshot fields](../../../../engine/adapter/sessnap/sessnap.go),
 [user-message provenance](../../../../engine/session/conversation.go),
 [user-prompt and terminal event payloads](../../../../engine/session/event.go),
 [server actor stamping](../../../../serverkit/server/service.go),
-[kernel creation](../../../../engine/kernel/session/created.go),
-[kernel logical actors](../../../../engine/kernel/session/attributed_input.go), and
+[kernel creation](../../../../kernel/session/created.go),
+[kernel logical actors](../../../../kernel/session/attributed_input.go), and
 [kernel interruption at the assessment revision](https://github.com/stacklok/mecatl/blob/b40c45289e8f7bbec8d1826f50896b8e735c2021/engine/kernel/session/run_interrupted.go).
 
 The legacy general `Event` has no occurrence timestamp. Its creation timestamp,
 specialized durations, and backend modification times are separate facts; do not
 infer a complete timestamped legacy timeline from their presence. The kernel
-[commit envelope](../../../../engine/kernel/history/format/commit.go) establishes
+[commit envelope](../../../../kernel/history/format/commit.go) establishes
 order, not wall-clock time.
 
 ## Evidence to revisit with later checkpoints
@@ -97,14 +97,14 @@ That is distinct from the configured provider selector and the kernel's declared
 `ModelBinding.Route`. Retain observations with model-response evidence rather than
 putting them into declared settings. See the
 [provider-route chunk contract](../../../../engine/port/llm.go) and
-[kernel binding contract](../../../../engine/kernel/session/model_binding.go).
+[kernel binding contract](../../../../kernel/session/model_binding.go).
 
 Legacy opaque host run IDs, event sequence/turn indexes, and steer client message
 IDs support external correlation. Kernel history/run/input identities provide
 ordering and scoped identity, but do not preserve those original client tokens.
 Resolve the mapping at client/control integration; a different identity scheme is
 not itself missing run identity. See [event and steer fields](../../../../engine/session/event.go)
-and [kernel run identity](../../../../engine/kernel/session/run_id.go).
+and [kernel run identity](../../../../kernel/session/run_id.go).
 
 Other legacy durable data belong to later or adjacent responsibilities: titles
 and their generation metadata; session kind and lineage; environment identity,

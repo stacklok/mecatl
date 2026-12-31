@@ -23,6 +23,7 @@ type goModFile struct {
 		Path    string
 		Version string
 	}
+	Replace []struct{ Old struct{ Path string } }
 }
 
 // mecatlRequirements returns the requirements of mod that name a module of this

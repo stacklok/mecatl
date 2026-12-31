@@ -80,11 +80,13 @@ with open(os.environ["CALLS"], "a") as log:
 if sys.argv[1] == "test" and "-list" in sys.argv and os.environ.get("TEST_NAMES"):
     print("\\n".join(os.environ["TEST_NAMES"].split(",")))
     print("ok  \\tfixture.invalid/root\\t0.01s")
-if sys.argv[1] == "list" and os.environ.get("ROOT_PACKAGES"):
-    patterns = [arg for arg in sys.argv[2:] if not arg.startswith("-")]
-    root = os.environ["ROOT_PACKAGES"].split(",")
-    for pattern in patterns:
-        print("\\n".join(root) if pattern == "./..." else root[0] + pattern[1:])
+if sys.argv[1] == "list" and os.environ.get("MODULE_PACKAGES"):
+    by_module = json.loads(os.environ["MODULE_PACKAGES"])
+    pkgs = by_module.get(module, [])
+    if pkgs:
+        patterns = [arg for arg in sys.argv[2:] if not arg.startswith("-")]
+        for pattern in patterns:
+            print("\\n".join(pkgs) if pattern == "./..." else pkgs[0] + pattern[1:])
 if os.environ.get("PACKAGE_FIXTURE"):
     if sys.argv[1] == "build":
         Path(sys.argv[sys.argv.index("-o") + 1]).write_text("fixture binary\\n")
@@ -341,13 +343,17 @@ elif name == "cosign":
 
     def test_race_shards_run_exactly_the_race_suite(self):
         self.fake_go()
-        module_path = "fixture.invalid/root"
-        root_packages = [module_path] + [module_path + "/" + package for package in (
-            "cmd/mecated", "internal/other", "internal/dtogen", "cmd/mecatui/ui",
+        root_module = "fixture.invalid/root"
+        root_packages = [root_module] + [root_module + "/" + package for package in (
+            "cmd/mecated", "internal/other", "cmd/mecatui/ui",
             "internal/app", "internal/identitybrokerintegration",
             "internal/serverintegration")]
-        self.env["ROOT_PACKAGES"] = ",".join(root_packages)
-        names = ["TestTaskGenerationAndFreshness", "ExampleShape", "FuzzDecode"]
+        kernel_module = "fixture.invalid/kernel"
+        kernel_packages = [kernel_module] + [kernel_module + "/" + package for package in (
+            "id", "internal/dtogen", "session")]
+        module_packages = {".": root_packages, "kernel": kernel_packages}
+        self.env["MODULE_PACKAGES"] = json.dumps(module_packages)
+        names = ["TestGenerationAndFreshness", "ExampleShape", "FuzzDecode"]
         names += [f"TestCase{index}" for index in range(7)]
         self.env["TEST_NAMES"] = ",".join(names + ["BenchmarkSkipped"])
 
@@ -366,16 +372,18 @@ elif name == "cosign":
                             and arg not in selected and not arg.startswith("^(")]
                 if "-tags=microvm_dev" in call["args"]:
                     tested.append(("tag", tuple(sorted(patterns))))
-                elif call["module"] != ".":
+                elif call["module"] in module_packages:
+                    pkgs = module_packages[call["module"]]
+                    mod_path = pkgs[0]
+                    for pattern in patterns:
+                        expanded = (pkgs if pattern == "./..." else
+                                    [mod_path + pattern[1:]] if pattern.startswith("./")
+                                    else [pattern])
+                        tested += [(call["module"], package, name)
+                                   for package in expanded for name in selected]
+                else:
                     self.assertEqual(patterns, ["./..."])
                     tested.append((call["module"], "./..."))
-                else:
-                    for pattern in patterns:
-                        expanded = (root_packages if pattern == "./..." else
-                                    [module_path + pattern[1:]] if pattern.startswith("./")
-                                    else [pattern])
-                        tested += [(".", package, name)
-                                   for package in expanded for name in selected]
             return sorted(tested)
 
         # Pin CI's matrix and the Taskfile's shard list to each other.

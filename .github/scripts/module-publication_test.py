@@ -165,6 +165,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(list(p.request('{"engine":"v0.2.0","identitybroker":"v0.1.0","agentdef":"v0.2.0"}')),
                          ["agentdef", "identitybroker", "engine"])
         for raw in ('{}', '[]', '{"engine":1}', '{".":"v0.1.0"}',
+                    '{"kernel":"v0.1.0"}',
                     '{"environment/microvm":"v0.1.0"}', '{"integration/microvm":"v0.1.0"}',
                     '{"new":"v0.1.0"}',
                     '{"engine":"v0.1.0","engine":"v0.2.0"}'):

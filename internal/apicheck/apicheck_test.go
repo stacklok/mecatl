@@ -52,43 +52,16 @@ import (
 // dependency closure unchanged.
 var guardedPackages = arch.CorePackages
 
-// shortName maps an import path to its baseline filename stem, preserving
-// existing names and disambiguating kernel packages from legacy names.
+// shortName maps an import path to its baseline filename stem: the last path
+// element.
 func shortName(importPath string) string {
-	switch importPath {
-	case "github.com/stacklok/mecatl/engine/kernel/session/id":
-		return "kernel_session_id"
-	case "github.com/stacklok/mecatl/engine/kernel/resourcegroup/id":
-		return "kernel_resourcegroup_id"
-	case "github.com/stacklok/mecatl/engine/kernel/groupstorage":
-		return "kernel_groupstorage"
-	case "github.com/stacklok/mecatl/engine/kernel/modelrequest":
-		return "kernel_modelrequest"
-	case "github.com/stacklok/mecatl/engine/kernel/modelrequest/format":
-		return "kernel_modelrequest_format"
-	case "github.com/stacklok/mecatl/engine/kernel/session/format":
-		return "kernel_session_format"
-	case "github.com/stacklok/mecatl/engine/kernel/session":
-		return "kernel_session"
-	}
 	return importPath[strings.LastIndex(importPath, "/")+1:]
 }
 
 func TestShortName(t *testing.T) {
 	for importPath, want := range map[string]string{
-		"github.com/stacklok/mecatl/engine/id":                         "id",
-		"github.com/stacklok/mecatl/engine/kernel/history":             "history",
-		"github.com/stacklok/mecatl/engine/kernel/session/id":          "kernel_session_id",
-		"github.com/stacklok/mecatl/engine/kernel/resourcegroup/id":    "kernel_resourcegroup_id",
-		"github.com/stacklok/mecatl/engine/kernel/groupstorage":        "kernel_groupstorage",
-		"github.com/stacklok/mecatl/engine/kernel/resourcegroup":       "resourcegroup",
-		"github.com/stacklok/mecatl/engine/kernel/sessionruntime":      "sessionruntime",
-		"github.com/stacklok/mecatl/engine/kernel/modelrequest":        "kernel_modelrequest",
-		"github.com/stacklok/mecatl/engine/kernel/modelrequest/format": "kernel_modelrequest_format",
-		"github.com/stacklok/mecatl/engine/kernel/session":             "kernel_session",
-		"github.com/stacklok/mecatl/engine/kernel/history/format":      "format",
-		"github.com/stacklok/mecatl/engine/kernel/session/format":      "kernel_session_format",
-		"github.com/stacklok/mecatl/engine/session":                    "session",
+		"github.com/stacklok/mecatl/engine/session":    "session",
+		"github.com/stacklok/mecatl/engine/governance": "governance",
 	} {
 		if got := shortName(importPath); got != want {
 			t.Errorf("shortName(%q) = %q; want %q", importPath, got, want)

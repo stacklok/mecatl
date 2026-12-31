@@ -10,10 +10,16 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
-### Added
+### Removed
 
-- **`id.ID.Valid`**: adds `Valid() bool`, a zero-allocation syntax check that
-  shares its rules with `id.Parse`. Added (minor).
+- **Kernel packages move to their own module**: `engine/id`, `engine/kernel/*`,
+  `engine/adapter/history/*`, and `engine/adapter/kernel/providerhttp` move to
+  the `github.com/stacklok/mecatl/kernel` module: `engine/kernel/session`
+  becomes `kernel/session`, `engine/id` becomes `kernel/id`,
+  `engine/adapter/history/mem` becomes `kernel/adapter/history/mem`, and
+  `engine/adapter/kernel/providerhttp` becomes
+  `kernel/adapter/provider/providerhttp`. The engine API surface is again the
+  eight legacy core packages. Removed (breaking, pre-v1 minor).
 
 ## [0.21.0] - 2026-12-17
 

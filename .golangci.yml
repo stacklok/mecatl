@@ -99,6 +99,17 @@ linters:
               desc: 'direct production YAML parsing must use github.com/goccy/go-yaml'
             - pkg: github.com/ghodss/yaml
               desc: 'direct production YAML parsing must use github.com/goccy/go-yaml'
+        kernel-module-isolation:
+          # kernel/ is an unpublished standalone module; neither production nor test
+          # files outside kernel/ may import it (go.work would otherwise resolve it
+          # without a go.mod require line).
+          list-mode: lax
+          files:
+            - $all
+            - '!**/kernel/**.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/kernel
+              desc: 'kernel is an isolated pre-production module; root and legacy modules must not import it'
         oauthlogin-stdlib-only:
           list-mode: strict
           files:
@@ -116,23 +127,23 @@ linters:
             - $gostd
         # Governance is the session-free domain leaf; session carries its
         # capability value without granting governance a reverse dependency.
-        core-id:
+        kernel-id:
           list-mode: strict
           files:
-            - '**/engine/id/**.go'
+            - '**/kernel/id/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/codec$
           deny:
             - pkg: os
               desc: 'ID generation uses crypto/rand; host state belongs in composition'
-        core-kernel-codec:
+        kernel-codec:
           list-mode: strict
           files:
-            - '**/engine/kernel/codec/**.go'
+            - '**/kernel/codec/**.go'
             # DTO fixtures exercise owner-package imports, not the runtime leaf.
-            - '!**/engine/kernel/codec/internal/fixture/**.go'
+            - '!**/kernel/codec/internal/fixture/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -140,300 +151,300 @@ linters:
           deny:
             - pkg: os
               desc: 'codec runtime must not access host state'
-        core-kernel-contentid:
+        kernel-contentid:
           list-mode: strict
           files:
-            - '**/engine/kernel/contentid/**.go'
+            - '**/kernel/contentid/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/codec$
           deny:
             - pkg: os
               desc: 'content identity values must not access host state'
-        core-kernel-views:
+        kernel-views:
           list-mode: strict
           files:
-            - '**/engine/kernel/views/**.go'
+            - '**/kernel/views/**.go'
             - '!$test'
           allow:
             - $gostd
           deny:
             - pkg: os
               desc: 'kernel views must not access host state'
-        core-kernel-value:
+        kernel-value:
           list-mode: strict
           files:
-            - '**/engine/kernel/value/**.go'
+            - '**/kernel/value/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/views$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/views$
             - github.com/jcalabro/atmos/cbor$
           deny:
             - pkg: os
               desc: 'structured values must not access host state'
-        core-kernel-modelrequest:
+        kernel-modelrequest:
           list-mode: strict
           files:
-            - '**/engine/kernel/modelrequest/**.go'
-            - '!**/engine/kernel/modelrequest/format/**.go'
+            - '**/kernel/modelrequest/**.go'
+            - '!**/kernel/modelrequest/format/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
-            - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/session/format$
-            - github.com/stacklok/mecatl/engine/kernel/value$
-            - github.com/stacklok/mecatl/engine/kernel/views$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/session/id$
+            - github.com/stacklok/mecatl/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/session/format$
+            - github.com/stacklok/mecatl/kernel/value$
+            - github.com/stacklok/mecatl/kernel/views$
           deny:
             - pkg: os
               desc: 'logical model requests must not access host state'
-        core-kernel-modelrequest-format:
+        kernel-modelrequest-format:
           list-mode: strict
           files:
-            - '**/engine/kernel/modelrequest/format/**.go'
+            - '**/kernel/modelrequest/format/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/session/format$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/session/format$
             - github.com/jcalabro/atmos/cbor$
           deny:
             - pkg: os
               desc: 'logical request formats must not access host state'
-        core-kernel-session:
+        kernel-session:
           list-mode: strict
           files:
-            - '**/engine/kernel/session/**.go'
-            - '!**/engine/kernel/session/format/**.go'
-            - '!**/engine/kernel/session/id/**.go'
+            - '**/kernel/session/**.go'
+            - '!**/kernel/session/format/**.go'
+            - '!**/kernel/session/id/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
-            - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/history/format$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/session/format$
-            - github.com/stacklok/mecatl/engine/kernel/views$
-            - github.com/stacklok/mecatl/engine/kernel/value$
-            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/session/id$
+            - github.com/stacklok/mecatl/kernel/history/format$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/session/format$
+            - github.com/stacklok/mecatl/kernel/views$
+            - github.com/stacklok/mecatl/kernel/value$
+            - github.com/stacklok/mecatl/kernel/internal/summaryfmt$
           deny:
             - pkg: os
               desc: 'kernel session values must not access host state'
-        core-kernel-session-format:
+        kernel-session-format:
           list-mode: strict
           files:
-            - '**/engine/kernel/session/format/**.go'
+            - '**/kernel/session/format/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
-            - github.com/stacklok/mecatl/engine/kernel/value$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/value$
             - github.com/jcalabro/atmos/cbor$
           deny:
             - pkg: os
               desc: 'session formats must not access host state'
-        core-kernel-history:
+        kernel-history:
           list-mode: strict
           files:
-            - '**/engine/kernel/history/**.go'
-            - '!**/engine/kernel/history/format/**.go'
+            - '**/kernel/history/**.go'
+            - '!**/kernel/history/format/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/history/format$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/history/format$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/contentid$
           deny:
             - pkg: os
               desc: 'history values must not access host state'
-        core-kernel-history-format:
+        kernel-history-format:
           list-mode: strict
           files:
-            - '**/engine/kernel/history/format/**.go'
+            - '**/kernel/history/format/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/codec$
             - github.com/jcalabro/atmos/cbor$
           deny:
             - pkg: os
               desc: 'history formats must not access host state'
-        core-kernel-session-id:
+        kernel-session-id:
           list-mode: strict
           files:
-            - '**/engine/kernel/session/id/**.go'
+            - '**/kernel/session/id/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/codec$
           deny:
             - pkg: os
               desc: 'session identity values must not access host state'
-        core-kernel-resourcegroup:
+        kernel-resourcegroup:
           list-mode: strict
           files:
-            - '**/engine/kernel/resourcegroup/**.go'
-            - '!**/engine/kernel/resourcegroup/id/**.go'
+            - '**/kernel/resourcegroup/**.go'
+            - '!**/kernel/resourcegroup/id/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/groupstorage$
           deny:
             - pkg: os
               desc: 'resource residency must not access host state'
-        core-kernel-resourcegroup-id:
+        kernel-resourcegroup-id:
           list-mode: strict
           files:
-            - '**/engine/kernel/resourcegroup/id/**.go'
+            - '**/kernel/resourcegroup/id/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/codec$
           deny:
             - pkg: os
               desc: 'group identity values must not access host state'
-        core-kernel-groupstorage:
+        kernel-groupstorage:
           list-mode: strict
           files:
-            - '**/engine/kernel/groupstorage/**.go'
+            - '**/kernel/groupstorage/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/kernel/history$
           deny:
             - pkg: os
               desc: 'group storage contracts must not access host state'
-        core-kernel-sessiongate:
+        kernel-sessiongate:
           list-mode: strict
           files:
-            - '**/engine/kernel/sessiongate/**.go'
+            - '**/kernel/sessiongate/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/session/id$
+            - github.com/stacklok/mecatl/kernel/resourcegroup$
           deny:
             - pkg: os
               desc: 'session gate must not access host state'
-        core-kernel-modelexec:
+        kernel-modelexec:
           list-mode: strict
           files:
-            - '**/engine/kernel/modelexec/**.go'
+            - '**/kernel/modelexec/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
-            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/kernel/sessiongate$
           deny:
             - pkg: os
               desc: 'model execution boundary must not access host state'
-        core-kernel-modelresilience:
+        kernel-modelresilience:
           list-mode: strict
           files:
-            - '**/engine/kernel/modelresilience/**.go'
+            - '**/kernel/modelresilience/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/modelexec$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
-            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/kernel/modelexec$
+            - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/session$
           deny:
             - pkg: os
               desc: 'model resilience decorator must not access host state'
-        core-kernel-toolexec:
+        kernel-toolexec:
           list-mode: strict
           files:
-            - '**/engine/kernel/toolexec/**.go'
+            - '**/kernel/toolexec/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/sessiongate$
           deny:
             - pkg: os
               desc: 'tool execution boundary must not access host state'
-        core-kernel-sessionruntime:
+        kernel-sessionruntime:
           list-mode: strict
           files:
-            - '**/engine/kernel/sessionruntime/**.go'
+            - '**/kernel/sessionruntime/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/modelexec$
-            - github.com/stacklok/mecatl/engine/kernel/toolexec$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
-            - github.com/stacklok/mecatl/engine/kernel/sessiongate$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/modelexec$
+            - github.com/stacklok/mecatl/kernel/toolexec$
+            - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/kernel/sessiongate$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/session/id$
+            - github.com/stacklok/mecatl/kernel/resourcegroup$
+            - github.com/stacklok/mecatl/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/kernel/internal/summaryfmt$
           deny:
             - pkg: os
               desc: 'session runtime must not access host state'
-        core-kernel-toolcatalog:
+        kernel-toolcatalog:
           list-mode: strict
           files:
-            - '**/engine/kernel/toolcatalog/**.go'
+            - '**/kernel/toolcatalog/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/session/id$
-            - github.com/stacklok/mecatl/engine/kernel/toolexec$
-            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
-            - github.com/stacklok/mecatl/engine/kernel/views$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/session/id$
+            - github.com/stacklok/mecatl/kernel/toolexec$
+            - github.com/stacklok/mecatl/kernel/sessionruntime$
+            - github.com/stacklok/mecatl/kernel/views$
           deny:
             - pkg: os
               desc: 'tool catalog must not access host state'
-        core-kernel-sessiondebug:
+        kernel-sessiondebug:
           list-mode: strict
           files:
-            - '**/engine/kernel/sessiondebug/**.go'
+            - '**/kernel/sessiondebug/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/internal/summaryfmt$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/sessionruntime$
+            - github.com/stacklok/mecatl/kernel/internal/summaryfmt$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/sessionruntime$
           deny:
             - pkg: os
               desc: 'opt-in transcript renderer must not access host state'
-        core-kernel-internal-summaryfmt:
+        kernel-internal-summaryfmt:
           list-mode: strict
           files:
-            - '**/engine/kernel/internal/summaryfmt/**.go'
+            - '**/kernel/internal/summaryfmt/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -604,45 +615,57 @@ linters:
           deny:
             - pkg: os
               desc: 'memproposal is the process-local proposal reference store; it must not touch the real OS'
-        engine-adapter-history-conformance:
+        kernel-adapter-history-conformance:
           list-mode: strict
           files:
-            - '**/engine/adapter/history/conformance/**.go'
+            - '**/kernel/adapter/history/conformance/**.go'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
-            - github.com/stacklok/mecatl/engine/kernel/history$
-            - github.com/stacklok/mecatl/engine/kernel/history/format$
-            - github.com/stacklok/mecatl/engine/kernel/codec$
-            - github.com/stacklok/mecatl/engine/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/kernel/groupstorage$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/history/format$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/contentid$
           deny:
             - pkg: os
               desc: 'history conformance exercises stores and history protocols through public contracts without host state'
-        engine-adapter-history-mem:
+        kernel-adapter-history-mem:
           list-mode: strict
           files:
-            - '**/engine/adapter/history/mem/**.go'
+            - '**/kernel/adapter/history/mem/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/id$
-            - github.com/stacklok/mecatl/engine/kernel/resourcegroup/id$
-            - github.com/stacklok/mecatl/engine/kernel/groupstorage$
-            - github.com/stacklok/mecatl/engine/kernel/history$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/kernel/groupstorage$
+            - github.com/stacklok/mecatl/kernel/history$
           deny:
             - pkg: os
               desc: 'history mem is the process-local reference store and byte backend; it must not touch the real OS'
-        engine-adapter-kernel-providerhttp:
+        kernel-adapter-history-sqlite:
           list-mode: strict
           files:
-            - '**/engine/adapter/kernel/providerhttp/**.go'
+            - '**/kernel/adapter/history/sqlite/**.go'
             - '!$test'
           allow:
             - $gostd
-            - github.com/stacklok/mecatl/engine/kernel/modelexec$
-            - github.com/stacklok/mecatl/engine/kernel/session$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/contentid$
+            - github.com/stacklok/mecatl/kernel/history$
+            - modernc.org/sqlite$
+            - github.com/gofrs/flock$
+        kernel-adapter-provider-providerhttp:
+          list-mode: strict
+          files:
+            - '**/kernel/adapter/provider/providerhttp/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/kernel/modelexec$
+            - github.com/stacklok/mecatl/kernel/session$
           deny:
             - pkg: os
               desc: 'providerhttp is the shared kernel adapter HTTP/error helper; it must not touch the real OS'
@@ -1599,7 +1622,7 @@ linters:
           list-mode: strict
           files:
             - '**/provider/anthropic/**.go'
-            - '!**/provider/anthropic/kernel/**.go'
+            - '!**/kernel/adapter/provider/anthropic/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1611,28 +1634,28 @@ linters:
           deny:
             - pkg: os
               desc: 'anthropic implements port.LLMProvider over the Anthropic SDK; it must not touch os or the root module'
-        provider-anthropic-kernel:
+        kernel-adapter-provider-anthropic:
           list-mode: strict
           files:
-            - '**/provider/anthropic/kernel/**.go'
+            - '**/kernel/adapter/provider/anthropic/**.go'
             - '!$test'
           allow:
             - $gostd
             - github.com/anthropics/anthropic-sdk-go/v2
-            - github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp$
-            - github.com/stacklok/mecatl/engine/kernel/modelexec$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/value$
+            - github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp$
+            - github.com/stacklok/mecatl/kernel/modelexec$
+            - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/value$
           deny:
             - pkg: os
-              desc: 'provider/anthropic/kernel is a provisional modelexec.Invoker over the Anthropic Messages API; it must not touch os, parent provider/anthropic, legacy engine packages, or the root module'
+              desc: 'kernel/adapter/provider/anthropic is a provisional modelexec.Invoker over the Anthropic Messages API; it must not touch os, legacy provider/anthropic, legacy engine packages, or the root module'
         provider-openai:
           list-mode: strict
           files:
             - '**/provider/openai/**.go'
-            - '!**/provider/openai/kernel/**.go'
+            - '!**/kernel/adapter/provider/openai/**.go'
             - '!$test'
           allow:
             - $gostd
@@ -1645,24 +1668,23 @@ linters:
           deny:
             - pkg: os
               desc: 'openai implements port.LLMProvider over the OpenAI Responses API; it must not touch os or the root module'
-        provider-openai-kernel:
+        kernel-adapter-provider-openai:
           list-mode: strict
           files:
-            - '**/provider/openai/kernel/**.go'
+            - '**/kernel/adapter/provider/openai/**.go'
             - '!$test'
           allow:
             - $gostd
             - github.com/openai/openai-go/v4
-            - github.com/stacklok/mecatl/provider/ssefilter$
-            - github.com/stacklok/mecatl/engine/adapter/kernel/providerhttp$
-            - github.com/stacklok/mecatl/engine/kernel/modelexec$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest$
-            - github.com/stacklok/mecatl/engine/kernel/modelrequest/format$
-            - github.com/stacklok/mecatl/engine/kernel/session$
-            - github.com/stacklok/mecatl/engine/kernel/value$
+            - github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp$
+            - github.com/stacklok/mecatl/kernel/modelexec$
+            - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/modelrequest/format$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/value$
           deny:
             - pkg: os
-              desc: 'provider/openai/kernel is a provisional modelexec.Invoker over the OpenAI Responses API; it must not touch os, parent provider/openai, legacy engine packages, or the root module'
+              desc: 'kernel/adapter/provider/openai is a provisional modelexec.Invoker over the OpenAI Responses API; it must not touch os, legacy provider/openai, legacy engine packages, or the root module'
         provider-openaichat:
           list-mode: strict
           files:
@@ -1808,7 +1830,7 @@ linters:
           - gosec
           - goconst
           - unparam
-        path: engine/adapter/history/conformance/
+        path: kernel/adapter/history/conformance/
       - linters:
           - gocyclo
           - errcheck
