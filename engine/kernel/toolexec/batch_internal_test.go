@@ -7,7 +7,7 @@ import (
 
 func TestPartitionWavesMixedAndBridge(t *testing.T) {
 	t.Run("mixed read and serial waves", func(t *testing.T) {
-		classes := []Concurrency{
+		concurrencies := []Concurrency{
 			ConcurrencyParallelRead, // 1
 			ConcurrencyParallelRead, // 2
 			ConcurrencySerial,       // 3
@@ -17,7 +17,7 @@ func TestPartitionWavesMixedAndBridge(t *testing.T) {
 			ConcurrencyParallelRead, // 7
 		}
 		ordinals := []uint64{1, 2, 3, 4, 5, 6, 7}
-		waves := partitionWaves(classes, ordinals)
+		waves := partitionWaves(concurrencies, ordinals)
 		want := []waveSpec{
 			{start: 0, end: 2, prerequisites: nil},
 			{start: 2, end: 3, prerequisites: []uint64{1, 2}},
@@ -37,13 +37,13 @@ func TestPartitionWavesMixedAndBridge(t *testing.T) {
 
 	t.Run("read run exceeding maxPrerequisites uses 1-call bridge wave", func(t *testing.T) {
 		const total = maxPrerequisites*2 + 17 // 8209 consecutive reads
-		classes := make([]Concurrency, total)
+		concurrencies := make([]Concurrency, total)
 		ordinals := make([]uint64, total)
 		for i := range total {
-			classes[i] = ConcurrencyParallelRead
+			concurrencies[i] = ConcurrencyParallelRead
 			ordinals[i] = uint64(i + 1)
 		}
-		waves := partitionWaves(classes, ordinals)
+		waves := partitionWaves(concurrencies, ordinals)
 		// Expected waves:
 		// 0: [0, 4096)        prereqs: nil
 		// 1: [4096, 4097)     prereqs: [1..4096] (bridge)
@@ -90,14 +90,14 @@ func TestPartitionWavesMixedAndBridge(t *testing.T) {
 
 	t.Run("exact maxPrerequisites reads followed by serial barrier", func(t *testing.T) {
 		const total = maxPrerequisites + 2
-		classes := make([]Concurrency, total)
+		concurrencies := make([]Concurrency, total)
 		ordinals := make([]uint64, total)
 		for i := range total {
-			classes[i] = ConcurrencyParallelRead
+			concurrencies[i] = ConcurrencyParallelRead
 			ordinals[i] = uint64(i + 1)
 		}
-		classes[maxPrerequisites] = ConcurrencySerial
-		waves := partitionWaves(classes, ordinals)
+		concurrencies[maxPrerequisites] = ConcurrencySerial
+		waves := partitionWaves(concurrencies, ordinals)
 		if len(waves) != 3 {
 			t.Fatalf("len(waves) = %d, want 3", len(waves))
 		}

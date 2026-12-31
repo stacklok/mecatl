@@ -209,7 +209,7 @@ func validatePreparedInvocation(
 	rt registeredTool,
 	requestedName string,
 	limits codec.Limits,
-	scheduledClass toolexec.Concurrency,
+	concurrency toolexec.Concurrency,
 	inv *session.ToolInvocation,
 ) (toolexec.Preparation, bool) {
 	if inv.Name != requestedName {
@@ -222,7 +222,7 @@ func validatePreparedInvocation(
 		return notInvokedPreparation(session.ToolNotInvokedPreparationFailed), true
 	}
 
-	if scheduledClass == toolexec.ConcurrencyParallelRead {
+	if concurrency == toolexec.ConcurrencyParallelRead {
 		effectiveJSON, err := inv.Arguments.MarshalJSON()
 		if err != nil {
 			return notInvokedPreparation(session.ToolNotInvokedPreparationFailed), true
