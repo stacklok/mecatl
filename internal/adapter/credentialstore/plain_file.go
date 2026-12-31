@@ -8,15 +8,34 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"io"
+	"strings"
 )
 
 const (
 	plainDirectory       = "clientauth-plaintext"
+	maxPlainDirBytes     = 64
 	plainHeaderBytes     = 16
 	plainGenerationBytes = 16
 	plainVersion         = byte(1)
 	plainRecordDomain    = "mecatl/credentialstore/plain-record/v1"
 )
+
+func validatePlainDirectory(dirName string) error {
+	if len(dirName) == 0 || len(dirName) > maxPlainDirBytes || strings.HasPrefix(dirName, "ns-v1-") {
+		return ErrUnavailable
+	}
+	for i := range len(dirName) {
+		b := dirName[i]
+		isAlnum := ('a' <= b && b <= 'z') || ('0' <= b && b <= '9')
+		if i == 0 && !isAlnum {
+			return ErrUnavailable
+		}
+		if !isAlnum && b != '.' && b != '-' && b != '_' {
+			return ErrUnavailable
+		}
+	}
+	return nil
+}
 
 var plainMagic = [8]byte{'M', 'E', 'C', 'A', 'T', 'L', 'P', 0}
 

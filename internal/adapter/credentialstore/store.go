@@ -120,6 +120,21 @@ type Store interface {
 	ConditionalWriter
 }
 
+type corruptStore interface {
+	Store
+	ReplaceCorrupt(ctx context.Context, key, value []byte) (Record, error)
+	DeleteCorrupt(ctx context.Context, key []byte) error
+}
+
+var (
+	_ Reader            = (*EncryptedFileStore)(nil)
+	_ ConditionalWriter = (*EncryptedFileStore)(nil)
+	_ Store             = (*EncryptedFileStore)(nil)
+	_ corruptStore      = (*EncryptedFileStore)(nil)
+	_ Store             = (*PlainFileStore)(nil)
+	_ corruptStore      = (*PlainFileStore)(nil)
+)
+
 func validateNamespace(namespace string) error {
 	if namespace == "" || len(namespace) > MaxNamespaceBytes || !utf8.ValidString(namespace) {
 		return ErrInvalidNamespace

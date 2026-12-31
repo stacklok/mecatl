@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd || openbsd || netbsd || dragonfly
 
-package clientauth
+package credentialbackend
 
 import (
 	"context"

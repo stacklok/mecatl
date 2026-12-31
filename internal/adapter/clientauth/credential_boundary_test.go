@@ -58,31 +58,3 @@ func TestBackendMetadataFilesystemMatrix(t *testing.T) {
 		})
 	}
 }
-
-type backendOwnerInfo struct {
-	os.FileInfo
-	stat syscall.Stat_t
-}
-
-func (i backendOwnerInfo) Sys() any { return &i.stat }
-
-func TestBackendMetadataRejectsForeignOwner(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "root")
-	if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{root, filepath.Join(root, backendMarker)} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !privateBackendInfo(info, info.IsDir()) {
-			t.Fatal("fixture not admitted")
-		}
-		stat := *info.Sys().(*syscall.Stat_t)
-		stat.Uid++
-		if privateBackendInfo(backendOwnerInfo{info, stat}, info.IsDir()) {
-			t.Fatal("foreign owner admitted")
-		}
-	}
-}

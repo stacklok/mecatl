@@ -21,16 +21,6 @@ func TestClientauthFlockHelper(t *testing.T) {
 	root := os.Getenv("MECATL_CLIENTAUTH_FLOCK_ROOT")
 	var unlock func()
 	switch mode {
-	case "root":
-		provider, err := newKeyringProvider(root, newMemoryKeyring())
-		if err != nil {
-			t.Fatal(err)
-		}
-		locked, err := provider.lock.TryLockContext(context.Background(), keyringLockRetry)
-		if err != nil || !locked {
-			t.Fatalf("root lock: locked=%v err=%v", locked, err)
-		}
-		unlock = func() { _ = provider.lock.Unlock() }
 	case "target":
 		registry, err := OpenRegistry(root)
 		if err != nil {
@@ -49,24 +39,6 @@ func TestClientauthFlockHelper(t *testing.T) {
 	}
 	unlock()
 	fmt.Fprintln(os.Stdout, "released")
-}
-
-func TestRootFlockContendsAcrossProcessesAndProgressesAfterRelease(t *testing.T) {
-	root := t.TempDir()
-	provider, err := newKeyringProvider(root, newMemoryKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
-	runFlockContentionTest(t, "root", root, "", func(ctx context.Context) (func(), error) {
-		locked, err := provider.lock.TryLockContext(ctx, keyringLockRetry)
-		if err != nil {
-			return nil, err
-		}
-		if !locked {
-			return nil, errors.New("root lock not acquired")
-		}
-		return func() { _ = provider.lock.Unlock() }, nil
-	})
 }
 
 func TestTargetFlockContendsAcrossProcessesAndProgressesAfterRelease(t *testing.T) {

@@ -63,13 +63,6 @@ type EncryptedFileStore struct{ *localFileStore }
 // PlainFileStore is an owner-only plaintext local-file credential store.
 type PlainFileStore struct{ *localFileStore }
 
-var (
-	_ Reader            = (*EncryptedFileStore)(nil)
-	_ ConditionalWriter = (*EncryptedFileStore)(nil)
-	_ Store             = (*EncryptedFileStore)(nil)
-	_ Store             = (*PlainFileStore)(nil)
-)
-
 // NewEncryptedFile constructs a local encrypted-file store. root must be an
 // explicit absolute owner-only path and key must contain exactly 32 bytes of
 // already-derived random key material. No key or path discovery is performed.
@@ -184,16 +177,33 @@ func OpenExistingEncryptedFile(root, namespace string, key []byte) (*EncryptedFi
 // clientauth-plaintext directory. It shares the encrypted store's local CAS and
 // filesystem-safety substrate but performs no encryption.
 func NewPlainFile(root, namespace string) (*PlainFileStore, error) {
-	return openPlainFile(root, namespace, false)
+	return openPlainFile(root, plainDirectory, namespace, false)
 }
 
 // OpenExistingPlainFile opens an existing plaintext store without creating or
 // changing the root or namespace.
 func OpenExistingPlainFile(root, namespace string) (*PlainFileStore, error) {
-	return openPlainFile(root, namespace, true)
+	return openPlainFile(root, plainDirectory, namespace, true)
 }
 
-func openPlainFile(root, namespace string, existing bool) (*PlainFileStore, error) {
+// NewPlainFileInDir constructs an owner-only plaintext store below root/dirName.
+// dirName is one segment of at most 64 bytes: lowercase letters, digits, '.',
+// '-', or '_', starting with a letter or digit and not prefixed "ns-v1-" (the
+// encrypted namespace directories).
+func NewPlainFileInDir(root, dirName, namespace string) (*PlainFileStore, error) {
+	return openPlainFile(root, dirName, namespace, false)
+}
+
+// OpenExistingPlainFileInDir opens an existing plaintext store below
+// root/dirName without creating or changing the root or directory.
+func OpenExistingPlainFileInDir(root, dirName, namespace string) (*PlainFileStore, error) {
+	return openPlainFile(root, dirName, namespace, true)
+}
+
+func openPlainFile(root, dirName, namespace string, existing bool) (*PlainFileStore, error) {
+	if err := validatePlainDirectory(dirName); err != nil {
+		return nil, fmt.Errorf("open plaintext credential store: %w", err)
+	}
 	if err := validateNamespace(namespace); err != nil {
 		return nil, fmt.Errorf("open plaintext credential store: %w", err)
 	}
@@ -220,19 +230,19 @@ func openPlainFile(root, namespace string, existing bool) (*PlainFileStore, erro
 	}
 	defer func() { _ = rootHandle.Close() }()
 	if existing {
-		err = validateExistingPrivateDir(rootHandle, plainDirectory)
+		err = validateExistingPrivateDir(rootHandle, dirName)
 	} else {
-		err = ensurePrivateDir(rootHandle, plainDirectory, syncDirectory)
+		err = ensurePrivateDir(rootHandle, dirName, syncDirectory)
 	}
 	if err != nil {
 		return nil, err
 	}
-	nsRoot, err := rootHandle.OpenRoot(plainDirectory)
+	nsRoot, err := rootHandle.OpenRoot(dirName)
 	if err != nil {
 		return nil, unavailable("open plaintext credential namespace", err)
 	}
 	return &PlainFileStore{localFileStore: &localFileStore{
-		plain: true, namespace: []byte(namespace), nsPath: filepath.Join(root, plainDirectory), nsRoot: nsRoot, ops: defaultFileOps(),
+		plain: true, namespace: []byte(namespace), nsPath: filepath.Join(root, dirName), nsRoot: nsRoot, ops: defaultFileOps(),
 	}}, nil
 }
 
@@ -324,6 +334,34 @@ func (s *localFileStore) ReplaceCorrupt(ctx context.Context, key, value []byte) 
 		return nil
 	})
 	return out, err
+}
+
+// DeleteCorrupt removes a record only while it remains unreadable as an
+// authenticated envelope. Valid, missing, and operationally unreadable
+// records are never deleted.
+func (s *localFileStore) DeleteCorrupt(ctx context.Context, key []byte) error {
+	if err := validateRecordKey(key); err != nil {
+		return err
+	}
+	return s.withRecordLock(ctx, key, func(names recordNames) error {
+		_, _, exists, err := s.readCurrent(names.data, key)
+		if err == nil || !errors.Is(err, ErrCorrupt) {
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return ErrNotFound
+			}
+			return ErrConflict
+		}
+		if err := s.ops.beforeCommit(ctx, "delete"); err != nil {
+			return err
+		}
+		if err := s.ops.remove(s.nsRoot, names.data); err != nil {
+			return unavailable("delete credential record", err)
+		}
+		return s.syncNamespace()
+	})
 }
 
 // Delete conditionally removes an authenticated record.

@@ -1114,6 +1114,76 @@ linters:
               desc: 'credentialstore must not depend on CLI/provider configuration'
             - pkg: github.com/stacklok/mecatl/provider
               desc: 'credentialstore must not depend on LLM provider adapters'
+        # Shared credential backend selection for clientauth and chatgpt. It may
+        # reach the OS keyring, D-Bus, and the credential store, never consumers,
+        # configuration, or global logging.
+        internal-adapter-credentialbackend:
+          list-mode: strict
+          files:
+            - '**/internal/adapter/credentialbackend/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/gofrs/flock
+            - github.com/zalando/go-keyring
+            - github.com/godbus/dbus/v5
+            - github.com/stacklok/mecatl/internal/adapter/credentialstore
+          deny:
+            - pkg: log
+              desc: 'credentialbackend must not use global logging or expose credential metadata'
+            - pkg: log/slog
+              desc: 'credentialbackend has no diagnostics or global logging surface'
+            - pkg: github.com/stacklok/mecatl/engine
+              desc: 'credentialbackend is a host adapter and must not depend on the engine'
+            - pkg: github.com/stacklok/mecatl/provider
+              desc: 'credentialbackend must not depend on LLM provider adapters'
+            - pkg: github.com/stacklok/mecatl/authn
+              desc: 'credentialbackend is credential-format-agnostic and must not depend on OAuth/OIDC concepts'
+            - pkg: github.com/stacklok/mecatl/mcp
+              desc: 'credentialbackend must not depend on MCP concepts'
+            - pkg: github.com/stacklok/mecatl/internal/app
+              desc: 'credentialbackend must not depend on composition'
+            - pkg: github.com/stacklok/mecatl/internal/cliconfig
+              desc: 'credentialbackend must not depend on CLI/provider configuration'
+            - pkg: github.com/stacklok/mecatl/internal/adapter/permconfig
+              desc: 'credentialbackend receives explicit inputs and must not read configuration'
+            - pkg: github.com/stacklok/mecatl/internal/adapter/xdgconfig
+              desc: 'credentialbackend must not perform implicit XDG resolution'
+            - pkg: github.com/stacklok/mecatl/internal/adapter/clientauth
+              desc: 'credentialbackend is shared by clientauth and must not depend on its consumers'
+            - pkg: github.com/stacklok/mecatl/internal/adapter/chatgpt
+              desc: 'credentialbackend is shared by chatgpt and must not depend on its consumers'
+        # Sign in with ChatGPT credential core: an adjunct host adapter that
+        # reports typed errors and closed warnings instead of logging. log/slog
+        # stays allowed only for LogValue redaction (boundary_test.go).
+        internal-adapter-chatgpt:
+          list-mode: strict
+          files:
+            - '**/internal/adapter/chatgpt/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/gofrs/flock
+            - github.com/golang-jwt/jwt/v5$
+            - github.com/stacklok/mecatl/internal/adapter/credentialbackend
+            - github.com/stacklok/mecatl/internal/adapter/credentialstore
+            - github.com/stacklok/mecatl/internal/adapter/modeltext
+            - github.com/stacklok/mecatl/mcp/oauthlogin
+          deny:
+            - pkg: os/exec
+              desc: 'chatgpt never launches processes; browser launch is delegated to oauthlogin'
+            - pkg: log$
+              desc: 'chatgpt must not use global logging'
+            - pkg: github.com/stacklok/mecatl/engine
+              desc: 'chatgpt is an adjunct host adapter and must not depend on the engine'
+            - pkg: github.com/stacklok/mecatl/provider
+              desc: 'chatgpt must not depend on LLM provider adapters; providers consume it'
+            - pkg: github.com/stacklok/mecatl/serverkit
+              desc: 'chatgpt must not depend on the session server'
+            - pkg: github.com/stacklok/mecatl/internal/app
+              desc: 'chatgpt must not depend on composition'
+            - pkg: github.com/stacklok/mecatl/internal/cliconfig
+              desc: 'chatgpt must not depend on CLI/provider configuration'
         internal-adapter-credentialstore-conformance:
           list-mode: strict
           files:

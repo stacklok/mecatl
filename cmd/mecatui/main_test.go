@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -19,6 +22,7 @@ import (
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/microvmmanager"
 	"github.com/stacklok/mecatl/internal/app"
@@ -29,6 +33,7 @@ import (
 // TestMain dispatches to the subprocess harnesses when their environment variables
 // are set. Otherwise it runs the normal isolated test suite.
 func TestMain(m *testing.M) {
+	credentialbackend.MaybeRunHelper(os.Args)
 	// Run before testhome modifies the child's environment: this helper verifies
 	// the actual allowlisted environment supplied by the workspace adapter.
 	runWorkspaceSnapshotProcessHelper()
@@ -36,6 +41,54 @@ func TestMain(m *testing.M) {
 		os.Exit(runMecatuiTest(m))
 	}
 	os.Exit(testhome.Run("mecatui", func() int { return runMecatuiTest(m) }))
+}
+
+// TestMainRegistersCredentialBackendHelperFirst pins the Secret Service
+// detection helper hook as the first statement of the production main, so
+// the re-executed helper never runs any other startup code.
+func TestMainRegistersCredentialBackendHelperFirst(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := false
+	for _, spec := range file.Imports {
+		if spec.Path.Value == `"github.com/stacklok/mecatl/internal/adapter/credentialbackend"` {
+			imported = spec.Name == nil
+		}
+	}
+	if !imported {
+		t.Fatal("main.go does not import credentialbackend under its package name")
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "main" {
+			continue
+		}
+		if fn.Body == nil || len(fn.Body.List) == 0 {
+			t.Fatal("func main has no statements")
+		}
+		stmt, ok := fn.Body.List[0].(*ast.ExprStmt)
+		var call *ast.CallExpr
+		if ok {
+			call, ok = stmt.X.(*ast.CallExpr)
+		}
+		if !ok || !isSelector(call.Fun, "credentialbackend", "MaybeRunHelper") ||
+			len(call.Args) != 1 || !isSelector(call.Args[0], "os", "Args") {
+			t.Fatal("first statement of main is not credentialbackend.MaybeRunHelper(os.Args)")
+		}
+		return
+	}
+	t.Fatal("func main not found")
+}
+
+func isSelector(expr ast.Expr, pkg, name string) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == pkg
 }
 
 func runMecatuiTest(m *testing.M) int {

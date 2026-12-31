@@ -47,6 +47,7 @@ import (
 	"github.com/stacklok/mecatl/cmd/mecatui/ui"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 	"github.com/stacklok/mecatl/internal/adapter/mcpauthority"
 	"github.com/stacklok/mecatl/internal/adapter/microvmmanager"
@@ -70,6 +71,7 @@ func (e *usageErrorTrailer) Error() string { return e.err.Error() }
 func (e *usageErrorTrailer) Unwrap() error { return e.err }
 
 func main() {
+	credentialbackend.MaybeRunHelper(os.Args)
 	if buildinfo.IsVersion(os.Args) {
 		buildinfo.PrintVersion(os.Stdout, "mecatui")
 		return
