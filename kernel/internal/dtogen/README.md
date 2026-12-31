@@ -65,11 +65,9 @@ freshness check read the same source registry.
 Run the owning tasks from the repository root:
 
 ```sh
-task generate:data        # also called by task generate
-task generate:data:check  # nonmutating inventory and byte check used by CI
+task kernel:generate        # also called by task generate
+task kernel:generate:check  # nonmutating inventory and byte check used by CI
 ```
-
-`generate:codecs` and `generate:codecs:check` remain forwarding compatibility tasks.
 
 The loader uses the declaring package's module with `GOWORK=off`. It reads
 source declarations without executing package initialization. A direct
@@ -468,6 +466,6 @@ From the repository root:
 
 ```sh
 GOWORK=off go -C kernel test ./internal/dtogen/...
-task generate:data:check
+task kernel:generate:check
 cd kernel && GOWORK=off go test -race ./codec/...
 ```

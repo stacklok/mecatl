@@ -28,7 +28,7 @@ GO = "build analysis module-lint action-scripts fuzz-smoke api-compat vuln".spli
 SDK_RUNTIME = "sdk-integration sdk-deno sdk-browser slack-bot-example".split()
 STUDIO = "studio studio-browser".split()
 MACOS_GO = "smoke-darwin-arm64 managed-temp-macos".split()
-FLAGS = "docs_only go_relevant sdk_relevant studio_relevant site_relevant macos_go macos_sdk".split()
+FLAGS = "docs_only go_relevant kernel_relevant sdk_relevant studio_relevant site_relevant macos_go macos_sdk".split()
 
 
 def fixture(required=(), true_flags=()):
@@ -92,6 +92,7 @@ class CIGate(unittest.TestCase):
             ("needs.changes.outputs.sdk_relevant == 'true'", ["sdk"]),
             ("needs.changes.outputs.site_relevant == 'true'", ["user-docs"]),
             (non_docs + " && needs.changes.outputs.go_relevant == 'true'", GO),
+            (non_docs + " && needs.changes.outputs.kernel_relevant == 'true'", ["kernel"]),
             (non_docs + " && (needs.changes.outputs.go_relevant == 'true' || needs.changes.outputs.sdk_relevant == 'true')", SDK_RUNTIME),
             (non_docs + " && (needs.changes.outputs.studio_relevant == 'true' || needs.changes.outputs.go_relevant == 'true')", STUDIO),
             (non_docs + " && (needs.changes.outputs.go_relevant == 'true' || needs.changes.outputs.sdk_relevant == 'true' || needs.changes.outputs.studio_relevant == 'true')", ["mecated"]),
@@ -115,6 +116,10 @@ class CIGate(unittest.TestCase):
             ("studio", ["mecated"] + STUDIO, ["studio_relevant"]),
             ("sdk-without-studio", ["sdk", "mecated"] + SDK_RUNTIME, ["sdk_relevant"]),
             ("go-without-macos", ["mecated"] + GO + SDK_RUNTIME + STUDIO, ["go_relevant"]),
+            ("kernel-only", ["kernel"], ["kernel_relevant"]),
+            ("docs-with-kernel", [], ["docs_only", "kernel_relevant"]),
+            ("cross-cutting", ["mecated", "kernel"] + GO + SDK_RUNTIME + STUDIO,
+             ["go_relevant", "kernel_relevant"]),
             ("independent-macos", MACOS_GO + ["sdk-macos-spawn"], ["macos_go", "macos_sdk"]),
             ("docs-with-sdk", ["sdk"], ["docs_only", "sdk_relevant", "macos_go", "macos_sdk"]),
 
@@ -150,6 +155,24 @@ class CIGate(unittest.TestCase):
                 with self.subTest(job=job, status=status):
                     broken = json.loads(json.dumps(needs))
                     broken[job]["result"] = status
+                    self.assertNotEqual(execute(broken).returncode, 0)
+
+    def test_kernel_job_follows_kernel_relevance(self):
+        scenarios = [
+            ("kernel-only", [], ["kernel_relevant"], True),
+            ("non-kernel-go-only", ["mecated"] + GO + SDK_RUNTIME + STUDIO, ["go_relevant"], False),
+            ("cross-cutting", ["mecated"] + GO + SDK_RUNTIME + STUDIO,
+             ["go_relevant", "kernel_relevant"], True),
+            ("docs-only", [], ["docs_only", "kernel_relevant"], False),
+        ]
+        for name, required, flags, kernel in scenarios:
+            needs = fixture(required + (["kernel"] if kernel else []), flags)
+            self.assertEqual(execute(needs).returncode, 0, name)
+            wrong = ("failure", "cancelled", "skipped", "") if kernel else ("success", "failure", "cancelled")
+            for status in wrong:
+                with self.subTest(case=name, status=status):
+                    broken = json.loads(json.dumps(needs))
+                    broken["kernel"]["result"] = status
                     self.assertNotEqual(execute(broken).returncode, 0)
 
     def test_missing_or_invalid_classification_is_rejected(self):

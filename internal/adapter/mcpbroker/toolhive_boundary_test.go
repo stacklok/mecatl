@@ -48,7 +48,7 @@ func TestToolHiveImportsStayBehindApprovedAdapterLeaves(t *testing.T) {
 			return walkErr
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" || entry.Name() == ".scratch" {
+			if entry.Name() == ".git" || entry.Name() == ".scratch" || sourcePath == filepath.Join(root, "kernel") {
 				return filepath.SkipDir
 			}
 			return nil

@@ -56,6 +56,43 @@ run "go: Studio apps/ workspace skips" go false apps/web/src/main.tsx apps/serve
 run "go: Studio apps/ + Go runs" go true apps/server/src/app.ts internal/app/build.go
 run "go: Studio apps/ + CI control runs" go true apps/web/src/main.tsx .github/workflows/ci.yml
 
+# --- kernel vs. non-kernel separation -------------------------------------------
+# kernel/ is isolated: it skips the non-kernel go family and runs only the kernel
+# family. Non-kernel Go does the reverse. Cross-cutting files run both.
+run "go: kernel Go source skips" go false kernel/id/id.go kernel/session/session.go
+run "go: kernel module files skip" go false kernel/go.mod kernel/go.sum kernel/README.md
+run "go: kernel-local Taskfile + lint config skip" go false kernel/Taskfile.yml kernel/.golangci.yml
+run "go: kernel + non-kernel Go runs" go true kernel/id/id.go engine/foo.go
+run "kernel: kernel Go source runs" kernel true kernel/id/id.go
+run "kernel: kernel module files run" kernel true kernel/go.mod kernel/go.sum kernel/README.md
+run "kernel: kernel-local Taskfile + lint config run" kernel true kernel/Taskfile.yml kernel/.golangci.yml
+for path in engine/agent/loop.go cmd/mecated/main.go internal/app/build.go serverkit/server/server.go \
+  go.mod go.sum provider/openai/client.go adapters/jsonlstore/store.go agentdef/go.mod \
+  authn/oidc/main.go contracts/proto/mecatl/v1/agent.proto deploy/helm/mecak8s/values.yaml \
+  e2e/k8s/suite_test.go environment/microvm/go.mod examples/first-agent/main.go \
+  execution/execution.go identitybroker/go.mod integration/microvm/go.mod mcp/oauthlogin/login.go \
+  perf/scenarios/loop_bench_test.go build/Dockerfile .goreleaser.yaml .ko.yaml VERSION buf.yaml buf.gen.yaml; do
+  run "go: non-kernel $path runs" go true "$path"
+  run "kernel: non-kernel $path skips" kernel false "$path"
+done
+for path in go.work Taskfile.yml .golangci.yml .github/workflows/ci.yml .github/scripts/relevant-changes.sh \
+  scripts/install-golangci-lint.sh internal/apicheck/golangci_parity_test.go \
+  internal/yamlguard/yaml_parser_import_test.go \
+  testdata/session_header_values.json; do
+  run "go: cross-cutting $path runs" go true "$path"
+  run "kernel: cross-cutting $path runs" kernel true "$path"
+done
+run "kernel: mixed kernel + non-kernel runs" kernel true kernel/id/id.go engine/foo.go
+run "kernel: non-kernel + cross-cutting runs" kernel true engine/foo.go go.work
+run "kernel: internal/ skips except apicheck and yamlguard" kernel false internal/app/build.go internal/adapter/osfs/osfs.go
+run "kernel: unrelated root files skip" kernel false CLAUDE.md AGENTS.md .gitignore
+run "kernel: unlisted scripts/ path skips" kernel false scripts/something.sh
+run "kernel: unlisted testdata/ path skips" kernel false testdata/other.json
+run "kernel: unrelated top-level dir skips" kernel false new-top-dir/foo.go
+run "go: look-alike kernel prefix runs (no fail-open glob)" go true kernelfoo/x.go
+run "kernel: look-alike kernel prefix skips" kernel false kernelfoo/x.go
+run "kernel: docs and frontend skip" kernel false README.md docs/foo.md docs/architecture/nested.mdx sdk/typescript/foo.ts apps/studio/foo.ts website/foo.md user-docs/intro.md
+
 # --- sdk category: the pure-TS SDK unit job (`sdk`) -----------------------------
 # Relevant only to the SDK frontend and the proto contracts its committed bindings
 # are generated from; a Go-internal or site change cannot alter the committed TS.
@@ -171,7 +208,7 @@ run "server skew: unrelated code and docs skip" server_skew false \
   cmd/mecated/main.go execution/execution.go docs/intro.md sdk/typescript/src/client.ts
 
 # --- fail-closed / safety across categories ------------------------------------
-for cat in go sdk site studio module_publication microvm execution_shim server_skew; do
+for cat in go kernel sdk site studio module_publication microvm execution_shim server_skew; do
   run_raw "$cat: empty input fails closed to RUN" "$cat" true ''
   run_raw "$cat: unterminated input fails closed to RUN" "$cat" true 'docs/x.md'
   run "$cat: empty NUL record fails closed to RUN" "$cat" true ''

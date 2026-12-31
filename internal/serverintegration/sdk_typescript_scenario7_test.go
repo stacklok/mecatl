@@ -69,7 +69,9 @@ func TestSDKTypescriptRelease_Scenario7_NodeMatrixShape(t *testing.T) {
 			t.Errorf("sdk matrix must not provision Node-independent action %q", forbidden)
 		}
 	}
-	if sdkScenario7CommandCount(matrixJob, "task generate") != 0 || sdkScenario7CommandCount(matrixJob, "task sdk:e2e") != 0 {
+	if sdkScenario7CommandCount(matrixJob, "task generate:contracts") != 0 ||
+		sdkScenario7CommandCount(matrixJob, "task generate") != 0 ||
+		sdkScenario7CommandCount(matrixJob, "task sdk:e2e") != 0 {
 		t.Error("sdk matrix must not repeat codegen freshness or the Go-binary e2e")
 	}
 
@@ -83,8 +85,8 @@ func TestSDKTypescriptRelease_Scenario7_NodeMatrixShape(t *testing.T) {
 	assertSDKScenario7ActionInput(t, integrationJob, "oven-sh/setup-bun@", "bun-version", "1.4.5")
 	assertSDKScenario7ActionInput(t, integrationJob, "actions/setup-node@", "node-version", "26.x")
 	for _, command := range []string{
-		"task generate",
-		"git diff --exit-code -- contracts/gen sdk/typescript/src/gen cmd/mecatui/internal/timezones/zones.json",
+		"task generate:contracts",
+		"git diff --exit-code -- contracts/gen sdk/typescript/src/gen",
 		"task sdk:e2e",
 	} {
 		if count := sdkScenario7WorkflowCommandCount(workflow, command); count != 1 {
@@ -174,10 +176,13 @@ func TestSDKTypescriptRelease_Scenario7_CompatibilityGateSeparation(t *testing.T
 		}
 	}
 	workflow := readSDKScenario7Workflow(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
-	if count := sdkScenario7WorkflowCommandCount(workflow, "task generate"); count != 1 {
+	if count := sdkScenario7WorkflowCommandCount(workflow, "task generate:contracts"); count != 1 {
 		t.Errorf("codegen freshness task count = %d, want 1", count)
 	}
-	if count := sdkScenario7WorkflowCommandCount(workflow, "git diff --exit-code -- contracts/gen sdk/typescript/src/gen cmd/mecatui/internal/timezones/zones.json"); count != 1 {
+	if count := sdkScenario7WorkflowCommandCount(workflow, "task generate"); count != 0 {
+		t.Errorf("bare task generate count = %d, want 0 (use task generate:contracts)", count)
+	}
+	if count := sdkScenario7WorkflowCommandCount(workflow, "git diff --exit-code -- contracts/gen sdk/typescript/src/gen"); count != 1 {
 		t.Errorf("generated Go/TypeScript diff gate count = %d, want 1", count)
 	}
 }

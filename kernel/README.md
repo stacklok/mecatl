@@ -123,8 +123,8 @@ Diagnostic history metadata is documented in the
 schemas, and field policies. Regenerate and check from the repository root:
 
 ```sh
-task generate:data
-task generate:data:check
+task kernel:generate
+task kernel:generate:check
 ```
 
 ## Focused checks
@@ -137,7 +137,7 @@ repository root:
 go -C kernel test ./session ./modelrequest -run 'Usage|Example'
 go -C kernel test -race ./modelresilience ./sessionruntime
 cd kernel && go test -timeout=20m -race ./... # ./internal/dtogen is slow under -race
-task test:kernel-standalone
+task kernel:test:standalone
 ```
 
 ## Provisional provider adapters and live smoke tests
@@ -157,8 +157,8 @@ paid live API calls; run a live smoke test only when explicitly authorized and
 funded:
 
 ```sh
-task test:kernel:smoke
-task test:kernel:smoke:anthropic
+task kernel:smoke
+task kernel:smoke:anthropic
 ```
 
 Follow the scoped [implementation guidance](AGENTS.md) when changing this directory.

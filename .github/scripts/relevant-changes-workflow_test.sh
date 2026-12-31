@@ -95,6 +95,10 @@ require 'echo "sdk_relevant=$sdk_relevant"' 'sdk_relevant must be written to GIT
 require 'echo "site_relevant=$site_relevant"' 'site_relevant must be written to GITHUB_OUTPUT'
 require 'echo "studio_relevant=$studio_relevant"' 'studio_relevant must be written to GITHUB_OUTPUT'
 require 'echo "microvm_relevant=$microvm_relevant"' 'microvm_relevant must be written to GITHUB_OUTPUT'
+require 'kernel_relevant=true' 'kernel_relevant must start fail-closed to RUN'
+require 'kernel_relevant: ${{ steps.classify.outputs.kernel_relevant }}' 'kernel_relevant must be a changes-job output'
+require 'git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" kernel)" || kernel_relevant=true' 'kernel relevance must use merge-base-to-head no-renames NUL paths and fail closed to RUN'
+require 'echo "kernel_relevant=$kernel_relevant"' 'kernel_relevant must be written to GITHUB_OUTPUT'
 
 require 'execution_shim_relevant=true' \
   'execution_shim_relevant must start fail-closed to RUN'
@@ -139,6 +143,53 @@ fi
 for job in build analysis module-lint action-scripts fuzz-smoke api-compat vuln; do
   assert_if "$job" has "needs.changes.outputs.go_relevant == 'true'"
 done
+
+# The isolated kernel module's work runs only in the Kernel job and the kernel
+# race shards, gated on kernel_relevant; the Go jobs no longer repeat it.
+assert_if kernel has "needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.kernel_relevant == 'true'"
+assert_if kernel hasnot "go_relevant"
+kernel_block="$(job_block kernel)"
+for command in 'cd kernel && golangci-lint run --allow-parallel-runners --timeout=10m ./...' 'task kernel:test:standalone' \
+  'task kernel:generate:check' 'task kernel:lint:cgo' \
+  "go test -count=1 ./internal/apicheck -run '^(TestKernel|TestNoWorkspaceModule|TestSessionHeaderVectorCopiesMatchCanonical|TestGolangciKernelConfigParity)'" \
+  'go test -count=1 ./internal/yamlguard' \
+  'task test:workspace-sync' \
+  'cd kernel && GOWORK=off govulncheck -format json ./...'; do
+  grep -Fq "$command" <<<"$kernel_block" || fail "the Kernel job must run: $command"
+done
+if grep -E 'golangci-lint run.*--config' <<<"$kernel_block" >/dev/null; then
+  fail 'the Kernel job must auto-discover kernel/.golangci.yml without --config'
+fi
+for prefix in TestKernel TestNoWorkspaceModule TestSessionHeaderVectorCopiesMatchCanonical TestGolangciKernelConfigParity; do
+  if ! grep -Eq "^func ${prefix}[A-Za-z0-9_]*\\(" "$root"/internal/apicheck/*_test.go; then
+    fail "Kernel apicheck -run prefix $prefix matches no test in internal/apicheck/"
+  fi
+done
+# perf.yml must ignore kernel/** on both push and pull_request triggers.
+perf_workflow="$root/.github/workflows/perf.yml"
+for trigger in push pull_request; do
+  trigger_block="$(awk -v t="$trigger" '$0 == "  " t ":" { f=1; next } f && /^  [a-z_]+:/ { exit } f' "$perf_workflow")"
+  grep -Fq "      - 'kernel/**'" <<<"$trigger_block" \
+    || fail "perf.yml $trigger.paths-ignore must include 'kernel/**'"
+done
+for job in build module-lint vuln analysis sdk-integration; do
+  block="$(job_block "$job")"
+  if grep -Eq 'cd kernel|test:kernel-standalone|task lint:cgo$|generate:data' <<<"$block"; then
+    fail "$job must leave kernel module work to the Kernel job"
+  fi
+done
+grep -Fq 'run: task test:workspace-sync' <<<"$(job_block build)" \
+  || fail 'Build must keep the cross-module workspace-sync check'
+
+# The Test matrix runs the kernel shards for kernel_relevant, the others for
+# go_relevant, and one skip shard otherwise (including docs-only).
+matrix_expr="shard: \${{ fromJSON(needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' && needs.changes.outputs.kernel_relevant == 'true' && '[\"dtogen1\",\"dtogen2\",\"dtogen3\",\"kernel\",\"tui1\",\"tui2\",\"tui3\",\"app\",\"server\",\"root\",\"modules\"]' || needs.changes.outputs.go_relevant == 'true' && '[\"tui1\",\"tui2\",\"tui3\",\"app\",\"server\",\"root\",\"modules\"]' || needs.changes.outputs.kernel_relevant == 'true' && '[\"dtogen1\",\"dtogen2\",\"dtogen3\",\"kernel\"]') || '[\"skip\"]') }}"
+test_block="$(job_block test)"
+grep -Fq "$matrix_expr" <<<"$test_block" \
+  || fail 'the Test matrix must select shards from docs_only, go_relevant, and kernel_relevant'
+if grep -Fq 'outputs.go_relevant' <<<"$(grep -F 'if:' <<<"$test_block")"; then
+  fail 'Test steps must gate on matrix.shard, not go_relevant'
+fi
 
 # Publication is a conditional step in Build, not another runner on every PR.
 build_block="$(job_block build)"

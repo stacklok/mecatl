@@ -32,6 +32,7 @@ terminal_dirs=(
   perf
   e2e
   deploy
+  kernel
 )
 
 # Package roots the three macOS jobs BUILD or TEST (see ci.yml: smoke-darwin-arm64,
