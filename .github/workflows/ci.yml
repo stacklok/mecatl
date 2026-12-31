@@ -1027,6 +1027,17 @@ jobs:
       - name: go build (engine module)
         run: cd engine && go build ./...
 
+      - name: go build (kernel module)
+        run: cd kernel && go build ./...
+
+      # The workspace resolves any workspace module without a require, so only
+      # GOWORK=off proves the kernel module, tests included, builds on its own
+      # go.mod with zero dependencies on other mecatl modules.
+      - name: Check the kernel module without the workspace
+        env:
+          GOFLAGS: -mod=readonly
+        run: task test:kernel-standalone
+
       - name: go build (public persistence modules)
         run: |
           (cd internal/adaptersupport && go build ./...)
@@ -1316,12 +1327,12 @@ jobs:
       - name: Mark the restored Go race cache
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true'
         run: sh .github/scripts/go-cache-trim.sh mark ~/.cache/go-build "$RUNNER_TEMP/go-cache-marker"
-      # dtogen's tests run offline `go` children (GOPROXY=off) that load engine
-      # packages, so engine's modules must be in the module cache even when the
-      # restored cache missed them (about 44 MB).
-      - name: Download engine modules for dtogen's offline builds
+      # dtogen's tests run offline `go` children (GOPROXY=off) that load kernel
+      # packages, so kernel's modules must be in the module cache even when the
+      # restored cache missed them.
+      - name: Download kernel modules for dtogen's offline builds
         if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.go_relevant == 'true' && startsWith(matrix.shard, 'dtogen')
-        working-directory: engine
+        working-directory: kernel
         run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
       # The infrastructure tests run on the `modules` shard, the one with the most slack.
       - name: Test workspace task infrastructure
@@ -1496,6 +1507,9 @@ jobs:
       # action above installed onto PATH.
       - name: golangci-lint (engine module)
         run: cd engine && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
+
+      - name: golangci-lint (kernel module)
+        run: cd kernel && golangci-lint run --config ../.golangci.yml --allow-parallel-runners --timeout=10m ./...
 
       - name: golangci-lint (public persistence modules)
         run: |
@@ -1824,6 +1838,13 @@ jobs:
         run: |
           set -o pipefail
           cd engine && govulncheck -format json ./... \
+            | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+
+      - name: govulncheck (kernel module — strict, no allowlist)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd kernel && GOWORK=off govulncheck -format json ./... \
             | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
 
       - name: govulncheck (agentdef module — strict, no allowlist)

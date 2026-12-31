@@ -28,7 +28,7 @@ ORDER = (
     "provider/openai", "provider/openaichat", "adapters", "serverkit",
 )
 # Never tagged here: root, runtime, test-only, and unpublished internal modules.
-CONSUMERS = (".", "environment/microvm", "integration/microvm")
+CONSUMERS = (".", "kernel", "environment/microvm", "integration/microvm")
 PREFIX = "github.com/stacklok/mecatl"
 REPOSITORY = "https://github.com/stacklok/mecatl.git"
 IMPORTS = {

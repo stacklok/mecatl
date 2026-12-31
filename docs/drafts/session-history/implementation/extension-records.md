@@ -17,8 +17,8 @@ The existing history envelope already carries `Kind`, `KindVersion`, and opaque
 `Payload` bytes, and preserves unknown kind/version pairs. Session decoding is
 stricter: it accepts a closed set of core kinds and one supported version. Those
 boundaries are implemented in
-[`history/format/record.go`](../../../../engine/kernel/history/format/record.go)
-and [`session/record.go`](../../../../engine/kernel/session/record.go).
+[`history/format/record.go`](../../../../kernel/history/format/record.go)
+and [`session/record.go`](../../../../kernel/session/record.go).
 Exposing extension records through session snapshots therefore requires an
 explicit session contract, not just a different memory layout.
 

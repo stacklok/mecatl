@@ -18,6 +18,8 @@ use ./serverkit
 
 use ./engine
 
+use ./kernel
+
 use ./authn/oidc
 
 use ./environment/microvm

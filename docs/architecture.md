@@ -69,6 +69,9 @@ on the Go toolchain version that `go.work` declares.
   outside host can embed the broker. It is published as an experimental module with no
   compatibility promise; see its
   [compatibility policy](../identitybroker/COMPATIBILITY.md).
+- **`kernel`** is the isolated pre-production kernel experiment. It is one unpublished
+  module (`kernel/`) that requires no other mecatl module, so it can be extracted and
+  versioned on its own. Production execution does not use it yet.
 
 ### How the direction is enforced
 
@@ -81,7 +84,8 @@ packages must be allowed in both:
   files.
 - **`engine/arch/layering_test.go`** checks the whole graph: no core package reaches an
   adapter, SDK, gRPC, or generated contract even transitively, imports follow the
-  tier table, and the core has no cycles.
+  tier table, and the core has no cycles. `kernel/arch` runs the equivalent checks for
+  the kernel module.
 
 `task test:engine-standalone` builds the engine with `GOWORK=off` to prove it needs
 nothing from the root module, `engine/arch/clock_test.go` rejects wall-clock reads in

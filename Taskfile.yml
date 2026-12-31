@@ -51,6 +51,7 @@ vars:
   GO_MODULES:
     - '.'
     - engine
+    - kernel
     - agentdef
     - internal/adaptersupport
     - contracts
@@ -84,8 +85,9 @@ vars:
   GORELEASER_VERSION: v2.16.0
   # -race needs cgo on Linux.
   RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
-  # Root-module packages that test:race:shard runs on CI runners of their own: each
-  # is one long test binary that would otherwise set the length of the whole suite.
+  # Module packages that test:race:shard runs on CI runners of their own: each is
+  # one long test binary that would otherwise set the length of the whole suite.
+  # RACE_SHARD_DTOGEN lives in the kernel module; the rest live in the root module.
   RACE_SHARD_DTOGEN: ./internal/dtogen
   RACE_SHARD_TUI: ./cmd/mecatui/ui
   RACE_SHARD_APP: ./internal/app
@@ -125,6 +127,8 @@ tasks:
       # engine/ is its own Go module (consumed via the committed go.work). Building
       # it here keeps the importable-core module compiling alongside the binaries.
       - cd engine && go build ./...
+      # kernel/ is the isolated pre-production kernel module (zero mecatl deps).
+      - cd kernel && go build ./...
       - cd internal/adaptersupport && go build ./...
       - cd contracts && go build ./...
       # The identity broker is its own module so the session server and outside
@@ -602,24 +606,24 @@ tasks:
     cmds:
       - task: 'test:_race-shard-{{.SHARD}}'
 
-  # TestTaskGenerationAndFreshness alone takes about a third of dtogen under -race.
+  # TestGenerationAndFreshness alone takes about a third of dtogen under -race.
   test:_race-shard-dtogen1:
     internal: true
     cmds:
       - task: test:_race-split
-        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '1', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+        vars: {MODULE: kernel, PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '1', PARTS: '3', SOLO: TestGenerationAndFreshness}
 
   test:_race-shard-dtogen2:
     internal: true
     cmds:
       - task: test:_race-split
-        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '2', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+        vars: {MODULE: kernel, PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '2', PARTS: '3', SOLO: TestGenerationAndFreshness}
 
   test:_race-shard-dtogen3:
     internal: true
     cmds:
       - task: test:_race-split
-        vars: {PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '3', PARTS: '3', SOLO: TestTaskGenerationAndFreshness}
+        vars: {MODULE: kernel, PACKAGE: '{{.RACE_SHARD_DTOGEN}}', PART: '3', PARTS: '3', SOLO: TestGenerationAndFreshness}
 
   test:_race-shard-tui1:
     internal: true
@@ -661,11 +665,12 @@ tasks:
   test:_race-shard-modules:
     internal: true
     vars:
-      MODULES: {ref: 'without .GO_MODULES "." "serverkit"'}
+      MODULES: {ref: 'without .GO_MODULES "." "serverkit" "kernel"'}
     deps:
       - for: {var: MODULES}
         task: test:_module
         vars: {MODULE: '{{.ITEM}}', RACE: '-race'}
+      - task: test:_race-kernel-rest
       - task: test:microvm-dev-tag
         vars: {RACE: '-race'}
 
@@ -684,10 +689,12 @@ tasks:
     requires:
       vars: [PACKAGE, PART, PARTS]
     vars:
+      MODULE: '{{default "." .MODULE}}'
       SOLO: '{{default "" .SOLO}}'
     cmds:
       - |
         set -eu -o pipefail
+        cd {{.MODULE | shellQuote}}
         names="$({{.RACE_CGO}} go test -mod=readonly -race -list '.*' {{.PACKAGE}} | grep -E '^(Test|Example|Fuzz)' | awk -v parts={{.PARTS}} -v part={{.PART}} -v solo={{.SOLO | shellQuote}} '
           solo == "" { if (NR % parts == part % parts) print; next }
           $0 == solo { found = 1; if (part == 1) print; next }
@@ -702,7 +709,19 @@ tasks:
     cmds:
       - |
         set -eu -o pipefail
-        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}} {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}} {{.RACE_SHARD_SERVER}})"
+        isolated="$(go list -mod=readonly {{.RACE_SHARD_TUI}} {{.RACE_SHARD_APP}} {{.RACE_SHARD_SERVER}})"
+        packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
+        # An empty list would make go test run only the current directory.
+        test -n "$packages"
+        {{.RACE_CGO}} go test -mod=readonly -timeout=20m -race $packages
+
+  test:_race-kernel-rest:
+    internal: true
+    cmds:
+      - |
+        set -eu -o pipefail
+        cd kernel
+        isolated="$(go list -mod=readonly {{.RACE_SHARD_DTOGEN}})"
         packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
         # An empty list would make go test run only the current directory.
         test -n "$packages"
@@ -894,6 +913,25 @@ tasks:
       - cd engine && GOWORK=off go build ./...
       - cd engine && GOWORK=off go test ./...
 
+  test:kernel-standalone:
+    desc: |
+      Prove the kernel module builds, vets, compiles ./internal/dtogen tests,
+      and runs all other kernel tests with NO workspace (GOWORK=off). Module-
+      graph isolation is enforced by internal/apicheck. CI's Build job runs it.
+    cmds:
+      - cd kernel && GOWORK=off go build ./...
+      - cd kernel && GOWORK=off go vet ./...
+      # Compile ./internal/dtogen tests standalone without running its ~150s
+      # subprocess suite inside CI's Build job (covered by dtogen1-3 shards).
+      - |
+        set -eu -o pipefail
+        cd kernel
+        GOWORK=off go test -run='^$' {{.RACE_SHARD_DTOGEN}}
+        isolated="$(GOWORK=off go list {{.RACE_SHARD_DTOGEN}})"
+        packages="$(GOWORK=off go list ./... | grep -vxF "$isolated")"
+        test -n "$packages"
+        GOWORK=off go test -count=1 $packages
+
   test:identitybroker-standalone:
     desc: |
       Prove the identity broker module builds, vets + tests with NO workspace
@@ -945,10 +983,10 @@ tasks:
 
   test:kernel:smoke:
     desc: |
-      Run the opt-in LIVE bounded kernel smoke test (provider/openai/kernel,
+      Run the opt-in LIVE bounded kernel smoke test (kernel/adapter/provider/openai,
       build tag kernel_live) against OpenRouter or OpenAI with a harmless mock
       tool. Costs a small amount of real API spend and requires network access;
-      NOT part of `task test`, `task test:provider-standalone`, or CI. Export
+      NOT part of `task test`, `task test:kernel-standalone`, or CI. Export
       OPENROUTER_API_KEY or OPENAI_API_KEY in your shell first.
     preconditions:
       - sh: test -n "$OPENROUTER_API_KEY" -o -n "$OPENAI_API_KEY"
@@ -956,15 +994,15 @@ tasks:
           Neither OPENROUTER_API_KEY nor OPENAI_API_KEY is set.
           Export one in your shell first, then re-run `task test:kernel:smoke`.
     cmds:
-      - cd provider/openai && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./kernel -run TestLiveSmoke
+      - cd kernel && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./adapter/provider/openai -run TestLiveSmoke
 
   test:kernel:smoke:anthropic:
     desc: |
-      Run the opt-in LIVE bounded kernel smoke test (provider/anthropic/kernel,
+      Run the opt-in LIVE bounded kernel smoke test (kernel/adapter/provider/anthropic,
       build tag kernel_live) against Anthropic and/or OpenRouter (or a custom
       Anthropic Messages endpoint) with a harmless mock tool. Costs a small
       amount of real API spend and requires network access; NOT part of
-      `task test`, `task test:provider-standalone`, or CI. Export
+      `task test`, `task test:kernel-standalone`, or CI. Export
       ANTHROPIC_API_KEY and/or OPENROUTER_API_KEY in your shell first; with
       both set, each runs as its own subtest. Set MECATL_KERNEL_LIVE_TARGET
       (anthropic, openrouter, or custom) to run one target; custom also needs
@@ -976,7 +1014,7 @@ tasks:
           None of ANTHROPIC_API_KEY, OPENROUTER_API_KEY, or MECATL_KERNEL_LIVE_API_KEY is set.
           Export one in your shell first, then re-run `task test:kernel:smoke:anthropic`.
     cmds:
-      - cd provider/anthropic && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./kernel -run TestLiveSmoke
+      - cd kernel && MECATL_KERNEL_LIVE=1 go test -tags kernel_live -count=1 -v -timeout 3m ./adapter/provider/anthropic -run TestLiveSmoke
 
   test:actions:
     desc: |
@@ -1428,6 +1466,10 @@ tasks:
       - go tool cover -func=coverage/engine.out
       - go tool cover -html=coverage/engine.out -o coverage/engine.html
       - 'echo "HTML engine coverage report: coverage/engine.html"'
+      - cd kernel && {{.RACE_CGO}} go test -race -coverprofile=../coverage/kernel.out -covermode=atomic ./...
+      - go tool cover -func=coverage/kernel.out
+      - go tool cover -html=coverage/kernel.out -o coverage/kernel.html
+      - 'echo "HTML kernel coverage report: coverage/kernel.html"'
       - cd authn/oidc && {{.RACE_CGO}} go test -race -coverprofile=../../coverage/authn-oidc.out -covermode=atomic ./...
       - go tool cover -func=coverage/authn-oidc.out
       - go tool cover -html=coverage/authn-oidc.out -o coverage/authn-oidc.html
@@ -1480,6 +1522,7 @@ tasks:
       # engine-local .golangci.yml) so the depguard layering allowlists stay the
       # single source of truth across the module boundary.
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
+      - 'cd kernel && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd internal/adaptersupport && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners ./...'
       - 'cd contracts && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
       - 'cd identitybroker && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners ./...'
@@ -1528,6 +1571,7 @@ tasks:
       # module boundary, so its scan is a second invocation against engine/go.mod.
       # No allowlist: the engine library's closure is clean and must stay clean.
       - cmd: set -o pipefail; cd engine && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
+      - cmd: set -o pipefail; cd kernel && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       - cmd: set -o pipefail; cd agentdef && go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -format json ./... | go run ../.github/scripts/govulncheck-gate.go # v1.8.0
       # contracts/ is the published module of the generated Harness API code; its own
       # grpc/protobuf/x/net pins, not the root's selected versions, are what outside clients get.
@@ -1559,6 +1603,7 @@ tasks:
     cmds:
       - '"$GOLANGCI_LINT" run --allow-parallel-runners --fix ./...'
       - 'cd engine && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
+      - 'cd kernel && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd agentdef && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd serverkit && "$GOLANGCI_LINT" run --config ../.golangci.yml --allow-parallel-runners --fix ./...'
       - 'cd authn/oidc && "$GOLANGCI_LINT" run --config ../../.golangci.yml --allow-parallel-runners --fix ./...'
@@ -1673,12 +1718,12 @@ tasks:
     # Isolate the generator from the workspace to keep DTO output deterministic.
     desc: Regenerate isolated kernel DTO operations
     cmds:
-      - GOWORK=off go run ./internal/dtogen/cmd/dtogen -repo .
+      - cd kernel && GOWORK=off go run ./internal/dtogen/cmd/dtogen -repo .
 
   generate:data:check:
     desc: Check DTO artifact inventory and bytes without modifying generated files
     cmds:
-      - GOWORK=off go run ./internal/dtogen/cmd/dtogen -repo . -check
+      - cd kernel && GOWORK=off go run ./internal/dtogen/cmd/dtogen -repo . -check
 
   generate:
     desc: Regenerate contracts, DTO operations and configuration reference

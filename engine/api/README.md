@@ -2,8 +2,8 @@
 
 The `*.txt` files in this directory are the committed, human-readable text
 snapshots of the engine module's **public API surface** — the exported
-identifiers of the seven COMPATIBILITY-COMMITTED core packages
-(`session`, `governance`, `tool`, `prompt`, `port`, `team`, `agent`).
+identifiers of the eight COMPATIBILITY-COMMITTED core packages
+(`session`, `governance`, `learning`, `tool`, `prompt`, `port`, `team`, `agent`).
 
 They exist so external consumers can read the surface they depend on, and so a
 change to that surface is impossible to land unnoticed: the `api-compat` gate
