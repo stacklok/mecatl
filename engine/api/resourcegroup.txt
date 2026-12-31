@@ -14,6 +14,7 @@
     method func (*Manager).Shutdown(ctx context.Context) error
     method func (ManagerConfig).Validate() error
 func Create[T Resource](ctx context.Context, g *Group, id id.ID, fn func(h *Handle) (T, error)) (T, error)
+func Get[T Resource](g *Group, id id.ID) (T, bool, error)
 func Load[T Resource](ctx context.Context, g *Group, id id.ID, fn func(h *Handle) (T, error)) (T, error)
 func NewManager(cfg ManagerConfig) (*Manager, error)
 type Clock interface{Now() time.Time; Wait(ctx context.Context, until time.Time) error}

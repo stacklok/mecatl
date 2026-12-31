@@ -227,6 +227,49 @@ func TestBytesCopyPreservesNilAndEmpty(t *testing.T) {
 	}
 }
 
+func TestBytesEqual(t *testing.T) {
+	var zero views.Bytes
+	nilView := views.BorrowBytes(nil)
+	emptyView := views.BorrowBytes([]byte{})
+	abc1 := views.BorrowBytes([]byte("abc"))
+	abc2 := views.BorrowBytes([]byte{'a', 'b', 'c'})
+	abd := views.BorrowBytes([]byte("abd"))
+	ab := views.BorrowBytes([]byte("ab"))
+
+	tests := []struct {
+		name string
+		a, b views.Bytes
+		want bool
+	}{
+		{name: "zero equals zero", a: zero, b: zero, want: true},
+		{name: "zero equals nil", a: zero, b: nilView, want: true},
+		{name: "zero equals empty", a: zero, b: emptyView, want: true},
+		{name: "nil equals empty", a: nilView, b: emptyView, want: true},
+		{name: "empty equals zero", a: emptyView, b: zero, want: true},
+		{name: "identical content different backing", a: abc1, b: abc2, want: true},
+		{name: "different byte", a: abc1, b: abd, want: false},
+		{name: "different length", a: abc1, b: ab, want: false},
+		{name: "empty vs nonempty", a: emptyView, b: ab, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.a.Equal(tc.b); got != tc.want {
+				t.Errorf("Equal() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	raw := []byte("abc")
+	allocs := testing.AllocsPerRun(100, func() {
+		if !abc1.Equal(views.BorrowBytes(raw)) {
+			t.Fatal("expected equal")
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("Equal() allocs = %v, want 0", allocs)
+	}
+}
+
 var benchmarkItemView testItemView
 var benchmarkItemSum int
 var benchmarkBytesIterator iter.Seq2[int, byte]

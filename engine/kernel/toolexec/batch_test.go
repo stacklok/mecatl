@@ -354,6 +354,14 @@ func TestBatchMixedWavesBarriersAndArgumentClassification(t *testing.T) {
 		return toolexec.ConcurrencySerial
 	}
 	exec.prepare = func(_ context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
+		// Prepare receives the class Classify scheduled the call under.
+		wantClass := toolexec.ConcurrencySerial
+		if in.Call.ID() != c[2] && in.Call.ID() != c[5] {
+			wantClass = toolexec.ConcurrencyParallelRead
+		}
+		if in.Concurrency != wantClass {
+			t.Errorf("call %v PrepareInput.Concurrency = %v, want %v", in.Call.ID(), in.Concurrency, wantClass)
+		}
 		switch in.Call.ID() {
 		case c[2]: // M3 must see R1 and R2 settled and zero active workers
 			if active.Load() != 0 {

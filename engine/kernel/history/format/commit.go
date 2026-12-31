@@ -46,10 +46,8 @@ func (c Commit) Validate() error {
 	if err := c.validateCBOR(); err != nil {
 		return err
 	}
-	if c.HistoryID != nil {
-		if _, err := resourceid.Parse(c.HistoryID.String()); err != nil {
-			return errors.New("invalid history ID")
-		}
+	if c.HistoryID != nil && !c.HistoryID.Valid() {
+		return errors.New("invalid history ID")
 	}
 	if c.Parent != nil {
 		binary := c.Parent.Binary()

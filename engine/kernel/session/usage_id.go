@@ -37,7 +37,7 @@ func NewUsageID(sessionID sessionid.SessionID, component uint64) (UsageID, error
 
 // Validate checks structural validity without mutation or Session lookup.
 func (v UsageID) Validate() error {
-	if _, err := sessionid.ParseSessionID(v.sessionID.String()); err != nil {
+	if !v.sessionID.Valid() {
 		return errors.New("invalid usage session ID")
 	}
 	if v.usageOrdinal == 0 {

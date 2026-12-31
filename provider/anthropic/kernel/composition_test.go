@@ -370,7 +370,7 @@ func newCompositionEnv(ctx context.Context, t *testing.T) *compositionEnv {
 // instructions authored before any run.
 func (env *compositionEnv) newRuntime(ctx context.Context, t *testing.T, inv modelexec.Invoker, exec toolexec.Executor, binding session.ModelBinding, tools []session.ToolDefinition) (*sessionruntime.SessionRuntime, sessionid.SessionID) {
 	t.Helper()
-	rt, sid, err := sessionruntime.Create(ctx, env.group, sessionruntime.Config{
+	rt, sid, err := sessionruntime.Create(ctx, env.group, sessionruntime.StaticConfig(sessionruntime.Config{
 		Session:           session.Config{Policy: env.sessPolicy, InstanceID: 1},
 		History:           env.histPolicy,
 		Clock:             wallClock{},
@@ -378,7 +378,7 @@ func (env *compositionEnv) newRuntime(ctx context.Context, t *testing.T, inv mod
 		SettlementTimeout: 5 * time.Second,
 		Invoker:           inv,
 		ToolExecutor:      exec,
-	})
+	}))
 	if err != nil {
 		t.Fatalf("sessionruntime.Create: %v", err)
 	}
@@ -814,7 +814,7 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("coldMgr.Load: %v", err)
 		}
-		coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.Config{
+		coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.StaticConfig(sessionruntime.Config{
 			Session:           session.Config{Policy: env.sessPolicy, InstanceID: 2},
 			History:           env.histPolicy,
 			Clock:             wallClock{},
@@ -822,7 +822,7 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 			SettlementTimeout: 5 * time.Second,
 			Invoker:           coldInv,
 			ToolExecutor:      coldExec,
-		})
+		}))
 		if err != nil {
 			t.Fatalf("sessionruntime.Load: %v", err)
 		}

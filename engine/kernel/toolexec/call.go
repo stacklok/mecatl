@@ -116,7 +116,12 @@ func (c *Call) Execute(opCtx context.Context) (Result, error) {
 		return c.finish(err)
 	}
 	c.invPrevHead = snap.Head()
-	prep, err := c.exec.Prepare(opCtx, PrepareInput{Call: requested, Snapshot: snap, Limits: c.limits})
+	prep, err := c.exec.Prepare(opCtx, PrepareInput{
+		Call:        requested,
+		Snapshot:    snap,
+		Limits:      c.limits,
+		Concurrency: ConcurrencySerial,
+	})
 	if err != nil {
 		if ctxErr := opCtx.Err(); ctxErr != nil {
 			return c.finish(ctxErr)

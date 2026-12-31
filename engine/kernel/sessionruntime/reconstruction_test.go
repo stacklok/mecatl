@@ -129,7 +129,7 @@ func coldLoadRuntime(t *testing.T, h *host, store *storage, sid sessionid.Sessio
 	cfg.ToolExecutor = exec
 	cfg.Session.InstanceID = 99
 	before := store.appends.Load()
-	rt, err := sessionruntime.Load(ctx, g, sid, cfg)
+	rt, err := sessionruntime.Load(ctx, g, sid, sessionruntime.StaticConfig(cfg))
 	if err != nil {
 		t.Fatalf("cold sessionruntime.Load(%v) = %v", sid, err)
 	}

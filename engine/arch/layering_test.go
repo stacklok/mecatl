@@ -198,6 +198,19 @@ var coreImportRules = []coreImportRule{
 		desc: "session runtime may import codec, history, passive Session, request construction and its format, the session gate, model and tool execution, generic residency, identity leaves, and internal summary formatting, never adapters, provider SDKs or legacy aggregate",
 	},
 	{
+		pkg: modulePrefix + "engine/kernel/toolcatalog",
+		allowedCore: map[string]bool{
+			modulePrefix + "engine/kernel/codec":          true,
+			modulePrefix + "engine/kernel/session":        true,
+			modulePrefix + "engine/kernel/session/id":     true,
+			modulePrefix + "engine/kernel/toolexec":       true,
+			modulePrefix + "engine/kernel/sessionruntime": true,
+			modulePrefix + "engine/kernel/views":          true,
+		},
+		allowedExternal: map[string]bool{},
+		desc:            "tool catalog may import only codec, views, passive Session and its identity, tool execution, session runtime authoring/turn-prepare contracts, and stdlib, never history, residency, adapters, or legacy tool catalog",
+	},
+	{
 		pkg: modulePrefix + "engine/kernel/sessiondebug",
 		allowedCore: map[string]bool{
 			modulePrefix + "engine/kernel/internal/summaryfmt": true,

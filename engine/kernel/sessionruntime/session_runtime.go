@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/stacklok/mecatl/engine/kernel/history"
 	"github.com/stacklok/mecatl/engine/kernel/resourcegroup"
@@ -16,8 +17,8 @@ import (
 var _ resourcegroup.Resource = (*SessionRuntime)(nil)
 
 // SessionRuntime is the live execution owner of one Session under a hosting
-// group. Obtain it from Create or Load; zero is unusable and it must not be
-// copied after use. It is safe for concurrent use.
+// group. Obtain it from Create, Load, or Get; zero is unusable and it must not
+// be copied after use. It is safe for concurrent use.
 //
 // Callers observe immutable snapshots rather than the mutable aggregate or raw
 // storage, and different member runtimes progress concurrently. A runtime lives
@@ -97,26 +98,34 @@ func (r *SessionRuntime) SessionID() sessionid.SessionID {
 func (r *SessionRuntime) ID() sessionid.SessionID { return r.SessionID() }
 
 // Create allocates a new Session in g, commits its creation record, and returns
-// the live runtime with its SessionID. Group, config, and ctx are validated
-// before ID allocation (returning a zero ID on failure); afterward the
-// allocated nonzero ID is returned even on error, proving neither acceptance
-// nor membership. A failed or uncertain root commit can orphan accepted
-// history. ctx cancels only this caller's wait; the root append is bounded by
+// the live runtime with its SessionID. Group, fn, and ctx are validated before
+// ID allocation, and a failure there, or an fn or Config.Validate error this
+// call observes (see ConfigFunc), returns a zero ID. Otherwise the allocated
+// nonzero ID is returned even on error, proving neither acceptance nor
+// membership. A failed or uncertain root commit can orphan accepted history.
+// ctx cancels only this caller's wait; the root append is bounded by
 // Config.CommitTimeout and stays single-attempt even when Config.CommitRetry is
-// enabled. Returns resourcegroup.ErrInvalid for a nil/zero g, or errors from
-// cfg.Validate, resourcegroup.Create, and the root commit.
-func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRuntime, sessionid.SessionID, error) {
-	if !validGroup(g) {
+// enabled. Returns resourcegroup.ErrInvalid for a nil/zero g or nil fn, or
+// errors from fn, Config.Validate, resourcegroup.Create, and the root commit.
+func Create(ctx context.Context, g *resourcegroup.Group, fn ConfigFunc) (*SessionRuntime, sessionid.SessionID, error) {
+	if !validGroup(g) || fn == nil {
 		return nil, sessionid.SessionID{}, resourcegroup.ErrInvalid
-	}
-	if err := cfg.Validate(); err != nil {
-		return nil, sessionid.SessionID{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, sessionid.SessionID{}, err
 	}
 	id := sessionid.NewSessionID()
+	var configFailed atomic.Bool
 	rt, err := resourcegroup.Create(ctx, g, id.ResourceID(), func(h *resourcegroup.Handle) (*SessionRuntime, error) {
+		cfg, err := fn(h.Context(), id)
+		if err != nil {
+			configFailed.Store(true)
+			return nil, err
+		}
+		if err := cfg.Validate(); err != nil {
+			configFailed.Store(true)
+			return nil, err
+		}
 		hist, err := history.New(h.Backend(), cfg.History)
 		if err != nil {
 			return nil, err
@@ -138,33 +147,38 @@ func Create(ctx context.Context, g *resourcegroup.Group, cfg Config) (*SessionRu
 		}
 		return rt, nil
 	})
+	if err != nil && configFailed.Load() {
+		return nil, sessionid.SessionID{}, err
+	}
 	return rt, id, err
 }
 
 // Load returns the runtime for existing Session id in g, replaying its History
 // if it is not resident. Concurrent Loads share one construction. A resident
-// runtime is returned as is, without applying cfg, including its Invoker. An
-// unknown id returns an error matching history.ErrNotFound; an id indexed to a
-// different group returns the backend's non-member error
-// (groupstorage.ErrNotMember). A nil or zero g, or a zero or malformed id,
-// returns resourcegroup.ErrInvalid; invalid cfg returns its validation error;
-// all are checked before any lookup. ctx cancels only this caller's wait.
+// runtime is returned as is without calling fn (see ConfigFunc). An unknown id
+// returns an error matching history.ErrNotFound; an id indexed to a different
+// group returns the backend's non-member error (groupstorage.ErrNotMember). A
+// nil or zero g, a zero or malformed id, or a nil fn returns
+// resourcegroup.ErrInvalid before any lookup; errors from fn and
+// Config.Validate propagate from cold construction. ctx cancels only this
+// caller's wait.
 //
 // Loading never starts, resumes, or closes a run. If accepted history holds an
 // active run, ActiveRun reports none and StartRun fails with
 // session.ErrTransition until the caller explicitly closes it out with
 // CloseInterruptedRun.
-func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, cfg Config) (*SessionRuntime, error) {
-	if !validGroup(g) {
+func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, fn ConfigFunc) (*SessionRuntime, error) {
+	if !validGroup(g) || fn == nil || !id.Valid() {
 		return nil, resourcegroup.ErrInvalid
-	}
-	if _, err := sessionid.ParseSessionID(id.String()); err != nil {
-		return nil, resourcegroup.ErrInvalid
-	}
-	if err := cfg.Validate(); err != nil {
-		return nil, err
 	}
 	return resourcegroup.Load(ctx, g, id.ResourceID(), func(h *resourcegroup.Handle) (*SessionRuntime, error) {
+		cfg, err := fn(h.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		if err := cfg.Validate(); err != nil {
+			return nil, err
+		}
 		hist, err := history.New(h.Backend(), cfg.History)
 		if err != nil {
 			return nil, err
@@ -175,6 +189,17 @@ func Load(ctx context.Context, g *resourcegroup.Group, id sessionid.SessionID, c
 		}
 		return newRuntime(h, id, cfg, hist, sess)
 	})
+}
+
+// Get returns the currently resident runtime for Session id in g without
+// triggering cold loading or storage I/O. It returns (nil, false, nil) when
+// absent or still constructing, resourcegroup.ErrInvalid on a nil/zero g or
+// zero/malformed id, and otherwise the errors of resourcegroup.Get.
+func Get(g *resourcegroup.Group, id sessionid.SessionID) (*SessionRuntime, bool, error) {
+	if !validGroup(g) || !id.Valid() {
+		return nil, false, resourcegroup.ErrInvalid
+	}
+	return resourcegroup.Get[*SessionRuntime](g, id.ResourceID())
 }
 
 // Snapshot returns the latest locally applied accepted state without waiting

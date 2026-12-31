@@ -114,7 +114,7 @@ type sessionState struct {
 
 // validateSessionID checks the Session-owned identity grammar, including its kind.
 func validateSessionID(id sessionid.SessionID) error {
-	if _, err := sessionid.ParseSessionID(id.String()); err != nil {
+	if !id.Valid() {
 		return errors.New("invalid session history ID")
 	}
 	return nil

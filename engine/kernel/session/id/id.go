@@ -47,6 +47,12 @@ func (v SessionID) ResourceID() resourceid.ID { return v.value }
 // String returns the full identity, or an empty string for zero.
 func (v SessionID) String() string { return v.value.String() }
 
+// Valid reports whether v is a well-formed Session-kind identity. It is false
+// for the zero SessionID and does not allocate.
+func (v SessionID) Valid() bool {
+	return v.value.Valid() && v.value.Kind() == sessionKind
+}
+
 // --- Package-internal caller surface ---
 
 // validateCBOR checks the domain kind after the child validates resource syntax.

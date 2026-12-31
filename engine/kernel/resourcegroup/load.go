@@ -48,6 +48,36 @@ func Create[T Resource](ctx context.Context, g *Group, id engineid.ID, fn func(h
 	return awaitResource[T](ctx, f)
 }
 
+// Get returns the currently resident resource id in g without triggering cold
+// construction. Returns (res, true, nil) when resident, (zero, false, nil) when
+// absent or still constructing, ErrGroupShuttingDown if g is shutting down,
+// ErrInvalid on nil/zero g or zero id, and ErrResourceTypeMismatch if the
+// resident resource has another concrete type.
+func Get[T Resource](g *Group, id engineid.ID) (T, bool, error) {
+	var zero T
+	if g == nil || g.manager == nil || id == (engineid.ID{}) {
+		return zero, false, ErrInvalid
+	}
+	g.mu.Lock()
+	if g.shuttingDown {
+		g.mu.Unlock()
+		return zero, false, ErrGroupShuttingDown
+	}
+	var res Resource
+	if slot := g.resources[id]; slot != nil {
+		res = slot.resident
+	}
+	g.mu.Unlock()
+	if res == nil {
+		return zero, false, nil
+	}
+	typed, err := asResource[T](res)
+	if err != nil {
+		return zero, false, err
+	}
+	return typed, true, nil
+}
+
 // --- Package-internal caller surface ---
 
 // resourceSlot is one resource ID's entry in Group.resources: exactly one of

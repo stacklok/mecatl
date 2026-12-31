@@ -20,15 +20,15 @@ func TestConcurrencyZeroAndString(t *testing.T) {
 }
 
 func TestConcurrencyValid(t *testing.T) {
-	if !ConcurrencySerial.valid() {
-		t.Error("ConcurrencySerial.valid() = false, want true")
+	if !ConcurrencySerial.Valid() {
+		t.Error("ConcurrencySerial.Valid() = false, want true")
 	}
-	if !ConcurrencyParallelRead.valid() {
-		t.Error("ConcurrencyParallelRead.valid() = false, want true")
+	if !ConcurrencyParallelRead.Valid() {
+		t.Error("ConcurrencyParallelRead.Valid() = false, want true")
 	}
 	for _, invalid := range []Concurrency{-1, 2, 99} {
-		if invalid.valid() {
-			t.Errorf("Concurrency(%d).valid() = true, want false", int(invalid))
+		if invalid.Valid() {
+			t.Errorf("Concurrency(%d).Valid() = true, want false", int(invalid))
 		}
 	}
 }

@@ -197,9 +197,10 @@ func (b *Batch) Execute(opCtx context.Context) (BatchResult, error) {
 		b.calls[i].view = views[i]
 		ordinals[i] = b.calls[i].id.RequestRelative()
 		cls := b.exec.Classify(ClassifyInput{Call: views[i]})
-		if !cls.valid() {
+		if !cls.Valid() {
 			return b.finish(ErrCaptureFailed)
 		}
+		b.calls[i].class = cls
 		classes[i] = cls
 	}
 	b.waves = partitionWaves(classes, ordinals)
@@ -304,6 +305,7 @@ const (
 type batchCall struct {
 	id          session.RequestedCallID
 	view        session.RequestedCallView
+	class       Concurrency
 	state       callState
 	invPrevHead history.CommitRef
 	invHead     history.CommitRef
@@ -738,9 +740,10 @@ func (b *Batch) launchCall(opCtx context.Context, idx int) (paused bool, pauseEr
 	b.calls[idx].invPrevHead = snap.Head()
 
 	prep, err := b.exec.Prepare(b.waveCtx, PrepareInput{
-		Call:     b.calls[idx].view,
-		Snapshot: snap,
-		Limits:   b.limits,
+		Call:        b.calls[idx].view,
+		Snapshot:    snap,
+		Limits:      b.limits,
+		Concurrency: b.calls[idx].class,
 	})
 	b.nextLaunch = idx + 1
 	if err != nil {

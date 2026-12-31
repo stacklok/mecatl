@@ -200,7 +200,7 @@ func TestRunRequestCommitPreAppendFailureLeavesNoRun(t *testing.T) {
 			p := newPrepared(t, inv, nil)
 			if tc.unbound {
 				// A fresh Session without ModelBinding cannot construct a request.
-				rt, sid, err := sessionruntime.Create(context.Background(), p.g, p.config())
+				rt, sid, err := sessionruntime.Create(context.Background(), p.g, sessionruntime.StaticConfig(p.config()))
 				if err != nil {
 					t.Fatal(err)
 				}

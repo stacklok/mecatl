@@ -1,6 +1,7 @@
     method func (Bytes).All() iter.Seq2[int, byte]
     method func (Bytes).At(index int) byte
     method func (Bytes).Copy() []byte
+    method func (Bytes).Equal(other Bytes) bool
     method func (Bytes).Len() int
     method func (MapView[K, T, V]).All() iter.Seq2[K, V]
     method func (MapView[K, T, V]).Get(key K) (V, bool)

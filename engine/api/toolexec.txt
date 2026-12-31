@@ -6,6 +6,7 @@
     method func (*Call).Execute(opCtx context.Context) (Result, error)
     method func (*Call).RetryCommit(opCtx context.Context) (Result, error)
     method func (Concurrency).String() string
+    method func (Concurrency).Valid() bool
     method func (DispositionKind).String() string
     method func (Stage).String() string
 const ConcurrencyParallelRead Concurrency = 1
@@ -36,7 +37,7 @@ type Executor interface{Classify(in ClassifyInput) Concurrency; Execute(ctx cont
 type Observer struct{OnStage func(Stage)}
 type Outcome = session.ToolDisposition
 type Preparation struct{Invocation *session.ToolInvocation; NotInvoked *session.ToolDisposition}
-type PrepareInput struct{Call session.RequestedCallView; Snapshot session.Snapshot; Limits codec.Limits}
+type PrepareInput struct{Call session.RequestedCallView; Snapshot session.Snapshot; Limits codec.Limits; Concurrency Concurrency}
 type Result struct{Stage Stage; CallID session.RequestedCallID; InvocationCommit session.CommitResult; Invoked bool; DispositionKind DispositionKind; DispositionCommit session.CommitResult}
 type Stage int
 type StepInput struct{CallID session.RequestedCallID; Prerequisites []session.RequestedCallID; Limits codec.Limits; Observer Observer}

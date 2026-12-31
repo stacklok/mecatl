@@ -38,6 +38,11 @@ func (c Concurrency) String() string {
 	return "Concurrency(" + strconv.Itoa(int(c)) + ")"
 }
 
+// Valid reports whether c is a defined Concurrency value.
+func (c Concurrency) Valid() bool {
+	return c == ConcurrencySerial || c == ConcurrencyParallelRead
+}
+
 // Outcome is a terminal tool disposition returned by Executor.Execute. It must
 // carry exactly one of Returned, NotInvoked, or Indeterminate, and its
 // authoring RunID, RequestID, and CallID must be zero; the driver (Call or
@@ -86,11 +91,10 @@ type Executor interface {
 	// ToolNotInvokedInfrastructureFailed; an error after ctx ends commits
 	// nothing.
 	//
-	// Because Executor.Classify is the sole scheduling seam and Preparation
-	// carries no concurrency class, Prepare must not rewrite a
-	// ConcurrencyParallelRead call into an effective mutation or serial barrier;
-	// implementations must reject any classification-escalating rewrite as
-	// NotInvoked.
+	// Prepare receives the scheduled class in PrepareInput.Concurrency and
+	// cannot change it: implementations must reject, as NotInvoked, any rewrite
+	// that escalates a ConcurrencyParallelRead call into an effective mutation
+	// or serial barrier.
 	Prepare(ctx context.Context, in PrepareInput) (Preparation, error)
 
 	// Execute runs the accepted effective invocation at most once after final
@@ -133,6 +137,10 @@ type PrepareInput struct {
 	Snapshot session.Snapshot
 	// Limits is a copy of the Call or Batch's payload limits.
 	Limits codec.Limits
+	// Concurrency is the class the call is scheduled under: Batch passes the
+	// value Classify returned; Call never classifies and passes
+	// ConcurrencySerial.
+	Concurrency Concurrency
 }
 
 // ExecuteInput is the immutable input to Executor.Execute.
@@ -159,11 +167,6 @@ type Preparation struct {
 }
 
 // --- Package-internal caller surface ---
-
-// valid reports whether c is a defined Concurrency value.
-func (c Concurrency) valid() bool {
-	return c == ConcurrencySerial || c == ConcurrencyParallelRead
-}
 
 // valid reports whether p has exactly one branch obeying its authoring
 // contract. Payload validity is left to Session authoring.

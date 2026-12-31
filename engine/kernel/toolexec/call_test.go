@@ -122,7 +122,7 @@ func TestExecuteReturnedEffectiveIntent(t *testing.T) {
 			wantOut := out.Clone()
 			exec := &executor{
 				prepare: func(_ context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
-					if in.Call.Name() != "write" || !bytes.Equal(in.Call.Arguments().Copy(), []byte(`{"path":"b","text":"hi"}`)) || in.Limits != commitLimits() || in.Snapshot.Head() == (history.CommitRef{}) {
+					if in.Call.Name() != "write" || !bytes.Equal(in.Call.Arguments().Copy(), []byte(`{"path":"b","text":"hi"}`)) || in.Limits != commitLimits() || in.Snapshot.Head() == (history.CommitRef{}) || in.Concurrency != toolexec.ConcurrencySerial {
 						t.Errorf("PrepareInput = %+v", in)
 					}
 					return toolexec.Preparation{Invocation: inv}, nil

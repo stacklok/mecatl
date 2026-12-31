@@ -35,11 +35,8 @@ type ID struct {
 	value string `cbor:",value" cborlimit:"bytes=25"` //nolint:revive // dtogen's explicit transparent representation, not a standard CBOR tag option.
 }
 
-// validateCBOR uses the parser as the authority for persisted ID validity.
-func (v ID) validateCBOR() error {
-	_, err := Parse(v.value)
-	return err
-}
+// validateCBOR uses the shared syntax check as the authority for persisted ID validity.
+func (v ID) validateCBOR() error { return checkSyntax(v.value) }
 
 // New generates an ID of the given kind using secure, unbiased randomness.
 // It panics for a malformed kind or if secure randomness is unavailable.
@@ -73,18 +70,36 @@ func newID(kind Kind, source io.Reader) (ID, error) {
 
 // Parse validates a full ID without trimming, case folding, or abbreviation.
 func Parse(s string) (ID, error) {
+	if err := checkSyntax(s); err != nil {
+		return ID{}, err
+	}
+	return ID{value: s}, nil
+}
+
+// Valid reports whether v holds a syntactically valid ID, without allocating.
+// It is false for the zero ID. Typed identity packages additionally check kind.
+func (v ID) Valid() bool { return checkSyntax(v.value) == nil }
+
+var (
+	errLength    = errors.New("invalid ID length")
+	errKind      = errors.New("invalid ID kind")
+	errCharacter = errors.New("invalid ID character")
+)
+
+// checkSyntax is the single syntax authority for Parse, Valid, and CBOR validation.
+func checkSyntax(s string) error {
 	if len(s) != kindLen+bodyLen {
-		return ID{}, errors.New("invalid ID length")
+		return errLength
 	}
 	if !validKind(Kind(s[:kindLen])) {
-		return ID{}, errors.New("invalid ID kind")
+		return errKind
 	}
 	for i := kindLen; i < len(s); i++ {
 		if !strings.ContainsRune(alphabet, rune(s[i])) {
-			return ID{}, errors.New("invalid ID character")
+			return errCharacter
 		}
 	}
-	return ID{value: s}, nil
+	return nil
 }
 
 // validKind enforces prefix syntax independently of any domain's vocabulary.
