@@ -31,6 +31,8 @@ github.com/stacklok/mecatl/engine v0.21.0 h1:h52sxY81o/mqvoMxCL98J89GC+Oti4HnyYW
 github.com/stacklok/mecatl/engine v0.21.0/go.mod h1:khTK5CA8KBfahsn9fVoGYx/hL2h02iYorCReOyiH6mI=
 github.com/stacklok/toolhive-core v0.0.65 h1:aT8INRfSpzz6uA6nW1g6fy/oj2gJ+uhiTegz5BPSybQ=
 github.com/stacklok/toolhive-core v0.0.65/go.mod h1:Qp6UhodFK4qwBaUKnuUsElsXXxZb8Lk7vYTOUMe8Kj0=
+github.com/stacklok/toolhive-core v0.0.70 h1:wqXguTa9eoR9IcusQ6RKN5R4jlWOIamqpTv6Tz7J7i8=
+github.com/stacklok/toolhive-core v0.0.70/go.mod h1:1kFQzBtmxZdqlQW9p4q8Bi0ZJCl86xDw2gEeIElXJNY=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/testify v1.7.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
