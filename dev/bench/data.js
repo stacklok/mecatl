@@ -494400,6 +494400,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798669742727,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd3af7c28f574f461d0d2ea32042da0ddb3e0623",
+          "message": "feat(kernel): add toolcatalog coordinator and composite toolexec.Executor (#3475) (#3485)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T09:00:54-08:00",
+          "tree_id": "e59559908c67c9ac14291115757950c0a0d5d93c",
+          "url": "https://github.com/stacklok/mecatl/commit/bd3af7c28f574f461d0d2ea32042da0ddb3e0623"
+        },
+        "date": 1798737322944,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -711928,6 +711962,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798737316547,
+  "lastUpdate": 1798737324083,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
