@@ -37,6 +37,11 @@ var (
 	ErrBackendConflict = credentialbackend.ErrBackendConflict
 	// ErrSecretServiceDetection aliases credentialbackend.ErrSecretServiceDetection.
 	ErrSecretServiceDetection = credentialbackend.ErrSecretServiceDetection
+
+	// ErrRefusedRequest reports a request the policy refused to authorize.
+	ErrRefusedRequest = errors.New("chatgpt: refused endpoint override")
+	// ErrRedirectRefused reports an upstream redirect the policy refused to follow.
+	ErrRedirectRefused = errors.New("chatgpt: redirect refused")
 )
 
 // WarningKind is the closed vocabulary of non-fatal conditions reported

@@ -51,7 +51,7 @@ func providerStatusProto(reg *providerRegistry, view *discoverySnapshot) []*meca
 	for pid, state := range view.providers {
 		entry, available := reg.Lookup(pid)
 		_, unavailableNative := reg.unavailableNative[pid]
-		if !unavailableNative && (!available || (!entry.intentDriven && pid != providerOpenAICodex && entry.defaultModel == "")) {
+		if !unavailableNative && (!available || (!entry.intentDriven && !entry.entitledInventory && entry.defaultModel == "")) {
 			continue
 		}
 		if state.outcome.State == "" {
@@ -74,7 +74,7 @@ func (r *providerRegistry) healDefaultModelCandidate(pid string, view *discovery
 		return nil
 	}
 	entry, ok := r.Lookup(pid)
-	if !ok || (!entry.intentDriven && pid != providerOpenAICodex) {
+	if !ok || (!entry.intentDriven && !entry.entitledInventory) {
 		return nil
 	}
 	models := view.providers[pid].observations

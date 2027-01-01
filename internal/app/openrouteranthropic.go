@@ -56,10 +56,10 @@ func isOpenRouterAnthropicModel(id string) bool {
 //   - Anthropic Messages — true. cache_control is native to the protocol and the
 //     adapter emits it on every endpoint.
 //   - OpenAI Responses — true. The adapter arms the protocol-native
-//     prompt_cache_breakpoint on every endpoint, dialect or no dialect. The
-//     canonical OpenAI endpoint gates the marker on the model, but implicit
-//     caching covers the pre-breakpoint models there anyway, so the answer is
-//     still yes.
+//     prompt_cache_breakpoint on every endpoint, dialect or no dialect (the
+//     canonical OpenAI endpoint gates the marker on the model, with implicit
+//     caching covering earlier models). FALSE only for an entry built with
+//     promptCacheBreakpointsDisabled and no dialect (chatgpt).
 //   - OpenAI Chat Completions — true ONLY under the canonical-OpenAI dialect,
 //     where the endpoint caches IMPLICITLY with nothing sent. openaichat has no
 //     breakpoint mechanism, so for every other Chat Completions endpoint —
@@ -67,12 +67,9 @@ func isOpenRouterAnthropicModel(id string) bool {
 //     today — mecatl sends no cache ask whatsoever and this is honestly FALSE.
 //
 // --no-prompt-cache forces false regardless, and an unregistered provider is
-// false because nothing will run there.
-//
-// The signal has no "this endpoint emits nothing" case for Responses, because
-// the breakpoint is armed on every Responses endpoint. It reports only
-// whether mecatl asks for caching at all. Whether a given upstream HONOURS the
-// ask is not statically knowable, and this must not pretend otherwise.
+// false because nothing will run there. This reports only whether mecatl asks
+// for caching at all; whether an upstream HONOURS the ask is not statically
+// knowable, and this must not pretend otherwise.
 func promptCachedFor(reg *providerRegistry, cfg Config, providerID string, _ string) bool {
 	if cfg.PromptCacheDisabled {
 		return false
@@ -84,7 +81,8 @@ func promptCachedFor(reg *providerRegistry, cfg Config, providerID string, _ str
 	if entry.protocol == protocolOpenAIChatCompletions {
 		return openaichatCacheDialectFor(providerID, entry.baseURL, cfg) == openaichat.CacheDialectOpenAI
 	}
-	return true
+	// Responses without breakpoints or dialect sends no ask (see above).
+	return !entry.promptCacheBreakpointsDisabled || cacheDialectFor(providerID, entry.baseURL, cfg) != openai.CacheDialectNone
 }
 
 // promptCacheSource labels WHERE a provider's resolved cache posture came from,
@@ -110,7 +108,11 @@ func promptCacheSource(reg *providerRegistry, cfg Config, providerID string) str
 		}
 		return "none: chat completions has no cache breakpoint and this endpoint has no dialect"
 	}
-	switch cacheDialectFor(providerID, entry.baseURL, cfg) {
+	dialect := cacheDialectFor(providerID, entry.baseURL, cfg)
+	if entry.promptCacheBreakpointsDisabled && dialect == openai.CacheDialectNone {
+		return "none: disabled for this endpoint"
+	}
+	switch dialect {
 	case openai.CacheDialectOpenAI:
 		return "responses breakpoint (gpt-5.6+) + implicit + cache key"
 	case openai.CacheDialectOpenRouter:

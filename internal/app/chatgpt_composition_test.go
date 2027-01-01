@@ -1,0 +1,350 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/serverkit/server"
+)
+
+// chatGPTRunResult drains a run, reporting its terminal result and how many
+// model retries it announced.
+func chatGPTRunResult(run interface {
+	Events() <-chan session.Event
+	Approve(string, session.ApprovalVerdict) error
+},
+) (result session.ResultPayload, retries int) {
+	for ev := range run.Events() {
+		switch {
+		case ev.Type == session.EvPermissionAsk && ev.Ask != nil:
+			_ = run.Approve(ev.Ask.AskID, session.VerdictAllowOnce)
+		case ev.Type == session.EvModelRetry:
+			retries++
+		case ev.Type == session.EvResult && ev.Result != nil:
+			result = *ev.Result
+		}
+	}
+	return result, retries
+}
+
+// TestChatGPTCompositionWireContract drives a full Build with an expired access
+// token and ambient OpenAI SDK environment planted. Bootstrap /v1/models and the
+// first /v1/responses each refresh transparently, and the outbound requests
+// carry exactly the SIWC wire contract.
+func TestChatGPTCompositionWireContract(t *testing.T) {
+	const sentinel = "AMBIENT-SENTINEL"
+	for name, value := range map[string]string{
+		"OPENAI_API_KEY":        "sk-" + sentinel,
+		"OPENAI_ORG_ID":         "org-" + sentinel,
+		"OPENAI_PROJECT_ID":     "proj-" + sentinel,
+		"OPENAI_BASE_URL":       "https://evil.example/" + sentinel,
+		"OPENAI_CUSTOM_HEADERS": "X-Leak: " + sentinel,
+	} {
+		t.Setenv(name, value)
+	}
+	f := newChatGPTFixture(t)
+	f.enroll("active")
+	f.backend.set(func(b *chatGPTBackend) {
+		b.modelsBody = `{"models":[
+			{"slug":"zz-unknown-model","display_name":"Unknown","visibility":"list","context_window":200000},
+			{"slug":"hidden-model","visibility":"hide"},
+			{"slug":"gpt-5.4","visibility":"list"}]}`
+	})
+	f.clock.advance(2 * time.Hour) // access token expired; refresh token valid
+
+	ctx := context.Background()
+	built, err := buildIsolated(t, ctx, f.config(Config{
+		Workspace:            t.TempDir(),
+		NoSoul:               true,
+		DefaultProvider:      providerChatGPT,
+		envDetector:          fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-" + sentinel}),
+		liveModelHTTPClient:  offlineHTTPClient(),
+		liveModelRefreshSync: true,
+	}))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	defer built.Close()
+
+	models, _, refreshes, token := f.backend.snapshot()
+	if refreshes != 1 || len(models) != 1 {
+		t.Fatalf("bootstrap refreshes=%d /v1/models calls=%d, want 1/1", refreshes, len(models))
+	}
+	if models[0].url != "https://api.openai.com/v1/models" {
+		t.Fatalf("models URL = %q, want no query (client_version omitted)", models[0].url)
+	}
+	if got := models[0].header.Get("Authorization"); got != "Bearer "+token {
+		t.Fatalf("models Authorization = %q, want the refreshed bearer", got)
+	}
+
+	byID := map[string]bool{}
+	for _, m := range built.Service.ListModels(ctx) {
+		if m.GetProviderId() != providerChatGPT {
+			continue
+		}
+		byID[m.GetId()] = true
+		if m.GetPromptCached() {
+			t.Errorf("%s prompt_cached = true", m.GetId())
+		}
+		switch m.GetId() {
+		case "gpt-5.4":
+			if m.GetDisplayName() != "GPT-5.4" {
+				t.Errorf("gpt-5.4 display name = %q, want catalog enrichment", m.GetDisplayName())
+			}
+		case "zz-unknown-model":
+			if want := []string{effortLow, effortMedium, effortHigh}; !slices.Equal(m.GetEffortLevels(), want) {
+				t.Errorf("unknown model effort levels = %v, want capped %v", m.GetEffortLevels(), want)
+			}
+		}
+	}
+	if len(byID) != 2 || !byID["gpt-5.4"] || !byID["zz-unknown-model"] {
+		t.Fatalf("chatgpt models = %v, want the two visibility=list models", byID)
+	}
+
+	sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(), server.ProviderSelector{})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if got := built.Service.ResolvedModel(sess.ID); got.ProviderID != providerChatGPT || got.ModelID != "zz-unknown-model" {
+		t.Fatalf("default = %s/%s, want chatgpt/zz-unknown-model (first listed in server order)", got.ProviderID, got.ModelID)
+	}
+	f.clock.advance(2 * time.Hour)
+	// Two turns: the second replays an assistant message, where an armed
+	// prompt_cache_breakpoint would be placed.
+	for _, prompt := range []string{"hello", "again"} {
+		run, err := built.Service.StartRun(ctx, sess.ID, prompt)
+		if err != nil {
+			t.Fatalf("StartRun: %v", err)
+		}
+		if result, _ := chatGPTRunResult(run); result.Text != "CHATGPT-DONE" {
+			t.Fatalf("result = %+v, want CHATGPT-DONE", result)
+		}
+	}
+
+	_, responses, refreshes, token := f.backend.snapshot()
+	if refreshes != 2 || len(responses) != 2 {
+		t.Fatalf("refreshes=%d /v1/responses calls=%d, want 2/2", refreshes, len(responses))
+	}
+	for _, req := range responses {
+		assertChatGPTResponsesRequest(t, req, token, sentinel)
+	}
+}
+
+func assertChatGPTResponsesRequest(t *testing.T, req chatGPTCapturedRequest, token, sentinel string) {
+	t.Helper()
+	if req.method != http.MethodPost || req.url != "https://api.openai.com/v1/responses" {
+		t.Fatalf("request target = %s %s", req.method, req.url)
+	}
+	if got := req.header.Get("Authorization"); got != "Bearer "+token {
+		t.Fatalf("Authorization = %q, want the refreshed bearer", got)
+	}
+	for _, name := range []string{"OpenAI-Organization", "OpenAI-Project", "ChatGPT-Account-ID", "X-Leak"} {
+		if req.header.Get(name) != "" {
+			t.Errorf("request carried %s", name)
+		}
+	}
+	for name, values := range req.header {
+		if strings.Contains(strings.Join(values, ","), sentinel) {
+			t.Errorf("header %s carried ambient environment", name)
+		}
+	}
+	if strings.Contains(string(req.body), sentinel) || strings.Contains(string(req.body), "prompt_cache_breakpoint") {
+		t.Fatalf("body leaked ambient environment or a cache breakpoint: %s", req.body)
+	}
+	body := chatGPTBody(t, req.body)
+	if body["store"] != false || body["stream"] != true {
+		t.Fatalf("store=%v stream=%v, want false/true", body["store"], body["stream"])
+	}
+	for _, key := range []string{"prompt_cache_retention", "prompt_cache_key", "max_output_tokens", "temperature", "top_p", "metadata", "previous_response_id"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("body carried %q", key)
+		}
+	}
+}
+
+// TestChatGPTSignedOutDynamicRelogin: a signed-out or plan-usage-disabled
+// chatgpt beside an API-key provider lets Build succeed on the API-key default,
+// projects unauthorized with the re-login hint, fails direct turns once and
+// breaker-neutrally, and serves requests and listing after an external login
+// without a rebuild.
+func TestChatGPTSignedOutDynamicRelogin(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		state     string
+		wantError string
+	}{
+		{name: "signed_out", state: "signed_out", wantError: "chatgpt is signed out"},
+		{name: "plan_disabled", state: "plan_disabled", wantError: "chatgpt plan usage is not enabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChatGPTFixture(t)
+			f.enroll(tc.state)
+			discoveryClock := &chatGPTClock{now: chatGPTTestEpoch}
+			ctx := context.Background()
+			built, err := buildIsolated(t, ctx, f.config(Config{
+				Workspace:            t.TempDir(),
+				NoSoul:               true,
+				LLMMaxAttempts:       3,
+				LLMBreakerThreshold:  1,
+				envDetector:          fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}),
+				liveModelHTTPClient:  offlineHTTPClient(),
+				liveModelRefreshSync: true,
+				modelDiscoveryNow:    discoveryClock.Now,
+			}))
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			defer built.Close()
+
+			status := findProviderStatus(built.Service.ProviderStatuses(), providerChatGPT)
+			if status == nil || status.GetState() != statusUnauthorized || !strings.Contains(status.GetHint(), chatGPTLoginHint) {
+				t.Fatalf("chatgpt provider_status = %v, want unauthorized with login hint", status)
+			}
+			sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(), server.ProviderSelector{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := built.Service.ResolvedModel(sess.ID).ProviderID; got != providerOpenAI {
+				t.Fatalf("default provider = %q, want openai", got)
+			}
+
+			selector := server.ProviderSelector{ProviderID: providerChatGPT, ModelID: "gpt-5.4"}
+			for range 2 { // beyond the breaker threshold
+				sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(), selector)
+				if err != nil {
+					t.Fatalf("create chatgpt session: %v", err)
+				}
+				run, err := built.Service.StartRun(ctx, sess.ID, "hello")
+				if err != nil {
+					t.Fatalf("StartRun: %v", err)
+				}
+				result, retries := chatGPTRunResult(run)
+				if result.Stop != session.StopError || !strings.Contains(result.Error, tc.wantError) ||
+					!strings.Contains(result.Error, chatGPTLoginHint) || retries != 0 ||
+					result.Disposition != session.RetryDispositionPermanent {
+					t.Fatalf("%s turn = %+v retries=%d, want one permanent %q failure", tc.name, result, retries, tc.wantError)
+				}
+			}
+			if _, responses, _, _ := f.backend.snapshot(); len(responses) != 0 {
+				t.Fatalf("%s turns reached /v1/responses %d times", tc.name, len(responses))
+			}
+
+			f.login(false) // external `mecatui providers login chatgpt` into the same root
+			discoveryClock.advance(time.Minute)
+			built.Service.ListModels(ctx)
+			if status := findProviderStatus(built.Service.ProviderStatuses(), providerChatGPT); status == nil || status.GetState() != statusOK {
+				t.Fatalf("chatgpt provider_status after login = %v, want ok", status)
+			}
+			sess, err = built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(), selector)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := built.Service.StartRun(ctx, sess.ID, "hello again")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, _ := chatGPTRunResult(run); result.Text != "CHATGPT-DONE" {
+				t.Fatalf("turn after re-login = %+v, want CHATGPT-DONE", result)
+			}
+		})
+	}
+}
+
+// TestChatGPTBuildClosesTokenSource proves Built.Close releases the TokenSource
+// store handle, and a failed Build or ResolveDeploymentDefault leaks none.
+func TestChatGPTBuildClosesTokenSource(t *testing.T) {
+	f := newChatGPTFixture(t)
+	f.enroll("active")
+	ctx := context.Background()
+	cfg := f.config(Config{Workspace: t.TempDir(), NoSoul: true, DefaultProvider: providerChatGPT, envDetector: fakeEnv(nil)})
+	built, err := buildIsolated(t, ctx, cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(), server.ProviderSelector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := built.Service.StartRun(ctx, sess.ID, "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, _ := chatGPTRunResult(run); result.Text != "CHATGPT-DONE" {
+		t.Fatalf("result = %+v", result)
+	}
+	if n := openFDsUnder(t, f.root); n == 0 {
+		t.Fatal("TokenSource holds no store handle after a turn; the close assertion would be vacuous")
+	}
+	built.Close()
+	if n := openFDsUnder(t, f.root); n != 0 {
+		t.Fatalf("open store descriptors after Built.Close = %d, want 0", n)
+	}
+
+	f.backend.set(func(b *chatGPTBackend) { b.modelsBody = `{"models":[]}` })
+	if _, err := buildIsolated(t, ctx, cfg); err == nil {
+		t.Fatal("Build succeeded with an empty entitlement inventory")
+	}
+	resolveCfg := cfg
+	resolveCfg.DefaultModel = "gpt-5.4"
+	if _, _, err := ResolveDeploymentDefault(ctx, resolveCfg); err != nil {
+		t.Fatalf("ResolveDeploymentDefault: %v", err)
+	}
+	failResolveCfg := cfg
+	failResolveCfg.DefaultProvider = "nonexistent-provider"
+	failResolveCfg.DefaultModel = "gpt-5.4"
+	if _, _, err := ResolveDeploymentDefault(ctx, failResolveCfg); err == nil {
+		t.Fatal("ResolveDeploymentDefault succeeded for nonexistent provider")
+	}
+	if n := openFDsUnder(t, f.root); n != 0 {
+		t.Fatalf("open store descriptors after failed Build/ResolveDeploymentDefault = %d, want 0", n)
+	}
+
+	var nilReg *providerRegistry
+	nilReg.Close()
+	closed := 0
+	spyReg := &providerRegistry{closers: []func(){func() { closed++ }}}
+	spyReg.Close()
+	spyReg.Close()
+	if closed != 1 {
+		t.Fatalf("providerRegistry.Close ran closer %d times, want 1", closed)
+	}
+}
+
+// TestBuildIsolatedIgnoresAmbientChatGPTRegistration plants a real registration
+// under the ambient XDG config root: without an explicit ChatGPTRoot, Build
+// never discovers it.
+func TestBuildIsolatedIgnoresAmbientChatGPTRegistration(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	f := newChatGPTFixture(t)
+	f.root = filepath.Join(xdg, "mecatl", "chatgpt")
+	f.enroll("active")
+	if _, err := os.Stat(filepath.Join(f.root, "registrations.json")); err != nil {
+		t.Fatalf("ambient registration not planted: %v", err)
+	}
+	f.keyring.calls.Store(0)
+	built, err := buildIsolated(t, context.Background(), Config{
+		Workspace: t.TempDir(), NoSoul: true, chatGPTKeyring: f.keyring, chatGPTTransport: f.backend,
+		envDetector:         fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}),
+		liveModelHTTPClient: offlineHTTPClient(),
+	})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	defer built.Close()
+	for _, m := range built.Service.ListModels(context.Background()) {
+		if m.GetProviderId() == providerChatGPT {
+			t.Fatal("ambient chatgpt registration leaked into an isolated Build")
+		}
+	}
+	if f.keyring.calls.Load() != 0 {
+		t.Fatal("isolated Build reached the keyring")
+	}
+}

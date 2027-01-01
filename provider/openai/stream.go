@@ -335,6 +335,9 @@ func (e *responseStreamError) Error() string {
 	if e.paramOverflow || isContextOverflowMessage(e.msg) || isContextOverflowMessage(e.metadata.providerCode) || e.metadata.providerCode == "context_length_exceeded" {
 		return "provider request failed: context window exceeded"
 	}
+	if siwc, ok := siwcErrorClasses[e.metadata.providerCode]; ok {
+		return siwc.message
+	}
 	switch e.metadata.providerCode {
 	case "content_filter", "content_policy_violation":
 		return "provider request failed: content filter blocked the response"
@@ -396,6 +399,48 @@ func providerErrorText(status int, message string) string {
 	return "provider request failed"
 }
 
+// classifiedHTTPError adds an explicit retry disposition to an HTTP error whose
+// provider code is in the closed SIWC table. httpMetadataError itself must not
+// implement RetryDisposition: llmresilience stops at the first match and would
+// never fall back to its status-based default for every other HTTP error.
+type classifiedHTTPError struct {
+	*httpMetadataError
+	disposition session.RetryDisposition
+}
+
+func (e *classifiedHTTPError) Unwrap() error { return e.httpMetadataError }
+func (e *classifiedHTTPError) RetryDisposition() session.RetryDisposition {
+	return e.disposition
+}
+
+// siwcErrorClass is the closed classification of ChatGPT subscription-sharing
+// (SIWC) provider error codes. Messages are harness-authored and host-neutral:
+// they never embed upstream text or host-specific CLI instructions.
+type siwcErrorClass struct {
+	message   string
+	retryable bool
+}
+
+var siwcErrorClasses = map[string]siwcErrorClass{
+	"subscription_sharing_usage_unavailable": {"provider request failed: ChatGPT plan usage is temporarily unavailable; retrying may succeed", true},
+	"subscription_sharing_user_unavailable":  {"provider request failed: ChatGPT subscription access is temporarily unavailable; retrying may succeed", true},
+
+	"subscription_sharing_usage_limit_exceeded":   {"provider request failed: the usage limit for your ChatGPT plan has been reached; check ChatGPT Settings -> Usage", false},
+	"subscription_sharing_user_not_eligible":      {"provider request failed: this ChatGPT account is not eligible to use its plan with this client", false},
+	"subscription_sharing_unsupported_capability": {"provider request failed: the ChatGPT plan does not support the requested capability", false},
+	"subscription_sharing_route_not_supported":    {"provider request failed: the ChatGPT plan does not support this request route", false},
+	"subscription_sharing_invalid_user":           {"provider request failed: the ChatGPT account is not valid for plan usage", false},
+	"chatpass_v2_scope_not_authorized":            {"provider request failed: the ChatGPT authorization does not cover this request", false},
+	"chatpass_v2_invalid_authorization_context":   {"provider request failed: the ChatGPT authorization context is invalid", false},
+}
+
+func siwcDisposition(c siwcErrorClass) session.RetryDisposition {
+	if c.retryable {
+		return session.RetryDispositionRetryable
+	}
+	return session.RetryDispositionPermanent
+}
+
 func withHTTPErrorMetadata(err error, responseID string) error {
 	var streamErr *ssestream.StreamError
 	if errors.As(err, &streamErr) {
@@ -420,11 +465,20 @@ func withHTTPErrorMetadata(err error, responseID string) error {
 			metadata.correlationID = requestID
 		}
 	}
-	return &httpMetadataError{
+	siwc, isSIWC := siwcErrorClasses[apiErr.Code]
+	text := providerErrorText(apiErr.StatusCode, apiErr.Message)
+	if isSIWC {
+		text = siwc.message
+	}
+	base := &httpMetadataError{
 		err:      err,
-		message:  port.AppendHTTPErrorDisplay(providerErrorText(apiErr.StatusCode, apiErr.Message), apiErr.Request, requestID),
+		message:  port.AppendHTTPErrorDisplay(text, apiErr.Request, requestID),
 		metadata: metadata,
 	}
+	if isSIWC {
+		return &classifiedHTTPError{httpMetadataError: base, disposition: siwcDisposition(siwc)}
+	}
+	return base
 }
 
 // sdkStreamError handles nested envelopes intercepted by the SDK before translate.
@@ -488,6 +542,9 @@ func (e *responseStreamError) StatusCode() int {
 func (e *responseStreamError) RetryDisposition() session.RetryDisposition {
 	if e.paramOverflow || isContextOverflowMessage(e.msg) || isContextOverflowMessage(e.metadata.providerCode) || e.status != 0 && !retryableStatus(e.status) {
 		return session.RetryDispositionPermanent
+	}
+	if siwc, ok := siwcErrorClasses[e.metadata.providerCode]; ok {
+		return siwcDisposition(siwc)
 	}
 	if retryableStatus(e.status) {
 		return session.RetryDispositionRetryable
@@ -595,6 +652,7 @@ func providerErrorStatus(code, msg string) int {
 //   - "service_unavailable"        → 503  (provider unavailable)
 //   - "gateway_timeout"            → 504  (upstream timeout)
 //   - "timeout"                    → 504  (generic timeout)
+//   - "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" → 503
 //
 // Non-retryable (permanent) codes map to 0:
 //   - "invalid_request_error"      — bad request; replaying won't fix it
@@ -602,13 +660,15 @@ func providerErrorStatus(code, msg string) int {
 //   - "model_not_found"            — wrong model; replaying won't fix it
 //   - "insufficient_quota"         — billing; replaying won't fix it
 //   - "access_denied"              — auth/permission; replaying won't fix it
+//   - permanent SIWC codes         — the other seven codes in siwcErrorClasses
 //   - ""                           — unknown code; fail-safe non-retryable
 //   - (all other codes)            — unknown; fail-safe non-retryable
 func providerCodeToHTTPStatus(code string) int {
 	switch code {
 	case "rate_limit_exceeded":
 		return 429
-	case "server_error", "engine_overloaded", "service_unavailable":
+	case "server_error", "engine_overloaded", "service_unavailable",
+		"subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":
 		return 503
 	case "gateway_timeout", "timeout":
 		return 504

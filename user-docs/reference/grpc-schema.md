@@ -1993,7 +1993,7 @@ case) — the client renders that as &#34;no models; set a provider key&#34;.
 | Field | Type | Label | Oneof | Description |
 |---|---|---|---|---|
 | `models` | `ModelInfo` | repeated |  | models are the (possibly empty) selectable models, (provider_id, id)-sorted. |
-| `provider_status` | `ProviderStatus` | repeated |  | provider_status surfaces operator-actionable live-inventory outcomes for intent-driven gateways and openai-codex, so a client can render a provider-specific remediation hint even when it contributes zero models. |
+| `provider_status` | `ProviderStatus` | repeated |  | provider_status surfaces operator-actionable live-inventory outcomes for intent-driven gateways, openai-codex and chatgpt, so a client can render a provider-specific remediation hint even when it contributes zero models. |
 
 
 
@@ -2369,7 +2369,7 @@ informs the picker&#39;s display only (the server is the cap authority).
 | `context_limit` | `int64` |  |  | context_limit is the model&#39;s total context window in tokens (0 when unknown). |
 | `prompt_cached` | `bool` |  |  | prompt_cached is true when mecatl ASKS the upstream to cache this (provider, model) pair&#39;s conversation prefix. Mecatl arms the protocol-native breakpoint on EVERY Responses endpoint, so false means caching is off harness-wide (the server&#39;s --no-prompt-cache), NOT that this endpoint cannot cache. Whether an upstream HONOURS the ask is not statically knowable and this field does not claim it. Clients SHOULD mark a false row rather than hide it; scoping the mark to Anthropic-family ids is the useful convention, since those cache solely on an explicit ask while an implicit cacher may cache regardless. Additive: an older client reads false. |
 | `effort_levels` | `string` | repeated |  | effort_levels are the reasoning-effort levels a session on this model sends, from low, medium, high, xhigh and max, in that order. A requested level the list lacks is sent as the highest listed level below it, or not at all. Meaningful only when effort_levels_known is true; then an empty list means the model gets no effort. Additive (feature model_effort_levels): a server without the feature leaves both fields unset, so a client must check the feature before reading an empty list as &#34;no effort&#34;. |
-| `effort_levels_known` | `bool` |  |  | effort_levels_known is true when requests for the model are decided against effort_levels: the levels the operator&#39;s models.effort_levels, the live listing, or the catalog give, or a provider rule (no effort for an unconfigured Chat Completions model; low, medium and high for an unknown model on openai, openai-codex, openrouter and toolhive). False means unknown: a requested level is sent and the provider may refuse it. |
+| `effort_levels_known` | `bool` |  |  | effort_levels_known is true when requests for the model are decided against effort_levels: the levels the operator&#39;s models.effort_levels, the live listing, or the catalog give, or a provider rule (no effort for an unconfigured Chat Completions model; low, medium and high for an unknown model on openai, openai-codex, chatgpt, openrouter and toolhive). False means unknown: a requested level is sent and the provider may refuse it. |
 
 
 
@@ -2622,8 +2622,8 @@ surfacing (issue #262). state is a STRING passthrough (no enum — the
 EvNoProgress/StopBudget discipline): &#34;ok&#34; | &#34;unreachable&#34; | &#34;unauthorized&#34; | &#34;empty&#34;.
 
 Rows are scoped to OPERATOR-ACTIONABLE live-inventory providers: currently
-config-detected intent gateways and the manually configured openai-codex
-entitlement boundary. A keyed openrouter/anthropic live-listing blip never
+config-detected intent gateways and the openai-codex and chatgpt
+entitlement boundaries. A keyed openrouter/anthropic live-listing blip never
 grows this list. The additive fields carry 0/false for every deployment
 without a surfaced provider — byte-identical to before this wave.
 

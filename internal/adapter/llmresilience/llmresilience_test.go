@@ -1290,6 +1290,14 @@ func TestBreakerCountsTransientNotPermanent(t *testing.T) {
 		{"unknown neutral", errors.New("mystery"), false},
 		{"nil neutral", nil, false},
 		{"context-overflow status 0 breaker-neutral", &statusErr{status: 0, msg: "response failed: server_error: Your input exceeds the context window of this model"}, false},
+		// An explicit permanent disposition wins over a transient-looking status.
+		{"permanent disposition on 429 neutral", &dispositionStatusErr{status: 429, disposition: session.RetryDispositionPermanent}, false},
+		{"permanent disposition on 500 neutral (context overflow)", &dispositionStatusErr{status: 500, disposition: session.RetryDispositionPermanent}, false},
+		{"permanent disposition on 503 neutral (context overflow)", &dispositionStatusErr{status: 503, disposition: session.RetryDispositionPermanent}, false},
+		{"wrapped permanent disposition on 429 neutral", fmt.Errorf("x: %w", &dispositionStatusErr{status: 429, disposition: session.RetryDispositionPermanent}), false},
+		{"permanent disposition around *oai.Error 429 neutral", &dispositionStatusErr{status: 429, disposition: session.RetryDispositionPermanent, cause: apiErr(429)}, false},
+		{"retryable disposition on 503 counts", &dispositionStatusErr{status: 503, disposition: session.RetryDispositionRetryable}, true},
+		{"unknown disposition on 503 counts", &dispositionStatusErr{status: 503, disposition: session.RetryDispositionUnknown}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1674,6 +1682,19 @@ type statusErr struct {
 
 func (e *statusErr) Error() string   { return e.msg }
 func (e *statusErr) StatusCode() int { return e.status }
+
+// dispositionStatusErr carries both an HTTP-status equivalent and an explicit
+// retry disposition, like the openai adapter's context-overflow and SIWC errors.
+type dispositionStatusErr struct {
+	status      int
+	disposition session.RetryDisposition
+	cause       error
+}
+
+func (*dispositionStatusErr) Error() string                                { return "disposition stub" }
+func (e *dispositionStatusErr) Unwrap() error                              { return e.cause }
+func (e *dispositionStatusErr) StatusCode() int                            { return e.status }
+func (e *dispositionStatusErr) RetryDisposition() session.RetryDisposition { return e.disposition }
 
 // emptyJSONErr returns the *json.SyntaxError the stdlib produces for empty input
 // — the exact shape the openai-go ssestream decoder yields on a truncated SSE

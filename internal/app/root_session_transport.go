@@ -46,10 +46,11 @@ func rootSessionCorrelationMiddleware() openaioption.Middleware {
 	}
 }
 
-// withCodexSessionCorrelationTransport runs inside the Codex request policy,
-// after its trusted header reconstruction. It derives both correlation fields
-// from trusted context without broadening the policy's incoming allowlist.
-func withCodexSessionCorrelationTransport(base http.RoundTripper) http.RoundTripper {
+// withSessionCorrelationTransport runs inside a subscription request policy
+// (openai-codex, chatgpt), after its trusted header reconstruction. It derives
+// both correlation fields from trusted context without broadening the policy's
+// incoming allowlist.
+func withSessionCorrelationTransport(base http.RoundTripper) http.RoundTripper {
 	return sessionCorrelationRoundTripper{base: base, includeActive: true}
 }
 

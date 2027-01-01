@@ -66,7 +66,7 @@ func codexRegistryConfig(t *testing.T) Config {
 
 func codexPolicyOptions(policy openaicodex.RequestPolicy) []openaiadapter.Option {
 	return []openaiadapter.Option{
-		openaiadapter.WithHTTPClient(policy.HTTPClientWithFinalTransport(withCodexSessionCorrelationTransport)),
+		openaiadapter.WithHTTPClient(policy.HTTPClientWithFinalTransport(withSessionCorrelationTransport)),
 		openaiadapter.WithMaxRetries(0),
 	}
 }
@@ -243,8 +243,8 @@ func TestOpenAICodexOptionsSurviveEveryRemint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRequestPolicy: %v", err)
 	}
-	initial := newOpenAICompatEntry(
-		Config{}, providerOpenAICodex, "policy-owned", openaicodex.BaseURL,
+	initial := newOpenAICompatEntryWith(
+		Config{}, providerOpenAICodex, "policy-owned", openaicodex.BaseURL, openAICodexCompatOptions,
 		codexPolicyOptions(policy)...,
 	)
 	streamCodexTestRequest(t, initial.provider) // initial construct
@@ -306,8 +306,8 @@ func TestOpenAICodexRequestBodyParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRequestPolicy: %v", err)
 	}
-	codex := newOpenAICompatEntry(sharedConfig, providerOpenAICodex, "policy-owned", openaicodex.BaseURL,
-		codexPolicyOptions(policy)...)
+	codex := newOpenAICompatEntryWith(sharedConfig, providerOpenAICodex, "policy-owned", openaicodex.BaseURL,
+		openAICodexCompatOptions, codexPolicyOptions(policy)...)
 
 	streamCodexTestRequest(t, openAI.provider)
 	streamCodexTestRequest(t, codex.provider)

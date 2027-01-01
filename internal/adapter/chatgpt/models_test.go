@@ -104,7 +104,7 @@ func TestListModelsErrors(t *testing.T) {
 		t.Fatalf("malformed err = %v", err)
 	}
 	lister, _ = newTestLister(t, http.StatusFound, ``)
-	if _, err := lister.ListModels(context.Background()); !errors.Is(err, errRedirectRefused) {
+	if _, err := lister.ListModels(context.Background()); !errors.Is(err, ErrRedirectRefused) {
 		t.Fatalf("redirect err = %v", err)
 	}
 }

@@ -75,6 +75,7 @@ func resolveProviderDefaultWithContext(ctx context.Context, paths profilePaths, 
 		AnthropicKey:                   inspection.credentials.Anthropic,
 		OpenCodeKey:                    inspection.credentials.OpenCode,
 		OpenAICodexCredential:          inspection.credentials.OpenAICodex,
+		ChatGPTRoot:                    inspection.credentials.ChatGPTRoot,
 		NativeEndpointCredentialLoader: nativeLoader,
 		ToolhiveLLM:                    true,
 	})

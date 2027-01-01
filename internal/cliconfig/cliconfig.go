@@ -155,6 +155,7 @@ func (pf *ProviderFlags) resolve(env xdgconfig.ResolveEnv, now time.Time) Resolv
 	source.acquire()
 	af, warning, path := source.file, source.warning, source.path
 	keys.source = source
+	keys.ChatGPTRoot = source.chatGPTRoot
 	keys.AuthFileWarning = warning
 	keys.OpenAI = cmp.Or(keys.OpenAI, af.APIKey("openai"))
 	keys.OpenRouter = cmp.Or(keys.OpenRouter, af.APIKey("openrouter"))
@@ -221,6 +222,7 @@ func (s *CredentialSource) ResolveProviders(definitions permconfig.ProviderDefin
 	lookup := s.providerLookupLocked()
 	keys := readProviderKeys(lookup.env)
 	keys.source = s
+	keys.ChatGPTRoot = s.chatGPTRoot
 	known := append([]string{}, knownAuthProviders...)
 	for id := range definitions {
 		known = append(known, id)
@@ -271,10 +273,12 @@ func (pf *ProviderFlags) AuthFilePath() (path string, explicit bool) {
 func (pf *ProviderFlags) ApplyResolved(cfg *app.Config, keys ResolvedCredentials) {
 	pf.applyResolvedAPIKeys(cfg, keys)
 	cfg.OpenAICodexCredential = keys.OpenAICodex
+	cfg.ChatGPTRoot = keys.ChatGPTRoot
 }
 
 // ApplyResolvedAPIKeys is the explicit projection for a command root which
-// does not support the manual Codex credential (currently mecak8s).
+// does not support the manual Codex credential or Sign in with ChatGPT
+// (currently mecak8s); it never sets ChatGPTRoot.
 func (pf *ProviderFlags) ApplyResolvedAPIKeys(cfg *app.Config, keys ResolvedCredentials) {
 	pf.applyResolvedAPIKeys(cfg, keys)
 }
@@ -355,6 +359,9 @@ type ResolvedCredentials struct {
 	// immutable outside the provider adjunct and it is populated only after
 	// startup validation of a file-backed manual token.
 	OpenAICodex openaicodex.Credential
+	// ChatGPTRoot is DefaultChatGPTRoot's result. It is a location, not proof
+	// of enrollment, so Any ignores it; app inspects the root itself.
+	ChatGPTRoot string
 	// customAPIKeys and customMethods are private so generic config formatting
 	// cannot accidentally project custom credentials.
 	customAPIKeys map[string]string

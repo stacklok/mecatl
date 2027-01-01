@@ -52,6 +52,21 @@ func TestOpenAICodexCommandRootReusesResolvedSnapshot(t *testing.T) {
 	}
 }
 
+func TestMecatequiThreadsChatGPTRootIntoAppConfig(t *testing.T) {
+	for _, envName := range []string{"OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENCODE_API_KEY"} {
+		t.Setenv(envName, "")
+	}
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	flags, err := parseFlags([]string{"--prompt", "test"})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if got, want := appConfig(flags, nil, observability{}).ChatGPTRoot, filepath.Join(xdg, "mecatl", "chatgpt"); got != want {
+		t.Fatalf("app.Config.ChatGPTRoot = %q, want %q", got, want)
+	}
+}
+
 // TestOpenAICodexCommandRootSurfaces pins mecatequi's production noninteractive
 // AC8.4 surface. realMain emits the resolved warning before workspace validation,
 // so a non-git workspace makes the proof hermetic while still failing if the

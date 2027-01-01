@@ -85,6 +85,7 @@ func ResolveDeploymentDefault(ctx context.Context, cfg Config) (string, string, 
 	if err != nil {
 		return "", "", err
 	}
+	defer reg.Close()
 	if err := validateDefaultProvider(cfg, reg); err != nil {
 		return "", "", err
 	}

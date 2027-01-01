@@ -550,6 +550,36 @@ func TestLoadOversizedFileWarns(t *testing.T) {
 	}
 }
 
+func TestChatGPTIsNotAnAPIKeyProvider(t *testing.T) {
+	if UpdateSupported() {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "auth.yaml")
+		key := "sk-wrong"
+		for name, update := range map[string]APIKeyUpdate{
+			"set":    {Provider: "chatgpt", APIKey: &key},
+			"remove": {Provider: "chatgpt"},
+		} {
+			state, err := UpdateAPIKey(context.Background(), path, update)
+			if state != CommitNotApplied || err == nil || !strings.Contains(err.Error(), "provider does not use API keys") {
+				t.Fatalf("%s = (%v, %v), want not-applied API-key refusal", name, state, err)
+			}
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("refused update created the auth file: %v", err)
+		}
+	}
+
+	dir := t.TempDir()
+	path := writeFile(t, dir, "providers:\n  chatgpt:\n    api_key: sk-wrong\n", 0o600)
+	_, warning := Load(path, false, fakeEnv(dir), testKnownProviders)
+	if !strings.Contains(warning, "1 unknown provider(s) ignored") || strings.Contains(warning, "chatgpt:") {
+		t.Fatalf("warning = %q, want providers.chatgpt reported as an unknown provider", warning)
+	}
+}
+
 func TestLoadUnknownProviderNameWarnsButValidEntryApplies(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, dir, "providers:\n  anthropic:\n    api_key: sk-ant-good\n  anthropik:\n    api_key: sk-ant-typo\n", 0o600)
