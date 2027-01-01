@@ -98,9 +98,7 @@ func (h *heldAppend) hook(ctx context.Context, next func() (history.Observation,
 func (f *fixture) expireCommit(t *testing.T) {
 	t.Helper()
 	deadline := f.gateClock.Now().Add(commitTimeout)
-	if err := f.gateClock.waitForDeadline(deadline); err != nil {
-		t.Fatal(err)
-	}
+	f.gateClock.WaitForDeadline(t, deadline)
 	f.gateClock.Advance(commitTimeout)
 }
 

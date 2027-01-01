@@ -14,6 +14,7 @@ import (
 	"github.com/stacklok/mecatl/kernel/groupstorage"
 	"github.com/stacklok/mecatl/kernel/history"
 	"github.com/stacklok/mecatl/kernel/id"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
@@ -39,96 +40,6 @@ var (
 	errPrepare = errors.New("prepare failed")
 	errExecute = errors.New("execute failed")
 )
-
-// fakeClock is a deterministic resourcegroup.Clock advanced explicitly by tests.
-type fakeClock struct {
-	mu      sync.Mutex
-	now     time.Time
-	waiters map[*clockWaiter]struct{}
-	changed chan struct{} // closed and replaced whenever waiters change
-}
-
-type clockWaiter struct {
-	until time.Time
-	ch    chan struct{}
-}
-
-func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Unix(1_000_000, 0), waiters: map[*clockWaiter]struct{}{}, changed: make(chan struct{})}
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Wait(ctx context.Context, until time.Time) error {
-	c.mu.Lock()
-	if !c.now.Before(until) {
-		c.mu.Unlock()
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		c.mu.Unlock()
-		return err
-	}
-	w := &clockWaiter{until: until, ch: make(chan struct{})}
-	c.waiters[w] = struct{}{}
-	c.broadcastLocked()
-	c.mu.Unlock()
-	select {
-	case <-w.ch:
-		return nil
-	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.waiters, w)
-		c.broadcastLocked()
-		c.mu.Unlock()
-		return ctx.Err()
-	}
-}
-
-func (c *fakeClock) broadcastLocked() {
-	close(c.changed)
-	c.changed = make(chan struct{})
-}
-
-// Advance moves time forward and wakes every waiter whose deadline is reached.
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	for w := range c.waiters {
-		if !c.now.Before(w.until) {
-			close(w.ch)
-			delete(c.waiters, w)
-		}
-	}
-	c.broadcastLocked()
-}
-
-// waitForDeadline blocks until some goroutine waits for exactly at.
-func (c *fakeClock) waitForDeadline(at time.Time) error {
-	timeout := time.After(testTimeout)
-	for {
-		c.mu.Lock()
-		found := false
-		for w := range c.waiters {
-			found = found || w.until.Equal(at)
-		}
-		changed := c.changed
-		c.mu.Unlock()
-		if found {
-			return nil
-		}
-		select {
-		case <-changed:
-		case <-timeout:
-			return errors.New("timed out waiting for clock deadline")
-		}
-	}
-}
 
 // appendHook intercepts one History append; next performs the real append.
 type appendHook func(ctx context.Context, next func() (history.Observation, error)) (history.Observation, error)
@@ -223,8 +134,8 @@ func (h *hosted) Shutdown(ctx context.Context) error {
 // resource group, with an active run whose latest accepted response requests
 // the calls in calls.
 type fixture struct {
-	groupClock  *fakeClock
-	gateClock   *fakeClock
+	groupClock  *runtimetest.FakeClock
+	gateClock   *runtimetest.FakeClock
 	start       time.Time
 	armed       atomic.Bool
 	ticks       atomic.Int64
@@ -261,7 +172,11 @@ func newFixture(t *testing.T, opts ...fixtureOption) *fixture {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	f := &fixture{groupClock: newFakeClock(), gateClock: newFakeClock(), retryWindow: o.retryWindow}
+	f := &fixture{
+		groupClock:  runtimetest.NewFakeClock(time.Unix(1_000_000, 0)),
+		gateClock:   runtimetest.NewFakeClock(time.Unix(1_000_000, 0)),
+		retryWindow: o.retryWindow,
+	}
 	f.start = f.groupClock.Now()
 	store := mem.New(f.groupClock.Now)
 	m, err := resourcegroup.NewManager(resourcegroup.ManagerConfig{
@@ -454,7 +369,7 @@ func (f *fixture) commitBehind(t *testing.T) {
 // gate's ownership context ends. It is safe off the test goroutine.
 func (f *fixture) loseLease() error {
 	f.armed.Store(true)
-	if err := f.groupClock.waitForDeadline(f.start.Add(renewInterval)); err != nil {
+	if err := f.groupClock.AwaitDeadline(f.start.Add(renewInterval)); err != nil {
 		return err
 	}
 	f.groupClock.Advance(renewInterval)

@@ -747,9 +747,7 @@ func requireGateRefuses(t *testing.T, f *fixture, want error) {
 func (f *fixture) expireCommit(t *testing.T) {
 	t.Helper()
 	deadline := f.gateClock.Now().Add(commitTimeout)
-	if err := f.gateClock.waitForDeadline(deadline); err != nil {
-		t.Fatal(err)
-	}
+	f.gateClock.WaitForDeadline(t, deadline)
 	f.gateClock.Advance(commitTimeout)
 }
 

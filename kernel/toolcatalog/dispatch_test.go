@@ -884,7 +884,7 @@ func TestExecuteInterceptorChain(t *testing.T) {
 	if got := f.returnedText(t, calls[0]); got != "data [REDACTED] end" {
 		t.Fatalf("committed output = %q; want scrubbed", got)
 	}
-	if f.storage.contains(rawSecret) {
+	if f.storage.ContainsAttempted(rawSecret) {
 		t.Fatal("raw adapter output reached durable history")
 	}
 }
@@ -953,7 +953,7 @@ func TestExecuteInterceptorBoundsOversizedOutput(t *testing.T) {
 		d.Returned.Output.Capture != session.ToolCaptureTruncated || len(d.Returned.Output.Parts) != 2 {
 		t.Fatalf("disposition = %+v; want success with truncated 2-part output", d)
 	}
-	if f.storage.contains(rawSecret) {
+	if f.storage.ContainsAttempted(rawSecret) {
 		t.Fatal("raw oversized adapter output reached durable history")
 	}
 }
@@ -1337,7 +1337,7 @@ func TestDispatchSanitizesErrors(t *testing.T) {
 					_, err = f.runCall(t, c, calls[1])
 					requireOpaque(t, err, toolcatalog.ErrPrepareFailed)
 					f.requireNotInvoked(t, calls[1], session.ToolNotInvokedInfrastructureFailed)
-					if f.storage.contains(canary) {
+					if f.storage.ContainsAttempted(canary) {
 						t.Fatal("canary reached durable history")
 					}
 				})
@@ -1378,7 +1378,7 @@ func TestDispatchSanitizesErrors(t *testing.T) {
 					if d := fb.disposition(t, batchCalls[0]); d.Indeterminate == nil {
 						t.Fatalf("disposition = %+v; want Indeterminate", d)
 					}
-					if f.storage.contains(canary) || fb.storage.contains(canary) {
+					if f.storage.ContainsAttempted(canary) || fb.storage.ContainsAttempted(canary) {
 						t.Fatal("canary reached durable history")
 					}
 				})

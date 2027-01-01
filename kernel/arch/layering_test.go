@@ -58,6 +58,7 @@ var corePackages = []string{
 // module without dragging the host repo along.
 var forbiddenPrefixes = []string{
 	kernelPrefix + "adapter/",                // the in-tree reference adapters (never production core)
+	kernelPrefix + "internal/runtimetest",    // test-only composition helpers (never production core)
 	"github.com/openai/openai-go",            // OpenAI SDK
 	"github.com/anthropics/anthropic-sdk-go", // Anthropic SDK
 	"google.golang.org/grpc",                 // gRPC runtime

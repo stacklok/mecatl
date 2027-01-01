@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/kernel/adapter/history/mem"
 	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/history"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/modelresilience"
@@ -41,143 +40,43 @@ const (
 	secret = "sk-planted-secret-7c1e"
 )
 
-// fakeClock is a deterministic clock advanced explicitly by tests. It
-// satisfies both resourcegroup.Clock and modelresilience.Clock.
-type fakeClock struct {
-	mu      sync.Mutex
-	now     time.Time
-	waiters map[*clockWaiter]struct{}
-	changed chan struct{} // closed and replaced whenever waiters change
-}
-
-type clockWaiter struct {
-	until time.Time
-	ch    chan struct{}
-}
-
+// *runtimetest.FakeClock satisfies both resourcegroup.Clock and
+// modelresilience.Clock.
 var (
-	_ resourcegroup.Clock   = (*fakeClock)(nil)
-	_ modelresilience.Clock = (*fakeClock)(nil)
+	_ resourcegroup.Clock   = (*runtimetest.FakeClock)(nil)
+	_ modelresilience.Clock = (*runtimetest.FakeClock)(nil)
 )
-
-func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Unix(1_000_000, 0), waiters: map[*clockWaiter]struct{}{}, changed: make(chan struct{})}
-}
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Wait(ctx context.Context, until time.Time) error {
-	c.mu.Lock()
-	if !c.now.Before(until) {
-		c.mu.Unlock()
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		c.mu.Unlock()
-		return err
-	}
-	w := &clockWaiter{until: until, ch: make(chan struct{})}
-	c.waiters[w] = struct{}{}
-	c.broadcastLocked()
-	c.mu.Unlock()
-	select {
-	case <-w.ch:
-		return nil
-	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.waiters, w)
-		c.broadcastLocked()
-		c.mu.Unlock()
-		return ctx.Err()
-	}
-}
-
-func (c *fakeClock) broadcastLocked() {
-	close(c.changed)
-	c.changed = make(chan struct{})
-}
-
-// Advance moves time forward and wakes every waiter whose deadline is reached.
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-	for w := range c.waiters {
-		if !c.now.Before(w.until) {
-			close(w.ch)
-			delete(c.waiters, w)
-		}
-	}
-	c.broadcastLocked()
-}
-
-// waitForDeadline blocks until some goroutine waits for exactly at.
-func (c *fakeClock) waitForDeadline(t *testing.T, at time.Time) {
-	t.Helper()
-	timeout := time.After(testTimeout)
-	for {
-		c.mu.Lock()
-		found := false
-		for w := range c.waiters {
-			found = found || w.until.Equal(at)
-		}
-		changed := c.changed
-		c.mu.Unlock()
-		if found {
-			return
-		}
-		select {
-		case <-changed:
-		case <-timeout:
-			t.Fatalf("timed out waiting for clock deadline %v", at)
-		}
-	}
-}
 
 // env is one resource group whose Sessions share clock. Leases use a separate,
 // never-advanced clock so resilience waits never trigger renewals.
 type env struct {
-	clock *fakeClock
+	clock *runtimetest.FakeClock
 	group *resourcegroup.Group
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	lease := newFakeClock()
-	store := mem.New(lease.Now)
-	m, err := resourcegroup.NewManager(resourcegroup.ManagerConfig{
-		ResolveStorage:  store.OpenGroup,
-		Clock:           lease,
-		LeaseDuration:   10 * time.Second,
-		RenewInterval:   4 * time.Second,
-		AttemptTimeout:  time.Second,
-		RetryInterval:   500 * time.Millisecond,
-		ShutdownTimeout: 3 * time.Second,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-		defer cancel()
-		_ = m.Shutdown(ctx)
+	lease := runtimetest.NewFakeClock(time.Unix(1_000_000, 0))
+	store := runtimetest.NewRecordingStore(lease.Now)
+	m := runtimetest.NewManager(t, store, lease, func(cfg *resourcegroup.ManagerConfig) {
+		cfg.LeaseDuration = 10 * time.Second
+		cfg.RenewInterval = 4 * time.Second
+		cfg.AttemptTimeout = time.Second
+		cfg.RetryInterval = 500 * time.Millisecond
+		cfg.ShutdownTimeout = 3 * time.Second
 	})
 	g, err := m.Load(context.Background(), groupid.NewGroupID())
 	if err != nil {
 		t.Fatalf("Manager.Load() = %v", err)
 	}
-	return &env{clock: newFakeClock(), group: g}
+	return &env{clock: runtimetest.NewFakeClock(time.Unix(1_000_000, 0)), group: g}
 }
 
 // runtime creates a model-bound Session in e's group whose Invoker is inv.
 func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.SessionRuntime {
 	t.Helper()
 	limits := codec.Limits{MaxBytes: 16 * 1024, MaxStringBytes: 1024, MaxByteStringBytes: 1024, MaxArrayElements: 64, MaxMapPairs: 64, MaxDepth: 12, MaxNodes: 2048, MaxCollectionElements: 512}
-	rt, _, err := sessionruntime.Create(context.Background(), e.group, sessionruntime.StaticConfig(sessionruntime.Config{
+	rt, _ := runtimetest.CreateRuntime(t, context.Background(), e.group, sessionruntime.Config{
 		Session: session.Config{
 			Policy:     session.Policy{CommitLimits: limits, PayloadLimits: limits, MaxRecordsPerCommit: 16, SoftMaxRetainedRecords: 128, SoftMaxPayloadBytes: 1 << 16, SoftMaxDecodedWork: 1 << 24, MaxRetainedRecords: 128, MaxPayloadBytes: 1 << 16, MaxDecodedWork: 1 << 24},
 			InstanceID: 1,
@@ -188,10 +87,7 @@ func (e *env) runtime(t *testing.T, inv modelexec.Invoker) *sessionruntime.Sessi
 		CommitTimeout:     commitTimeout,
 		SettlementTimeout: settlementTimeout,
 		Invoker:           inv,
-	}))
-	if err != nil {
-		t.Fatalf("Create() = %v", err)
-	}
+	})
 	if _, err := rt.Commit(context.Background(), func(a *sessionruntime.Authoring) error {
 		if err := a.ReplaceModelBinding(session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"}); err != nil {
 			return err
@@ -536,7 +432,7 @@ func TestRuntimeRetryRecoversWithinOneRequest(t *testing.T) {
 		Usage:           activeUsage(bucket("attempt-1", 11)),
 	})
 	wakeAt := failedAt.Add(2 * time.Second)
-	e.clock.waitForDeadline(t, wakeAt)
+	e.clock.WaitForDeadline(t, wakeAt)
 
 	waiting := nextStatus(t, live, modelexec.InvocationStatusWaitingRetry)
 	if waiting.Attempt != 2 || waiting.MaxAttempts != 3 || !waiting.NextAttemptAt.Equal(wakeAt) ||
@@ -628,7 +524,7 @@ func TestRuntimePostEmissionStatus(t *testing.T) {
 
 		inner.emit(t, textDelta("a"))
 		nextText(t, live)
-		e.clock.waitForDeadline(t, e.clock.Now().Add(2*time.Second))
+		e.clock.WaitForDeadline(t, e.clock.Now().Add(2*time.Second))
 		e.clock.Advance(2 * time.Second)
 		stall := nextStatus(t, live, modelexec.InvocationStatusWaitingUpstream)
 		if stall.Attempt != 1 || stall.MaxAttempts != 3 || stall.Summary == "" {
@@ -735,7 +631,7 @@ func TestRuntimeSessionsShareBreaker(t *testing.T) {
 	_, live := subscribe(t, rt, sessionruntime.SubscribeOptions{})
 	run := startRun(t, rt)
 	requireEvents(t, live, runStart...)
-	e.clock.waitForDeadline(t, reopenAt)
+	e.clock.WaitForDeadline(t, reopenAt)
 	waiting := nextStatus(t, live, modelexec.InvocationStatusWaitingBreaker)
 	if waiting.Attempt != 1 || waiting.MaxAttempts != 3 || !waiting.NextAttemptAt.Equal(reopenAt) {
 		t.Fatalf("WaitingBreaker = %+v, want NextAttemptAt %v", waiting, reopenAt)
@@ -806,7 +702,7 @@ func TestRuntimeCancelDuringWaits(t *testing.T) {
 		out.FailureMetadata.ProviderUnhealthy = false // keep the breaker closed
 		failedAt := e.clock.Now()
 		inner.finish(t, out)
-		e.clock.waitForDeadline(t, failedAt.Add(2*time.Second))
+		e.clock.WaitForDeadline(t, failedAt.Add(2*time.Second))
 		requireCancelled(t, rt, run)
 		if n := inner.calls.Load(); n != 1 {
 			t.Fatalf("inner calls = %d, want 1", n)
@@ -821,7 +717,7 @@ func TestRuntimeCancelDuringWaits(t *testing.T) {
 		inner := newScripted()
 		rt := e.runtime(t, wrap(t, inner, modelresilience.Config{Clock: e.clock, MaxAttempts: 3, RecoveryBudget: 10 * time.Second, Breaker: breaker}))
 		run := startRun(t, rt)
-		e.clock.waitForDeadline(t, reopenAt)
+		e.clock.WaitForDeadline(t, reopenAt)
 		requireCancelled(t, rt, run)
 		if n := inner.calls.Load(); n != 0 {
 			t.Fatalf("inner calls = %d, want 0", n)

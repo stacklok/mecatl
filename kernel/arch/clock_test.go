@@ -23,8 +23,10 @@ var wallClockReaders = map[string]bool{"Now": true, "Since": true, "Until": true
 const kernelClockDefaultFile = "../session/config.go"
 
 // TestNoWallClockInKernelCore asserts that no non-test file in the kernel core
-// reads the wall clock directly via time.Now(). The adapters under kernel/adapter/
-// are EXEMPT: they ship real clocks and real-time conformance suites by definition.
+// reads the wall clock directly via time.Now(). The adapters under
+// kernel/adapter/ and the test-only helpers under kernel/internal/runtimetest/
+// are EXEMPT: they ship real clocks and real-time test suites by definition,
+// and layering_test.go forbids core packages from importing either subtree.
 //
 // This is AST-based (so a time.Now token inside a comment or string never
 // false-trips) and walks the on-disk kernel/ tree. It runs with cwd == this
@@ -44,7 +46,7 @@ func TestNoWallClockInKernelCore(t *testing.T) {
 			return nil
 		}
 		slash := filepath.ToSlash(path)
-		if strings.Contains(slash, "/adapter/") || !strings.HasSuffix(slash, ".go") || strings.HasSuffix(slash, "_test.go") {
+		if strings.Contains(slash, "/adapter/") || strings.HasPrefix(slash, "../internal/runtimetest/") || !strings.HasSuffix(slash, ".go") || strings.HasSuffix(slash, "_test.go") {
 			return nil
 		}
 
