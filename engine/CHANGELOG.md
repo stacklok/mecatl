@@ -23,7 +23,7 @@ API snapshots live in [`engine/api/`](./api/).
   `session.Session.RecordHarnessInstruction`,
   `session.Session.RevokeProjectInstructions` (taking `keepInitialSource`,
   `keepNestedSource`, and `keepInitialFragment` predicates and returning
-  `(changed, initialChanged, err)`),
+  `(changed, initialChanged, err)`), `session.IsHarnessInstruction`,
   and `session.StripProjectInstructions` (taking `keepSource func(sourceID string) bool`).
   Added (minor).
 - **Scoped instruction discovery and admission**: adds
@@ -36,7 +36,7 @@ API snapshots live in [`engine/api/`](./api/).
   `prompt.RulesAssembler.AdmitsInstruction`,
   `prompt.SoulAssembler.AdmitsInstruction`,
   `prompt.MemoryIndexAssembler.AdmitsInstruction`,
-  `prompt.UserModelAssembler.AdmitsInstruction`,
+  `prompt.OperatorProfileAssembler.AdmitsInstruction`,
   `prompt.MultiAssembler.BindRun`, `prompt.MultiAssembler.DiscoverScopes`, and
   `prompt.MultiAssembler.AdmitsInstruction`. Added (minor).
 - **Unified typed instruction delivery and persisted `InitialContext`**: adds
@@ -53,8 +53,9 @@ API snapshots live in [`engine/api/`](./api/).
   `prompt.DefaultProjectInstructionMaxBytes`, `prompt.RenderedInstruction`
   (`HasGuidance`, `InitialContextFragment`, `Message`),
   `prompt.AssembleInitial`, `prompt.DiscoverScopes`,
-  `prompt.RulesAssembler.TrustTier`, `prompt.SoulAssembler.TrustTier`, and
-  `agent.Deps.ProjectIngestionDenied`. Added (minor).
+  `prompt.RulesAssembler.TrustTier`, `prompt.SoulAssembler.TrustTier`,
+  `prompt.OperatorProfileAssembler`, and `agent.Deps.ProjectIngestionDenied`.
+  Added (minor).
 
 ### Changed
 
@@ -82,7 +83,7 @@ API snapshots live in [`engine/api/`](./api/).
   renamed to `AssembleInitial`, and both `InstructionAssembler.AssembleInitial`
   and `prompt.ScopedInstructionDiscoverer.DiscoverScopes` (along with
   `RootAssembler`, `MultiAssembler`, `RulesAssembler`, `SoulAssembler`,
-  `MemoryIndexAssembler`, and `UserModelAssembler`) now return
+  `MemoryIndexAssembler`, and `OperatorProfileAssembler`) now return
   `([]prompt.RenderedInstruction, error)` instead of
   `([]session.Message, []prompt.InstructionManifest, error)`. Each assembler
   owns its own fencing, content-budget enforcement, and snapshot accounting;
@@ -104,7 +105,7 @@ API snapshots live in [`engine/api/`](./api/).
   drops the `directories []string` parameter and `InstructionAssembler` drops
   `TargetScoped() bool` (moved to `ScopedInstructionDiscoverer`). Turn-0
   assemblers (`RulesAssembler`, `SoulAssembler`, `MemoryIndexAssembler`,
-  `UserModelAssembler`) drop `TargetScoped()` and the unused `directories`
+  `OperatorProfileAssembler`) drop `TargetScoped()` and the unused `directories`
   parameter. `RootAssembler.AssembleInitial` resolves only starting-folder
   (`scope="."`) guidance while `RootAssembler.DiscoverScopes` delivers newly
   discovered nested scopes for append-only persistence, framed in
@@ -112,16 +113,25 @@ API snapshots live in [`engine/api/`](./api/).
   visible file inside `ExecPrefix`). Changed (breaking, pre-v1 minor).
 - **Project-instruction framing**: `prompt.RootAssembler` renders each file as a
   `<project-instructions path="..." scope="...">` block instead of the
-  `Project instructions (AGENTS.md): [scope: "..."]` header. `prompt.IsInjectedTurn0Fragment`
-  recognises the new block and no longer the legacy header. Changed (breaking
+  `Project instructions (AGENTS.md): [scope: "..."]` header. Changed (breaking
   behavioral contract, pre-v1 minor).
-- **`session.IsGenuineUserPrompt`** now excludes harness-delivered project-instruction
-  messages. Changed (breaking behavioral contract, pre-v1 minor); exported
-  signatures are unchanged.
+- **`session.IsGenuineUserPrompt`** now excludes harness-delivered instruction
+  messages (both turn-0 `InitialContext.Messages()` fragments and persisted
+  nested deliveries, identified by `UserPromptProvenanceHarness` and non-nil
+  `Instruction`). `session.InitialContext.Messages()` stamps each returned
+  message with `UserPromptProvenanceHarness` and a non-aliasing copy of its
+  fragment's `InstructionMeta`. Changed (breaking behavioral contract, pre-v1
+  minor); exported signatures are unchanged.
 - **`session.CloneMessages` and `session.StripProviderState`** now deep-copy each
   message's `Instruction` metadata so the result never aliases the input.
   Changed (breaking behavioral contract, pre-v1 minor); exported signatures are
   unchanged.
+- **`session.Session.SetMode` and `session.Session.SetModelSelection`**:
+  `SetMode` now clears prior assistant `Reasoning` and `ReasoningItemID` across
+  `Conversation.Messages` when the mode changes, and `SetModelSelection` clears
+  them when `providerID` or `modelID` changes (preserving reasoning on
+  effort-only switches). Changed (breaking behavioral contract, pre-v1 minor);
+  exported signatures are unchanged.
 
 ### Removed
 
@@ -138,6 +148,18 @@ API snapshots live in [`engine/api/`](./api/).
   replaced by `prompt.RenderedInstruction`, `prompt.RootAssembler`,
   `prompt.AssembleInitial`, `prompt.DiscoverScopes`, and persisted
   `session.InitialContext`. Removed (breaking, pre-v1 minor).
+- **`prompt.UserModelAssembler`** and **`prompt.UserModelSource`**: unused
+  index-only precursor superseded by `prompt.OperatorProfileAssembler` and
+  `prompt.OperatorProfileSource`. Removed (breaking, pre-v1 minor).
+- **`prompt.IsInjectedTurn0Fragment`**: text-matching turn-0 fragment predicate
+  replaced by structured `UserPromptProvenanceHarness` + `Instruction` metadata
+  on `session.InitialContext.Messages()` and `session.IsGenuineUserPrompt`.
+  Removed (breaking, pre-v1 minor).
+- **`agent.Deps.OperatorProfileSource`**, **`prompt.Config.OperatorProfile`**,
+  and **`prompt.OperatorProfileConfig`**: legacy per-request volatile-suffix
+  operator-profile path superseded by `prompt.OperatorProfileAssembler` in
+  `Deps.Instructions` (frozen in `Session.InitialContext`). Removed (breaking,
+  pre-v1 minor).
 
 ## [0.21.0] - 2026-12-17
 

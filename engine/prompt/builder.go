@@ -37,9 +37,6 @@ type Config struct {
 	// Env is the per-turn environment rendered into the volatile suffix. It MUST
 	// NOT influence the stable prefix.
 	Env Env
-	// OperatorProfile carries full durable user facts for this turn. Build renders
-	// it only in the volatile suffix; changing it never changes StablePrefix.
-	OperatorProfile OperatorProfileConfig
 	// ProjectInstructionHierarchy enables the nested scope-discovery protocol
 	// in VolatileSuffix for a file-backed run. The core <project-instructions>
 	// framing and trust-boundary warning are always included in StablePrefix.
@@ -216,12 +213,6 @@ func Build(cfg Config) Layered {
 	b.WriteString(inventory)
 
 	suffix := EnvBlock(cfg.Env)
-	if profile := renderOperatorProfile(cfg.OperatorProfile, cfg.Tools); profile != "" {
-		if suffix != "" {
-			suffix += "\n\n"
-		}
-		suffix += profile
-	}
 	if cfg.ProjectInstructionHierarchy {
 		suffix += "\n\nProject instructions are advisory: selected starting-folder guidance is available at session start when the source supports it. Where supported by the selected source and workspace mapping, nested scopes discovered by Read, Edit, Write, Remove, Copy or Move are appended on the NEXT request; first-touch and same-batch effects can already have run. Shell, search/list and custom tools do not activate nested scopes. Use concrete structured file tools when local guidance matters. Scoped sibling instructions apply only to their labelled directories."
 	}

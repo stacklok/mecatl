@@ -77,7 +77,7 @@ func TestHarnessContext_ProjectInstructionsSessionRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, message := range stored.Conversation.Messages {
-		if prompt.IsInjectedTurn0Fragment(message.Text) {
+		if message.Instruction != nil || strings.HasPrefix(message.Text, prompt.ProjectInstructionTagPrefix) || strings.Contains(message.Text, "FIRST-CONTEXT") {
 			t.Fatal("source instruction persisted into conversation")
 		}
 	}
@@ -86,7 +86,7 @@ func TestHarnessContext_ProjectInstructionsSessionRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rendered) != 1 || rendered[0].Meta.Provenance != prompt.InstructionProvenanceProject || rendered[0].Meta.TrustTier != session.InstructionTrustTierProject || !prompt.IsInjectedTurn0Fragment(rendered[0].Text) {
+	if len(rendered) != 1 || rendered[0].Meta.Provenance != prompt.InstructionProvenanceProject || rendered[0].Meta.TrustTier != session.InstructionTrustTierProject || !strings.HasPrefix(rendered[0].Text, prompt.ProjectInstructionTagPrefix) {
 		t.Fatalf("provenance/trust drift: %+v", rendered)
 	}
 }
@@ -118,7 +118,7 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 				}
 				return
 			}
-			if len(assembled) != 1 || !strings.HasSuffix(assembled[0].Text, "\n"+tc.want+"\n</project-instructions>") || !prompt.IsInjectedTurn0Fragment(assembled[0].Text) {
+			if len(assembled) != 1 || !strings.HasSuffix(assembled[0].Text, "\n"+tc.want+"\n</project-instructions>") || !strings.HasPrefix(assembled[0].Text, prompt.ProjectInstructionTagPrefix) {
 				t.Fatalf("root fragment=%v", assembled)
 			}
 		})

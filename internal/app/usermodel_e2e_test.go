@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/port"
+	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/memory"
@@ -37,10 +40,10 @@ func drainRun(run interface {
 //   - "Session A" writes a fact through the REAL RememberUser tool the catalog wires
 //     (memory.NewUserModelTools over the configured user-model dir) — exercising the
 //     enforced "user/" prefix, the write-time injection scan, and persistence.
-//   - The same composition wiring (buildInstructionAssembler → prompt.UserModelAssembler
+//   - The same composition wiring (buildInstructionAssembler → prompt.OperatorProfileAssembler
 //     over a SEPARATE memory.Store opened on the SAME dir) is wired into a main engine
 //     whose provider OBSERVES the request, and a run asserts the turn-0 REQUEST carries
-//     the <user-model> fence with the saved fact — proving the cross-session store
+//     the <operator-profile-data> fence with the saved fact — proving the cross-session store
 //     round-trips and the assembler injects it on a subsequent session's turn 0.
 //   - A THIRD section drives the FULL composition (app.Build → server.Service) over the
 //     same user-model dir and asserts the per-session engine does NOT PERSIST the fence
@@ -133,15 +136,14 @@ func TestUserModelE2E(t *testing.T) {
 	}
 	// soulSrc + project memStore nil — isolate the user-model block (matches the old
 	// NoSoul:true). The cast mirrors composition (the adapter satisfies the port).
-	asm := buildInstructionAssembler(nil, nil, nil, session.InstructionTrustTierUser, nil, storeB, false)
+	asm := buildInstructionAssembler(nil, nil, nil, session.InstructionTrustTierUser, nil, storeB, true, false)
 
 	obs := &observedReq{}
 	prov := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(obs.observer())}, mockllm.TextTurn("done"))
 	eng := agent.NewEngine(agent.Deps{
-		LLM:                   prov,
-		Catalog:               tool.NewCatalog(),
-		Instructions:          asm,
-		OperatorProfileSource: storeB,
+		LLM:          prov,
+		Catalog:      tool.NewCatalog(),
+		Instructions: asm,
 	})
 
 	sess := session.New("sB", session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{MaxTurns: 3}, time.Now())
@@ -150,23 +152,23 @@ func TestUserModelE2E(t *testing.T) {
 		_ = ev
 	}
 
-	// The full Unicode fact rides the volatile system suffix, not a user fragment.
+	// The full Unicode fact rides a frozen turn-0 InitialContext fragment, not the volatile system suffix.
 	func() {
 		obs.mu.Lock()
 		defer obs.mu.Unlock()
 		var foundInReq bool
-		for _, system := range obs.systems {
-			if strings.Contains(system, "<operator-profile-data") && strings.Contains(system, "comm-style") && strings.Contains(system, "Préfère 日本語 and terse, direct answers — no preamble.") && strings.Contains(system, "token-budget") && strings.Contains(system, "benignvalue0123456789abc") {
+		for _, userMessage := range obs.userMsgs {
+			if strings.Contains(userMessage, "<operator-profile-data") && strings.Contains(userMessage, "comm-style") && strings.Contains(userMessage, "Préfère 日本語 and terse, direct answers — no preamble.") && strings.Contains(userMessage, "token-budget") && strings.Contains(userMessage, "benignvalue0123456789abc") {
 				foundInReq = true
 				break
 			}
 		}
 		if !foundInReq {
-			t.Fatalf("request system suffix is missing the operator profile with the saved fact:\n%+v", obs.systems)
+			t.Fatalf("request turn-0 messages are missing the operator profile with the saved fact:\n%+v", obs.userMsgs)
 		}
-		for _, userMessage := range obs.userMsgs {
-			if strings.Contains(userMessage, "comm-style") {
-				t.Fatalf("operator profile leaked into a user-message fragment: %q", userMessage)
+		for _, system := range obs.systems {
+			if strings.Contains(system, "operator-profile-data") || strings.Contains(system, "comm-style") {
+				t.Fatalf("operator profile leaked into system prompt: %q", system)
 			}
 		}
 	}()
@@ -178,7 +180,7 @@ func TestUserModelE2E(t *testing.T) {
 	}
 
 	// --- Section 3: the FULL composition (app.Build → server.Service) over the same
-	// user-model dir. The composition wires the SAME UserModelAssembler; after a run,
+	// user-model dir. The composition wires the SAME OperatorProfileAssembler; after a run,
 	// the per-session engine's PERSISTED conversation must carry ZERO turn-0 fragments
 	// — the composition-level ephemeral guard. (The Build mock provider is not
 	// request-observable, so the request-side prepend proof stays at the engine layer
@@ -213,6 +215,160 @@ func TestUserModelE2E(t *testing.T) {
 		if strings.Contains(m.Text, "<user-model>") || strings.Contains(m.Text, "<operator-profile-data") || strings.Contains(m.Text, "Préfère 日本語") {
 			t.Fatalf("composition path persisted operator-profile data:\n%+v", messageTexts(got.Conversation.Messages))
 		}
+	}
+}
+
+// TestUserModelOperatorProfileFrozenAcrossTurnsAndRevokedByNoUserModel drives
+// three real Builds over one durable store and one user-model dir:
+//
+//  1. Turn 1 freezes the operator profile into the session's turn-0
+//     InitialContext (user-model provenance, user trust tier). It never rides the
+//     volatile system suffix or the persisted conversation.
+//  2. After the store changes, turn 2 on a reopened Build still sends the frozen
+//     turn-1 fragment, byte for byte.
+//  3. Reopening with NoUserModel revokes the frozen fragment from the session
+//     and from the request.
+func TestUserModelOperatorProfileFrozenAcrossTurnsAndRevokedByNoUserModel(t *testing.T) {
+	ctx := context.Background()
+	workspace, storeDir, userModelDir := t.TempDir(), t.TempDir(), t.TempDir()
+	const (
+		frozenFact  = "FROZEN-FACT-terse-answers"
+		mutatedFact = "MUTATED-FACT-verbose-answers"
+	)
+	seed := func(value string) {
+		t.Helper()
+		store, err := memory.New(userModelDir)
+		if err != nil {
+			t.Fatalf("memory.New: %v", err)
+		}
+		var current tool.MemoryCurrent
+		if rec, ok, err := store.Inspect(ctx, "user/comm-style"); err != nil {
+			t.Fatalf("inspect user fact: %v", err)
+		} else if ok {
+			current = tool.MemoryCurrent{Exists: true, Version: rec.Current.Version}
+		}
+		if _, err := store.Remember(ctx, tool.MemoryEntry{Key: "user/comm-style", Value: value, Description: "communication style"}, current); err != nil {
+			t.Fatalf("seed user fact: %v", err)
+		}
+	}
+	profileMessages := func(msgs []session.Message) []string {
+		var out []string
+		for _, m := range msgs {
+			if strings.Contains(m.Text, "<operator-profile-data") {
+				out = append(out, m.Text)
+			}
+		}
+		return out
+	}
+	frozenFragments := func(sess *session.Session) []session.InitialContextFragment {
+		var out []session.InitialContextFragment
+		for _, f := range sess.InitialContext().Fragments {
+			if f.Meta.Provenance == prompt.InstructionProvenanceUserModel {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	// turn builds over the shared store, runs one prompt, and returns the
+	// requests the model saw plus the reopened persisted session.
+	turn := func(cfg Config, id session.SessionID, text string) (session.SessionID, []port.LLMRequest, *session.Session) {
+		t.Helper()
+		var (
+			mu       sync.Mutex
+			requests []port.LLMRequest
+		)
+		cfg.Workspace, cfg.StoreDir, cfg.UserModelDir, cfg.NoSoul, cfg.UseMock = workspace, storeDir, userModelDir, true, true
+		cfg.MockProvider = mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) {
+			mu.Lock()
+			defer mu.Unlock()
+			requests = append(requests, r)
+		})}, mockllm.TextTurn("done"))
+		built, err := buildIsolated(t, ctx, cfg)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		defer built.Close()
+		if id == "" {
+			created, err := built.Service.CreateSession(ctx, session.ModeDefault, defaultLimits())
+			if err != nil {
+				t.Fatalf("CreateSession: %v", err)
+			}
+			id = created.ID
+		}
+		run, err := built.Service.StartRun(ctx, id, text)
+		if err != nil {
+			t.Fatalf("StartRun: %v", err)
+		}
+		drainRun(run)
+		built.Service.Persist(ctx, id)
+		built.Service.FinishRun(id, run)
+		got, err := built.Service.GetSession(ctx, id)
+		if err != nil {
+			t.Fatalf("GetSession: %v", err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return id, append([]port.LLMRequest(nil), requests...), got
+	}
+
+	// Turn 1: freeze.
+	seed(frozenFact)
+	id, reqs1, sess1 := turn(Config{}, "", "turn one")
+	frags := frozenFragments(sess1)
+	if len(frags) != 1 || frags[0].Meta.TrustTier != session.InstructionTrustTierUser || !strings.Contains(frags[0].Text, frozenFact) {
+		t.Fatalf("turn 1 InitialContext user-model fragments = %+v, want one user-tier fragment with %q", frags, frozenFact)
+	}
+	frozenText := frags[0].Text
+	if len(reqs1) == 0 {
+		t.Fatal("turn 1 sent no request")
+	}
+	for i, r := range reqs1 {
+		if got := profileMessages(r.Messages); len(got) != 1 || got[0] != frozenText {
+			t.Fatalf("turn 1 request %d profile messages = %q, want exactly the frozen fragment", i, got)
+		}
+		if suffix := r.System.VolatileSuffix; strings.Contains(suffix, "<operator-profile-data") || strings.Contains(suffix, frozenFact) {
+			t.Fatalf("turn 1 request %d leaked the profile into the volatile suffix: %q", i, suffix)
+		}
+	}
+	if got := profileMessages(sess1.Conversation.Messages); len(got) != 0 || strings.Contains(strings.Join(messageTexts(sess1.Conversation.Messages), "\n"), frozenFact) {
+		t.Fatalf("operator profile persisted into the conversation: %q", messageTexts(sess1.Conversation.Messages))
+	}
+
+	// Turn 2: the store changed, the frozen fragment must not.
+	seed(mutatedFact)
+	_, reqs2, sess2 := turn(Config{}, id, "turn two")
+	if len(reqs2) == 0 {
+		t.Fatal("turn 2 sent no request")
+	}
+	for i, r := range reqs2 {
+		if got := profileMessages(r.Messages); len(got) != 1 || got[0] != frozenText {
+			t.Fatalf("turn 2 request %d profile messages = %q, want the byte-identical frozen turn-1 fragment", i, got)
+		}
+		if strings.Contains(r.System.Render(), mutatedFact) {
+			t.Fatalf("turn 2 request %d carries the mutated fact in the system prompt", i)
+		}
+	}
+	if got := frozenFragments(sess2); len(got) != 1 || got[0].Text != frozenText {
+		t.Fatalf("turn 2 persisted fragments = %+v, want the frozen turn-1 text", got)
+	}
+
+	// Turn 3: NoUserModel revokes the frozen fragment.
+	_, reqs3, sess3 := turn(Config{NoUserModel: true}, id, "turn three")
+	if len(reqs3) == 0 {
+		t.Fatal("turn 3 sent no request")
+	}
+	for i, r := range reqs3 {
+		for _, m := range r.Messages {
+			if strings.Contains(m.Text, "<operator-profile-data") || strings.Contains(m.Text, frozenFact) || strings.Contains(m.Text, mutatedFact) {
+				t.Fatalf("turn 3 request %d still carries the revoked profile: %q", i, m.Text)
+			}
+		}
+		if got := r.System.Render(); strings.Contains(got, frozenFact) || strings.Contains(got, mutatedFact) {
+			t.Fatalf("turn 3 request %d carries a user fact in the system prompt", i)
+		}
+	}
+	if got := frozenFragments(sess3); len(got) != 0 {
+		t.Fatalf("turn 3 InitialContext still has user-model fragments after NoUserModel: %+v", got)
 	}
 }
 

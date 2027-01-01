@@ -227,3 +227,15 @@ func (s *Service) SetBeforeAutoApproveContinuationStartForTest(fn func()) {
 func (s *Service) SetExecutorWaitForTest(d time.Duration) {
 	s.executorWait = d
 }
+
+// RegisterLiveSessionForTest installs sess as the live session of a registered
+// run that has no engine run (an admitted, idle registry entry), so SetMode and
+// SetModel take their live-session path and mutate sess itself rather than a
+// fresh store snapshot. The returned func removes the entry.
+func (s *Service) RegisterLiveSessionForTest(sess *session.Session) (deregister func()) {
+	st := &runState{sess: sess, settled: make(chan struct{})}
+	s.mu.Lock()
+	s.runs[sess.ID] = st
+	s.mu.Unlock()
+	return func() { s.removeRunState(sess.ID, st) }
+}

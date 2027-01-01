@@ -5471,11 +5471,15 @@ func (s *Service) SetMode(ctx context.Context, id session.SessionID, mode sessio
 		// refuse a result contradicting the session's fixed configuration.
 		return nil, fmt.Errorf("%w: mode is fixed for an agent-bound session %q", ErrInvalidArgument, id)
 	}
+	priorMode := sess.Mode
+	priorMessages := sess.Conversation.Messages
 	if err := sess.SetMode(mode); err != nil {
 		// A mid-turn refusal from the aggregate is a client-sequencing error.
 		return nil, fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
 	if err := s.saveSession(ctx, sess); err != nil {
+		sess.Mode = priorMode
+		sess.Conversation.Messages = priorMessages
 		return nil, fmt.Errorf("server: persist session: %w", err)
 	}
 	return sess, nil
@@ -5611,13 +5615,16 @@ func (s *Service) SetModel(ctx context.Context, id session.SessionID, change Mod
 		// the way run entry does, which tolerates a broker binding that cannot match.
 		return nil, err
 	}
+	priorMessages := sess.Conversation.Messages
 	if err := sess.SetModelSelection(next.ProviderID, next.ModelID, next.ReasoningEffort); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrFailedPrecondition, err)
 	}
 	if err := s.saveSession(ctx, sess); err != nil {
-		// Put the labels back; the registered engine is now stale against them and
-		// run entry rebuilds it.
-		_ = sess.SetModelSelection(prior.ProviderID, prior.ModelID, prior.ReasoningEffort)
+		// Put the labels and pre-switch messages back; the registered engine is now
+		// stale against them and run entry rebuilds it. SetModelSelection detaches
+		// Conversation.Messages without mutating priorMessages.
+		sess.ProviderID, sess.ModelID, sess.ReasoningEffort = prior.ProviderID, prior.ModelID, prior.ReasoningEffort
+		sess.Conversation.Messages = priorMessages
 		return nil, fmt.Errorf("server: persist session: %w", err)
 	}
 	return sess, nil

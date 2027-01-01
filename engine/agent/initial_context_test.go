@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -123,7 +124,7 @@ func TestInitialContextTrustFlips(t *testing.T) {
 	// A stable admission decision reuses the frozen prefix and keeps reasoning.
 	reopen(t, sess)
 	r4 := runInitialContext(t, rec, sess, env, agent.Deps{Instructions: trusted}, "stable", mockllm.TextTurn("done"))
-	if fmt.Sprint(r4[0].Messages[:4]) != fmt.Sprint(r3[0].Messages[:4]) {
+	if !reflect.DeepEqual(r4[0].Messages[:4], r3[0].Messages[:4]) {
 		t.Fatalf("stable rerun changed turn-0:\n got %v\nwant %v", r4[0].Messages[:4], r3[0].Messages[:4])
 	}
 	if !hasReasoning(sess) {

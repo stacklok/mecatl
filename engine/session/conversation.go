@@ -89,7 +89,8 @@ type Message struct {
 	// user-role message. Unknown is deliberately not treated as principal authority.
 	UserPromptProvenance UserPromptProvenance
 	// Instruction marks a harness-provenance user message as a delivered
-	// project instruction (or mid-run instruction notice); nil for every other
+	// instruction: a turn-0 InitialContext.Messages fragment, a persisted nested
+	// project instruction, or a mid-run instruction notice; nil for every other
 	// message.
 	Instruction *InstructionMeta
 }
@@ -310,9 +311,11 @@ func StripProviderState(messages []Message) []Message {
 	return out
 }
 
-// isProjectInstructionMessage reports whether m is a persisted
-// harness-delivered project-instruction message (or mid-run notice).
-func isProjectInstructionMessage(m Message) bool {
+// IsHarnessInstruction reports whether m is a harness-delivered instruction
+// message — either a turn-0 InitialContext.Messages fragment or a persisted
+// nested delivery or notice (RoleUser with UserPromptProvenanceHarness and
+// non-nil Instruction metadata).
+func IsHarnessInstruction(m Message) bool {
 	return m.Role == RoleUser && m.UserPromptProvenance == UserPromptProvenanceHarness && m.Instruction != nil
 }
 
@@ -367,7 +370,7 @@ func stripProjectInstructions(messages []Message, memoKeep func(string) bool) ([
 	var filtered []Message
 	firstDrop := -1
 	for i, m := range messages {
-		if isProjectInstructionMessage(m) && !keepProjectInstructionMessage(*m.Instruction, memoKeep) {
+		if IsHarnessInstruction(m) && !keepProjectInstructionMessage(*m.Instruction, memoKeep) {
 			if firstDrop < 0 {
 				firstDrop = i
 				filtered = make([]Message, i, len(messages)-1)

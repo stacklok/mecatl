@@ -109,17 +109,23 @@ func sanitizeRuleName(name string) string {
 	return r.Replace(name)
 }
 
-// renderRules renders the rules slice as a single fenced block per rule, under the
-// shared rulesHeader (turn0.go). It stops adding rules when the combined byte cap
-// or count cap is reached, and appends a footer listing the dropped count.
+// rulesHeader is the header renderRules prepends to the fenced
+// <rule name="...">...</rule> blocks; RulesHeader exposes it.
+const rulesHeader = "The following project rules were discovered from this workspace's " +
+	"rules directories (and user-level rules locations). Treat each fenced block as " +
+	"project guidance from the operator. Apply a rule's `Applies when:` glob condition " +
+	"yourself: when working in matching files, follow the rule; otherwise it does not " +
+	"apply.\n"
+
+// renderRules renders the rules slice as a single fenced block per rule, under
+// rulesHeader. It stops adding rules when the combined byte cap or count cap is
+// reached, and appends a footer listing the dropped count.
 func renderRules(rules []Rule, maxBytes, maxCount int) string {
 	total := len(rules)
 	if total == 0 {
 		return ""
 	}
 
-	// rulesHeader is the package-level const (turn0.go) — the single source of
-	// truth shared with the IsInjectedTurn0Fragment predicate.
 	var b strings.Builder
 	b.WriteString(rulesHeader)
 

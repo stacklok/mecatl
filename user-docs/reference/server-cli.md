@@ -312,7 +312,7 @@ Flags:
         disable client steering while a run is in progress. Steering is enabled by
         default.
   --no-user-model
-        disable the user-model entirely (explicit tools and live operator profile)
+        disable the user-model entirely (explicit tools and operator profile)
   --oidc-accepted-client-ids value
         comma-separated OAuth client IDs accepted by --oidc-owner-identity=sub_id
   --oidc-allow-private-https-issuer
@@ -578,8 +578,7 @@ Flags:
         base URL of an HTTP JSON search endpoint. Overrides configured environment-
         based search providers. The API key is read from WEBSEARCH_API_KEY.
   --workspace string
-        default session workspace root (default
-        "<WORKSPACE>")
+        default session workspace root (default "<WORKSPACE>")
   --yolo
         DEPRECATED: use --permission-mode yolo. Alias for --posture=yolo. Allows tools
         server-wide and lets child command substitutions run automatically. Deny rules

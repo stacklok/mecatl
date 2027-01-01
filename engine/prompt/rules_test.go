@@ -216,33 +216,3 @@ func TestRulesAssemblerCountCap(t *testing.T) {
 		t.Errorf("missing dropped-footer when count cap truncates:\n%s", got[0].Text)
 	}
 }
-
-// TestRulesAssemblerRecognisedByIsInjectedTurn0Fragment proves the rendered rules
-// message is recognised by the turn-0 fragment predicate, and a genuine user
-// instruction is not.
-func TestRulesAssemblerRecognisedByIsInjectedTurn0Fragment(t *testing.T) {
-	src := fakeRulesSource{rules: []prompt.Rule{
-		{Name: "rule1", Body: "body\n", Origin: prompt.RuleOriginProject},
-	}}
-	got, err := prompt.RulesAssembler{Src: src}.AssembleInitial(context.Background(), nil, 65536)
-	if err != nil {
-		t.Fatalf("Assemble: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("expected one message, got %d", len(got))
-	}
-	if !prompt.IsInjectedTurn0Fragment(got[0].Text) {
-		t.Fatalf("IsInjectedTurn0Fragment did not recognise the rules fragment:\n%s", got[0].Text)
-	}
-
-	// Negatives: a genuine user instruction must NOT be recognised.
-	for _, neg := range []string{
-		"rename Foo to Bar across the package",
-		"",
-		"Project rules are unclear, please clarify.",
-	} {
-		if prompt.IsInjectedTurn0Fragment(neg) {
-			t.Fatalf("IsInjectedTurn0Fragment falsely flagged a genuine user turn: %q", neg)
-		}
-	}
-}

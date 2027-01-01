@@ -203,7 +203,7 @@ retryable failure at `precommit` or `visible` can be retried explicitly (gRPC
 `RetryStart`, HTTP `POST /v1/sessions/{id}/retry`). The session records a durable
 retry intent and blocks normal prompts until it resolves. The retry reuses the stored conversation and frozen `InitialContext` (re-checked
 against current trust and source admission) while re-reading live volatile context
-(such as the operator profile), so it is not a byte-exact replay. Failed partial deltas stay in the event log but never enter the rebuilt
+(such as `<env>` and system-prompt sources), so it is not a byte-exact replay. Failed partial deltas stay in the event log but never enter the rebuilt
 conversation. Retry diagnostics never record prompts, headers, or raw error bodies.
 
 ## Related

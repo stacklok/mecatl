@@ -199,22 +199,18 @@ func setCacheControl(blk *sdk.ContentBlockParamUnion, ttl sdk.CacheControlEpheme
 }
 
 // leadingFragmentEnd returns the index, within msgs, of the LAST message in the
-// leading run of harness-injected turn-0 context fragments (RoleUser messages
-// whose Text matches prompt.IsInjectedTurn0Fragment) — or -1 when msgs does not
-// open with one. The leading-run rule (stop at the first non-match) mirrors
-// compaction's preservedHead discipline: an old persisted session may carry a
-// fragment mid-history (a prior harness version, or a session resumed from
-// before turn-0 instructions became ephemeral fragments), and only the CONTIGUOUS leading run is the byte-stable
-// [system][fragments] prefix worth a breakpoint.
+// leading run of harness-delivered turn-0 instruction messages (see
+// session.InitialContext.Messages) — or -1 when msgs does not open with one.
+// Only the CONTIGUOUS leading run is the byte-stable
+// [system][fragments] prefix worth a breakpoint; nested instruction deliveries
+// later in history carry the same metadata but are not part of it.
 //
-// Duplicated (not exported from engine/prompt) in provider/openai's cache-key
-// anchor derivation — separate Go modules, same discipline as
-// isContextOverflowMessage; keep the two in lockstep by hand.
+// Mirrored in provider/openai and provider/openaichat cache-key anchor
+// derivation; keep them in lockstep by hand.
 func leadingFragmentEnd(msgs []session.Message) int {
 	end := -1
 	for i := range msgs {
-		m := msgs[i]
-		if m.Role != session.RoleUser || !prompt.IsInjectedTurn0Fragment(m.Text) {
+		if !session.IsHarnessInstruction(msgs[i]) {
 			break
 		}
 		end = i

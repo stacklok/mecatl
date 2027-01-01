@@ -650,10 +650,10 @@ type Config struct {
 
 	// User model (issue #14): a user-scoped, cross-PROJECT memory of
 	// durable FACTS about the operator, exposed through explicit user-memory tools
-	// and reloaded per provider request into the bounded volatile system suffix.
-	// It is a
-	// SECOND memory.Store under UserModelDir (or the conventional
-	// <xdg>/mecatl/usermodel). NoUserModel disables it entirely (--no-user-model).
+	// and frozen at turn 0 via prompt.OperatorProfileAssembler into
+	// Session.InitialContext. It is a SECOND memory.Store under UserModelDir (or
+	// the conventional <xdg>/mecatl/usermodel). NoUserModel disables it entirely
+	// (--no-user-model).
 	//
 	// LearningAdmissionInterval is the process-wide eligible-completion debounce
 	// for automatic learning (0/1 = admit every signalled completion).
@@ -3520,7 +3520,6 @@ func debugSessionEngineFactory(cfg Config, reg *providerRegistry, fallback port.
 		deps := engineDepsForProvider(cfg, provider, session.ProviderModelID{ProviderID: providerID, ModelID: model}, reg.windowResolver(cfg, providerID, model), store, policy, hookexec.New(nil), nil, prompt.NewMultiAssembler())
 		deps.Catalog = cat
 		deps.CommandExpander = nil
-		deps.OperatorProfileSource = nil
 		deps.LearningObserver = nil
 		deps.PromptConfig = applyNoFSPosture(deps.PromptConfig, noFSPostureNote)
 		deps.PromptConfig = applyDebugSessionPosture(deps.PromptConfig, target, selectedServers)
@@ -3751,9 +3750,8 @@ func sessionEngineFactoryWithTools(
 		learningCfg.attemptRepository = runtimeAssets.attemptRepository
 		learningCfg.automaticAdmissionLedger = runtimeAssets.automaticAdmissionLedger
 		learningCfg.learningSourceStore = store
-		deps := engineDepsForProvider(cfg, resolvedProvider, session.ProviderModelID{ProviderID: resolvedProviderID, ModelID: resolvedModel}, windowFn, store, sessionPolicy, hooks, mcpProvider, sessionInstructions)
+		deps := engineDepsForProvider(cfg, resolvedProvider, session.ProviderModelID{ProviderID: resolvedProviderID, ModelID: resolvedModel}, windowFn, store, sessionPolicy, hooks, mcpProvider, withOperatorProfileCatalog(sessionInstructions, cat))
 
-		attachOperatorProfile(&deps, runtimeAssets.userModelStore)
 		deps.LearningMode = learningCfg.LearningMode
 		deps.LearningObserver = bindMaterializationLifecycle(buildReflectionObserver(learningCfg, resolvedProvider, session.ProviderModelID{ProviderID: resolvedProviderID, ModelID: learningCfg.Model}, runtimeAssets.userModelStore, runtimeAssets.memStore, runtimeAssets.reflectionRepository, runtimeAssets.reflectionCoordinator, runtimeAssets.learningAdmissionGate, buildProcedureProcessor(learningCfg, runtimeAssets)), runtimeAssets.reflectionLifecycle)
 		deps.Catalog = cat
@@ -4680,18 +4678,27 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 
 	// Instructions seam: RootAssembler (AGENTS.md/CLAUDE.md) always; then rules
 	// (project/user rules, when wired), then the soul (identity, when wired), then
-	// the tier-0 project MemoryIndexAssembler. Operator facts do not ride a
-	// turn-0 user fragment; the same user store is loaded per request into the
-	// volatile system-prompt suffix below.
+	// the tier-0 project MemoryIndexAssembler, then the user OperatorProfileAssembler.
+	// All turn-0 fragments freeze in Session.InitialContext.
+	hasUserMemoryRetrieval := catalogHasUserMemoryRetrieval(cat)
 	instructions := cfg.harnessInstructions
 	if instructions == nil {
 		var instructionSource tool.Workspace
 		if cfg.Workspace != "" {
 			instructionSource, _ = osfs.NewWorkspace(cfg.Workspace)
 		}
-		instructions = buildInstructionAssembler(instructionSource, rulesSrc, soulSrc, soulTier, memStore, userModelStore, !projectIngestionAdmitted(cfg))
+		instructions = buildInstructionAssembler(instructionSource, rulesSrc, soulSrc, soulTier, memStore, userModelStore, hasUserMemoryRetrieval, !projectIngestionAdmitted(cfg))
 	} else {
-		instructions = prompt.NewMultiAssembler(instructions, prompt.RulesAssembler{Src: rulesSrc, TrustTier: rulesTrustTier(cfg)}, prompt.SoulAssembler{Src: soulSrc, TrustTier: soulTier}, prompt.MemoryIndexAssembler{Src: memStore})
+		assemblers := []prompt.InstructionAssembler{
+			instructions,
+			prompt.RulesAssembler{Src: rulesSrc, TrustTier: rulesTrustTier(cfg)},
+			prompt.SoulAssembler{Src: soulSrc, TrustTier: soulTier},
+			prompt.MemoryIndexAssembler{Src: memStore},
+		}
+		if userModelStore != nil {
+			assemblers = append(assemblers, prompt.OperatorProfileAssembler{Src: userModelStore, HasRetrievalTools: hasUserMemoryRetrieval})
+		}
+		instructions = prompt.NewMultiAssembler(assemblers...)
 	}
 
 	// Contextual review runs at the engine's exact action/result choke points;
@@ -4729,7 +4736,6 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 	cfg.learningSourceStore = store
 	deps := baseEngineDeps(cfg, reg, provider, engineStore, sharedPolicy, mainHooks, mcpProvider, instructions)
 	attachGuardrailReviewer(&deps, buildGuardrailsActionReviewer(cfg, reg, provider, reg.Default(), guardrailWaiver), cfg.guardrailDetails)
-	attachOperatorProfile(&deps, userModelStore)
 	deps.LearningMode = cfg.LearningMode
 	deps.LearningObserver = bindMaterializationLifecycle(buildReflectionObserver(cfg, provider, session.ProviderModelID{ProviderID: reg.Default(), ModelID: reg.ResolvedDefaultModel()}, userModelStore, memStore, assets.reflectionRepository, assets.reflectionCoordinator, learningAdmissionGate, buildProcedureProcessor(cfg, assets)), assets.reflectionLifecycle)
 	deps.Catalog = cat
@@ -4858,12 +4864,6 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 	return agent.NewEngine(deps), assets.globalMgr, mcpProvider, mcpInventory, sessFactory, learned, sharedPolicy, assets, scheduleMgr, mcpClose, nil
 }
 
-func attachOperatorProfile(deps *agent.Deps, store tool.MemoryStore) {
-	if store != nil {
-		deps.OperatorProfileSource = store
-	}
-}
-
 type sessionPermissionPolicies struct {
 	standard port.PermissionPolicy
 	remote   port.PermissionPolicy
@@ -4877,18 +4877,14 @@ func (p sessionPermissionPolicies) Learn(id session.SessionID, call session.Tool
 }
 
 // buildInstructionAssembler composes the turn-0 instruction fragments:
-// RootAssembler (project instructions), rules, soul, then the project memory
-// index. userModelStore remains in the internal signature to keep existing
-// composition tests/source compatibility, but operator facts now load per request
-// through Deps.OperatorProfileSource into the volatile system suffix; they are
-// never emitted as a user-message fragment.
+// RootAssembler (project instructions), rules, soul, the project memory index,
+// and the user operator profile.
 //
 // noRoot is !projectIngestionAdmitted, which also decides whether rulesSrc may
 // carry project-tier rules and so their trust tier; soulTier is the selected
 // soul's tier (buildSoulSourceTier).
-func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSource, soulSrc prompt.SoulSource, soulTier session.InstructionTrustTier, memStore, userModelStore tool.MemoryStore, noRoot bool) prompt.InstructionAssembler {
-	_ = userModelStore
-	if rulesSrc == nil && soulSrc == nil && memStore == nil {
+func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSource, soulSrc prompt.SoulSource, soulTier session.InstructionTrustTier, memStore, userModelStore tool.MemoryStore, hasUserMemoryRetrieval, noRoot bool) prompt.InstructionAssembler {
+	if rulesSrc == nil && soulSrc == nil && memStore == nil && userModelStore == nil {
 		if noRoot {
 			// Project ingestion is not admitted (untrusted workspace, or the
 			// ingestion grant withheld) and no other assembler is wired: a
@@ -4912,6 +4908,9 @@ func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSourc
 	}
 	if memStore != nil {
 		assemblers = append(assemblers, prompt.MemoryIndexAssembler{Src: memStore})
+	}
+	if userModelStore != nil {
+		assemblers = append(assemblers, prompt.OperatorProfileAssembler{Src: userModelStore, HasRetrievalTools: hasUserMemoryRetrieval})
 	}
 	return prompt.NewMultiAssembler(assemblers...)
 }
@@ -5233,17 +5232,16 @@ func engineDepsForProvider(
 		// field was left nil, which silently zeroed EVERY latency observation —
 		// EvTurnEnd.DurationMs/TTFT/inter-token and tool queued/took. Children inherit
 		// it (childEngineDepsForProvider does not clear it).
-		Clock:                 wallclock.Clock{},
-		Diagnostics:           cfg.diag(),
-		PromptConfig:          promptConfig(modelCfg, cfg.gitStatus),
-		Model:                 model,
-		ProviderModel:         providerModel,
-		ContextWindow:         windowFn,
-		CompactionRatio:       defaultCompactionRatio,
-		OperatorProfileSource: cfg.operatorProfileSource,
-		TokenCounter:          counter,
-		Compactor:             buildCompactor(compactorCfg, compactorProvider, session.ProviderModelID{ProviderID: compactorProviderID, ModelID: compactorCfg.Model}, compactorCounter),
-		CommandExpander:       buildCommandExpander(cfg, mcpProvider),
+		Clock:           wallclock.Clock{},
+		Diagnostics:     cfg.diag(),
+		PromptConfig:    promptConfig(modelCfg, cfg.gitStatus),
+		Model:           model,
+		ProviderModel:   providerModel,
+		ContextWindow:   windowFn,
+		CompactionRatio: defaultCompactionRatio,
+		TokenCounter:    counter,
+		Compactor:       buildCompactor(compactorCfg, compactorProvider, session.ProviderModelID{ProviderID: compactorProviderID, ModelID: compactorCfg.Model}, compactorCounter),
+		CommandExpander: buildCommandExpander(cfg, mcpProvider),
 		// No-progress nudge budget: operator-tunable (cfg), inherited by children
 		// (childEngineDepsForProvider keeps this field). Zero → NewEngine applies the
 		// safe default of 2; negative disables.
@@ -6118,7 +6116,7 @@ func buildCatalog(ctx context.Context, cfg Config, reg *providerRegistry, provid
 	// (cross-project), exposed as RememberUser/RecallUser/SearchUserModel. ON by
 	// default reading the conventional <xdg>/mecatl/usermodel; --no-user-model
 	// disables it. Carried on the assets so the caller can bind it as the
-	// per-request operator-profile source (Deps.OperatorProfileSource) AND to the
+	// operator-profile source (prompt.OperatorProfileAssembler) AND to the
 	// background reviewer's write tool. It stays nil when disabled or unopenable (fail-soft).
 	userModelStore := buildUserModelStore(cfg)
 	if userModelStore != nil {
@@ -7256,6 +7254,64 @@ func childOperatorProfileSource(cfg Config, role string) prompt.OperatorProfileS
 	}
 }
 
+// childOperatorProfileAssembler returns the child's operator-profile turn-0
+// assembler, or an untyped nil when the role takes none or no source is wired.
+func childOperatorProfileAssembler(cfg Config, role string, cat *tool.Catalog) prompt.InstructionAssembler {
+	profileSrc := childOperatorProfileSource(cfg, role)
+	if profileSrc == nil {
+		return nil
+	}
+	return prompt.OperatorProfileAssembler{Src: profileSrc, HasRetrievalTools: catalogHasUserMemoryRetrieval(cat)}
+}
+
+// withOperatorProfileCatalog returns base with every OperatorProfileAssembler's
+// HasRetrievalTools set from cat, so the frozen omitted-facts footer only names
+// tools that engine can actually call. base is shared across engines and is never
+// mutated: matched assemblers and visited MultiAssemblers are copied.
+func withOperatorProfileCatalog(base prompt.InstructionAssembler, cat *tool.Catalog) prompt.InstructionAssembler {
+	switch a := base.(type) {
+	case prompt.OperatorProfileAssembler:
+		a.HasRetrievalTools = catalogHasUserMemoryRetrieval(cat)
+		return a
+	case *prompt.OperatorProfileAssembler:
+		if a == nil {
+			return base
+		}
+		c := *a
+		c.HasRetrievalTools = catalogHasUserMemoryRetrieval(cat)
+		return c
+	case prompt.MultiAssembler:
+		return withOperatorProfileCatalogMulti(a, cat)
+	case *prompt.MultiAssembler:
+		if a == nil {
+			return base
+		}
+		return withOperatorProfileCatalogMulti(*a, cat)
+	default:
+		return base
+	}
+}
+
+func withOperatorProfileCatalogMulti(m prompt.MultiAssembler, cat *tool.Catalog) prompt.MultiAssembler {
+	if m.Assemblers == nil {
+		return m
+	}
+	children := make([]prompt.InstructionAssembler, len(m.Assemblers))
+	for i, child := range m.Assemblers {
+		children[i] = withOperatorProfileCatalog(child, cat)
+	}
+	return prompt.NewMultiAssembler(children...)
+}
+
+func catalogHasUserMemoryRetrieval(cat *tool.Catalog) bool {
+	if cat == nil {
+		return false
+	}
+	_, hasSearch := cat.Lookup("SearchUserModel")
+	_, hasRecall := cat.Lookup("RecallUser")
+	return hasSearch && hasRecall
+}
+
 // newChildEngine bakes in the shared shape every child/member engine assembles:
 // an allow-all (non-interactive) permission policy, an inert hook runner, and the
 // standard context-window / compaction-trigger settings. Call sites supply only
@@ -7325,9 +7381,9 @@ func childEngineDeps(cfg Config, role string, provider port.LLMProvider, provide
 		// supplies the registry's shared resolver for that pair. Keeping the closure
 		// explicit prevents this default-provider helper from guessing provider identity
 		// and keeps configured/live/catalog windows on the same path as every other engine.
-		ContextWindow:         windowFn,
-		CompactionRatio:       defaultCompactionRatio,
-		OperatorProfileSource: childOperatorProfileSource(cfg, role),
+		ContextWindow:   windowFn,
+		CompactionRatio: defaultCompactionRatio,
+		Instructions:    childOperatorProfileAssembler(cfg, role, cat),
 		// ChildAskReviewer is deliberately ABSENT (nil): a child engine never carries
 		// the ask reviewer — no nesting, and the reviewer engine is itself built
 		// through the child deps path, so inheriting it would recurse at
@@ -7385,6 +7441,7 @@ func childEngineDepsForProvider(cfg Config, role string, provider port.LLMProvid
 	if roleFamily(role) == "subagent" {
 		deps.PromptConfig = applySubagentVerificationScope(deps.PromptConfig)
 	}
+	var childAssemblers []prompt.InstructionAssembler
 	if cfg.harnessInstructions != nil {
 		switch role {
 		case "guardrail-reviewer", "ask-reviewer", "model-router", "usermodel-review", "parallel-judge":
@@ -7401,10 +7458,17 @@ func childEngineDepsForProvider(cfg Config, role string, provider port.LLMProvid
 				// a verified child-relative layout outside a generation binding.
 				instructions = childUnmappedInstructions{source: instructions}
 			}
-			deps.Instructions = prompt.NewMultiAssembler(instructions, prompt.RulesAssembler{Src: cfg.harnessRules, TrustTier: rulesTrustTier(cfg)})
+			childAssemblers = append(childAssemblers, instructions, prompt.RulesAssembler{Src: cfg.harnessRules, TrustTier: rulesTrustTier(cfg)})
 		}
 	}
-	deps.OperatorProfileSource = childOperatorProfileSource(cfg, role)
+	if profile := childOperatorProfileAssembler(cfg, role, cat); profile != nil {
+		childAssemblers = append(childAssemblers, profile)
+	}
+	if len(childAssemblers) == 1 {
+		deps.Instructions = childAssemblers[0]
+	} else if len(childAssemblers) > 1 {
+		deps.Instructions = prompt.NewMultiAssembler(childAssemblers...)
+	}
 	// Child engines do NOT expand slash commands (a sub-agent receives literal
 	// instructions, not user "/cmd" text). engineDepsForProvider built one from
 	// cfg; clear it.

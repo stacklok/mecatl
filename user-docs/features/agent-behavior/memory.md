@@ -81,11 +81,13 @@ The user model stores durable facts about the operator across workspaces. By
 default, it lives at `~/.config/mecatl/usermodel`, and keys use the `user/`
 namespace.
 
-Current facts are added to the volatile system-prompt suffix for main and
-delegated model requests. They do not enter conversation history or the
-cache-stable prompt prefix. Current user instructions take precedence over
-stored facts, and stored facts cannot change permissions, safety controls, or
-the tool catalog.
+Saved facts are snapshotted at session start as a bounded turn-0 operator-profile
+fragment for main and delegated model requests, outside conversation history and
+transcripts. They stay frozen across turns and restarts until compaction reloads
+starting context or `--no-user-model` revokes them, so mid-session additions or
+deletions take effect after compaction or in a new session. Current user
+instructions take precedence over stored facts, and stored facts cannot change
+permissions, safety controls, or the tool catalog.
 
 Mecatl rejects high-confidence credentials and model-authored role overrides
 before adding them to the operator profile. In `mecatui`, `/memory` provides a
@@ -104,7 +106,7 @@ review and activation policy.
 |Capability|Default|
 |-|-|
 |Project memory and BM25 search|On|
-|User model and live operator profile|On|
+|User model and operator profile|On|
 |Automatic consolidation|Off|
 |Manual `/dream` review|Available when the server advertises support|
 |Completed-trajectory learning|Off|

@@ -491,7 +491,7 @@ func parseTransportFlags(mode transportMode, out io.Writer, args []string, brows
 	fs.BoolVar(&cfg.approveSoul, "approve-soul", false, "accept the current persona file and record its hash for future change detection")
 	fs.BoolVar(&cfg.soulStrict, "soul-strict", false, "do not load the persona if it changed since approval")
 	fs.StringVar(&cfg.userModelDir, "user-model-dir", "", "store the cross-project user model in DIR (default: $XDG_CONFIG_HOME/mecatl/usermodel)")
-	fs.BoolVar(&cfg.noUserModel, "no-user-model", false, "embedded server only: disable the user model entirely (explicit tools and live operator profile)")
+	fs.BoolVar(&cfg.noUserModel, "no-user-model", false, "embedded server only: disable the user model entirely (explicit tools and operator profile)")
 	fs.IntVar(&cfg.learningAdmissionInterval, "learning-admission-interval", 1, "embedded server only: admit every Nth eligible automatic reflection process-wide; 0 or 1 admits every eligible reflection")
 	fs.StringVar(&cfg.commandsDir, "commands-dir", "", "embedded server only: directory of slash-command templates (<name>.md); empty = the conventional dirs (.mecatl/commands, .claude/commands)")
 	fs.BoolVar(&cfg.noCommands, "no-commands", false, "embedded server only: disable slash-command expansion entirely")

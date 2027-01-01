@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 
-	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
 )
 
@@ -48,17 +47,15 @@ func (p *Provider) prefixHash(prefix string) string {
 }
 
 // anchorText returns the Text of the first message in msgs that is NOT a
-// leading harness-injected turn-0 context fragment (RoleUser messages
-// matching prompt.IsInjectedTurn0Fragment) — the genuine first user
-// instruction, or "" when msgs is empty or every message is a leading
-// fragment.
+// leading harness-delivered turn-0 instruction message (see
+// session.InitialContext.Messages) — the genuine first user instruction, or ""
+// when msgs is empty or every message is a leading fragment.
 //
-// Duplicated from provider/openai/cachekey.go (not exported from
-// engine/prompt) — separate Go modules, same discipline as
-// isContextOverflowMessage; keep the two in lockstep by hand.
+// Duplicated from provider/openai/cachekey.go; keep the two in lockstep by
+// hand.
 func anchorText(msgs []session.Message) string {
 	for _, m := range msgs {
-		if m.Role == session.RoleUser && prompt.IsInjectedTurn0Fragment(m.Text) {
+		if session.IsHarnessInstruction(m) {
 			continue
 		}
 		return m.Text

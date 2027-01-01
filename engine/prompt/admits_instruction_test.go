@@ -39,9 +39,9 @@ func TestBuiltInAssemblersAdmitOwnSourceLessGuidance(t *testing.T) {
 			nil,
 		},
 		{
-			"user_model", prompt.InstructionProvenanceUserModel, user,
-			prompt.UserModelAssembler{Src: fakeUserModelSource{}},
-			prompt.UserModelAssembler{},
+			"operator_profile", prompt.InstructionProvenanceUserModel, user,
+			prompt.OperatorProfileAssembler{Src: scriptedOperatorProfile{}},
+			prompt.OperatorProfileAssembler{},
 			nil,
 		},
 	} {

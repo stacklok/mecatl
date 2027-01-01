@@ -32,7 +32,7 @@ func rememberProfile(ctx context.Context, t *testing.T, store tool.MemoryStore, 
 	}
 }
 
-func TestUserFacingChildRolesInjectFreshVolatileOperatorProfile(t *testing.T) {
+func TestUserFacingChildRolesInjectFrozenTurnZeroOperatorProfile(t *testing.T) {
 	for _, role := range []string{"task", "parallel", "member:lead"} {
 		t.Run(role, func(t *testing.T) {
 			store := memmemory.New()
@@ -45,16 +45,17 @@ func TestUserFacingChildRolesInjectFreshVolatileOperatorProfile(t *testing.T) {
 			runChildProfileTurn(t, eng, "child-1", "Answer in English, exactly.")
 			rememberProfile(context.Background(), t, store, tool.MemoryEntry{Key: "user/output/language", Value: "Prefer Japanese by default."})
 			runChildProfileTurn(t, eng, "child-2", "Keep this prompt verbatim.")
-			if len(requests) != 2 || !strings.Contains(requests[0].System.VolatileSuffix, "Prefer French") || !strings.Contains(requests[1].System.VolatileSuffix, "Prefer Japanese") {
-				t.Fatalf("profile did not refresh per child request: %#v", requests)
+			if len(requests) != 2 || len(requests[0].Messages) < 2 || len(requests[1].Messages) < 2 {
+				t.Fatalf("unexpected child requests: %#v", requests)
+			}
+			if !strings.Contains(requests[0].Messages[0].Text, "Prefer French") || !strings.Contains(requests[1].Messages[0].Text, "Prefer Japanese") {
+				t.Fatalf("fresh child sessions did not load turn-0 operator profile: %#v", requests)
+			}
+			if strings.Contains(requests[0].System.VolatileSuffix, "operator-profile-data") || strings.Contains(requests[1].System.VolatileSuffix, "operator-profile-data") {
+				t.Fatalf("operator profile leaked into System.VolatileSuffix: %#v", requests)
 			}
 			if got := requests[0].Messages[len(requests[0].Messages)-1]; got.Role != session.RoleUser || got.Text != "Answer in English, exactly." {
 				t.Fatalf("genuine user prompt lost final-message precedence: %+v", got)
-			}
-			for _, message := range requests[0].Messages {
-				if strings.Contains(message.Text, "Prefer French") || strings.Contains(message.Text, "operator-profile-data") {
-					t.Fatalf("profile became a synthetic history turn: %+v", message)
-				}
 			}
 		})
 	}
@@ -62,6 +63,7 @@ func TestUserFacingChildRolesInjectFreshVolatileOperatorProfile(t *testing.T) {
 
 func TestSpecialistNameContainingJudgeRetainsHarnessContext(t *testing.T) {
 	store := memmemory.New()
+	rememberProfile(context.Background(), t, store, tool.MemoryEntry{Key: "user/editor", Value: "helix"})
 	cfg := Config{
 		Model:                 "m",
 		operatorProfileSource: store,
@@ -69,15 +71,23 @@ func TestSpecialistNameContainingJudgeRetainsHarnessContext(t *testing.T) {
 	}
 	provider := mockllm.New(mockllm.TextTurn("done"))
 	deps := childEngineDepsForProvider(cfg, "task:review-judge", provider, testProviderModel("m"), fixedDefaultWindow, tool.NewCatalog(), prompt.Config{}, nil)
-	if deps.OperatorProfileSource != store {
-		t.Fatal("ordinary named specialist lost operator profile")
-	}
 	if deps.Instructions == nil {
 		t.Fatal("ordinary named specialist lost harness instructions")
 	}
+	rendered, err := prompt.AssembleInitial(context.Background(), deps.Instructions, &session.InstructionSnapshot{}, 65536)
+	if err != nil {
+		t.Fatalf("AssembleInitial: %v", err)
+	}
+	var joined strings.Builder
+	for _, r := range rendered {
+		joined.WriteString(r.Text)
+	}
+	if !strings.Contains(joined.String(), "SPECIALIST-CONTEXT") || !strings.Contains(joined.String(), "helix") {
+		t.Fatalf("ordinary named specialist missing context or operator profile: %q", joined.String())
+	}
 
 	judge := childEngineDepsForProvider(cfg, "parallel-judge", provider, testProviderModel("m"), fixedDefaultWindow, tool.NewCatalog(), prompt.Config{}, nil)
-	if judge.OperatorProfileSource != nil || judge.Instructions != nil {
+	if judge.Instructions != nil {
 		t.Fatal("internal parallel judge inherited user-facing context")
 	}
 }
@@ -106,14 +116,15 @@ func TestOperatorProfileSourceIsCallerScoped(t *testing.T) {
 
 	var requests []port.LLMRequest
 	provider := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) { requests = append(requests, req) })}, mockllm.TextTurn("done"), mockllm.TextTurn("done"))
-	eng := agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), OperatorProfileSource: store})
+	eng := agent.NewEngine(agent.Deps{LLM: provider, Catalog: tool.NewCatalog(), Instructions: prompt.OperatorProfileAssembler{Src: store}})
 	for i, ctx := range []context.Context{alice, bob} {
 		sess := session.New(session.SessionID(fmt.Sprintf("profile-%d", i)), session.ModeDefault, session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}, session.Limits{MaxTurns: 2}, time.Unix(0, 0))
 		for range eng.Run(ctx, sess, memEnvironment("/ws"), agent.RunRequest{Text: "hello"}).Events() {
 		}
 	}
-	if len(requests) != 2 || !strings.Contains(requests[0].System.VolatileSuffix, "alice-profile") || strings.Contains(requests[0].System.VolatileSuffix, "bob-profile") ||
-		!strings.Contains(requests[1].System.VolatileSuffix, "bob-profile") || strings.Contains(requests[1].System.VolatileSuffix, "alice-profile") {
+	if len(requests) != 2 || len(requests[0].Messages) < 2 || len(requests[1].Messages) < 2 ||
+		!strings.Contains(requests[0].Messages[0].Text, "alice-profile") || strings.Contains(requests[0].Messages[0].Text, "bob-profile") ||
+		!strings.Contains(requests[1].Messages[0].Text, "bob-profile") || strings.Contains(requests[1].Messages[0].Text, "alice-profile") {
 		t.Fatalf("caller profiles crossed boundaries: %#v", requests)
 	}
 }

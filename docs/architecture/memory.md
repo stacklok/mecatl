@@ -37,13 +37,14 @@ to start when the two stores' directories resolve to the same place, symlinks in
   a turn-0 fragment through `prompt.MemoryIndexAssembler`. It is bounded in entries and
   bytes, persisted with the session's frozen `InitialContext` (outside conversation
   transcripts) and refreshed on compaction; the model calls `Recall` for a value it needs.
-- **The user model** is reloaded before every provider request and rendered by
-  `engine/prompt` as an `<operator-profile-data>` block in the volatile system suffix. It
-  never enters conversation history or the cache-stable prompt prefix, so a fact written
-  mid-run shows up on the next request. The block states that facts are data, that a
-  current user instruction wins, and that facts can't change permissions or tools. Main,
-  subagent, and team engines get it; internal reviewer, router, and judge engines don't.
-  If a reload fails, the run keeps its last good snapshot.
+- **The user model** contributes a bounded `<operator-profile-data>` JSONL block as a
+  turn-0 fragment through `prompt.OperatorProfileAssembler`. Like the project memory
+  index, it is persisted with the session's frozen `InitialContext` (outside conversation
+  transcripts) and refreshed on compaction; a fact written or deleted mid-session takes
+  effect in a new session or after compaction reloads `InitialContext`. The block states
+  that facts are data, that a current user instruction wins, and that facts can't change
+  permissions or tools. Main, subagent, and team engines get it; internal reviewer,
+  router, and judge engines don't. A failed read is fail-soft and yields no fragment.
 
 ## Safety at the memory boundary
 

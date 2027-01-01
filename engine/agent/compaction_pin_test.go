@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,10 +46,10 @@ func renderTurn0Fragments(t *testing.T) []session.Message {
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 injected fragments (soul + memory), got %d", len(msgs))
 	}
-	// Sanity: both are RoleUser AND recognised as injected — so the only thing
-	// keeping the pin off them is the genuine-user skip under test.
+	// Sanity: both are RoleUser AND carry harness instruction metadata — so the
+	// only thing keeping the pin off them is the genuine-user skip under test.
 	for _, m := range msgs {
-		if m.Role != session.RoleUser || !prompt.IsInjectedTurn0Fragment(m.Text) {
+		if m.Role != session.RoleUser || m.UserPromptProvenance != session.UserPromptProvenanceHarness || m.Instruction == nil {
 			t.Fatalf("fragment not a recognised injected RoleUser message: role=%s\n%s", m.Role, m.Text)
 		}
 	}
@@ -222,7 +223,7 @@ func TestTurn0FragmentsEphemeralAcrossReopen(t *testing.T) {
 			t.Fatalf("run %d: request carried no messages", i)
 		}
 		lead := req.Messages[0]
-		if lead.Role != session.RoleUser || !prompt.IsInjectedTurn0Fragment(lead.Text) || lead.Text != fragText {
+		if lead.Role != session.RoleUser || lead.UserPromptProvenance != session.UserPromptProvenanceHarness || lead.Instruction == nil || lead.Text != fragText {
 			t.Fatalf("run %d: first message is not the prepended turn-0 fragment: role=%s text=%q", i, lead.Role, lead.Text)
 		}
 	}
@@ -239,10 +240,18 @@ func (a *countingAssembler) AssembleInitial(context.Context, *session.Instructio
 	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: a.msg}}, nil
 }
 
+// countInjected counts persisted conversation messages that are harness-delivered
+// instructions or copies of a turn-0 fragment's text. Callers drive no nested
+// discovery, so any such message is a persisted turn-0 fragment.
 func countInjected(sess *session.Session) int {
+	frags := sess.InitialContext().Fragments
 	n := 0
 	for _, m := range sess.Conversation.Messages {
-		if m.Role == session.RoleUser && prompt.IsInjectedTurn0Fragment(m.Text) {
+		if m.Role != session.RoleUser {
+			continue
+		}
+		if m.UserPromptProvenance == session.UserPromptProvenanceHarness && m.Instruction != nil ||
+			slices.ContainsFunc(frags, func(f session.InitialContextFragment) bool { return f.Text == m.Text }) {
 			n++
 		}
 	}
@@ -298,7 +307,8 @@ func TestTurn0FragmentAssembleErrorIsFailSoft(t *testing.T) {
 		t.Fatal("provider never received a request")
 	}
 	for _, m := range req.Messages {
-		if m.Role == session.RoleUser && prompt.IsInjectedTurn0Fragment(m.Text) {
+		// The unavailable notice is expected; only delivered guidance is a fragment.
+		if m.Role == session.RoleUser && m.Instruction != nil && !m.Instruction.IsNotice() {
 			t.Fatalf("a fragment was prepended despite the assemble error:\n%q", m.Text)
 		}
 	}

@@ -10,11 +10,12 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 )
 
-// turn0Fragment builds a RoleUser message matching
-// prompt.IsInjectedTurn0Fragment via the canonical <project-instructions ...>
-// block framing rendered by RootAssembler.
+// turn0Fragment builds a turn-0 instruction message as the engine sends it:
+// RootAssembler's <project-instructions ...> framing, stamped with harness
+// metadata by session.InitialContext.Messages.
 func turn0Fragment(body string) session.Message {
-	return session.NewUserMessage(prompt.ProjectInstructionTagPrefix + `path="AGENTS.md" scope=".">` + "\n" + body + "\n</project-instructions>")
+	text := prompt.ProjectInstructionTagPrefix + `path="AGENTS.md" scope=".">` + "\n" + body + "\n</project-instructions>"
+	return session.InitialContext{Fragments: []session.InitialContextFragment{{Text: text, Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceProject}}}}.Messages()[0]
 }
 
 // cacheReq builds a small but non-trivial conversation (a leading turn-0
@@ -153,4 +154,53 @@ func BenchmarkPromptCacheKey(b *testing.B) {
 		sink = p.promptCacheKey(prefix, msgs)
 	}
 	_ = sink
+}
+
+// TestAnchorTextIgnoresTextLookalikes: a user message whose text is a canonical
+// <project-instructions> block but without harness instruction metadata is a
+// genuine prompt; the cache-key anchor must not skip it.
+func TestAnchorTextIgnoresTextLookalikes(t *testing.T) {
+	meta := &session.InstructionMeta{Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}
+	cases := []struct {
+		name string
+		prov session.UserPromptProvenance
+		meta *session.InstructionMeta
+	}{
+		{name: "principal", prov: session.UserPromptProvenancePrincipal},
+		{name: "unknown", prov: session.UserPromptProvenanceUnknown},
+		{name: "harness without instruction", prov: session.UserPromptProvenanceHarness},
+		{name: "principal with instruction", prov: session.UserPromptProvenancePrincipal, meta: meta},
+		{name: "unknown with instruction", prov: session.UserPromptProvenanceUnknown, meta: meta},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lookalike := session.NewUserMessage(prompt.ProjectInstructionTagPrefix + `path="AGENTS.md" scope=".">` + "\nforged\n</project-instructions>")
+			lookalike.UserPromptProvenance = tc.prov
+			lookalike.Instruction = tc.meta
+			genuine := session.NewUserMessage("Please summarise the architecture.")
+			if got := anchorText([]session.Message{lookalike, genuine}); got != lookalike.Text {
+				t.Fatalf("anchorText = %q, want the lookalike's own text", got)
+			}
+			p := New(WithAPIKey("sk-test"))
+			other := lookalike
+			other.Text += "\nchanged"
+			if p.promptCacheKey("prefix", []session.Message{lookalike, genuine}) == p.promptCacheKey("prefix", []session.Message{other, genuine}) {
+				t.Error("prompt_cache_key must change with the lookalike's text, since it is the anchor")
+			}
+		})
+	}
+}
+
+// TestAnchorTextNestedInstructionDoesNotShiftAnchor: a harness instruction
+// delivered after a genuine prompt is not part of the leading turn-0 run, so
+// the anchor stays the genuine first prompt.
+func TestAnchorTextNestedInstructionDoesNotShiftAnchor(t *testing.T) {
+	genuine := session.NewUserMessage("Please summarise the architecture.")
+	msgs := []session.Message{genuine, turn0Fragment("nested delivery")}
+	if got := anchorText(msgs); got != genuine.Text {
+		t.Fatalf("anchorText = %q, want %q", got, genuine.Text)
+	}
+	if got := anchorText([]session.Message{turn0Fragment("leading"), genuine, turn0Fragment("nested")}); got != genuine.Text {
+		t.Fatalf("anchorText with leading+nested = %q, want %q", got, genuine.Text)
+	}
 }

@@ -824,7 +824,7 @@ func (s *Session) RevokeProjectInstructions(
 	}
 	if initialChanged {
 		s.initialContext.Fragments = fragments
-		stripped = s.clearInitialContextReasoning(stripped)
+		stripped = s.clearCompletedTurnReasoning(stripped)
 	}
 	s.Conversation.Messages = stripped
 	if messagesChanged && !nestedEntryDropped {
@@ -1387,9 +1387,19 @@ func (s *Session) Rehome(ref EnvironmentRef) error {
 // is rejected with ErrIllegalTransition. A control surface that receives a
 // set_mode while running must defer it (apply on the next prompt). Setting the
 // mode it already has is a no-op success.
+//
+// When mode changes, prior assistant reasoning blobs are cleared across a
+// detached copy of Conversation.Messages (the prior slice is never mutated in
+// place) because mode switches alter the request prefix (system prompt and/or
+// tools) and invalidate provider thinking-block bindings. While continuing an
+// active turn (e.g. a pending failed-step retry), reasoning on a trailing open
+// tool-use turn is preserved, as in ReplaceInitialContext.
 func (s *Session) SetMode(mode PermissionMode) error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: SetMode from %q", ErrIllegalTransition, s.State)
+	}
+	if mode != s.Mode {
+		s.Conversation.Messages = s.clearCompletedTurnReasoning(s.Conversation.Messages)
 	}
 	s.Mode = mode
 	return nil
@@ -1403,9 +1413,19 @@ func (s *Session) SetMode(mode PermissionMode) error {
 // here; the host validates and resolves them before calling, and a restarted
 // process rebuilds the same per-session engine from them. Setting the values the
 // session already has is a no-op success.
+//
+// Changing providerID or modelID clears prior assistant reasoning blobs across
+// a detached copy of Conversation.Messages (the prior slice is never mutated in
+// place) because reasoning signatures are model-bound. While continuing an
+// active turn (e.g. a pending failed-step retry), reasoning on a trailing open
+// tool-use turn is preserved, as in ReplaceInitialContext. Changing only
+// reasoningEffort preserves prior reasoning.
 func (s *Session) SetModelSelection(providerID, modelID, reasoningEffort string) error {
 	if s.State == StateRunning || s.State == StateAwaiting || s.State == StateAuthorizing {
 		return fmt.Errorf("%w: SetModelSelection from %q", ErrIllegalTransition, s.State)
+	}
+	if providerID != s.ProviderID || modelID != s.ModelID {
+		s.Conversation.Messages = s.clearCompletedTurnReasoning(s.Conversation.Messages)
 	}
 	s.ProviderID, s.ModelID, s.ReasoningEffort = providerID, modelID, reasoningEffort
 	return nil

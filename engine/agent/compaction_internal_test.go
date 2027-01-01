@@ -13,9 +13,8 @@ import (
 
 // internalSoulSrc / internalIndexSrc are minimal turn-0 sources for the internal
 // (package agent) tests, used to render REAL fragments via the live prompt
-// assemblers — so the genuine-user predicate is exercised against the same bytes
-// the loop injects (never a hand-copied header literal). A header reword that broke
-// the predicate would turn these helpers' callers red.
+// assemblers and InitialContext.Messages — so the genuine-user predicate is
+// exercised against the same messages the loop injects.
 type internalSoulSrc struct{ body string }
 
 func (s internalSoulSrc) Load(context.Context) (string, error) { return s.body, nil }
@@ -63,6 +62,26 @@ func TestIsGenuineUserTurnSkipsInjectedFragments(t *testing.T) {
 	} {
 		if isGenuineUserTurn(m) {
 			t.Fatalf("isGenuineUserTurn must skip non-genuine message: %q", m.Text)
+		}
+	}
+}
+
+// TestIsGenuineUserTurnIgnoresInstructionLikeText pins that classification is by
+// metadata, not text: a principal prompt that begins with a project-instruction
+// tag or a turn-0 header is still a genuine user turn.
+func TestIsGenuineUserTurnIgnoresInstructionLikeText(t *testing.T) {
+	for _, text := range []string{
+		prompt.ProjectInstructionTagPrefix + `scope=".">` + "\npasted guidance\n</project-instructions>",
+		prompt.RulesHeader() + "please review these rules",
+		injectedSoulFragment(t).Text,
+		injectedMemoryFragment(t).Text,
+	} {
+		for _, provenance := range []session.UserPromptProvenance{session.UserPromptProvenanceUnknown, session.UserPromptProvenancePrincipal} {
+			m := session.NewUserMessage(text)
+			m.UserPromptProvenance = provenance
+			if !isGenuineUserTurn(m) {
+				t.Fatalf("provenance %q prompt %q must be a genuine user turn", provenance, text)
+			}
 		}
 	}
 }

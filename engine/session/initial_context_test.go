@@ -67,10 +67,19 @@ func TestInitialContextValueMethods(t *testing.T) {
 		t.Fatalf("Messages = %+v", msgs)
 	}
 	for i, want := range []string{"root", "soul"} {
-		// Turn-0 messages are bare user messages: no provenance or Instruction
-		// metadata, matching the request-manifest byte projection.
-		if m := msgs[i]; m.Role != RoleUser || m.Text != want || m.Instruction != nil || m.UserPromptProvenance != "" {
+		m := msgs[i]
+		if m.Role != RoleUser || m.Text != want || m.UserPromptProvenance != UserPromptProvenanceHarness {
 			t.Fatalf("Messages[%d] = %+v", i, m)
+		}
+		if m.Instruction == nil || *m.Instruction != ic.Fragments[i].Meta {
+			t.Fatalf("Messages[%d].Instruction = %+v, want %+v", i, m.Instruction, ic.Fragments[i].Meta)
+		}
+		m.Instruction.File = "mutated"
+		if ic.Fragments[i].Meta.File == "mutated" {
+			t.Fatalf("Messages[%d].Instruction aliases fragment Meta", i)
+		}
+		if IsGenuineUserPrompt(m) {
+			t.Fatalf("Messages[%d] classified as a genuine user prompt", i)
 		}
 	}
 	if (InitialContext{}).Messages() != nil {
@@ -621,5 +630,38 @@ func TestRehomeClearsInstructionStateOnEnvironmentChange(t *testing.T) {
 	}
 	if snap := s.InstructionSnapshot(); snap.ReplaceWinner != "" || snap.DiscoveryExhausted {
 		t.Fatalf("snapshot = %+v, want cleared", snap)
+	}
+}
+
+func TestIsHarnessInstruction(t *testing.T) {
+	meta := &InstructionMeta{
+		InstructionKey: InstructionKey{SourceID: "ws", Directory: ".", Scope: "."},
+		Provenance:     InstructionProvenanceProject,
+		TrustTier:      InstructionTrustTierProject,
+	}
+	notice := &InstructionMeta{NoticeKind: InstructionNoticeMetadataBudget}
+	turn0 := InitialContext{Fragments: []InitialContextFragment{userFragment("<soul>hi</soul>")}}.Messages()[0]
+
+	cases := []struct {
+		name string
+		msg  Message
+		want bool
+	}{
+		{name: "turn0 fragment", msg: turn0, want: true},
+		{name: "nested delivery", msg: Message{Role: RoleUser, Text: "x", UserPromptProvenance: UserPromptProvenanceHarness, Instruction: meta}, want: true},
+		{name: "harness notice", msg: Message{Role: RoleUser, Text: "x", UserPromptProvenance: UserPromptProvenanceHarness, Instruction: notice}, want: true},
+		{name: "harness without instruction", msg: Message{Role: RoleUser, Text: "x", UserPromptProvenance: UserPromptProvenanceHarness}, want: false},
+		{name: "principal with instruction", msg: Message{Role: RoleUser, Text: "x", UserPromptProvenance: UserPromptProvenancePrincipal, Instruction: meta}, want: false},
+		{name: "unknown with instruction", msg: Message{Role: RoleUser, Text: "x", UserPromptProvenance: UserPromptProvenanceUnknown, Instruction: meta}, want: false},
+		{name: "assistant with instruction", msg: Message{Role: RoleAssistant, Text: "x", UserPromptProvenance: UserPromptProvenanceHarness, Instruction: meta}, want: false},
+		{name: "system with instruction", msg: Message{Role: RoleSystem, Text: "x", UserPromptProvenance: UserPromptProvenanceHarness, Instruction: meta}, want: false},
+		{name: "plain user", msg: NewUserMessage("hello"), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsHarnessInstruction(tc.msg); got != tc.want {
+				t.Fatalf("IsHarnessInstruction(%+v) = %v, want %v", tc.msg, got, tc.want)
+			}
+		})
 	}
 }
