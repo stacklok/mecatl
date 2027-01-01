@@ -134,9 +134,9 @@ func TruncateRunes(s string, maxBytes int) string {
 // OSEnv (the real os funcs); tests pass a fake.
 //
 // trimmed to the fields this adapter uses; the root xdgconfig.ResolveEnv also
-// carries ReadFile for permconfig/soul.
+// carries ReadFile (permconfig/soul) and ConfigDir (profile override).
 //
-// mirrors internal/adapter/xdgconfig.ResolveEnv EXACTLY (minus ReadFile) — keep byte-identical; carried because engine must not import the root module (fstools precedent, #269).
+// mirrors internal/adapter/xdgconfig.ResolveEnv EXACTLY (minus ReadFile and ConfigDir) — keep byte-identical; carried because engine must not import the root module (fstools precedent, #269).
 type ResolveEnv struct {
 	Getenv      func(string) string
 	UserHomeDir func() (string, error)

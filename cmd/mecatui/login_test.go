@@ -44,7 +44,7 @@ func TestRemoteLoginStoresAbsoluteCAReferencesAcrossCWDChanges(t *testing.T) {
 	}
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		registry, openErr := clientauth.OpenRegistry(filepath.Join(xdg.ConfigHome, "mecatl"))
 		if openErr != nil {
 			return openErr
@@ -52,7 +52,7 @@ func TestRemoteLoginStoresAbsoluteCAReferencesAcrossCWDChanges(t *testing.T) {
 		_, upsertErr := registry.Upsert(conn)
 		return upsertErr
 	}
-	if err := runRemoteLogin("remote.example:443", []string{
+	if err := runRemoteLogin(profileSelection{}, "remote.example:443", []string{
 		"--issuer", "https://issuer.example", "--client-id", "client", "--audience", "audience", "--tls-ca", "issuer-ca.pem", "--server-tls-ca", "server-ca.pem",
 	}); err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestRemoteLoginStoresAbsoluteCAReferencesAcrossCWDChanges(t *testing.T) {
 	if err := os.Chdir(second); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := savedConnection("remote.example:443")
+	conn, err := savedConnection(testClientAuthRoot(), "remote.example:443")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestRemoteLoginExplicitEmptyIdentityDoesNotFallBackToDiscovery(t *testing.T
 	}
 	for _, flag := range []string{"issuer", "client-id", "audience"} {
 		t.Run(flag, func(t *testing.T) {
-			if err := runRemoteLogin("https://resource.example", []string{"--" + flag + "="}); err == nil || !strings.Contains(err.Error(), "required together") {
+			if err := runRemoteLogin(profileSelection{}, "https://resource.example", []string{"--" + flag + "="}); err == nil || !strings.Contains(err.Error(), "required together") {
 				t.Fatalf("runRemoteLogin with --%s= error = %v, want incomplete explicit identity error", flag, err)
 			}
 		})
@@ -101,8 +101,8 @@ func TestRemoteLoginDiscoveryRejectsExplicitIssuerTrustFlags(t *testing.T) {
 		return discoveredResource{}, nil
 	}
 	for _, args := range [][]string{{"--tls-ca", "issuer-ca.pem"}, {"--private-issuer"}} {
-		if err := runRemoteLogin("https://resource.example", args); err == nil || !strings.Contains(err.Error(), "require explicit --issuer") {
-			t.Fatalf("runRemoteLogin(%q) error = %v, want explicit identity requirement", args, err)
+		if err := runRemoteLogin(profileSelection{}, "https://resource.example", args); err == nil || !strings.Contains(err.Error(), "require explicit --issuer") {
+			t.Fatalf("runRemoteLogin(profileSelection{}, %q) error = %v, want explicit identity requirement", args, err)
 		}
 	}
 }
@@ -111,14 +111,14 @@ func TestRemoteLoginAllowsSystemIssuerRoots(t *testing.T) {
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
 	marker := errors.New("stop after connection capture")
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		if conn.IssuerCAFile != "" {
 			t.Fatalf("issuer CA = %q, want system roots", conn.IssuerCAFile)
 		}
 		return marker
 	}
 
-	err := runRemoteLogin("remote.example:443", []string{
+	err := runRemoteLogin(profileSelection{}, "remote.example:443", []string{
 		"--issuer", "https://issuer.example", "--client-id", "client", "--audience", "audience",
 	})
 	if !errors.Is(err, marker) {
@@ -131,13 +131,13 @@ func TestRemoteLoginWiresExactRedirectURL(t *testing.T) {
 		original := executeRemoteLogin
 		t.Cleanup(func() { executeRemoteLogin = original })
 		marker := errors.New("stop after option capture")
-		executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+		executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 			if conn.Identity.RedirectURI != oauthlogin.ExactRedirectURL {
 				t.Fatalf("redirect URI = %q, want exact callback", conn.Identity.RedirectURI)
 			}
 			return marker
 		}
-		err := runRemoteLogin("https://mecated.example", []string{
+		err := runRemoteLogin(profileSelection{}, "https://mecated.example", []string{
 			"--issuer", "https://issuer.example",
 			"--client-id", "client",
 			"--audience", "audience",
@@ -152,7 +152,7 @@ func TestRemoteLoginWiresExactRedirectURL(t *testing.T) {
 		original := newRemoteLoginRuntime
 		originalPrepare := prepareSavedLogin
 		t.Cleanup(func() { newRemoteLoginRuntime = original; prepareSavedLogin = originalPrepare })
-		prepareSavedLogin = func(context.Context, clientauth.Connection) (preparedSavedLogin, error) {
+		prepareSavedLogin = func(context.Context, string, clientauth.Connection) (preparedSavedLogin, error) {
 			return preparedSavedLogin{close: func() {}}, nil
 		}
 		marker := errors.New("stop after runtime option capture")
@@ -166,10 +166,10 @@ func TestRemoteLoginWiresExactRedirectURL(t *testing.T) {
 		if err := os.WriteFile(caFile, []byte("not parsed before runtime construction"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := runSavedRemoteLogin(context.Background(), clientauth.Connection{
+		err := runSavedRemoteLogin(context.Background(), testClientAuthRoot(), clientauth.Connection{
 			Identity:     clientauth.Identity{Issuer: "https://issuer.example"},
 			IssuerCAFile: caFile,
-		}, false)
+		})
 		if !errors.Is(err, marker) {
 			t.Fatalf("runSavedRemoteLogin error = %v", err)
 		}
@@ -186,7 +186,7 @@ func TestSavedRemoteLoginPreflightsLocalStorageBeforeRuntime(t *testing.T) {
 	}
 	originalPrepare := prepareSavedLogin
 	t.Cleanup(func() { prepareSavedLogin = originalPrepare })
-	prepareSavedLogin = func(context.Context, clientauth.Connection) (preparedSavedLogin, error) {
+	prepareSavedLogin = func(context.Context, string, clientauth.Connection) (preparedSavedLogin, error) {
 		return preparedSavedLogin{}, &client.AuthError{Reason: client.AuthStorageUnavailable}
 	}
 
@@ -194,7 +194,7 @@ func TestSavedRemoteLoginPreflightsLocalStorageBeforeRuntime(t *testing.T) {
 	if err := os.WriteFile(caFile, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := runSavedRemoteLogin(t.Context(), clientauth.Connection{IssuerCAFile: caFile}, false)
+	err := runSavedRemoteLogin(t.Context(), testClientAuthRoot(), clientauth.Connection{IssuerCAFile: caFile})
 	var authErr *client.AuthError
 	if !errors.As(err, &authErr) || authErr.Reason != client.AuthStorageUnavailable {
 		t.Fatalf("preflight error = %v, want storage unavailable", err)
@@ -208,18 +208,18 @@ func TestSavedPublicLoginDoesNotReadEmptyCAPath(t *testing.T) {
 	originalRuntime := newRemoteLoginRuntime
 	originalPrepare := prepareSavedLogin
 	t.Cleanup(func() { newRemoteLoginRuntime = originalRuntime; prepareSavedLogin = originalPrepare })
-	prepareSavedLogin = func(context.Context, clientauth.Connection) (preparedSavedLogin, error) {
+	prepareSavedLogin = func(context.Context, string, clientauth.Connection) (preparedSavedLogin, error) {
 		return preparedSavedLogin{close: func() {}}, nil
 	}
 	marker := errors.New("runtime reached")
 	newRemoteLoginRuntime = func(oauthlogin.Options) (*oauthlogin.Runtime, error) { return nil, marker }
-	if err := runSavedRemoteLogin(t.Context(), clientauth.Connection{IssuerAddressPolicy: clientauth.IssuerAddressPolicyPublic}, false); !errors.Is(err, marker) {
+	if err := runSavedRemoteLogin(t.Context(), testClientAuthRoot(), clientauth.Connection{IssuerAddressPolicy: clientauth.IssuerAddressPolicyPublic}); !errors.Is(err, marker) {
 		t.Fatalf("saved public login error = %v, want runtime marker", err)
 	}
 }
 
 func TestSavedRemoteLoginUnreadableCAIsActionable(t *testing.T) {
-	err := runSavedRemoteLogin(t.Context(), clientauth.Connection{IssuerCAFile: filepath.Join(t.TempDir(), "missing-ca.pem")}, false)
+	err := runSavedRemoteLogin(t.Context(), testClientAuthRoot(), clientauth.Connection{IssuerCAFile: filepath.Join(t.TempDir(), "missing-ca.pem")})
 	want := "authentication unavailable: storage_unavailable: TLS CA file could not be read; check the --tls-ca path and file permissions"
 	if err == nil || err.Error() != want {
 		t.Fatalf("unreadable CA error = %v, want %q", err, want)
@@ -265,7 +265,7 @@ func TestExistingSavedRemoteLoginMissingStoreDoesNotLaunchBrowserOrCreateState(t
 		t.Fatal(err)
 	}
 
-	err := runExistingSavedRemoteLogin(t.Context(), clientauth.Connection{IssuerCAFile: caFile}, false)
+	err := runExistingSavedRemoteLogin(t.Context(), testClientAuthRoot(), clientauth.Connection{IssuerCAFile: caFile}, false)
 	var authErr *client.AuthError
 	if !errors.As(err, &authErr) || authErr.Reason != client.AuthStorageUnavailable {
 		t.Fatalf("reauthentication error = %v, want storage unavailable", err)
@@ -305,18 +305,18 @@ func TestRemoteLoginIssuerPolicyFlags(t *testing.T) {
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
 	var got clientauth.Connection
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		got = conn
 		return nil
 	}
 	args := []string{"--issuer", "https://issuer.example", "--client-id", "client", "--audience", "audience"}
-	if err := runRemoteLogin("remote.example:443", args); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "remote.example:443", args); err != nil {
 		t.Fatal(err)
 	}
 	if got.IssuerAddressPolicy != clientauth.IssuerAddressPolicyPublic || got.IssuerCAFile != "" {
 		t.Fatalf("public login connection = %#v", got)
 	}
-	if err := runRemoteLogin("remote.example:443", append(args, "--private-issuer")); err == nil || !strings.Contains(err.Error(), "requires --tls-ca") {
+	if err := runRemoteLogin(profileSelection{}, "remote.example:443", append(args, "--private-issuer")); err == nil || !strings.Contains(err.Error(), "requires --tls-ca") {
 		t.Fatalf("private issuer without CA error = %v", err)
 	}
 }
@@ -346,14 +346,14 @@ func TestDiscoveredLoginPropagatesServerCA(t *testing.T) {
 		}
 		return true, nil
 	}
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		if conn.ServerCAFile != "/server-ca.pem" {
 			t.Fatalf("saved server CA = %q, want propagated CA", conn.ServerCAFile)
 		}
 		return nil
 	}
 
-	if err := runDiscoveredRemoteLogin("resource.example", "", "/server-ca.pem", false, true, time.Second, credentialbackend.ModeAuto); err != nil {
+	if err := runDiscoveredRemoteLogin(testClientAuthRoot(), "resource.example", "", "/server-ca.pem", false, true, time.Second, credentialbackend.ModeAuto); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -2,6 +2,7 @@ package skillfs
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -202,4 +203,93 @@ func containsDir(dirs []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// userTierEnv builds an isolated synthetic environment: a temp HOME with a
+// ~/.claude/skills dir and a POISONED XDG_CONFIG_HOME with a conflicting
+// mecatl/skills dir, both really present on disk.
+func userTierEnv(t *testing.T) (env ResolveEnv, home, poisonedXDG string) {
+	t.Helper()
+	home = t.TempDir()
+	poisonedXDG = t.TempDir()
+	for _, d := range []string{
+		filepath.Join(home, ".claude", "skills"),
+		filepath.Join(poisonedXDG, "mecatl", "skills"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ResolveEnv{
+		Getenv: func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return poisonedXDG
+			}
+			return ""
+		},
+		UserHomeDir: func() (string, error) { return home, nil },
+	}, home, poisonedXDG
+}
+
+func TestResolveSourcesMecatlUserDirOverridesXDG(t *testing.T) {
+	env, home, poisoned := userTierEnv(t)
+	mecatl := t.TempDir()
+	// Unclean path: the resolver must filepath.Clean it.
+	got := resolveSourcesEnv(ResolveOptions{
+		Conventional:  true,
+		MecatlUserDir: mecatl + string(filepath.Separator) + "." + string(filepath.Separator),
+	}, env)
+	assertDirs(t, got, []string{
+		filepath.Join(mecatl, "skills"),
+		filepath.Join(home, ".claude", "skills"),
+	})
+	if containsDir(dirs(t, got), filepath.Join(poisoned, "mecatl", "skills")) {
+		t.Errorf("poisoned XDG tier leaked despite MecatlUserDir: %v", dirs(t, got))
+	}
+}
+
+func TestResolveSourcesEmptyMecatlUserDirKeepsXDG(t *testing.T) {
+	env, home, xdg := userTierEnv(t)
+	got := resolveSourcesEnv(ResolveOptions{Conventional: true}, env)
+	assertDirs(t, got, []string{
+		filepath.Join(xdg, "mecatl", "skills"),
+		filepath.Join(home, ".claude", "skills"),
+	})
+}
+
+func TestResolveSourcesExcludeClaudeUserTier(t *testing.T) {
+	env, home, xdg := userTierEnv(t)
+	ws := t.TempDir()
+	mecatl := t.TempDir()
+	claudeUser := filepath.Join(home, ".claude", "skills")
+	opts := ResolveOptions{
+		Conventional:       true,
+		Workspace:          ws,
+		IncludeProjectTier: true,
+		MecatlUserDir:      mecatl,
+	}
+
+	// Positive control: not excluded -> ~/.claude/skills is kept.
+	assertDirs(t, resolveSourcesEnv(opts, env), []string{
+		filepath.Join(ws, ".mecatl", "skills"),
+		filepath.Join(ws, ".claude", "skills"),
+		filepath.Join(mecatl, "skills"),
+		claudeUser,
+	})
+
+	// Excluded: only the user ~/.claude tier goes; project .claude stays.
+	opts.ExcludeClaudeUserTier = true
+	assertDirs(t, resolveSourcesEnv(opts, env), []string{
+		filepath.Join(ws, ".mecatl", "skills"),
+		filepath.Join(ws, ".claude", "skills"),
+		filepath.Join(mecatl, "skills"),
+	})
+
+	// Excluded with the XDG tier active (no MecatlUserDir).
+	opts.MecatlUserDir = ""
+	assertDirs(t, resolveSourcesEnv(opts, env), []string{
+		filepath.Join(ws, ".mecatl", "skills"),
+		filepath.Join(ws, ".claude", "skills"),
+		filepath.Join(xdg, "mecatl", "skills"),
+	})
 }

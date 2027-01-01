@@ -11,13 +11,30 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
+var errConfigDirUnavailable = errors.New("mecatl config directory is unavailable")
+
 func updateSupported() bool { return privatefile.Supported() }
 
-func preflightAPIKeyUpdateTarget(path string) error {
-	return privatefile.Preflight(path, DefaultPath(xdgconfig.OSEnv), maxFileBytes, validateAuthDocument)
+// conventionalTarget returns the one auth.yaml path whose missing parent
+// directories an update may create, and whether several levels may be missing
+// (an env.ConfigDir override). It fails closed when no config directory resolves.
+func conventionalTarget(env xdgconfig.ResolveEnv) (string, bool, error) {
+	path := DefaultPath(env)
+	if path == "" {
+		return "", false, errConfigDirUnavailable
+	}
+	return path, env.ConfigDir != "", nil
 }
 
-func updateAPIKey(ctx context.Context, path string, update APIKeyUpdate) (CommitState, error) {
+func preflightAPIKeyUpdateTarget(path string) error {
+	conventional, _, err := conventionalTarget(xdgconfig.OSEnv)
+	if err != nil {
+		return err
+	}
+	return privatefile.Preflight(path, conventional, maxFileBytes, validateAuthDocument)
+}
+
+func updateAPIKey(ctx context.Context, env xdgconfig.ResolveEnv, path string, update APIKeyUpdate) (CommitState, error) {
 	operation := "set"
 	if update.APIKey == nil {
 		operation = "remove"
@@ -32,9 +49,19 @@ func updateAPIKey(ctx context.Context, path string, update APIKeyUpdate) (Commit
 	if update.APIKey != nil && !utf8.ValidString(*update.APIKey) {
 		return CommitNotApplied, fmt.Errorf("auth %s for provider %s: API key is not valid UTF-8", operation, update.Provider)
 	}
-	state, err := privatefile.Update(ctx, path, DefaultPath(xdgconfig.OSEnv), maxFileBytes, func(data []byte) ([]byte, bool, error) {
+	conventional, nested, err := conventionalTarget(env)
+	if err != nil {
+		return CommitNotApplied, fmt.Errorf("auth %s for provider %s: %w", operation, update.Provider, err)
+	}
+	mutate := func(data []byte) ([]byte, bool, error) {
 		return mutateAuth(data, update)
-	})
+	}
+	var state CommitState
+	if nested {
+		state, err = privatefile.UpdateNested(ctx, path, conventional, maxFileBytes, mutate)
+	} else {
+		state, err = privatefile.Update(ctx, path, conventional, maxFileBytes, mutate)
+	}
 	if err != nil {
 		if errors.Is(err, privatefile.ErrConfigurationChanged) {
 			return state, errConfigurationChanged

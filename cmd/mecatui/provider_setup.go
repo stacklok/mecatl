@@ -5,14 +5,153 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+
+	"golang.org/x/term"
 
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 )
 
 const customProviderSetupChoice = "custom"
+
+// guidedSetup is the pre-TUI roll-in that offers `providers setup` when an
+// interactive local launch finds no provider. Zero fields use the production
+// terminal; tests replace them.
+type guidedSetup struct {
+	interactive func() bool                               // stdin AND stdout are terminals
+	in          io.Reader                                 // answer to the offer
+	out         io.Writer                                 // the offer
+	run         func(context.Context, profilePaths) error // guided setup bound to the profile
+}
+
+func (g guidedSetup) isInteractive() bool {
+	if g.interactive != nil {
+		return g.interactive()
+	}
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+func (g guidedSetup) runSetup(ctx context.Context, paths profilePaths) error {
+	if g.run != nil {
+		return g.run(ctx, paths)
+	}
+	return newProviderCommands(paths).runSetup(ctx, invocationResolution{mode: modeProviderSetup}, os.Stdout, os.Stderr)
+}
+
+// eligible reports whether err is the no-provider failure of an interactive,
+// non-headless, embedded launch with somewhere to write. It fails closed: any
+// other failure, a recovery-only run, a mock run, a sessions browse, a debug
+// session, a --prompt/--prompt-file launch, or a non-terminal stream never
+// prompts.
+func (g guidedSetup) eligible(cfg config, recoveryOnly bool, err error) bool {
+	return errors.Is(err, errNoProviderConfigured) &&
+		!recoveryOnly &&
+		cfg.transportMode == modeLocal &&
+		!cfg.mock &&
+		!cfg.browseSessions &&
+		cfg.debugTarget == "" &&
+		cfg.prompt == "" && cfg.promptFile == "" &&
+		cfg.paths().ConfigDir != "" &&
+		g.isInteractive()
+}
+
+// rollIn offers guided setup after validation failed with cause. A decline
+// returns cause unchanged and creates nothing. After a successful setup it
+// re-parses the whole configuration (credentials, command_runner, and every other
+// auth.yaml/settings.yaml-derived field) and re-runs full startup validation,
+// including the posture refusal, so setup output can never bypass a backstop. It
+// offers once; a setup that configures nothing fails validation instead of looping.
+func (g guidedSetup) rollIn(res invocationResolution, cfg config, cause error) (config, error) {
+	paths := cfg.paths()
+	if !g.confirm(paths) {
+		return cfg, cause
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := g.runSetup(ctx, paths); err != nil {
+		return cfg, err
+	}
+	fresh, err := parseRunConfig(res)
+	if err != nil {
+		return cfg, err
+	}
+	fresh.microVMProgress, fresh.microVMSelected = cfg.microVMProgress, cfg.microVMSelected
+	if err := validateRunConfig(fresh); err != nil {
+		return cfg, err
+	}
+	if warning := fresh.providerKeys.AuthFileWarning; warning != "" && warning != cfg.providerKeys.AuthFileWarning {
+		fmt.Fprintln(os.Stderr, "mecatui: WARNING: "+wrapAuthFileWarning(warning))
+	}
+	return fresh, nil
+}
+
+// confirm asks the Y/n question; empty, "y", and "yes" accept. EOF, a read or
+// write failure, and every other answer decline.
+func (g guidedSetup) confirm(paths profilePaths) bool {
+	in, out := g.in, g.out
+	if in == nil {
+		in = os.Stdin
+	}
+	if out == nil {
+		out = os.Stderr
+	}
+	if _, err := fmt.Fprint(out, guidedSetupPrompt(paths)); err != nil {
+		return false
+	}
+	answer, err := readAnswerLine(in)
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	affirmative := answer == "y" || answer == "yes"
+	if err != nil {
+		// Only a final unterminated line is an answer; a bare EOF declines.
+		return errors.Is(err, io.EOF) && affirmative
+	}
+	return answer == "" || affirmative
+}
+
+// readAnswerLine reads one line a byte at a time so it never consumes input
+// meant for the setup prompts that follow on the same stream.
+func readAnswerLine(r io.Reader) (string, error) {
+	var line []byte
+	buf := make([]byte, 1)
+	for {
+		n, err := r.Read(buf)
+		if n == 1 {
+			if buf[0] == '\n' {
+				return string(line), nil
+			}
+			line = append(line, buf[0])
+		}
+		if err != nil {
+			return string(line), err
+		}
+	}
+}
+
+func guidedSetupPrompt(paths profilePaths) string {
+	dir := paths.ConfigDir
+	_, statErr := os.Stat(dir)
+	missing := errors.Is(statErr, fs.ErrNotExist)
+	const ask = " Run guided provider setup now? [Y/n] "
+	if paths.Mode == profileModeCustom {
+		if missing {
+			dir += " (directory does not exist yet)"
+		}
+		return "Config directory " + dir + " has no LLM provider configured." + ask
+	}
+	if missing {
+		dir += ", directory does not exist yet"
+	}
+	if paths.Mode == profileModeNamed {
+		return fmt.Sprintf("Profile %q has no LLM provider configured (%s).", paths.Name, dir) + ask
+	}
+	return "No LLM provider configured (" + dir + ")." + ask
+}
 
 func (c providerCommands) runSetup(ctx context.Context, res invocationResolution, stdout, stderr io.Writer) error {
 	if len(res.remaining) == 1 && isHelpMetaFlag(res.remaining[0]) {
@@ -177,7 +316,7 @@ func (c providerCommands) setupCustomProvider(ctx context.Context, provider stri
 		return fmt.Errorf("provider definition was saved; inspect before continuing: %w", err)
 	}
 	if _, exists := inspection.definitions[provider]; !exists {
-		return errors.New("provider definition is no longer present; credentials may remain saved. Inspect `mecatui providers status` and settings before retrying")
+		return fmt.Errorf("provider definition is no longer present; credentials may remain saved. Inspect `%s` and settings before retrying", c.paths.ProvidersCommand("status"))
 	}
 	for _, status := range c.statuses(ctx, inspection, true) {
 		if status.Name == provider && (status.Configured || status.AuthMethod == providerAuthNone) {

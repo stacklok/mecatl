@@ -11,10 +11,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/adrg/xdg"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
 )
@@ -35,6 +37,12 @@ type config struct {
 	// debugTarget binds a dedicated no-filesystem analysis session to one stored
 	// target. It comes only from the command grammar, never from a flag.
 	debugTarget string
+	// profile is the merged profile selector flags (those before the command
+	// word plus the trailing ones).
+	profile profileSelection
+	// profilePaths is profile resolved against the environment, set once help
+	// has been handled. Read it through paths().
+	profilePaths profilePaths
 	// debugMCP selects configured server-global MCP servers by name for a debug session.
 	debugMCP []string
 	// helpAll is true when --help-all was passed; it requests the exhaustive
@@ -391,11 +399,39 @@ func parseFlags(args []string) (config, error) {
 // --help / parse errors are written; args excludes the program name (and, for
 // local/connect, the command word / ADDRESS — resolveInvocation strips them).
 func parseTransportFlags(mode transportMode, out io.Writer, args []string, browseSessions ...bool) (*flag.FlagSet, config, error) {
+	return parseTransportFlagsWithProfile(mode, out, args, profileSelection{}, len(browseSessions) > 0 && browseSessions[0])
+}
+
+// resolveOSProfilePaths resolves sel against the process environment and the
+// adrg/xdg roots the default profile keeps for clientauth and memory.
+func resolveOSProfilePaths(sel profileSelection) (profilePaths, error) {
+	return resolveProfilePaths(sel, xdgconfig.OSEnv, xdg.ConfigHome, xdg.DataHome)
+}
+
+// defaultOSProfilePaths is the default profile against the process environment.
+func defaultOSProfilePaths() profilePaths {
+	return defaultProfilePaths(xdgconfig.OSEnv, xdg.ConfigHome, xdg.DataHome)
+}
+
+// paths returns the resolved profile locations. A config not built by
+// parseTransportFlagsWithProfile (a test literal) gets the default profile.
+func (c config) paths() profilePaths {
+	if c.profilePaths.Mode == "" {
+		return defaultOSProfilePaths()
+	}
+	return c.profilePaths
+}
+
+// parseTransportFlagsWithProfile is parseTransportFlags with the selector flags
+// given before the command word. The merged selection is resolved only after
+// help is handled, so help never fails on a bad MECATL_* environment.
+func parseTransportFlagsWithProfile(mode transportMode, out io.Writer, args []string, leading profileSelection, browseSessions bool) (*flag.FlagSet, config, error) {
 	var cfg config
 	cfg.transportMode = mode
-	cfg.browseSessions = len(browseSessions) > 0 && browseSessions[0]
+	cfg.browseSessions = browseSessions
 	fs := flag.NewFlagSet("mecatui", flag.ContinueOnError)
 	fs.SetOutput(out)
+	registerProfileFlags(fs, &cfg.profile)
 	fs.StringVar(&cfg.workspace, "workspace", "", "embedded server only: absolute deployment workspace root (default: cwd); not accepted by connect")
 	registerMicroVMDevelopmentFlags(fs, &cfg.microVMDevRelease, &cfg.microVMDevAcknowledge)
 	fs.StringVar(&cfg.mode, "mode", "default", "deprecated, use --permission-mode: start sessions in permission mode: default, plan, or accept-edits")
@@ -532,6 +568,16 @@ func parseTransportFlags(mode transportMode, out io.Writer, args []string, brows
 		return fs, config{}, fmt.Errorf("unexpected operand %q", fs.Arg(0))
 	}
 
+	var err error
+	if cfg.profile, err = mergeProfileSelection(leading, cfg.profile); err != nil {
+		return fs, config{}, err
+	}
+	if cfg.profilePaths, err = resolveOSProfilePaths(cfg.profile); err != nil {
+		return fs, config{}, err
+	}
+	// Bind auth.yaml discovery to the profile before anything resolves keys.
+	cfg.providerFlags.SetEnv(cfg.profilePaths.ResolveEnv())
+
 	if err := finalizeParsedConfig(fs, &cfg); err != nil {
 		return fs, config{}, err
 	}
@@ -552,6 +598,23 @@ func parseTransportFlags(mode transportMode, out io.Writer, args []string, brows
 		cfg.promptFileBody = string(body)
 	}
 	return fs, cfg, nil
+}
+
+// profileFlagUsage is the help text for each profile selector flag.
+var profileFlagUsage = map[string]string{
+	flagProfile:   "use the named profile NAME, which keeps its own settings, credentials, sessions, and memory; \"default\" is the standard location (or " + envProfile + "); conflicts with the directory flags",
+	flagConfigDir: "use DIR for settings and credentials; requires --state-dir and --data-dir (or " + envConfigDir + ")",
+	flagStateDir:  "use DIR for sessions, model selection, and logs; requires --config-dir and --data-dir (or " + envStateDir + ")",
+	flagDataDir:   "use DIR for project memory; requires --config-dir and --state-dir (or " + envDataDir + ")",
+}
+
+// registerProfileFlags registers the profile selector flags, recording presence
+// (and rejecting a repeat) into sel. They may also precede the command word, in
+// which case resolveInvocation peels them instead.
+func registerProfileFlags(fs *flag.FlagSet, sel *profileSelection) {
+	for _, name := range profileFlagNames {
+		fs.Func(name, profileFlagUsage[name], func(value string) error { return sel.set(name, value) })
+	}
 }
 
 func handleTransportHelp(fs *flag.FlagSet, cfg config, mode transportMode) (*flag.FlagSet, bool, error) {
@@ -817,7 +880,7 @@ func finalizeParsedConfig(fs *flag.FlagSet, cfg *config) error {
 	cfg.openCodeKey = keys.OpenCode
 
 	if !cfg.listThemes && cfg.transportMode != modeConnect {
-		resolvedShell, err := cliconfig.ResolveCommandRunnerConfig(cfg.shell, cfg.shellFlagSet, true, nil)
+		resolvedShell, err := cliconfig.ResolveCommandRunnerConfigWithEnv(cfg.paths().ResolveEnv(), cfg.shell, cfg.shellFlagSet, true, nil)
 		if err != nil {
 			return fmt.Errorf("command runner configuration: %w", err)
 		}
@@ -997,7 +1060,8 @@ func validateEmbeddedProvider(c config) error {
 	if c.providerKeys.Any() || c.openAIKey != "" || c.openRouterKey != "" || c.anthropicKey != "" || c.openCodeKey != "" || c.mock {
 		return nil
 	}
-	hasCustom, err := cliconfig.HasOperatorProviderDefinitions(true, true, nil)
+	paths := c.paths()
+	hasCustom, err := cliconfig.HasOperatorProviderDefinitionsWithEnv(paths.ResolveEnv(), true, true, nil)
 	if err != nil {
 		return fmt.Errorf("resolve operator provider configuration: %w", err)
 	}
@@ -1009,16 +1073,29 @@ func validateEmbeddedProvider(c config) error {
 	if app.ToolhiveAvailable(probe) {
 		return nil
 	}
-	return errors.New(`no LLM provider configured for the embedded server. Choose one:
-  1. Run ` + "`mecatui providers setup`" + ` to configure a direct provider.
+	setup := paths.ProvidersCommand("setup")
+	return noProviderConfiguredError{`no LLM provider configured for the embedded server. Choose one:
+  1. Run ` + "`" + setup + "`" + ` to configure a direct provider.
   2. Set a provider API key in the environment or use ` + "`--api-key-file PATH`" + `.
   3. Enable a ToolHive LLM gateway.
   4. Start with ` + "`--mock`" + ` for offline testing.
   5. Connect to an existing remote server with ` + "`mecatui connect ADDRESS`" + `.
 
 These options configure only the embedded server; a remote mecated's provider configuration is managed by its operator.
-See https://mecatl.dev/docs/features/choose-models`)
+See https://mecatl.dev/docs/features/choose-models`}
 }
+
+// errNoProviderConfigured marks the one validateEmbeddedProvider failure that
+// guided setup can fix: nothing is configured. Other failures (an unparseable
+// settings.yaml, a bad --default-provider) never match it.
+var errNoProviderConfigured = errors.New("no LLM provider configured")
+
+// noProviderConfiguredError carries the full operator-facing recovery text and
+// matches errNoProviderConfigured.
+type noProviderConfiguredError struct{ message string }
+
+func (e noProviderConfiguredError) Error() string { return e.message }
+func (noProviderConfiguredError) Unwrap() error   { return errNoProviderConfigured }
 
 // mayEmbed reports whether this run may host an embedded server, and so is
 // subject to the provider/posture checks in validate() and the pre-TUI posture
@@ -1037,6 +1114,7 @@ func (c config) mayEmbed() bool {
 func embeddedAuthoritativePosture(c config) app.Posture {
 	return app.ResolveAuthoritativePosture(app.Config{
 		Workspace:               c.workspace,
+		ConfigDir:               c.paths().AppConfigDir(),
 		PermissionsConventional: true,
 		ImportClaudePermissions: true,
 		Posture:                 embeddedFlagPosture(c),
@@ -1060,7 +1138,9 @@ func embeddedFlagPosture(c config) app.Posture {
 // embeddedPrivileged is the "root && !sandbox" predicate fed to the posture refusal
 // (the cmd owns the os/env reads; internal/app takes the bool). It is the SAME value
 // embeddedConfig threads onto app.Config.Privileged so the fast-path and Build agree.
-func embeddedPrivileged() bool {
+//
+// It is a variable only so tests can exercise the refusal without running as root.
+var embeddedPrivileged = func() bool {
 	sandbox := os.Getenv("MECATL_SANDBOX") == "1" || os.Getenv("IS_SANDBOX") == "1"
 	return os.Geteuid() == 0 && !sandbox
 }

@@ -834,10 +834,10 @@ func TestParseFlagsStoreFlags(t *testing.T) {
 	}
 }
 
-// TestDefaultStoreDir is a pure table test of defaultStoreDir: it reads no
+// TestDefaultStoreDir is a pure table test of the sessions-root workspaceSlugDir: it reads no
 // globals (the stateBase is injected), so it needs no env dance and is safe to
 // run in parallel. Covers the path-slug encoding (the SAME scheme as
-// defaultMemoryDir), per-workspace disambiguation, and both degraded guards
+// the memory root), per-workspace disambiguation, and both degraded guards
 // (empty base, empty workspace) (issue #79).
 func TestDefaultStoreDir(t *testing.T) {
 	t.Parallel()
@@ -886,9 +886,9 @@ func TestDefaultStoreDir(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := defaultStoreDir(tc.stateBase, tc.ws)
+			got := workspaceSlugDir(joinIfSet(tc.stateBase, "mecatui", "sessions"), tc.ws)
 			if got != tc.want {
-				t.Errorf("defaultStoreDir(%q, %q) = %q, want %q", tc.stateBase, tc.ws, got, tc.want)
+				t.Errorf("workspaceSlugDir(sessions %q, %q) = %q, want %q", tc.stateBase, tc.ws, got, tc.want)
 			}
 			if tc.want != "" && !strings.HasPrefix(filepath.Base(got), "-") {
 				t.Errorf("leaf %q should preserve the leading separator as a leading '-'", filepath.Base(got))
@@ -897,8 +897,8 @@ func TestDefaultStoreDir(t *testing.T) {
 	}
 
 	// Determinism: the same inputs always produce the same path.
-	if a, b := defaultStoreDir("/xdg/state", "/a/proj"), defaultStoreDir("/xdg/state", "/a/proj"); a != b {
-		t.Errorf("defaultStoreDir is not deterministic: %q != %q", a, b)
+	if a, b := workspaceSlugDir("/xdg/state/mecatui/sessions", "/a/proj"), workspaceSlugDir("/xdg/state/mecatui/sessions", "/a/proj"); a != b {
+		t.Errorf("workspaceSlugDir is not deterministic: %q != %q", a, b)
 	}
 }
 
@@ -1076,7 +1076,7 @@ func TestEmbeddedConfigSkills(t *testing.T) {
 	}
 }
 
-// TestDefaultMemoryDir is a pure table test of defaultMemoryDir: it reads no
+// TestDefaultMemoryDir is a pure table test of the memory-root workspaceSlugDir: it reads no
 // globals (the dataHome base is injected), so it needs no env/xdg.Reload dance and
 // is safe to run in parallel. Covers the path-slug encoding, per-project
 // disambiguation, determinism, and both degraded guards (empty base, empty
@@ -1128,9 +1128,9 @@ func TestDefaultMemoryDir(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := defaultMemoryDir(tc.dataHome, tc.ws)
+			got := workspaceSlugDir(joinIfSet(tc.dataHome, "mecatui", "memory"), tc.ws)
 			if got != tc.want {
-				t.Errorf("defaultMemoryDir(%q, %q) = %q, want %q", tc.dataHome, tc.ws, got, tc.want)
+				t.Errorf("workspaceSlugDir(memory %q, %q) = %q, want %q", tc.dataHome, tc.ws, got, tc.want)
 			}
 			// The leaf must preserve the leading separator as a leading '-'.
 			if tc.want != "" && !strings.HasPrefix(filepath.Base(got), "-") {
@@ -1140,10 +1140,10 @@ func TestDefaultMemoryDir(t *testing.T) {
 	}
 
 	// Determinism: the same inputs always produce the same path.
-	a1 := defaultMemoryDir("/xdg/data", "/a/proj")
-	a2 := defaultMemoryDir("/xdg/data", "/a/proj")
+	a1 := workspaceSlugDir("/xdg/data/mecatui/memory", "/a/proj")
+	a2 := workspaceSlugDir("/xdg/data/mecatui/memory", "/a/proj")
 	if a1 != a2 {
-		t.Errorf("defaultMemoryDir is not deterministic: %q != %q", a1, a2)
+		t.Errorf("workspaceSlugDir is not deterministic: %q != %q", a1, a2)
 	}
 }
 
@@ -1151,12 +1151,13 @@ func TestDefaultMemoryDir(t *testing.T) {
 // adrg/xdg snapshots the environment at package init, so a bare t.Setenv is NOT
 // reflected — Reload() must re-read the env. The cleanup re-reads it again so the
 // global does not leak a synthetic path into a later test. Only the
-// resolveMemoryDir integration test needs this; defaultMemoryDir is pure.
+// resolveMemoryDir integration test needs this; workspaceSlugDir is pure.
 func setDataHome(t *testing.T, dir string) {
 	t.Helper()
+	// Registered before Setenv so LIFO cleanup restores the env, then reloads.
+	t.Cleanup(xdg.Reload)
 	t.Setenv("XDG_DATA_HOME", dir)
 	xdg.Reload()
-	t.Cleanup(xdg.Reload)
 }
 
 // TestResolveMemoryDirPrecedence covers the precedence table on the real
@@ -1681,5 +1682,94 @@ func TestParseFlagsPromptFileUnreadable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), path) {
 		t.Errorf("error = %q, want it to name the path %q", err.Error(), path)
+	}
+}
+
+// --- Profile selector flags -------------------------------------------------
+
+func TestParseProfileTrailingFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   transportMode
+		browse bool
+		args   []string
+		want   profileSelection
+	}{
+		{"bare", modeLocal, false, []string{"--mock", "--profile", "work"}, profileSelection{Profile: "work", ProfileSet: true}},
+		{"sessions", modeLocal, true, []string{"--profile=work"}, profileSelection{Profile: "work", ProfileSet: true}},
+		{"connect", modeConnect, false, []string{"--profile", "work"}, profileSelection{Profile: "work", ProfileSet: true}},
+		{"dirs", modeLocal, false, []string{"--mock", "--config-dir", "/c", "--state-dir", "/s", "--data-dir", "/d"},
+			profileSelection{ConfigDir: "/c", StateDir: "/s", DataDir: "/d", ConfigDirSet: true, StateDirSet: true, DataDirSet: true}},
+		{"none", modeLocal, false, []string{"--mock"}, profileSelection{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cfg, err := parseTransportFlags(tc.mode, io.Discard, tc.args, tc.browse)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.profile != tc.want {
+				t.Fatalf("profile = %+v, want %+v", cfg.profile, tc.want)
+			}
+		})
+	}
+}
+
+// An explicit empty selector is present, not absent: it must not silently fall
+// back to the default profile.
+func TestParseProfileExplicitEmptyRejected(t *testing.T) {
+	_, _, err := parseTransportFlags(modeLocal, io.Discard, []string{"--mock", "--profile="})
+	if err == nil || !strings.Contains(err.Error(), "invalid profile name") {
+		t.Fatalf("err = %v, want invalid profile name", err)
+	}
+}
+
+func TestParseProfileTrailingRepeatRejected(t *testing.T) {
+	for _, args := range [][]string{
+		{"--mock", "--profile", "a", "--profile", "b"},
+		{"--mock", "--config-dir", "/a", "--config-dir", "/b"},
+	} {
+		if _, _, err := parseTransportFlags(modeLocal, io.Discard, args); err == nil || !strings.Contains(err.Error(), "more than once") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+}
+
+func TestParseRunConfigMergesLeadingAndTrailingProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		argv    []string
+		want    profileSelection
+		wantErr string
+	}{
+		{"leading only", []string{"mecatui", "--profile", "a", "--mock"}, profileSelection{Profile: "a", ProfileSet: true}, ""},
+		{"trailing only", []string{"mecatui", "--mock", "--profile", "a"}, profileSelection{Profile: "a", ProfileSet: true}, ""},
+		{"leading profile, trailing sessions", []string{"mecatui", "--profile", "a", "sessions"}, profileSelection{Profile: "a", ProfileSet: true}, ""},
+		{"split dirs", []string{"mecatui", "--config-dir", "/c", "--mock", "--state-dir", "/s", "--data-dir", "/d"},
+			profileSelection{ConfigDir: "/c", StateDir: "/s", DataDir: "/d", ConfigDirSet: true, StateDirSet: true, DataDirSet: true}, ""},
+		{"connect", []string{"mecatui", "--profile", "a", "connect", "127.0.0.1:1", "--tls=false"}, profileSelection{Profile: "a", ProfileSet: true}, ""},
+		{"duplicate profile", []string{"mecatui", "--profile", "a", "sessions", "--profile", "b"}, profileSelection{}, "--profile"},
+		{"duplicate dir", []string{"mecatui", "--config-dir", "/a", "sessions", "--config-dir", "/b"}, profileSelection{}, "--config-dir"},
+		{"profile and trailing dir", []string{"mecatui", "--profile", "a", "--mock", "--data-dir", "/d"}, profileSelection{}, "--profile"},
+		{"dir and trailing profile", []string{"mecatui", "--data-dir", "/d", "--mock", "--profile", "a"}, profileSelection{}, "--profile"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := resolveInvocation(tc.argv)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			cfg, err := parseRunConfig(res)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.profile != tc.want {
+				t.Fatalf("profile = %+v, want %+v", cfg.profile, tc.want)
+			}
+		})
 	}
 }

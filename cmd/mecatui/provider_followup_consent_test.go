@@ -18,7 +18,7 @@ func TestProviderFollowupReplacementShadowWarning(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			_, ap := followupHome(t, "{}\n", "")
 			t.Setenv("OPENAI_API_KEY", "environment-sentinel")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			c.terminal.readField = providerInput(t, "no", "yes", "no")
 			var out, diagnostics bytes.Buffer
 			c.terminal.readAPIKey = func(context.Context, string) (string, error) {
@@ -33,7 +33,7 @@ func TestProviderFollowupReplacementShadowWarning(t *testing.T) {
 			if !strings.Contains(readProviderCredentialTestFile(t, ap), "file-sentinel") || strings.Contains(readProviderCredentialTestFile(t, ap), "environment-sentinel") {
 				t.Fatal("replacement did not save only the entered key")
 			}
-			inspection, err := inspectLocalProviders()
+			inspection, err := inspectLocalProviders(defaultOSProfilePaths())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -52,7 +52,7 @@ func TestProviderFollowupConsentStages(t *testing.T) {
 	for _, stage := range []string{"reuse-environment", "decline", "cancel-save", "cancel-default", "ambiguous-default", "oversized", "blank", "control"} {
 		t.Run(stage, func(t *testing.T) {
 			sp, ap := followupHome(t, "{}\n", "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			key := "new-sensitive-value"
 			defaultsCalled := false
 			switch stage {
@@ -146,7 +146,7 @@ func TestProviderFollowupStatusInputFailures(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			err := c.runStatus(context.Background(), resolveInvocation([]string{"mecatui", "providers"}), io.Discard, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), kind) || strings.Contains(err.Error(), "private-sentinel") {
 				t.Fatalf("%s state: %v", kind, err)

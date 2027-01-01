@@ -39,7 +39,7 @@ func TestProviderSetupFollowup_Scenario1_StatusProvenance(t *testing.T) {
 	t.Run("precedence", func(t *testing.T) {
 		followupHome(t, "models:\n  default_provider: openai\n  default: openai/gpt-5\n", "providers:\n  openai:\n    api_key: file-sentinel\n")
 		t.Setenv("OPENAI_API_KEY", "environment-sentinel")
-		c := newProviderCommands()
+		c := newProviderCommands(defaultOSProfilePaths())
 		var out bytes.Buffer
 		if err := c.runStatus(context.Background(), resolveInvocation([]string{"mecatui", "providers"}), &out, io.Discard); err != nil {
 			t.Fatal(err)
@@ -81,7 +81,7 @@ func TestProviderSetupFollowup_Scenario1_StatusProvenance(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			err := c.runStatus(context.Background(), resolveInvocation([]string{"mecatui", "providers"}), io.Discard, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), kind) || strings.Contains(err.Error(), "private-sentinel") {
 				t.Fatalf("%s state: %v", kind, err)
@@ -98,7 +98,7 @@ func TestProviderSetupFollowup_Scenario2_ConsoleAndCustodyGuidance(t *testing.T)
 				settings = strings.ReplaceAll(followupCustomSettings, "method: none", "method: api_key")
 			}
 			followupHome(t, settings, "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			var out, diagnostics bytes.Buffer
 			c.terminal.readAPIKey = func(context.Context, string) (string, error) {
 				for _, want := range []string{"API", "plaintext", "same-UID", "Shell"} {
@@ -130,7 +130,7 @@ func TestProviderSetupFollowup_Scenario2_ReuseAndIndependentConsent(t *testing.T
 	t.Run("reuse declines default independently", func(t *testing.T) {
 		sp, ap := followupHome(t, "{}\n", "providers:\n  openai:\n    api_key: original-sentinel\n")
 		before := readProviderCredentialTestFile(t, ap)
-		c := newProviderCommands()
+		c := newProviderCommands(defaultOSProfilePaths())
 		c.terminal.readField = providerInput(t, "yes", "no")
 		c.terminal.readAPIKey = func(context.Context, string) (string, error) { t.Fatal("reuse prompted for key"); return "", nil }
 		var out, diag bytes.Buffer
@@ -145,7 +145,7 @@ func TestProviderSetupFollowup_Scenario2_ReuseAndIndependentConsent(t *testing.T
 	t.Run("consented replacement warns about environment shadow", func(t *testing.T) {
 		sp, ap := followupHome(t, "{}\n", "providers:\n  openai:\n    api_key: original-sentinel\n")
 		t.Setenv("OPENAI_API_KEY", "environment-sentinel")
-		c := newProviderCommands()
+		c := newProviderCommands(defaultOSProfilePaths())
 		c.terminal.readField = providerInput(t, "no", "yes", "no")
 		c.terminal.readAPIKey = func(context.Context, string) (string, error) { return "replacement-sentinel", nil }
 		var out, diag bytes.Buffer
@@ -169,7 +169,7 @@ func TestProviderSetupFollowup_Scenario2_ReuseAndIndependentConsent(t *testing.T
 
 	t.Run("blank key is rejected before consent or write", func(t *testing.T) {
 		_, ap := followupHome(t, "{}\n", "")
-		c := newProviderCommands()
+		c := newProviderCommands(defaultOSProfilePaths())
 		c.terminal.readAPIKey = func(context.Context, string) (string, error) { return " \t", nil }
 		err := c.runSetup(context.Background(), invocationResolution{providerName: "openai"}, io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "API key cannot be empty") {

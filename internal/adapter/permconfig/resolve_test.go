@@ -449,7 +449,7 @@ func TestGoccyYAMLMigration_Scenario6_SourceMatrixSafeErrorsAndLogAttributes(t *
 func TestGoccyYAMLMigration_Scenario6_SourceTierTrustAndOperatorOnlyMatrix(t *testing.T) {
 	const configDir = "/config"
 	const explicitPath = "/operator/permissions.yaml"
-	userPath := filepath.Join(configDir, userSubdirMecatl)
+	userPath := filepath.Join(configDir, UserSettingsRelPath)
 	env := fakeEnv()
 	env.Getenv = func(string) string { return configDir }
 	env.ReadFile = func(path string) ([]byte, error) {

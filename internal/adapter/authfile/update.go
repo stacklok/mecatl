@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/stacklok/mecatl/internal/adapter/privatefile"
+	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
 //nolint:revive,staticcheck // Exact CLI retry message is a published contract.
@@ -62,9 +63,18 @@ func UpdateSupported() bool { return updateSupported() }
 
 // PreflightAPIKeyUpdateTarget validates an existing target with the same
 // private-file and document checks used by UpdateAPIKey, without creating files.
-func PreflightAPIKeyUpdateTarget(path string) error { return preflightAPIKeyUpdateTarget(path) }
+func PreflightAPIKeyUpdateTarget(path string) error {
+	return preflightAPIKeyUpdateTarget(path)
+}
 
 // UpdateAPIKey performs a bounded, preserving update.
 func UpdateAPIKey(ctx context.Context, path string, update APIKeyUpdate) (CommitState, error) {
-	return updateAPIKey(ctx, path, update)
+	return updateAPIKey(ctx, xdgconfig.OSEnv, path, update)
+}
+
+// UpdateAPIKeyWithEnv is UpdateAPIKey resolving the conventional auth.yaml
+// against env; a profile's env.ConfigDir may be created (see
+// privatefile.UpdateNested, xdgconfig.MecatlConfigDir).
+func UpdateAPIKeyWithEnv(ctx context.Context, env xdgconfig.ResolveEnv, path string, update APIKeyUpdate) (CommitState, error) {
+	return updateAPIKey(ctx, env, path, update)
 }

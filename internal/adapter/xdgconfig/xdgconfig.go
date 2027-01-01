@@ -27,6 +27,9 @@ type ResolveEnv struct {
 	Environ     func() []string
 	UserHomeDir func() (string, error)
 	ReadFile    func(string) ([]byte, error)
+	// ConfigDir, when non-empty, overrides the mecatl application directory
+	// itself, not the XDG config base; see MecatlConfigDir.
+	ConfigDir string
 }
 
 // OSEnv binds a resolver to the real process environment + filesystem.
@@ -42,6 +45,34 @@ func UserConfigDir(env ResolveEnv) string {
 	}
 	if home, err := env.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".config")
+	}
+	return ""
+}
+
+// MecatlConfigDir returns the directory holding mecatl's user-level config files:
+// the cleaned env.ConfigDir override when set (the XDG base is then ignored
+// entirely), else <UserConfigDir>/mecatl. It returns "" when neither can be
+// resolved; readers then skip user-level files and writers must refuse to write
+// rather than fall back to a relative path.
+func MecatlConfigDir(env ResolveEnv) string {
+	if env.ConfigDir != "" {
+		return filepath.Clean(env.ConfigDir)
+	}
+	if base := UserConfigDir(env); base != "" {
+		return filepath.Join(base, "mecatl")
+	}
+	return ""
+}
+
+// UserDataDir returns the XDG DATA base: the value of $XDG_DATA_HOME when set,
+// else ~/.local/share. It returns "" when neither can be resolved. It is the
+// data-base twin of UserConfigDir and UserStateDir.
+func UserDataDir(env ResolveEnv) string {
+	if base := env.Getenv("XDG_DATA_HOME"); base != "" {
+		return base
+	}
+	if home, err := env.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "share")
 	}
 	return ""
 }

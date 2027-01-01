@@ -50,7 +50,7 @@ func postureSessionMode(p Posture) session.PermissionMode {
 func TestBuildIsolatedIgnoresAmbientUserModel(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	repository, err := skillstore.New(filepath.Join(xdg, userModelSubdir, "learned-skills"))
+	repository, err := skillstore.New(filepath.Join(xdg, "mecatl", userModelSubdir, "learned-skills"))
 	if err != nil {
 		t.Fatal(err)
 	}

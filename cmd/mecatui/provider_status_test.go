@@ -72,7 +72,7 @@ func TestLocalProviderInspectionUsesConfiguredAPIKeyFileAndReportsShadowing(t *t
 	if err := os.WriteFile(settingsPath, []byte("credential_store:\n  api_key:\n    file: "+authPath+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	inspection, err := inspectLocalProviders()
+	inspection, err := inspectLocalProviders(defaultOSProfilePaths())
 	if err != nil {
 		t.Fatal(err)
 	}

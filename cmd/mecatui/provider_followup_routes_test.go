@@ -40,7 +40,7 @@ func TestProviderSetupFollowup_Scenario1_PassiveBoundaries(t *testing.T) {
 	for _, state := range []llmendpoint.Status{llmendpoint.StatusUsable, llmendpoint.StatusExpired, llmendpoint.StatusNotEnrolled} {
 		t.Run(string(state), func(t *testing.T) {
 			followupHome(t, "{}\n", "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			root := filepath.Join(t.TempDir(), "absent")
 			definition := providerOIDCTestDefinition(root)
 			definition.DefaultModel = "unsafe\x1b[31m\u202e" + strings.Repeat("x", 1000)
@@ -73,7 +73,7 @@ func TestProviderSetupFollowup_Scenario1_PassiveBoundaries(t *testing.T) {
 	t.Run("production-unavailable-store", func(t *testing.T) {
 		followupHome(t, "{}\n", "")
 		root := filepath.Join(t.TempDir(), "absent")
-		c := newProviderCommands()
+		c := newProviderCommands(defaultOSProfilePaths())
 		c.backend.inspect = providerInspectionLoader(providerInspection{definitions: permconfig.ProviderDefinitions{"custom": providerOIDCTestDefinition(root)}})
 		var out bytes.Buffer
 		if err := c.runStatus(context.Background(), resolveInvocation([]string{"mecatui", "providers", "status", "custom"}), &out, io.Discard); err != nil {
@@ -104,7 +104,7 @@ func TestProviderSetupFollowup_Scenario3_CodexLoaderAndReuse(t *testing.T) {
 				body = "providers: {}\n"
 			}
 			sp, ap := followupHome(t, "models:\n  default_provider: openai-codex\n  default: gpt-5\n", body)
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			c.terminal.readAPIKey = func(context.Context, string) (string, error) { t.Fatal("Codex prompted for token"); return "", nil }
 			c.backend.updateAPIKey = func(context.Context, string, authfile.APIKeyUpdate) (authfile.CommitState, error) {
 				t.Fatal("Codex wrote credentials")
@@ -159,7 +159,7 @@ func TestProviderSetupFollowup_Scenario3_SharedDefaultResolution(t *testing.T) {
 		t.Run(selector, func(t *testing.T) {
 			settings := followupCustomSettings + "models:\n  aliases:\n    chosen: declared-model\n"
 			sp, _ := followupHome(t, settings, "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			args := []string{"mecatui", "providers", "set-default", "custom"}
 			if selector != "" {
 				args = append(args, selector)
@@ -173,11 +173,11 @@ func TestProviderSetupFollowup_Scenario3_SharedDefaultResolution(t *testing.T) {
 				t.Fatal("rejected default mutated settings")
 			}
 			if valid {
-				inspection, err := inspectLocalProviders()
+				inspection, err := inspectLocalProviders(defaultOSProfilePaths())
 				if err != nil || inspection.selectedProvider != "custom" {
 					t.Fatalf("default not persisted: %v", err)
 				}
-				if _, _, err := resolveProviderDefaultWithContext(context.Background(), "custom", ""); err != nil {
+				if _, _, err := resolveProviderDefaultWithContext(context.Background(), defaultOSProfilePaths(), "custom", ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -185,12 +185,12 @@ func TestProviderSetupFollowup_Scenario3_SharedDefaultResolution(t *testing.T) {
 	}
 	t.Run("setup-shared-default", func(t *testing.T) {
 		followupHome(t, followupCustomSettings, "")
-		c := newProviderCommands()
+		c := newProviderCommands(defaultOSProfilePaths())
 		c.terminal.readField = providerInput(t, "yes", "")
 		if err := c.runSetup(context.Background(), resolveInvocation([]string{"mecatui", "providers", "setup", "custom"}), io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}
-		inspection, err := inspectLocalProviders()
+		inspection, err := inspectLocalProviders(defaultOSProfilePaths())
 		if err != nil || inspection.selectedProvider != "custom" || inspection.selectedModel != "declared-model" {
 			t.Fatal("setup bypassed shared default")
 		}
@@ -201,7 +201,7 @@ func TestProviderSetupFollowup_Scenario4_UnifiedLifecyclePreserved(t *testing.T)
 	for _, noLogin := range []bool{false, true} {
 		t.Run(fmt.Sprint(noLogin), func(t *testing.T) {
 			sp, ap := followupHome(t, "{}\n", "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			c.terminal.readField = providerInput(t, "https://gateway.example", "1", "declared-model", "1", "yes")
 			c.terminal.readAPIKey = func(context.Context, string) (string, error) {
 				if noLogin {
@@ -239,7 +239,7 @@ func TestProviderSetupFollowup_Scenario4_UnifiedLifecyclePreserved(t *testing.T)
 			if err := c.runRemove(context.Background(), resolveInvocation([]string{"mecatui", "providers", "remove", "custom"}), io.Discard, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			inspection, err := inspectLocalProviders()
+			inspection, err := inspectLocalProviders(defaultOSProfilePaths())
 			if err != nil || len(inspection.definitions) != 0 || inspection.selectedProvider != "custom" {
 				t.Fatalf("remove result: definitions=%d selected=%q err=%v", len(inspection.definitions), inspection.selectedProvider, err)
 			}

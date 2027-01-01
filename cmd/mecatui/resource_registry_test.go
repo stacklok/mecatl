@@ -31,7 +31,7 @@ func TestOAuthProtectedResource_Scenario5_SavedConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := savedConnection("https://api.example.com/service")
+	got, err := savedConnection(testClientAuthRoot(), "https://api.example.com/service")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,6 +45,14 @@ type ResolveOptions struct {
 	// ZERO-VALUE NOTE: false by default; callers set it explicitly. Composition uses
 	// the folded trust bool. Only Conventional==true makes the project tier eligible.
 	IncludeProjectTier bool
+	// MecatlUserDir, when non-empty, is the Mecatl user-config root: the user(xdg)
+	// tier becomes <filepath.Clean(MecatlUserDir)>/agents directly, replacing
+	// <UserConfigDir>/mecatl/agents. Empty preserves the XDG lookup. Only consulted
+	// when Conventional is true.
+	MecatlUserDir string
+	// ExcludeClaudeUserTier, when true, omits the user-level ~/.claude/agents
+	// source. The project-tier <workspace>/.claude/agents source is unaffected.
+	ExcludeClaudeUserTier bool
 }
 
 // ResolveSources builds the ORDERED, highest-precedence-first Source list from the
@@ -89,10 +97,12 @@ func resolveSourcesEnv(opts ResolveOptions, env ResolveEnv) []AgentSource {
 		)
 	}
 
-	if cfg := UserConfigDir(env); cfg != "" {
+	if opts.MecatlUserDir != "" {
+		sources = append(sources, DirSource{Dir: filepath.Join(filepath.Clean(opts.MecatlUserDir), "agents"), Label: "user(xdg)", Tier: tool.AgentOriginUser})
+	} else if cfg := UserConfigDir(env); cfg != "" {
 		sources = append(sources, DirSource{Dir: filepath.Join(cfg, userSubdirMecatl), Label: "user(xdg)", Tier: tool.AgentOriginUser})
 	}
-	if home, err := env.UserHomeDir(); err == nil && home != "" {
+	if home, err := env.UserHomeDir(); !opts.ExcludeClaudeUserTier && err == nil && home != "" {
 		sources = append(sources, DirSource{Dir: filepath.Join(home, userSubdirClaude), Label: "user(.claude)", Tier: tool.AgentOriginUser})
 	}
 

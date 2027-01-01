@@ -9,7 +9,7 @@ import (
 )
 
 func testProviderCommands() providerCommands {
-	commands := newProviderCommands()
+	commands := newProviderCommands(defaultOSProfilePaths())
 	commands.backend.prepareOIDCRoot = nil
 	commands.backend.toolHiveAvailable = func() bool { return false }
 	commands.backend.inspect = providerInspectionLoader(providerInspection{})
@@ -41,4 +41,10 @@ func providerCredentialConfigLoader(cfg providerCredentialConfig) func() (provid
 
 func providerInspectionLoader(inspection providerInspection) func() (providerInspection, error) {
 	return func() (providerInspection, error) { return inspection, nil }
+}
+
+// testClientAuthRoot is the default profile's clientauth directory for the
+// current (possibly xdg.Reload-ed) adrg/xdg config home.
+func testClientAuthRoot() string {
+	return defaultOSProfilePaths().ClientAuthDir()
 }

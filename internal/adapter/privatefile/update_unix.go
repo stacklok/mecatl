@@ -20,7 +20,7 @@ var testHook func(string) error
 func supported() bool { return true }
 
 func preflight(path, conventionalPath string, maxBytes int64, validate func([]byte) error) error {
-	parent, leaf, err := resolveParent(path, conventionalPath, false)
+	parent, leaf, err := resolveParent(path, conventionalPath, false, false)
 	if err != nil || parent == nil {
 		return err
 	}
@@ -33,11 +33,11 @@ func preflight(path, conventionalPath string, maxBytes int64, validate func([]by
 }
 
 //nolint:gocyclo // The linear commit protocol keeps pre/post-rename states explicit.
-func update(ctx context.Context, path, conventionalPath string, maxBytes int64, mutate Mutate) (CommitState, error) {
+func update(ctx context.Context, path, conventionalPath string, nested bool, maxBytes int64, mutate Mutate) (CommitState, error) {
 	if err := ctx.Err(); err != nil {
 		return CommitNotApplied, err
 	}
-	parent, leaf, err := resolveParent(path, conventionalPath, true)
+	parent, leaf, err := resolveParent(path, conventionalPath, true, nested)
 	if err != nil {
 		return CommitNotApplied, err
 	}
@@ -167,7 +167,7 @@ func sameSnapshot(a, b snapshot) bool {
 	return a.exists == b.exists && a.dev == b.dev && a.inode == b.inode && bytes.Equal(a.data, b.data)
 }
 
-func resolveParent(path, conventionalPath string, create bool) (*os.File, string, error) {
+func resolveParent(path, conventionalPath string, create, nested bool) (*os.File, string, error) {
 	if path == "" {
 		return nil, "", errors.New("path is unavailable")
 	}
@@ -176,10 +176,18 @@ func resolveParent(path, conventionalPath string, create bool) (*os.File, string
 		return nil, "", errors.New("path is unavailable")
 	}
 	parentPath := filepath.Dir(abs)
+	conventional := samePath(abs, conventionalPath)
+	if nested && conventional {
+		// A symlinked profile directory is never accepted, whether or not its
+		// target exists (CWE-59).
+		if info, lerr := os.Lstat(parentPath); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return nil, "", errors.New("parent must be an owner-only non-link directory")
+		}
+	}
 	canonical, err := filepath.EvalSymlinks(parentPath)
 	var parent *os.File
-	if errors.Is(err, os.ErrNotExist) && samePath(abs, conventionalPath) {
-		parent, err = conventionalParent(parentPath, create)
+	if errors.Is(err, os.ErrNotExist) && conventional {
+		parent, err = conventionalParent(parentPath, create, nested)
 		if err != nil {
 			return nil, "", err
 		}
@@ -199,38 +207,66 @@ func resolveParent(path, conventionalPath string, create bool) (*os.File, string
 	return parent, filepath.Base(abs), nil
 }
 
-func conventionalParent(path string, create bool) (*os.File, error) {
-	canonicalBase, err := filepath.EvalSymlinks(filepath.Dir(path))
+// conventionalParent opens the conventional parent directory path, creating
+// missing levels when create is set. Without nested exactly one level may be
+// missing; the nested contract is on UpdateNested (CWE-59).
+func conventionalParent(path string, create, nested bool) (*os.File, error) {
+	var missing []string
+	ancestor := path
+	for {
+		_, err := os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		next := filepath.Dir(ancestor)
+		if !errors.Is(err, os.ErrNotExist) || next == ancestor {
+			return nil, errors.New("conventional config directory is unavailable")
+		}
+		missing = append(missing, filepath.Base(ancestor))
+		ancestor = next
+	}
+	if len(missing) == 0 || (len(missing) > 1 && !nested) {
+		return nil, errors.New("conventional config directory is unavailable")
+	}
+	canonical, err := filepath.EvalSymlinks(ancestor)
 	if err != nil {
 		return nil, errors.New("conventional config directory is unavailable")
 	}
-	base, err := openDir(canonicalBase)
+	dir, err := openDir(canonical)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = base.Close() }()
-	leaf := filepath.Base(path)
-	if create {
-		if err := unix.Mkdirat(int(base.Fd()), leaf, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
-			return nil, errors.New("create conventional config directory")
+	for i := len(missing) - 1; i >= 0; i-- {
+		name := missing[i]
+		if create {
+			if err := unix.Mkdirat(int(dir.Fd()), name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+				_ = dir.Close()
+				return nil, errors.New("create conventional config directory")
+			}
 		}
-	}
-	fd, err := unix.Openat(int(base.Fd()), leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if !create && errors.Is(err, unix.ENOENT) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.New("open conventional config directory")
-	}
-	parent := os.NewFile(uintptr(fd), filepath.Join(canonicalBase, leaf))
-	if create {
-		// Persist the new directory's link before any target can be committed in it.
-		if err := syncAndCloseDir(base, "new-parent"); err != nil {
-			_ = parent.Close()
-			return nil, errors.New("sync conventional config directory: directory may remain; target was not replaced")
+		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if !create && errors.Is(err, unix.ENOENT) {
+			_ = dir.Close()
+			return nil, nil
 		}
+		if err != nil {
+			_ = dir.Close()
+			return nil, errors.New("open conventional config directory")
+		}
+		child := os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name))
+		if create {
+			// Persist the new directory's link before anything is created in it.
+			if err := syncAndCloseDir(dir, "new-parent"); err != nil {
+				_ = dir.Close()
+				_ = child.Close()
+				return nil, errors.New("sync conventional config directory: directory may remain; target was not replaced")
+			}
+		} else {
+			_ = dir.Close()
+		}
+		dir = child
 	}
-	return parent, nil
+	return dir, nil
 }
 
 func openDir(path string) (*os.File, error) {

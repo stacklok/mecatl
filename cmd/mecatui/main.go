@@ -30,6 +30,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -193,6 +194,7 @@ type runOptions struct {
 	// Fault injection after the real preflight succeeds; never replaces the RPC.
 	afterCompatibilityCheck func() error
 	runProgram              func(context.Context, ui.Model) (tea.Model, error)
+	guidedSetup             guidedSetup
 }
 
 //nolint:gocyclo // composition root sequences transport, safe auth recovery, and Bubble Tea lifecycle.
@@ -218,6 +220,8 @@ func runWithOptions(argv []string, options runOptions) error {
 	if err != nil {
 		return err
 	}
+	// Restarts and auth recovery re-enter runWithOptions in the same profile.
+	restartArgv := append(slices.Clone(argv[:min(len(argv), 1)]), cfg.profile.args()...)
 	if cfg.transportMode == modeLocal {
 		cfg.microVMProgress = make(chan string, 16)
 		cfg.microVMSelected = &atomic.Bool{}
@@ -231,7 +235,12 @@ func runWithOptions(argv []string, options runOptions) error {
 		validationCfg.transportMode = modeConnect
 	}
 	if err := validateRunConfig(validationCfg); err != nil {
-		return err
+		if !options.guidedSetup.eligible(cfg, options.recoveryOnly, err) {
+			return err
+		}
+		if cfg, err = options.guidedSetup.rollIn(res, cfg, err); err != nil {
+			return err
+		}
 	}
 	settings, err := readClientSettings()
 	if err != nil {
@@ -275,7 +284,7 @@ func runWithOptions(argv []string, options runOptions) error {
 	keyboardProbe := resolveKeyboardProbe(stdoutIsTTY)
 	if options.recoveryOnly {
 		_ = statusSource.Close(context.Background())
-		return runDisconnectedRecovery(context.Background(), argv, th, themeAutoDetect, title, options)
+		return runDisconnectedRecovery(context.Background(), restartArgv, cfg.paths().ClientAuthDir(), th, themeAutoDetect, title, options)
 	}
 
 	// Manual two-signal handler: first signal = graceful shutdown (cancels ctx →
@@ -309,7 +318,7 @@ func runWithOptions(argv []string, options runOptions) error {
 			if recoveryTarget == "" {
 				recoveryTarget = cfg.connectAddress
 			}
-			return runWithOptions([]string{argv[0]}, authRecoveryOptions(reason, recoveryTarget, options.connectResumeSessionID, restartTransport{Target: recoveryTarget, TLSCAFile: cfg.tlsCA}))
+			return runWithOptions(restartArgv, authRecoveryOptions(reason, recoveryTarget, options.connectResumeSessionID, restartTransport{Target: recoveryTarget, TLSCAFile: cfg.tlsCA}))
 		}
 		return err
 	}
@@ -343,7 +352,7 @@ func runWithOptions(argv []string, options runOptions) error {
 			if reason, ok := client.AuthFailure(err, dial.AuthToken != "" || dial.TokenSource != nil); ok {
 				recovery := authRecoveryOptions(reason, target, options.connectResumeSessionID, restartTransport{Target: target, TLSCAFile: cfg.tlsCA})
 				recovery.runProgram = options.runProgram
-				return runWithOptions([]string{argv[0]}, recovery)
+				return runWithOptions(restartArgv, recovery)
 			}
 		}
 		return &startupCompatibilityError{cause: err}
@@ -375,7 +384,7 @@ func runWithOptions(argv []string, options runOptions) error {
 			return context.Canceled
 		}
 		if reason, ok := client.AuthFailure(err, dial.AuthToken != "" || dial.TokenSource != nil); ok {
-			return runWithOptions([]string{argv[0]}, authRecoveryOptions(reason, target, options.connectResumeSessionID, restartTransport{Target: target, TLSCAFile: cfg.tlsCA}))
+			return runWithOptions(restartArgv, authRecoveryOptions(reason, target, options.connectResumeSessionID, restartTransport{Target: target, TLSCAFile: cfg.tlsCA}))
 		}
 		return err
 	}
@@ -385,7 +394,7 @@ func runWithOptions(argv []string, options runOptions) error {
 	// composition root) so the client stays proto-only and the ui never touches
 	// os/xdg. The connect-time ListModels reconcile clears a now-unavailable provider
 	// before the create carries it (see ui.Init / updateModelsMsg).
-	store := newSelectionStore(xdgconfig.OSEnv)
+	store := newSelectionStore(cfg.paths())
 	initialSel, wsDefault, wsDefaultSet, globalDefault := launchSelections(store, uiWorkspace, cfg.debugTarget)
 
 	connectionMode := resolveConnectionMode(cfg)
@@ -422,7 +431,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		PendingApprovals:        pendingApprovalClient{cl},
 		SelectionStore:          store,
 		Learning:                learningSettingsForConfig(cfg),
-		Connect:                 savedConnectController{},
+		Connect:                 savedConnectController{root: cfg.paths().ClientAuthDir()},
 		ConnectOpen:             options.connectOpen,
 		ConnectError:            options.connectError,
 		ConnectReason:           options.connectReason,
@@ -538,7 +547,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		return runErr
 	}
 	if intent, ok := connectRestartIntent(finalModel); ok {
-		return restartFromConnectIntent(argv, intent, restartTransport{Target: target, TLSCAFile: cfg.tlsCA})
+		return restartFromConnectIntent(restartArgv, cfg.paths().ClientAuthDir(), intent, restartTransport{Target: target, TLSCAFile: cfg.tlsCA})
 	}
 	return runErr
 }
@@ -557,7 +566,7 @@ func applyDebugConfig(cfg config, deps *ui.Deps) {
 // parseRunConfig resolves the transport-independent flags, then applies the
 // target-aware workspace authority rule before any transport is dialed.
 func parseRunConfig(res invocationResolution) (config, error) {
-	_, cfg, err := parseTransportFlags(res.mode, os.Stderr, res.remaining, res.browseSessions)
+	_, cfg, err := parseTransportFlagsWithProfile(res.mode, os.Stderr, res.remaining, res.profile, res.browseSessions)
 	if err != nil {
 		return config{}, err
 	}
@@ -581,37 +590,52 @@ func runTestSignalHandler() error {
 
 func runProviderMode(res invocationResolution) (bool, error) {
 	var run func(context.Context, providerCommands) error
+	var action string
 	switch res.mode {
 	case modeProviderSetup:
+		action = providerActionSetup
 		run = func(ctx context.Context, commands providerCommands) error {
 			return commands.runSetup(ctx, res, os.Stdout, os.Stderr)
 		}
 	case modeProviderStatus:
+		action = res.providerAction
 		run = func(ctx context.Context, commands providerCommands) error {
 			return commands.runStatus(ctx, res, os.Stdout, os.Stderr)
 		}
 	case modeProviderCredential:
+		action = res.providerAction
 		run = func(ctx context.Context, commands providerCommands) error {
 			return commands.runCredential(ctx, res, os.Stdout, os.Stderr)
 		}
 	case modeProviderAdd:
+		action = providerActionAdd
 		run = func(ctx context.Context, commands providerCommands) error {
 			return commands.runAdd(ctx, res, os.Stdout, os.Stderr)
 		}
 	case modeProviderRemove:
+		action = providerActionRemove
 		run = func(ctx context.Context, commands providerCommands) error {
 			return commands.runRemove(ctx, res, os.Stdout, os.Stderr)
 		}
 	case modeProviderSetDefault:
+		action = providerActionSetDefault
 		run = func(ctx context.Context, commands providerCommands) error {
 			return commands.runSetDefault(ctx, res, os.Stdout, os.Stderr)
 		}
 	default:
 		return false, nil
 	}
+	// Subcommand help never needs (or fails on) the profile.
+	if len(res.remaining) == 1 && isHelpMetaFlag(res.remaining[0]) {
+		return true, providerHelpResult(os.Stderr, action)
+	}
+	paths, err := resolveOSProfilePaths(res.profile)
+	if err != nil {
+		return true, err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return true, run(ctx, newProviderCommands())
+	return true, run(ctx, newProviderCommands(paths))
 }
 
 func runSpecialMode(res invocationResolution) (bool, error) {
@@ -621,9 +645,9 @@ func runSpecialMode(res invocationResolution) (bool, error) {
 	}
 	switch res.mode {
 	case modeRemoteLogin:
-		return true, runRemoteLogin(res.address, res.remaining)
+		return true, runRemoteLogin(res.profile, res.address, res.remaining)
 	case modeRemoteLogout:
-		return true, runRemoteLogout(res.address, res.remaining)
+		return true, runRemoteLogout(res.profile, res.address, res.remaining)
 	default:
 		return false, nil
 	}
@@ -683,8 +707,8 @@ func resolveKeyboardProbe(stdoutIsTTY bool) bool {
 	return stdoutIsTTY
 }
 
-func runDisconnectedRecovery(ctx context.Context, argv []string, th theme.Theme, themeAutoDetect bool, title *terminalTitleController, options runOptions) error {
-	deps := ui.Deps{Ctx: ctx, Theme: th, ThemeAutoDetect: themeAutoDetect, Connect: savedConnectController{}, ConnectOpen: true, ConnectError: options.connectError, ConnectReason: options.connectReason, ConnectTarget: options.connectTarget, ConnectResumeSessionID: options.connectResumeSessionID}
+func runDisconnectedRecovery(ctx context.Context, argv []string, clientAuthDir string, th theme.Theme, themeAutoDetect bool, title *terminalTitleController, options runOptions) error {
+	deps := ui.Deps{Ctx: ctx, Theme: th, ThemeAutoDetect: themeAutoDetect, Connect: savedConnectController{root: clientAuthDir}, ConnectOpen: true, ConnectError: options.connectError, ConnectReason: options.connectReason, ConnectTarget: options.connectTarget, ConnectResumeSessionID: options.connectResumeSessionID}
 	var finalModel tea.Model
 	var runErr error
 	if options.runProgram != nil {
@@ -699,7 +723,7 @@ func runDisconnectedRecovery(ctx context.Context, argv []string, th theme.Theme,
 		}
 	}
 	if intent, ok := connectRestartIntent(finalModel); ok {
-		return restartFromConnectIntent(argv, intent, options.connectTransport)
+		return restartFromConnectIntent(argv, clientAuthDir, intent, options.connectTransport)
 	}
 	return runErr
 }
@@ -728,19 +752,25 @@ type connectRestartOps struct {
 	loginContext func(time.Duration) (context.Context, context.CancelFunc)
 }
 
-func restartFromConnectIntent(argv []string, intent ui.ConnectRestartIntent, transport restartTransport) error {
-	return restartFromConnectIntentWith(argv, intent, transport, defaultConnectRestartOps())
+// restartFromConnectIntent re-enters runWithOptions. argv is the restart base:
+// the program name plus the profile selector flags, never the original command.
+func restartFromConnectIntent(argv []string, clientAuthDir string, intent ui.ConnectRestartIntent, transport restartTransport) error {
+	return restartFromConnectIntentWith(argv, intent, transport, defaultConnectRestartOps(clientAuthDir))
 }
 
 // defaultConnectRestartOps is the production connectRestartOps wiring,
 // factored out so a test can assert exactly which functions it wires (e.g.
 // that Reauthenticate uses the existing-only login, never the creating one)
 // without invoking the real run/login side effects.
-func defaultConnectRestartOps() connectRestartOps {
+func defaultConnectRestartOps(clientAuthDir string) connectRestartOps {
 	return connectRestartOps{
-		run:          runWithOptions,
-		connection:   savedConnection,
-		login:        runExistingSavedRemoteLogin,
+		run: runWithOptions,
+		connection: func(target string) (clientauth.Connection, error) {
+			return savedConnection(clientAuthDir, target)
+		},
+		login: func(ctx context.Context, conn clientauth.Connection, noBrowser bool) error {
+			return runExistingSavedRemoteLogin(ctx, clientAuthDir, conn, noBrowser)
+		},
 		loginContext: newSavedLoginContext,
 	}
 }
@@ -773,7 +803,7 @@ func restartFromConnectIntentWith(argv []string, intent ui.ConnectRestartIntent,
 	}
 	switch intent.Action {
 	case ui.AddTarget:
-		return ops.run([]string{argv[0]}, runOptions{connectOpen: true, connectError: "Add a target with mecatui login ADDRESS, then select it here.", recoveryOnly: true})
+		return ops.run(slices.Clone(argv), runOptions{connectOpen: true, connectError: "Add a target with mecatui login ADDRESS, then select it here.", recoveryOnly: true})
 	case ui.ConnectSaved:
 		// Ordinary saved connects are intentionally browser-free and never carry a
 		// recovery candidate, even if a malformed reporter supplied one.
@@ -796,13 +826,13 @@ func restartFromConnectIntentWith(argv []string, intent ui.ConnectRestartIntent,
 			if reason, ok := client.AuthFailure(err, false); ok {
 				recoveryReason = reason
 			}
-			return ops.run([]string{argv[0]}, runOptions{connectOpen: true, connectError: "Sign in failed; check the saved target and try again.", connectReason: recoveryReason, connectTarget: intent.Target, connectResumeSessionID: resumeSessionID, connectTransport: selectedTransport, recoveryOnly: true})
+			return ops.run(slices.Clone(argv), runOptions{connectOpen: true, connectError: "Sign in failed; check the saved target and try again.", connectReason: recoveryReason, connectTarget: intent.Target, connectResumeSessionID: resumeSessionID, connectTransport: selectedTransport, recoveryOnly: true})
 		}
 	default:
 		return fmt.Errorf("invalid connect action %d", intent.Action)
 	}
 
-	connectArgv := []string{argv[0], "connect", intent.Target, "--tls"}
+	connectArgv := append(slices.Clone(argv), "connect", intent.Target, "--tls")
 	if selectedTransport.TLSCAFile != "" {
 		connectArgv = append(connectArgv, "--tls-ca", selectedTransport.TLSCAFile)
 	}
@@ -820,7 +850,7 @@ func restartFromConnectIntentWith(argv []string, intent ui.ConnectRestartIntent,
 		} else {
 			recoveryReason = ""
 		}
-		return ops.run([]string{argv[0]}, runOptions{connectOpen: true, connectError: connectError, connectReason: recoveryReason, connectTarget: intent.Target, connectResumeSessionID: resumeSessionID, connectTransport: selectedTransport, recoveryOnly: true})
+		return ops.run(slices.Clone(argv), runOptions{connectOpen: true, connectError: connectError, connectReason: recoveryReason, connectTarget: intent.Target, connectResumeSessionID: resumeSessionID, connectTransport: selectedTransport, recoveryOnly: true})
 	}
 	return nil
 }
@@ -1130,7 +1160,11 @@ func resolveTransportWithHook(ctx context.Context, cfg config, beforeEmbeddedSta
 	// path leaks a line to the terminal. Lock contention is reported immediately,
 	// before trust prompting or embedded startup can block or fail. The file handle
 	// (when one was opened) is closed by the returned cleanup alongside the server.
-	diagSink := openDiagLogWriterAndReport(xdgconfig.OSEnv, cfg.quiet, cfg.diagnosticsLog, os.Stderr)
+	diagLogPath := cfg.diagnosticsLog
+	if diagLogPath == "" {
+		diagLogPath = cfg.paths().DiagLogPath()
+	}
+	diagSink := openDiagLogWriterAndReport(xdgconfig.OSEnv, cfg.quiet, diagLogPath, os.Stderr)
 	diagW, diagCloser := diagSink.Writer, diagSink.Closer
 	diag := slogdiag.New(diagW, false, port.LevelInfo)
 	// A dedicated slog.Logger over the SAME writer for the perf surface's Logger field.
@@ -1267,7 +1301,7 @@ func setupProductMetrics(ctx context.Context, cfg config, diag port.Diagnostics)
 		Conventional: true,
 		ImportClaude: true,
 		Diagnostics:  diag,
-	}, xdgconfig.OSEnv)
+	}, cfg.paths().ResolveEnv())
 	productMetricsEnabled := cliconfig.ResolveProductMetricsEnabled(cliconfig.ProductMetricsPrecedence{
 		FlagSet:         cfg.productMetricsFlagSet,
 		FlagValue:       cfg.productMetrics,
@@ -1315,7 +1349,7 @@ func normalizedLookupTarget(target string) string {
 func resolveRemoteTransport(ctx context.Context, cfg config, noop func()) (target string, dial client.DialConfig, cleanup func(), err error) {
 	dial = client.DialConfig{Server: cfg.connectAddress, AuthToken: cfg.authToken, ExplicitAnonymous: cfg.anonymous, UseTLS: cfg.useTLS, TLSCAFile: cfg.tlsCA, Insecure: cfg.insecure, RemotePlaintextAllowed: cfg.tlsExplicit && !cfg.useTLS}
 	if cfg.authToken != "" || cfg.anonymous {
-		registry, regErr := clientauth.OpenExistingRegistry(filepath.Join(xdg.ConfigHome, "mecatl"))
+		registry, regErr := clientauth.OpenExistingRegistry(cfg.paths().ClientAuthDir())
 		if regErr == nil {
 			if conn, findErr := registry.FindTarget(normalizedLookupTarget(cfg.connectAddress)); findErr == nil {
 				// Explicit bearer and anonymous connects may reuse only the
@@ -1331,7 +1365,7 @@ func resolveRemoteTransport(ctx context.Context, cfg config, noop func()) (targe
 		return cfg.connectAddress, dial, noop, nil
 	}
 
-	root := filepath.Join(xdg.ConfigHome, "mecatl")
+	root := cfg.paths().ClientAuthDir()
 	registry, regErr := clientauth.OpenExistingRegistry(root)
 	if regErr != nil {
 		return target, client.DialConfig{}, noop, &client.AuthError{Reason: client.AuthStorageUnavailable}
@@ -1446,6 +1480,7 @@ func embeddedConfig(cfg config, diag port.Diagnostics) app.Config {
 	failureHint := microVMFailureHint(cfg)
 	out := app.Config{
 		Workspace: cfg.workspace,
+		ConfigDir: cfg.paths().AppConfigDir(),
 		MicroVMReadinessObserver: func(_ microvmmanager.ReadinessStage, message string) {
 			if cfg.microVMProgress == nil {
 				return
@@ -1728,8 +1763,9 @@ func resolveCommands(cfg config) (dir string, enable bool) {
 
 // resolveMemoryDir applies the embedded-server memory precedence: --no-memory
 // disables it (""), an explicit --memory-dir overrides, otherwise a per-project
-// default under XDG data (see defaultMemoryDir). The store owns creating the dir;
-// main only computes a path string and treats the location as opaque.
+// default under the profile's memory root (see workspaceSlugDir). The store owns
+// creating the dir; main only computes a path string and treats the location as
+// opaque.
 func resolveMemoryDir(cfg config) string {
 	if cfg.noMemory {
 		return ""
@@ -1737,33 +1773,30 @@ func resolveMemoryDir(cfg config) string {
 	if cfg.memoryDir != "" {
 		return cfg.memoryDir
 	}
-	// The single place that reads the xdg.DataHome global — main is the
-	// composition root, so the one global read lives here, and defaultMemoryDir
-	// stays a pure function of its arguments (cheap to table-test).
-	return defaultMemoryDir(xdg.DataHome, cfg.workspace)
+	return workspaceSlugDir(cfg.paths().MemoryRootDir(), cfg.workspace)
 }
 
-// defaultMemoryDir derives a stable, per-project memory directory under the XDG
-// data base dataHome ($XDG_DATA_HOME, else ~/.local/share — resolved by the caller
-// via xdg.DataHome). The leaf is the resolved absolute workspace path with the OS
-// separator replaced by '-' (preserving the leading separator as a leading '-'),
-// e.g. "/var/home/ozz/dev/mecatl" → "-var-home-ozz-dev-mecatl". Encoding the FULL
-// path keeps it deterministic, human-legible, and collision-free across same-named
-// projects. Returns "" when dataHome or workspace is empty — in that degraded case
-// memory stays off rather than anchoring a store at a bogus path. Pure in its
+// workspaceSlugDir derives a stable, per-workspace directory under root (the
+// profile's memory or sessions root). The leaf is the resolved absolute
+// workspace path with the OS separator replaced by '-' (preserving the leading
+// separator as a leading '-'), e.g. "/var/home/ozz/dev/mecatl" →
+// "-var-home-ozz-dev-mecatl". Encoding the FULL path keeps it deterministic,
+// human-legible, and collision-free across same-named projects. Returns "" when
+// root or workspace is empty — in that degraded case the store stays off (memory)
+// or in-memory (sessions) rather than anchoring at a bogus path. Pure in its
 // arguments: it reads no globals.
-func defaultMemoryDir(dataHome, workspace string) string {
-	if dataHome == "" || workspace == "" {
+func workspaceSlugDir(root, workspace string) string {
+	if root == "" || workspace == "" {
 		return ""
 	}
 	leaf := strings.ReplaceAll(workspace, string(filepath.Separator), "-")
-	return filepath.Join(dataHome, "mecatui", "memory", leaf)
+	return filepath.Join(root, leaf)
 }
 
 // resolveStoreDir applies the embedded-server session-store precedence (issue
 // #79): --no-store disables it (""), an explicit --store-dir overrides,
-// otherwise a per-workspace default under the XDG STATE base (see
-// defaultStoreDir). An empty result makes the engine fall back to the in-memory
+// otherwise a per-workspace default under the profile's sessions root (see
+// workspaceSlugDir). An empty result makes the engine fall back to the in-memory
 // store. The store owns creating the dir (mode 0700); main only computes a path
 // string and treats the location as opaque.
 //
@@ -1779,29 +1812,7 @@ func resolveStoreDir(cfg config) string {
 	if cfg.storeDir != "" {
 		return cfg.storeDir
 	}
-	// The single place that reads the XDG STATE base — main is the composition
-	// root, so the one global read lives here (via xdgconfig.UserStateDir), and
-	// defaultStoreDir stays a pure function of its arguments (cheap to table-test).
-	return defaultStoreDir(xdgconfig.UserStateDir(xdgconfig.OSEnv), cfg.workspace)
-}
-
-// defaultStoreDir derives a stable, per-workspace session-store directory under
-// the XDG state base stateBase ($XDG_STATE_HOME, else ~/.local/state — resolved
-// by the caller via xdgconfig.UserStateDir). The leaf is the resolved absolute
-// workspace path with the OS separator replaced by '-' (preserving the leading
-// separator as a leading '-'), e.g. "/var/home/ozz/dev/mecatl" →
-// "-var-home-ozz-dev-mecatl" — the SAME slug scheme as defaultMemoryDir, so the
-// two stores sit side by side per workspace. Encoding the FULL path keeps it
-// deterministic, human-legible, and collision-free across same-named projects.
-// Returns "" when stateBase or workspace is empty — in that degraded case the
-// store stays in-memory rather than anchoring at a bogus path. Pure in its
-// arguments: it reads no globals.
-func defaultStoreDir(stateBase, workspace string) string {
-	if stateBase == "" || workspace == "" {
-		return ""
-	}
-	leaf := strings.ReplaceAll(workspace, string(filepath.Separator), "-")
-	return filepath.Join(stateBase, "mecatui", "sessions", leaf)
+	return workspaceSlugDir(cfg.paths().SessionsRootDir(), cfg.workspace)
 }
 
 // buildRegistry seeds the theme registry with built-ins and loads user theme

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -130,7 +131,11 @@ type invocationResolution struct {
 	remaining      []string
 	providerAction string
 	providerName   string
-	err            error
+	// profile is the selector flags given BEFORE the command word. Trailing
+	// selectors are merged in parseTransportFlagsWithProfile; the strict-arity
+	// commands accept only this form.
+	profile profileSelection
+	err     error
 }
 
 // resolveInvocation classifies argv (the FULL arg vector, argv[0] included as
@@ -147,7 +152,70 @@ type invocationResolution struct {
 // connect and top-level login REQUIRE an ADDRESS immediately after the command
 // word: a missing ADDRESS or a flag-first token (--x) is a usage error. Unknown
 // leading commands fail closed.
+//
+// Leading profile selector flags (--profile, --config-dir, --state-dir,
+// --data-dir) are peeled first and carried on the result, so every command can be
+// preceded by them: `mecatui --profile work providers setup`.
 func resolveInvocation(argv []string) invocationResolution {
+	if len(argv) < 2 {
+		return resolveCommandWord(argv)
+	}
+	sel, rest, err := peelProfileFlags(argv[1:])
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	if !sel.any() {
+		return resolveCommandWord(argv)
+	}
+	res := resolveCommandWord(append([]string{argv[0]}, rest...))
+	res.profile = sel
+	return res
+}
+
+// peelProfileFlags consumes leading selector flags in `--flag value`, `--flag=value`
+// (and single-dash) form. It stops at `--` or the first other token, so it never
+// reaches into a command's own operands. A selector repeated, or --profile mixed
+// with a dir flag, is a usage error.
+func peelProfileFlags(args []string) (profileSelection, []string, error) {
+	var sel profileSelection
+	for len(args) > 0 {
+		name, value, hasValue, ok := leadingProfileFlag(args[0])
+		if !ok {
+			break
+		}
+		args = args[1:]
+		if !hasValue {
+			if len(args) == 0 {
+				return profileSelection{}, nil, helpUsageError(fmt.Sprintf("flag --%s requires a value", name))
+			}
+			value, args = args[0], args[1:]
+		}
+		if err := sel.set(name, value); err != nil {
+			return profileSelection{}, nil, err
+		}
+	}
+	if err := sel.validate(); err != nil {
+		return profileSelection{}, nil, err
+	}
+	return sel, args, nil
+}
+
+// leadingProfileFlag reports whether arg spells a selector flag, returning its
+// name and any inline `=value`.
+func leadingProfileFlag(arg string) (name, value string, hasValue, ok bool) {
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+	if trimmed == arg || trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return "", "", false, false
+	}
+	name, value, hasValue = strings.Cut(trimmed, "=")
+	if !slices.Contains(profileFlagNames, name) {
+		return "", "", false, false
+	}
+	return name, value, hasValue, true
+}
+
+// resolveCommandWord classifies argv (selector flags already removed).
+func resolveCommandWord(argv []string) invocationResolution {
 	args := argv
 	if len(args) == 0 {
 		// A nil/empty argv is still the bare embedded invocation. Keep this
@@ -452,6 +520,7 @@ func writeTopLevelHelp(out io.Writer) {
 	_, _ = fmt.Fprintln(out, "       mecatui <command> [flags]")
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "Run mecatui with no command to start an embedded server and open the TUI.")
+	_, _ = fmt.Fprintln(out, "Select a profile by placing --profile NAME before any command: mecatui --profile NAME providers.")
 	_, _ = fmt.Fprintln(out)
 	writeCommandSummary(out)
 	_, _ = fmt.Fprintln(out, "\nHelp:")

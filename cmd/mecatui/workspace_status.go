@@ -35,6 +35,7 @@ func workspaceSnapshotterForConfig(cfg config, getter client.LocalSessionContext
 		return nil
 	}
 	launch, launchErr := os.Stat(cfg.workspace)
+	configDir := cfg.paths().AppConfigDir()
 	trusted := func(ctx context.Context, sessionID, dir string) bool {
 		actual, err := os.Stat(dir)
 		if err != nil {
@@ -53,7 +54,7 @@ func workspaceSnapshotterForConfig(cfg config, getter client.LocalSessionContext
 				}
 			}
 		}
-		return app.ResolveTrust(app.Config{Workspace: dir}).Trusted
+		return app.ResolveTrust(app.Config{Workspace: dir, ConfigDir: configDir}).Trusted
 	}
 	return &workspaceSnapshotter{getter: getter, trusted: trusted, command: exec.CommandContext}
 }

@@ -340,7 +340,7 @@ func TestOperatorLearningSettingsRemoteIsReadOnly(t *testing.T) {
 	if string(after) != body {
 		t.Fatal("remote mode modified local settings")
 	}
-	if got := newOperatorLearningSettings(true); got == nil || !got.remote || got.path != "" {
+	if got := newOperatorLearningSettings(true, "/ignored/settings.yaml"); got == nil || !got.remote || got.path != "" {
 		t.Fatalf("remote wiring = %#v", got)
 	}
 }

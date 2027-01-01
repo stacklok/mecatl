@@ -627,6 +627,13 @@ type Config struct {
 	SessionLeaseTTL           time.Duration
 	SessionLeaseRenewInterval time.Duration
 
+	// ConfigDir, when non-empty, overrides the mecatl user-config directory
+	// (conventionally <xdg>/mecatl): settings.yaml, soul.md, trust.yaml,
+	// usermodel/, skills/, agents/, rules/, and agents-memory/ resolve directly
+	// under it and $XDG_CONFIG_HOME is not consulted for them. Command roots bind
+	// the same directory for auth.yaml through cliconfig.ProviderFlags.SetEnv.
+	ConfigDir string
+
 	// Soul (issue #14): a user-scoped, agent-READ-ONLY persona fragment
 	// injected as a turn-0 user message. ON by default reading the conventional
 	// $XDG_CONFIG_HOME/mecatl/soul.md (fallback ~/.config/mecatl/soul.md) — a
@@ -1305,10 +1312,10 @@ type Config struct {
 	// "". Unexported: an internal composition detail, not an operator knob.
 	defaultModelPending bool
 
-	// permConfigEnv is the composition-only environment seam for conventional
-	// permission-config discovery. Nil preserves the production xdgconfig.OSEnv
-	// binding; tests inject an isolated XDG config directory so they cannot read
-	// the developer's user-global settings.
+	// permConfigEnv is the composition-only environment seam for user-config
+	// resolution (see configResolveEnv). Nil preserves the production
+	// xdgconfig.OSEnv binding; tests inject an isolated XDG config directory so
+	// they cannot read the developer's user-global settings.
 	permConfigEnv *xdgconfig.ResolveEnv
 
 	// envDetector is the injectable environment-lookup seam the provider registry
@@ -4975,6 +4982,7 @@ func resolveRulesSeam(ctx context.Context, cfg Config) prompt.RulesSource {
 		Conventional:       true,
 		Workspace:          cfg.Workspace,
 		IncludeProjectTier: projectIngestionAdmitted(cfg),
+		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
 	})
 	if len(sources) == 0 {
 		cfg.diag().Log(ctx, port.LevelInfo, "rules DISABLED (no rules dirs configured)")
@@ -5011,20 +5019,34 @@ func resolveRulesSeam(ctx context.Context, cfg Config) prompt.RulesSource {
 	return src
 }
 
-// userModelSubdir is the conventional user-model store directory relative to the
-// XDG config base, i.e. <config>/mecatl/usermodel (fallback
-// ~/.config/mecatl/usermodel). Mirrors soul's soulSubpath path convention.
-const userModelSubdir = "mecatl/usermodel"
+// userModelSubdir is the conventional user-model store directory inside the
+// mecatl config directory, i.e. <config>/mecatl/usermodel (fallback
+// ~/.config/mecatl/usermodel). Mirrors soul.SoulFileName's path convention.
+const userModelSubdir = "usermodel"
 
-func resolveUserModelDir(configured string) string {
-	if configured != "" {
-		return configured
+// configResolveEnv is the ONE user-config resolution environment for cfg: the
+// test-injected permConfigEnv (else xdgconfig.OSEnv) with cfg.ConfigDir layered
+// on top when set.
+func configResolveEnv(cfg Config) xdgconfig.ResolveEnv {
+	env := xdgconfig.OSEnv
+	if cfg.permConfigEnv != nil {
+		env = *cfg.permConfigEnv
 	}
-	base := xdgconfig.UserConfigDir(xdgconfig.OSEnv)
-	if base == "" {
+	if cfg.ConfigDir != "" {
+		env.ConfigDir = cfg.ConfigDir
+	}
+	return env
+}
+
+func resolveUserModelDir(cfg Config) string {
+	if cfg.UserModelDir != "" {
+		return cfg.UserModelDir
+	}
+	dir := xdgconfig.MecatlConfigDir(configResolveEnv(cfg))
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(base, userModelSubdir)
+	return filepath.Join(dir, userModelSubdir)
 }
 
 // buildUserModelStore constructs the SECOND, USER-scoped memory store (issue #14)
@@ -5043,7 +5065,7 @@ func buildUserModelStore(cfg Config) tool.MemoryStore {
 		cfg.diag().Log(context.Background(), port.LevelInfo, "user model DISABLED (--no-user-model)")
 		return nil
 	}
-	dir := resolveUserModelDir(cfg.UserModelDir)
+	dir := resolveUserModelDir(cfg)
 	if dir == "" {
 		cfg.diag().Log(context.Background(), port.LevelInfo, "user model DISABLED (no --user-model-dir and no XDG/home to resolve the conventional location)")
 		return nil
@@ -6131,7 +6153,7 @@ func buildCatalog(ctx context.Context, cfg Config, reg *providerRegistry, provid
 			mcpClose = func() { reflectionCoordinator.Close(); previousClose() }
 		}
 	} else if userModelStore != nil && provider != nil {
-		if base := resolveUserModelDir(cfg.UserModelDir); base != "" {
+		if base := resolveUserModelDir(cfg); base != "" {
 			if cfg.LearningMode != learning.Off || cfg.operatorLearningMode != learning.Off {
 				attempts, attemptErr := attemptstore.New(filepath.Join(base, "learning-attempts"))
 				if attemptErr != nil {
@@ -6210,7 +6232,7 @@ func buildCatalog(ctx context.Context, cfg Config, reg *providerRegistry, provid
 	const skillOwner = "reflection"
 	if cfg.LearningStoreURL != "" {
 		learnedSkills = cfg.skillRepository
-	} else if base := resolveUserModelDir(cfg.UserModelDir); base != "" {
+	} else if base := resolveUserModelDir(cfg); base != "" {
 		learned, openErr := skillstore.New(filepath.Join(base, "learned-skills"))
 		if openErr != nil {
 			mcpClose()
@@ -6515,6 +6537,7 @@ func skillResolveOptions(cfg Config) skills.ResolveOptions {
 		// untrusted, or the ingestion grant withheld
 		// (projectIngestionAdmitted).
 		IncludeProjectTier: projectIngestionAdmitted(cfg),
+		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
 	}
 }
 
@@ -10234,10 +10257,7 @@ func mainEvaluatorOptions(_ Config) []governance.EvaluatorOption {
 // so the typed-nil guard lives HERE, and the field is a real nil interface when
 // config is off ("nil resolver behaves like NewPolicy" holds everywhere).
 func buildPermResolver(cfg Config) permpolicy.RuleResolver {
-	env := xdgconfig.OSEnv
-	if cfg.permConfigEnv != nil {
-		env = *cfg.permConfigEnv
-	}
+	env := configResolveEnv(cfg)
 	resolver := permconfig.NewWithEnv(permconfig.Options{
 		Conventional:  cfg.PermissionsConventional,
 		ImportClaude:  cfg.ImportClaudePermissions,

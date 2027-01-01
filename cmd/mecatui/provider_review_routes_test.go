@@ -39,7 +39,7 @@ func TestProviderReviewConfiguredUnsafeEnrollment(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				c := newProviderCommands()
+				c := newProviderCommands(defaultOSProfilePaths())
 				c.terminal.readAPIKey = func(context.Context, string) (string, error) {
 					t.Fatal("unsafe input prompted for key")
 					return "", nil
@@ -64,7 +64,7 @@ func TestProviderReviewCustomPartialConsent(t *testing.T) {
 	for _, stage := range []string{"decline-key", "decline-default", "cancel-key", "eof-default", "failed-key", "ambiguous-key", "missing-definition"} {
 		t.Run(stage, func(t *testing.T) {
 			sp, ap := followupHome(t, "{}\n", "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			answers := []string{"https://gateway.example", "1", "model-1", "1"}
 			switch stage {
 			case "decline-key":
@@ -120,7 +120,7 @@ func TestProviderReviewCustomPartialConsent(t *testing.T) {
 				}
 			}
 			if stage == "cancel-key" {
-				inspection, inspectErr := inspectLocalProviders()
+				inspection, inspectErr := inspectLocalProviders(defaultOSProfilePaths())
 				if inspectErr != nil || len(inspection.definitions) != 0 {
 					t.Fatal("definition not restored")
 				}
@@ -156,7 +156,7 @@ func TestProviderReviewAPIKeyWriteOutcome(t *testing.T) {
 		} {
 			t.Run(action+"/"+outcome.name, func(t *testing.T) {
 				sp, ap := followupHome(t, "{}\n", "")
-				c := newProviderCommands()
+				c := newProviderCommands(defaultOSProfilePaths())
 				provider := "openai"
 				answers := []string{"yes"}
 				custom := action == "custom-setup" || action == "add"
@@ -217,7 +217,7 @@ func TestProviderReviewAPIKeyWriteOutcome(t *testing.T) {
 				} else if strings.Contains(text, "may already be active") || strings.Contains(text, "replacement_applied_durability_unknown") {
 					t.Fatal("unapplied write reported as possibly active")
 				}
-				inspection, inspectErr := inspectLocalProviders()
+				inspection, inspectErr := inspectLocalProviders(defaultOSProfilePaths())
 				if inspectErr != nil {
 					t.Fatal(inspectErr)
 				}
@@ -232,7 +232,7 @@ func TestProviderReviewAPIKeyWriteOutcome(t *testing.T) {
 
 func TestProviderReviewOIDCAddCancellation(t *testing.T) {
 	followupHome(t, "{}\n", "")
-	c := newProviderCommands()
+	c := newProviderCommands(defaultOSProfilePaths())
 	c.terminal.readField = providerInput(t, "https://gateway.example", "1", "model-1", "2", "https://issuer.example", "client-id", "openid profile", "audience", "1", "1")
 	var root string
 	c.backend.openOIDCRuntime = func(_ context.Context, def permconfig.ProviderDefinition, _ bool, _ io.Writer) (nativeEndpointRuntime, error) {
@@ -244,7 +244,7 @@ func TestProviderReviewOIDCAddCancellation(t *testing.T) {
 	if !errors.Is(err, errProviderCredentialCancelled) || strings.Contains(out.String(), "no changes made") || !strings.Contains(out.String(), "definition restored") || !strings.Contains(out.String(), "directory may have been created") {
 		t.Fatalf("OIDC add cancel: %v, %s", err, &out)
 	}
-	inspection, inspectErr := inspectLocalProviders()
+	inspection, inspectErr := inspectLocalProviders(defaultOSProfilePaths())
 	if inspectErr != nil || len(inspection.definitions) != 0 || inspection.oidcStoreConfigured {
 		t.Fatal("definition or inserted OIDC settings not restored")
 	}
@@ -256,7 +256,7 @@ func TestProviderReviewOIDCAddCancellation(t *testing.T) {
 func TestProviderReviewEnvironmentOnlyProvenance(t *testing.T) {
 	followupHome(t, "{}\n", "")
 	t.Setenv("OPENAI_API_KEY", "environment-sentinel")
-	c := newProviderCommands()
+	c := newProviderCommands(defaultOSProfilePaths())
 	for provider, want := range map[string]string{"openai": "OPENAI_API_KEY (environment)", "openrouter": "OPENAI_API_KEY (environment fallback)"} {
 		var out bytes.Buffer
 		if err := c.runStatus(context.Background(), resolveInvocation([]string{"mecatui", "providers", "status", provider}), &out, io.Discard); err != nil {
@@ -281,7 +281,7 @@ func TestProviderReviewConfiguredCodexReuse(t *testing.T) {
 	if err := os.WriteFile(configured, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c := newProviderCommands()
+	c := newProviderCommands(defaultOSProfilePaths())
 	c.terminal.readField = providerInput(t, "yes", "")
 	c.terminal.readAPIKey = func(context.Context, string) (string, error) { t.Fatal("Codex secret entry"); return "", nil }
 	var out bytes.Buffer

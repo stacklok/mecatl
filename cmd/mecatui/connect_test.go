@@ -14,7 +14,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -37,6 +36,7 @@ import (
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
 	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
+	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
 type connectRestartModel struct{ intent ui.ConnectRestartIntent }
@@ -106,7 +106,7 @@ func TestCanonicalSavedTargetFlowsThroughRecoveryRestart(t *testing.T) {
 	}
 	options := authRecoveryOptions(reason, target, "session-1", restartTransport{Target: target, TLSCAFile: serverCA})
 	m := ui.New(ui.Deps{
-		Connect:                savedConnectController{},
+		Connect:                savedConnectController{root: testClientAuthRoot()},
 		ConnectOpen:            true,
 		ConnectReason:          options.connectReason,
 		ConnectTarget:          options.connectTarget,
@@ -132,7 +132,7 @@ func TestCanonicalSavedTargetFlowsThroughRecoveryRestart(t *testing.T) {
 	err = restartFromConnectIntentWith([]string{"mecatui"}, intent, options.connectTransport, connectRestartOps{
 		run: func(argv []string, _ runOptions) error { gotArgv = append([]string(nil), argv...); return nil },
 		connection: func(gotTarget string) (clientauth.Connection, error) {
-			return savedConnection(gotTarget)
+			return savedConnection(testClientAuthRoot(), gotTarget)
 		},
 		login: func(_ context.Context, got clientauth.Connection, _ bool) error {
 			gotIssuerCA = got.IssuerCAFile
@@ -153,23 +153,33 @@ func TestCanonicalSavedTargetFlowsThroughRecoveryRestart(t *testing.T) {
 
 // TestDefaultConnectRestartOpsUsesExistingOnlyReauthLogin pins that
 // restartFromConnectIntent's production wiring uses the existing-only
-// reauthentication login (runExistingSavedRemoteLogin), never the creating one
-// (runSavedRemoteLogin) -- a missing local keyring/store must not look like
-// corruption and get silently replaced during a Reauthenticate restart.
-// runExistingSavedRemoteLogin's own behavior (existing-only, no state
-// creation) is pinned separately by
-// TestExistingSavedRemoteLoginMissingStoreDoesNotLaunchBrowserOrCreateState in
-// login_test.go; this test closes the loop by proving that function is the
-// one actually wired in.
+// reauthentication login, never the creating one -- a missing local
+// keyring/store must not look like corruption and get silently replaced during a
+// Reauthenticate restart -- and that it is bound to the profile's clientauth
+// directory: a missing one is reported unavailable and never created.
 func TestDefaultConnectRestartOpsUsesExistingOnlyReauthLogin(t *testing.T) {
-	got := reflect.ValueOf(defaultConnectRestartOps().login).Pointer()
-	want := reflect.ValueOf(runExistingSavedRemoteLogin).Pointer()
-	creating := reflect.ValueOf(runSavedRemoteLogin).Pointer()
-	if got == creating {
-		t.Fatal("restartFromConnectIntent still wires the creating login (runSavedRemoteLogin)")
+	originalRuntime := newRemoteLoginRuntime
+	t.Cleanup(func() { newRemoteLoginRuntime = originalRuntime })
+	opened := false
+	newRemoteLoginRuntime = func(oauthlogin.Options) (*oauthlogin.Runtime, error) {
+		opened = true
+		return nil, errors.New("runtime must not open")
 	}
-	if got != want {
-		t.Fatal("restartFromConnectIntent does not wire runExistingSavedRemoteLogin")
+	root := filepath.Join(t.TempDir(), "profiles", "work")
+	ops := defaultConnectRestartOps(root)
+	if _, err := ops.connection("remote.example:443"); err == nil {
+		t.Fatal("saved connection found in an empty profile")
+	}
+	err := ops.login(t.Context(), clientauth.Connection{}, true)
+	var authErr *client.AuthError
+	if !errors.As(err, &authErr) || authErr.Reason != client.AuthStorageUnavailable {
+		t.Fatalf("reauthentication error = %v, want storage unavailable", err)
+	}
+	if opened {
+		t.Fatal("OIDC runtime opened despite missing saved credential state")
+	}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reauthentication created the profile clientauth root: %v", err)
 	}
 }
 

@@ -1,37 +1,21 @@
 package app
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stacklok/mecatl/engine/prompt"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
-// fakeSoulEnv installs a faked XDG/home path-resolution env for the duration of a
-// test (restored on cleanup), so the conventional user-scoped soul
-// (<xdg>/mecatl/soul.md) resolves against a temp dir — never the developer's real
-// ~/.config. ReadFile is left nil: the soul.Store reads through the REAL bounded
-// os.Open seam, so the body must exist as a real file under xdg.
-//
-// WARNING: this mutates the package-global soulEnv (swap + Cleanup restore). Any test
-// that calls fakeSoulEnv MUST NOT call t.Parallel() — concurrent swaps of the global
-// would race and cross-contaminate. Keep these tests serial.
+// fakeSoulEnv points the process $XDG_CONFIG_HOME at xdg for the duration of a
+// test, so the conventional user-scoped soul (<xdg>/mecatl/soul.md) resolved
+// through configResolveEnv's xdgconfig.OSEnv default lands in a temp dir — never
+// the developer's real ~/.config. The body must exist as a real file under xdg.
+// t.Setenv also forbids t.Parallel.
 func fakeSoulEnv(t *testing.T, xdg string) {
 	t.Helper()
-	prev := soulEnv
-	soulEnv = xdgconfig.ResolveEnv{
-		Getenv: func(k string) string {
-			if k == "XDG_CONFIG_HOME" {
-				return xdg
-			}
-			return ""
-		},
-		UserHomeDir: func() (string, error) { return "", errors.New("no home in test") },
-	}
-	t.Cleanup(func() { soulEnv = prev })
+	t.Setenv("XDG_CONFIG_HOME", xdg)
 }
 
 // writeUserSoul seeds a real conventional user soul at <xdg>/mecatl/soul.md.

@@ -107,3 +107,21 @@ func TestScrubDropsFutureMecatlNames(t *testing.T) {
 		}
 	}
 }
+
+// Profile selectors must not leak into agent shells: a child mecatui/mecated run
+// from a tool would otherwise silently act on the operator's profile. Listing
+// them in the inherit allowlist must not restore them; XDG bases still pass.
+func TestScrubDropsProfileSelectors(t *testing.T) {
+	selectors := []string{"MECATL_PROFILE", "MECATL_CONFIG_DIR", "MECATL_STATE_DIR", "MECATL_DATA_DIR"}
+	base := []string{"XDG_CONFIG_HOME=/xdg/config", "PATH=/usr/bin"}
+	for _, name := range selectors {
+		base = append(base, name+"=work")
+	}
+	want := []string{"XDG_CONFIG_HOME=/xdg/config", "PATH=/usr/bin"}
+	if got := Scrub(base); !slices.Equal(got, want) {
+		t.Errorf("Scrub = %q, want %q", got, want)
+	}
+	if got := ScrubWithInherited(base, selectors, nil); !slices.Equal(got, want) {
+		t.Errorf("ScrubWithInherited(inherit selectors) = %q, want %q", got, want)
+	}
+}

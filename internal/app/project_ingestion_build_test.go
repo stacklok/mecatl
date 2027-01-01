@@ -90,7 +90,7 @@ func TestHeadlessAutoWithoutTrustProjectSuppressesProjectAgentDefs(t *testing.T)
 func TestBuildDeclaredTrustAdmitsProjectAndShell(t *testing.T) {
 	ws := seedProjectAgentDef(t, "declared-scout")
 	fakeUserConfigEnv(t, t.TempDir(), t.TempDir())
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), []byte("trustedWorkspaces:\n  - "+ws+"\n")))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), []byte("trustedWorkspaces:\n  - "+ws+"\n")))
 	diag := slogdiagBuffer(t)
 	cfg := Config{
 		Workspace:          ws,

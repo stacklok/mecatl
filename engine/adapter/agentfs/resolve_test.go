@@ -2,6 +2,7 @@ package agentfs
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -164,4 +165,102 @@ func TestResolveSourcesTrustedKeepsProjectTier(t *testing.T) {
 	if !found {
 		t.Errorf("trusted workspace must admit the project-tier agents dir; got %v", dirs(t, got))
 	}
+}
+
+// userTierEnv builds an isolated synthetic environment: a temp HOME with a
+// ~/.claude/agents dir and a POISONED XDG_CONFIG_HOME with a conflicting
+// mecatl/agents dir, both really present on disk.
+func userTierEnv(t *testing.T) (env ResolveEnv, home, poisonedXDG string) {
+	t.Helper()
+	home = t.TempDir()
+	poisonedXDG = t.TempDir()
+	for _, d := range []string{
+		filepath.Join(home, ".claude", "agents"),
+		filepath.Join(poisonedXDG, "mecatl", "agents"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ResolveEnv{
+		Getenv: func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return poisonedXDG
+			}
+			return ""
+		},
+		UserHomeDir: func() (string, error) { return home, nil },
+	}, home, poisonedXDG
+}
+
+func TestResolveSourcesMecatlUserDirOverridesXDG(t *testing.T) {
+	env, home, poisoned := userTierEnv(t)
+	mecatl := t.TempDir()
+	// Unclean path: the resolver must filepath.Clean it.
+	got := resolveSourcesEnv(ResolveOptions{
+		Conventional:  true,
+		MecatlUserDir: mecatl + string(filepath.Separator) + "." + string(filepath.Separator),
+	}, env)
+	assertDirs(t, got, []string{
+		filepath.Join(mecatl, "agents"),
+		filepath.Join(home, ".claude", "agents"),
+	})
+	if containsDir(dirs(t, got), filepath.Join(poisoned, "mecatl", "agents")) {
+		t.Errorf("poisoned XDG tier leaked despite MecatlUserDir: %v", dirs(t, got))
+	}
+}
+
+func TestResolveSourcesEmptyMecatlUserDirKeepsXDG(t *testing.T) {
+	env, home, xdg := userTierEnv(t)
+	got := resolveSourcesEnv(ResolveOptions{Conventional: true}, env)
+	assertDirs(t, got, []string{
+		filepath.Join(xdg, "mecatl", "agents"),
+		filepath.Join(home, ".claude", "agents"),
+	})
+}
+
+func TestResolveSourcesExcludeClaudeUserTier(t *testing.T) {
+	env, home, xdg := userTierEnv(t)
+	ws := t.TempDir()
+	mecatl := t.TempDir()
+	claudeUser := filepath.Join(home, ".claude", "agents")
+	opts := ResolveOptions{
+		Conventional:       true,
+		Workspace:          ws,
+		IncludeProjectTier: true,
+		MecatlUserDir:      mecatl,
+	}
+
+	// Positive control: not excluded -> ~/.claude/agents is kept.
+	assertDirs(t, resolveSourcesEnv(opts, env), []string{
+		filepath.Join(ws, ".mecatl", "agents"),
+		filepath.Join(ws, ".claude", "agents"),
+		filepath.Join(mecatl, "agents"),
+		claudeUser,
+	})
+
+	// Excluded: only the user ~/.claude tier goes; project .claude stays.
+	opts.ExcludeClaudeUserTier = true
+	assertDirs(t, resolveSourcesEnv(opts, env), []string{
+		filepath.Join(ws, ".mecatl", "agents"),
+		filepath.Join(ws, ".claude", "agents"),
+		filepath.Join(mecatl, "agents"),
+	})
+
+	// Excluded with the XDG tier active (no MecatlUserDir).
+	opts.MecatlUserDir = ""
+	assertDirs(t, resolveSourcesEnv(opts, env), []string{
+		filepath.Join(ws, ".mecatl", "agents"),
+		filepath.Join(ws, ".claude", "agents"),
+		filepath.Join(xdg, "mecatl", "agents"),
+	})
+}
+
+func containsDir(dirs []string, target string) bool {
+	for _, d := range dirs {
+		if d == target {
+			return true
+		}
+	}
+	return false
 }

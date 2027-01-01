@@ -23,7 +23,7 @@ func TestProviderReviewConfiguredMissingEnrollment(t *testing.T) {
 				if err := os.WriteFile(sp, []byte("credential_store:\n  api_key:\n    file: "+ap+"\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
-				c := newProviderCommands()
+				c := newProviderCommands(defaultOSProfilePaths())
 				err := c.runStatus(context.Background(), resolveInvocation([]string{"mecatui", "providers", "status", "openai"}), io.Discard, io.Discard)
 				if err == nil || !strings.Contains(err.Error(), "missing") {
 					t.Fatalf("missing status: %v", err)
@@ -68,7 +68,7 @@ func TestProviderReviewCustomSetupDefault(t *testing.T) {
 		for _, action := range []string{"setup", "add"} {
 			t.Run(method+"/"+action, func(t *testing.T) {
 				followupHome(t, "{}\n", "")
-				c := newProviderCommands()
+				c := newProviderCommands(defaultOSProfilePaths())
 				authChoice := "1"
 				if method == "none" {
 					authChoice = "3"
@@ -126,7 +126,7 @@ func TestProviderReviewOIDCCancelDirectory(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			c.backend.openOIDCRuntime = func(context.Context, permconfig.ProviderDefinition, bool, io.Writer) (nativeEndpointRuntime, error) {
 				return &fakeProviderOIDCRuntime{loginErr: context.Canceled}, nil
 			}
@@ -184,7 +184,7 @@ func TestProviderReviewAmbiguousDefault(t *testing.T) {
 	for _, setup := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct", true: "setup"}[setup], func(t *testing.T) {
 			followupHome(t, "{}\n", "")
-			c := newProviderCommands()
+			c := newProviderCommands(defaultOSProfilePaths())
 			c.terminal.readAPIKey = func(context.Context, string) (string, error) { return "review-secret", nil }
 			c.terminal.readField = providerInput(t, "yes", "yes", "gpt-5")
 			c.backend.resolveDefault = func(context.Context, string, string) (string, string, error) { return "openai", "gpt-5", nil }

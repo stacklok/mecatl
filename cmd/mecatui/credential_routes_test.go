@@ -107,7 +107,7 @@ func TestFileCredentialProductionRoutes(t *testing.T) {
 	calls := 0
 	sentinel := errors.New("stop at reauth OAuth boundary")
 	newRemoteLoginRuntime = func(oauthlogin.Options) (*oauthlogin.Runtime, error) { calls++; return nil, sentinel }
-	if err := runExistingSavedRemoteLogin(t.Context(), conn, true); !errors.Is(err, sentinel) || calls != 1 {
+	if err := runExistingSavedRemoteLogin(t.Context(), testClientAuthRoot(), conn, true); !errors.Is(err, sentinel) || calls != 1 {
 		t.Fatal("reauth did not open existing file storage before OAuth")
 	}
 	plain := filepath.Join(root, "clientauth-plaintext")
@@ -115,7 +115,7 @@ func TestFileCredentialProductionRoutes(t *testing.T) {
 	if err := os.Rename(plain, saved); err != nil {
 		t.Fatal(err)
 	}
-	if err := runExistingSavedRemoteLogin(t.Context(), conn, true); err == nil || errors.Is(err, sentinel) || calls != 1 {
+	if err := runExistingSavedRemoteLogin(t.Context(), testClientAuthRoot(), conn, true); err == nil || errors.Is(err, sentinel) || calls != 1 {
 		t.Fatal("missing existing-only store reached OAuth")
 	}
 	if _, err := os.Stat(plain); !os.IsNotExist(err) {
@@ -124,7 +124,7 @@ func TestFileCredentialProductionRoutes(t *testing.T) {
 	if err := os.Rename(saved, plain); err != nil {
 		t.Fatal(err)
 	}
-	if err := runRemoteLogout(conn.Identity.Target, nil); err != nil {
+	if err := runRemoteLogout(profileSelection{}, conn.Identity.Target, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := registry.Find(conn.Identity.Target); !errors.Is(err, credentialstore.ErrNotFound) {
