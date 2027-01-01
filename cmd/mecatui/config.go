@@ -1074,7 +1074,7 @@ func validateEmbeddedProvider(c config) error {
 		return nil
 	}
 	setup := paths.ProvidersCommand("setup")
-	return noProviderConfiguredError{`no LLM provider configured for the embedded server. Choose one:
+	return errors.New(`no LLM provider configured for the embedded server. Choose one:
   1. Run ` + "`" + setup + "`" + ` to configure a direct provider.
   2. Set a provider API key in the environment or use ` + "`--api-key-file PATH`" + `.
   3. Enable a ToolHive LLM gateway.
@@ -1082,20 +1082,8 @@ func validateEmbeddedProvider(c config) error {
   5. Connect to an existing remote server with ` + "`mecatui connect ADDRESS`" + `.
 
 These options configure only the embedded server; a remote mecated's provider configuration is managed by its operator.
-See https://mecatl.dev/docs/features/choose-models`}
+See https://mecatl.dev/docs/features/choose-models`)
 }
-
-// errNoProviderConfigured marks the one validateEmbeddedProvider failure that
-// guided setup can fix: nothing is configured. Other failures (an unparseable
-// settings.yaml, a bad --default-provider) never match it.
-var errNoProviderConfigured = errors.New("no LLM provider configured")
-
-// noProviderConfiguredError carries the full operator-facing recovery text and
-// matches errNoProviderConfigured.
-type noProviderConfiguredError struct{ message string }
-
-func (e noProviderConfiguredError) Error() string { return e.message }
-func (noProviderConfiguredError) Unwrap() error   { return errNoProviderConfigured }
 
 // mayEmbed reports whether this run may host an embedded server, and so is
 // subject to the provider/posture checks in validate() and the pre-TUI posture
@@ -1138,9 +1126,7 @@ func embeddedFlagPosture(c config) app.Posture {
 // embeddedPrivileged is the "root && !sandbox" predicate fed to the posture refusal
 // (the cmd owns the os/env reads; internal/app takes the bool). It is the SAME value
 // embeddedConfig threads onto app.Config.Privileged so the fast-path and Build agree.
-//
-// It is a variable only so tests can exercise the refusal without running as root.
-var embeddedPrivileged = func() bool {
+func embeddedPrivileged() bool {
 	sandbox := os.Getenv("MECATL_SANDBOX") == "1" || os.Getenv("IS_SANDBOX") == "1"
 	return os.Geteuid() == 0 && !sandbox
 }

@@ -194,7 +194,6 @@ type runOptions struct {
 	// Fault injection after the real preflight succeeds; never replaces the RPC.
 	afterCompatibilityCheck func() error
 	runProgram              func(context.Context, ui.Model) (tea.Model, error)
-	guidedSetup             guidedSetup
 }
 
 //nolint:gocyclo // composition root sequences transport, safe auth recovery, and Bubble Tea lifecycle.
@@ -235,12 +234,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		validationCfg.transportMode = modeConnect
 	}
 	if err := validateRunConfig(validationCfg); err != nil {
-		if !options.guidedSetup.eligible(cfg, options.recoveryOnly, err) {
-			return err
-		}
-		if cfg, err = options.guidedSetup.rollIn(res, cfg, err); err != nil {
-			return err
-		}
+		return err
 	}
 	settings, err := readClientSettings()
 	if err != nil {

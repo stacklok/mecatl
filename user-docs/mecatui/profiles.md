@@ -35,12 +35,9 @@ digit.
 Passing `--profile default` selects the default profile layout directly and
 never creates a `profiles/default` directory.
 
-If you start `mecatui --profile <NAME>` in an interactive terminal before
-configuring a provider for that profile, `mecatui` offers to run guided
-provider setup and then continues into the TUI. Declining leaves the profile
-directory untouched. Non-interactive launches, `--prompt`, `--prompt-file`,
-`sessions`, `debug`, and `--mock` skip the prompt and print the profile-scoped
-setup command if no provider is available.
+If you start `mecatui --profile <NAME>` before configuring a provider for that
+profile, `mecatui` exits immediately with the profile-scoped `providers setup`
+command and leaves the profile directory untouched.
 
 ### Place profile flags before subcommands
 
