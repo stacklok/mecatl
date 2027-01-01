@@ -71,18 +71,47 @@ If the user didn't specify, **ask** before proceeding:
 Do not silently auto-detect. The whole review hangs on this and a
 wrong guess wastes the panel's effort.
 
-Once pinned, capture once and reuse:
+Once pinned, establish the candidate scope once and reuse it across all axes:
 
-- **Diff command:** `git diff <fp>...HEAD` (three-dot — compares
-  against the merge-base, which is what "what did this branch
-  change?" means).
-- **Commit list:** `git log <fp>..HEAD --oneline` (used to find
-  issue/spec references).
-- **File list:** `git diff <fp>...HEAD --name-only`.
-- **Diff text:** run the diff command once and keep its output; this is
-  the `<Step 1 diff>` in every Step 8 brief. Reviewers receive this; they
-  must not re-run `git diff`. For a diff over about 1000 lines, save it
-  once to `.scratch/panel-review/<scope>.diff` and pass that path instead.
+- **Diff command & file list:**
+  - **Committed-only branch review:** `git diff --no-ext-diff <fp>...HEAD`
+    (three-dot — compares against the merge-base) and
+    `git diff <fp>...HEAD --name-only`.
+  - **Uncommitted working-tree candidate** (uncommitted edits against `HEAD`,
+    a supplied ancestor start-commit OID, or a branch ref): resolve the ancestor
+    base OID once (`<base-oid> = git merge-base <fp> HEAD`, or `<fp>` directly
+    when already an ancestor OID / `HEAD`), then use
+    `git diff --no-ext-diff <base-oid> -- <paths>` (omit `-- <paths>` when all
+    tracked changes are in scope). Do not use `git diff <fp>...HEAD` (misses
+    uncommitted edits) or two-dot `git diff <moving-branch>` (includes reverse
+    diffs from commits added to `<moving-branch>`). Include owned uncommitted
+    new files in the file list, stats, and size gate below.
+- **Commit list:** `git log <fp>..HEAD --oneline` (used to find issue/spec
+  references; empty for uncommitted-only candidates).
+- **Handoff (`<Step 1 scope>` in Step 8 briefs):**
+  - **Small diffs (≤ ~1000 lines and ≤ ~40 KB):** inline the diff text plus the
+    list of owned untracked files (reviewers `Read` listed new files; parent
+    `git diff` already includes newly staged files).
+  - **Large diffs, shared-workspace subagents** (subagents can read `.scratch/`,
+    e.g., Claude Code): save the diff once to `.scratch/panel-review/<scope>.diff`
+    and pass that path plus any owned untracked file paths.
+  - **Large diffs, worktree-isolated subagents** (subagents run in throwaway
+    worktrees that preserve uncommitted tracked edits and non-ignored untracked
+    files, omit gitignored paths like `.scratch/`, and do not carry parent index
+    staging — e.g., Mecatl): pass the exact `git diff --no-ext-diff <base-oid> -- <paths>`
+    (or `<fp>...HEAD`) command narrowed to the reviewer's paths plus the
+    manifest of all owned uncommitted new files (**both untracked and newly
+    staged**, which land untracked in the worktree). Instruct reviewers to run
+    `git diff --stat` first, inspect `git diff` in bounded per-file/per-package
+    chunks so shell truncation does not drop the tail, and `Read` listed new
+    files. For remote PRs (`gh pr diff <N>`), reviewers without `Shell`, or a
+    degraded-overlay advisory, the coordinator fetches the diff and passes
+    bounded inline chunks instead.
+  - **Gitignored / external inputs and caller-supplied uncommitted deltas:**
+    under worktree-isolated subagents, inline gitignored or outside-repo
+    specs/plans (e.g., `.scratch/` plans) and any uncommitted-to-uncommitted
+    incremental fix deltas (from callers like `plan-implement`) directly in the
+    prompt—never pass `.scratch/` paths.
 
 Print to the user:
 
@@ -117,7 +146,8 @@ order:
    spec at docs/specs/foo.md".
 3. **PRD / spec files** under conventional locations matching the
    branch name or feature: `docs/specs/<name>.md`,
-   `docs/prd/<name>.md`, `specs/<name>.md`, `.scratch/<name>.md`.
+   `docs/prd/<name>.md`, `specs/<name>.md`, `.scratch/<name>.md`
+   (inline gitignored specs in Step 8 when subagents are worktree-isolated).
 4. **If nothing is found**, ask the user:
 
    > I don't see a spec or issue reference for this branch. Path
@@ -170,11 +200,14 @@ which families and neighboring examples were compared, even when no findings res
 
 For split reviews, the coordinator records each slice's changed package/family
 inventory and Standards receipt in `.scratch/panel-review/coherence.md`. Before
-the final panel summary, supply that artifact and all slice diff paths to one
-cross-slice Standards coherence pass, requesting explicit comparisons between
-slices. It may reuse the Standards reviewer; it is not another axis. A skipped
-or failed coherence pass must be reported as a coverage gap, not a clean
-Standards result.
+the final panel summary, run one cross-slice Standards coherence pass
+requesting explicit comparisons between slices: for shared-workspace subagents,
+supply `coherence.md` and all slice diff paths; for worktree-isolated subagents,
+keep `.scratch/panel-review/coherence.md` coordinator-local, **inline** the
+coherence inventory/receipts, and pass each slice's Step 1 scope—never
+`.scratch/` paths. It may reuse the Standards reviewer; it is not another axis.
+A skipped or failed coherence pass must be reported as a coverage gap, not a
+clean Standards result.
 
 If no standards docs are found, report that absence and still perform the package
 coherence pass wherever comparable code exists. If neither source is available,
@@ -297,11 +330,11 @@ They run concurrently, separate contexts, no order dependencies.
 - `description`: "Spec adherence check for <scope>"
 - `prompt`:
 
-  > Diff to review: <Step 1 diff>
+  > Scope to review: <Step 1 scope>
   > Commit list: <list>
-  > Spec source: <path or inline contents of the issue/PRD>
+  > Spec source: <repo/shared path, or inline contents when fetched, gitignored, or outside the repo under worktree-isolated subagents>
   >
-  > Read the spec carefully, then read the diff. Report:
+  > Read the spec carefully, then inspect the diff (in bounded chunks if running `git diff` on a large change) and `Read` any listed new files. Report:
   >
   > 1. **Missing** — requirements the spec asked for that the diff
   >    doesn't implement, or only partially implements.
@@ -330,17 +363,17 @@ in final output.
 - `description`: "Standards conformance check for <scope>"
 - `prompt`:
 
-  > Diff to review: <Step 1 diff>
+  > Scope to review: <Step 1 scope>
   > Standards source files (read these): <list from Step 4>
   > Tooling-enforced configs to SKIP (tooling already runs on
   > every commit; do not re-flag what they cover): <list>
   >
-  > Standards skill/checklist path: <resolved path to this skill's SKILL.md>
-  > Read the standards docs, then the diff. Report documented-rule violations,
-  > citing the rule and affected code. Also read the Package coherence checklist
-  > in Step 4 at the supplied skill path and apply it to every
+  > Standards skill/checklist: <repo-relative path to this skill's SKILL.md when tracked in-repo; otherwise inline the Step 4 Package coherence checklist>
+  > Read the standards docs, then inspect the diff (in bounded chunks if large) and `Read` any listed new files. Report documented-rule violations,
+  > citing the rule and affected code. Also apply the Step 4 Package coherence checklist
+  > (from the supplied path or inlined above) to every
   > changed public contract/DTO family, inspecting unchanged neighbors as needed.
-  > Cross-slice inputs, when applicable: <coordinator's coherence.md and all slice diff paths>
+  > Cross-slice inputs, when applicable: <Step 4 cross-slice coherence inputs>
   > Cite both sides of each coherence mismatch and its concrete impact; distinguish
   > inferred conventions from written rules and evaluate justified exceptions.
   > Include a brief coverage receipt naming the families/examples compared and any
@@ -355,9 +388,9 @@ in final output.
 - `description`: "Independent test-adequacy check for <scope>"
 - `prompt`:
 
-  > Diff to review: <Step 1 diff>
-  > Spec source: <path or inline contents; state unavailable if skipped>
-  > Acceptance plan / verify contract: <path if present>
+  > Scope to review: <Step 1 scope>
+  > Spec source: <repo/shared path, or inline contents when fetched, gitignored, or outside the repo under worktree-isolated subagents; state unavailable if skipped>
+  > Acceptance plan / verify contract: <repo/shared path, or inline contents when gitignored or outside the repo under worktree-isolated subagents>
   >
   > Review tests independently of the implementation. Trace each requirement or
   > AC to an assertion at the lowest adequate layer. Flag missing or weaker
@@ -378,10 +411,13 @@ For each specialist in the panel:
 - `subagent_type`: the agent's `name` field.
 - `description`: "<agent-name> review of <scope>".
 - `prompt`:
-  - The `<Step 1 diff>` for this agent's paths.
+  - The `<Step 1 scope>` narrowed to this agent's paths (instructing it to
+    inspect large worktree diffs in bounded chunks and `Read` any listed new
+    files).
   - A one-line statement of what the agent should focus on,
     derived from its own description.
-  - The project-context items the agent's body needs.
+  - The project-context items the agent's body needs (inlined if gitignored or
+    outside the repo under worktree-isolated subagents).
   - Reminder: "Respect your calibration discipline — flag only
     findings that affect correctness, security, or stated requirements. Classify
     every finding as blocker, important, or advisory. Map your native severity
@@ -514,6 +550,7 @@ Don't loop on synthesis. The panel ran once; the report stands.
 | No domain agents installed | Run Spec + Standards + Test adequacy; mark Domain unavailable, not failed. |
 | `git diff` returns nothing | Ask for explicit scope (files / PR / branch). |
 | `gh pr diff N` / `gh issue view N` fails | Tell the user `gh` isn't authenticated or the resource doesn't exist. |
+| Reviewer lacks `Shell` or reports degraded worktree overlay | Coordinator fetches the diff and passes bounded inline chunks instead. |
 | An agent times out / errors | Note the gap in synthesis; don't fail the whole panel. |
 | Two domain agents conflict | Surface both views as a judgement-call entry. |
 | Spec and Domain disagree | Present both; neither is wrong — they're asking different questions. |
