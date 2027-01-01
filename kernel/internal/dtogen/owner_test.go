@@ -10,6 +10,7 @@ import (
 )
 
 func TestObsoleteGeneratorDirectiveRejected(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, "//cborgen:validate local\ntype Record string\nfunc(Record)local()error{return nil}")
 	if _, err := Load(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "obsolete cborgen directive") {
 		t.Fatal("old validator silently ignored", err)
@@ -19,6 +20,7 @@ func TestObsoleteGeneratorDirectiveRejected(t *testing.T) {
 // TestOwnerCompositionAndBootstrap exercises actual owner declarations and a
 // compiled third-package consumer, not coincidentally compatible handwritten APIs.
 func TestOwnerCompositionAndBootstrap(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 import "github.com/stacklok/mecatl/kernel/values"
 var Passes int
@@ -100,13 +102,13 @@ func(v State)Byte()byte{return v.private["x"][0]}
 			}
 		}
 		before := repositoryState(t, root)
-		if err := GenerateRepository(ctx, root, true); err == nil {
+		if err := generateRepository(ctx, root, true, isolatedTestEnv()); err == nil {
 			t.Fatal("freshness accepted missing/corrupt owners")
 		}
 		if !reflect.DeepEqual(before, repositoryState(t, root)) {
 			t.Fatal("check changed owner files")
 		}
-		if err := GenerateRepository(ctx, root, false); err != nil {
+		if err := generateRepository(ctx, root, false, isolatedTestEnv()); err != nil {
 			t.Fatal(err)
 		}
 		for _, path := range outputs {
@@ -116,7 +118,7 @@ func(v State)Byte()byte{return v.private["x"][0]}
 			}
 		}
 	}
-	if err := GenerateRepository(ctx, root, true); err != nil {
+	if err := generateRepository(ctx, root, true, isolatedTestEnv()); err != nil {
 		t.Fatal(err)
 	}
 	childSource := filepath.Join(child, "value.go")
@@ -126,7 +128,7 @@ func(v State)Byte()byte{return v.private["x"][0]}
 	}
 	writeFixture(t, childSource, strings.Replace(string(original), `bytes=4`, `bytes=3`, 1))
 	before := repositoryState(t, root)
-	if err := GenerateRepository(ctx, root, true); err == nil || !strings.Contains(err.Error(), "stale data output") {
+	if err := generateRepository(ctx, root, true, isolatedTestEnv()); err == nil || !strings.Contains(err.Error(), "stale data output") {
 		t.Fatal("changed owner schema accepted", err)
 	}
 	if !reflect.DeepEqual(before, repositoryState(t, root)) {
@@ -237,6 +239,7 @@ func TestComposed(t *testing.T){
 }
 
 func TestOwnerDeclarationRejections(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ name, source, reason string }{
 		{"annotation ambiguous", "//dtogen:validate valid\ntype (Record string; Other string)", "ambiguous or misplaced"},
 		{"annotation alias", "type Base string\n//dtogen:validate valid\ntype Alias = Base;type Record struct{V Alias `cbor:\"v\"`}", "not an alias"},
@@ -254,7 +257,8 @@ func TestOwnerDeclarationRejections(t *testing.T) {
 		{"reachable method collision", "type Child string;func(Child)Clone()Child{return \"\"};type Record struct{V Child `cbor:\"v\"`}", "collides with generated Clone"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := executableFixture(t, tt.source)
+			t.Parallel()
+			cfg := moduleFixture(t, tt.source)
 			if err := Generate(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), tt.reason) {
 				t.Fatalf("got %v; want %q", err, tt.reason)
 			}
@@ -263,7 +267,8 @@ func TestOwnerDeclarationRejections(t *testing.T) {
 }
 
 func TestImportedInterfaceCoincidenceIsNotOptIn(t *testing.T) {
-	cfg := executableFixture(t, `import "github.com/stacklok/mecatl/kernel/values";type Record struct{V values.Value `+"`cbor:\"v\"`"+`}`)
+	t.Parallel()
+	cfg := moduleFixture(t, `import "github.com/stacklok/mecatl/kernel/values";type Record struct{V values.Value `+"`cbor:\"v\"`"+`}`)
 	writeFixture(t, filepath.Join(filepath.Dir(cfg.Dir), "values/value.go"), `package values
 import "github.com/stacklok/mecatl/kernel/codec"
 type Value string
@@ -279,12 +284,14 @@ func(v Value)Equal(w Value)bool{return v==w}
 }
 
 func TestOwnerBootstrapDoesNotInventMethods(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ name, source, reason string }{
 		{"excluded persistence", "type State struct{private []byte};type Record struct{S State `cbor:\"-\"`};var _=State{}.AppendCBOR(nil)", "AppendCBOR undefined"},
 		{"defined underlying", "type Base string;type Record Base;var _=Base(\"\").Clone()", "Clone undefined"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := executableFixture(t, tt.source)
+			t.Parallel()
+			cfg := moduleFixture(t, tt.source)
 			if _, err := Load(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), tt.reason) {
 				t.Fatalf("got %v; want %q", err, tt.reason)
 			}
@@ -293,6 +300,7 @@ func TestOwnerBootstrapDoesNotInventMethods(t *testing.T) {
 }
 
 func TestImportedPackedValidatorRejected(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `import "github.com/stacklok/mecatl/kernel/values";type Record struct{V []values.Byte `+"`cbor:\"v\"`"+`}`)
 	writeFixture(t, filepath.Join(filepath.Dir(cfg.Dir), "values/value.go"), `package values
 //dtogen:validate valid
@@ -306,6 +314,7 @@ func(Byte)valid()error{return nil}
 }
 
 func TestImportedOwnerMustMatchLoadedSource(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, `import "github.com/stacklok/mecatl/kernel/values";type Record struct{V values.Value `+"`cbor:\"v\"`"+`}`)
 	module := filepath.Dir(cfg.Dir)
 	root := filepath.Dir(module)
@@ -322,6 +331,7 @@ func TestImportedOwnerMustMatchLoadedSource(t *testing.T) {
 }
 
 func TestFormerRootHelperNamesAvailable(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `type Record string
 var CheckRecord,EncodeRecord,DecodeRecord bool
 `)

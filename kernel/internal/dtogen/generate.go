@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -15,7 +16,7 @@ import (
 // It refuses symlink/nonregular and unmarked output files, and never executes owner
 // code. Concurrent generation or editing of the same artifact is unsupported.
 func Generate(ctx context.Context, config LoadConfig) error {
-	artifacts, err := renderTargets(ctx, []LoadConfig{config})
+	artifacts, err := renderTargets(ctx, []LoadConfig{config}, loadEnvironment(config.Env))
 	if err != nil {
 		return err
 	}
@@ -37,22 +38,15 @@ type artifact struct {
 
 // renderTargets validates the complete selected closure before installation. All
 // output bodies are type checked through load-only overlays; owner code never runs.
-func renderTargets(ctx context.Context, targets []LoadConfig) ([]artifact, error) {
+// env is the resolved run environment; see loadTargets.
+func renderTargets(ctx context.Context, targets []LoadConfig, env []string) ([]artifact, error) {
+	loads, err := loadTargets(ctx, targets, env)
+	if err != nil {
+		return nil, err
+	}
 	var artifacts []artifact
 	overlay := map[string][]byte{}
-	owners := ownerCache{}
-	for _, target := range targets {
-		path, err := filepath.Abs(filepath.Join(target.Dir, target.Output))
-		if err != nil {
-			return nil, err
-		}
-		if _, ok := overlay[path]; ok {
-			continue
-		}
-		loaded, err := load(ctx, target, owners)
-		if err != nil {
-			return nil, err
-		}
+	for _, loaded := range loads {
 		for _, owner := range append(loaded.Prerequisites, loaded) {
 			if _, ok := overlay[owner.Output]; ok {
 				continue
@@ -65,7 +59,7 @@ func renderTargets(ctx context.Context, targets []LoadConfig) ([]artifact, error
 			artifacts = append(artifacts, artifact{owner.Output, data})
 		}
 	}
-	if err := typecheckArtifacts(ctx, artifacts, overlay); err != nil {
+	if err := typecheckArtifacts(ctx, artifacts, overlay, env); err != nil {
 		return nil, err
 	}
 	return artifacts, nil
@@ -120,56 +114,64 @@ func readOutput(path string) ([]byte, error) {
 	return data, nil
 }
 
-// --- File-private helpers ---
-
-// typecheckArtifacts loads every artifact package once per module, in artifact order.
-func typecheckArtifacts(
-	ctx context.Context,
-	artifacts []artifact,
-	overlay map[string][]byte,
-) error {
-	modules := map[string][]string{}
-	var order []string
-	for _, artifact := range artifacts {
-		dir := filepath.Dir(artifact.path)
+// moduleGroups groups absolute package dirs by moduleRoot, in first-appearance
+// order, without duplicate dirs.
+func moduleGroups(dirs []string) ([]string, map[string][]string) {
+	var modules []string
+	groups := map[string][]string{}
+	for _, dir := range dirs {
 		module := moduleRoot(dir)
-		if _, ok := modules[module]; !ok {
-			order = append(order, module)
+		if _, ok := groups[module]; !ok {
+			modules = append(modules, module)
 		}
-		modules[module] = append(modules[module], dir)
+		if !slices.Contains(groups[module], dir) {
+			groups[module] = append(groups[module], dir)
+		}
 	}
-	loaded := map[string]*packages.Package{}
-	for _, module := range order {
-		mode := packages.NeedName | packages.NeedFiles | packages.NeedTypes |
-			packages.NeedImports | packages.NeedDeps
-		cfg := &packages.Config{
-			Context: ctx,
-			Dir:     module,
-			Env:     loadEnvironment(),
-			Mode:    mode,
-			Overlay: overlay,
+	return modules, groups
+}
+
+// modulePatterns returns go list patterns, relative to module, selecting dirs.
+func modulePatterns(module string, dirs []string) []string {
+	patterns := make([]string, len(dirs))
+	for i, dir := range dirs {
+		patterns[i] = "."
+		if rel, err := filepath.Rel(module, dir); err == nil && rel != "." {
+			patterns[i] = "./" + filepath.ToSlash(rel)
 		}
-		pkgs, err := packages.Load(cfg, modules[module]...)
+	}
+	return patterns
+}
+
+// loadByModule calls load once per module containing dirs, with cfg.Dir set to
+// the module root, and returns the requested packages keyed by directory. Every
+// dir must be loaded.
+func loadByModule(
+	cfg packages.Config,
+	dirs []string,
+	load func(*packages.Config, []string) ([]*packages.Package, error),
+) (map[string]*packages.Package, error) {
+	modules, groups := moduleGroups(dirs)
+	loaded := map[string]*packages.Package{}
+	for _, module := range modules {
+		cfg.Dir = module
+		pkgs, err := load(&cfg, modulePatterns(module, groups[module]))
 		if err != nil {
-			return fmt.Errorf("typecheck generated outputs in %s: %w", module, err)
+			return nil, err
 		}
 		for _, pkg := range pkgs {
-			if len(pkg.GoFiles) != 0 {
-				loaded[filepath.Dir(pkg.GoFiles[0])] = pkg
-			}
+			loaded[pkg.Dir] = pkg
 		}
 	}
-	for _, artifact := range artifacts {
-		pkg := loaded[filepath.Dir(artifact.path)]
-		if pkg == nil {
-			return fmt.Errorf("typecheck generated output %s: package not loaded", artifact.path)
-		}
-		if err := loadDiagnostics([]*packages.Package{pkg}); err != nil {
-			return fmt.Errorf("typecheck generated output %s: %w", artifact.path, err)
+	for _, dir := range dirs {
+		if loaded[dir] == nil {
+			return nil, fmt.Errorf("package %s not loaded", dir)
 		}
 	}
-	return nil
+	return loaded, nil
 }
+
+// --- File-private helpers ---
 
 // moduleRoot returns the nearest directory containing go.mod, or dir itself.
 func moduleRoot(dir string) string {
@@ -181,6 +183,47 @@ func moduleRoot(dir string) string {
 			return dir
 		}
 	}
+}
+
+// typecheckArtifacts compiles every artifact package with the Go compiler, once
+// per module; go list -export builds export data only and never runs owner code.
+func typecheckArtifacts(
+	ctx context.Context,
+	artifacts []artifact,
+	overlay map[string][]byte,
+	env []string,
+) error {
+	dirs := make([]string, len(artifacts))
+	for i, artifact := range artifacts {
+		dirs[i] = filepath.Dir(artifact.path)
+	}
+	cfg := packages.Config{
+		Context: ctx,
+		Env:     env,
+		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedDeps | packages.NeedExportFile,
+		Overlay: overlay,
+	}
+	loaded, err := loadByModule(cfg, dirs, func(cfg *packages.Config, patterns []string) ([]*packages.Package, error) {
+		pkgs, err := packages.Load(cfg, patterns...)
+		if err != nil {
+			return nil, fmt.Errorf("typecheck generated outputs in %s: %w", cfg.Dir, err)
+		}
+		return pkgs, nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, artifact := range artifacts {
+		pkg := loaded[filepath.Dir(artifact.path)]
+		if err := loadDiagnostics([]*packages.Package{pkg}); err != nil {
+			return fmt.Errorf("typecheck generated output %s: %w", artifact.path, err)
+		}
+		// go list -e -export leaves importers of a failed compile without export data.
+		if pkg.ExportFile == "" {
+			return fmt.Errorf("typecheck generated output %s: package did not compile", artifact.path)
+		}
+	}
+	return nil
 }
 
 // render validates the entire schema and formats complete source before any write.

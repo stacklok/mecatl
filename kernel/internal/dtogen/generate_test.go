@@ -11,6 +11,7 @@ import (
 )
 
 func TestSchemaRejections(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ name, source, reason string }{
 		{"int", "type Record struct { V int `cbor:\"v\"` }", "fixed-width"},
 		{"uint", "type Record struct { V uint `cbor:\"v\"` }", "fixed-width"},
@@ -66,6 +67,7 @@ func TestSchemaRejections(t *testing.T) {
 		{"private alias collision", "type v []byte;type Record struct { V v `cbor:\"v\"` };var dtogenValue1 int", "collides with generated dtogenValue1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			cfg := moduleFixture(t, tt.source)
 			prior := GeneratedMarker + "\nbroken old output"
 			path := filepath.Join(cfg.Dir, cfg.Output)
@@ -83,6 +85,7 @@ func TestSchemaRejections(t *testing.T) {
 }
 
 func TestOptionalBoolCBOR(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 	type Flag bool
 	type Record struct { Flag Flag `+"`cbor:\"f,omitempty\"`"+` }
@@ -105,6 +108,7 @@ func TestOptionalBoolCBOR(t *testing.T) {
 }
 
 func TestClosureFailurePreservesEveryArtifact(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, `import("github.com/stacklok/mecatl/kernel/first";"github.com/stacklok/mecatl/kernel/last")
 type Record struct { A first.Value; Z last.Value }
 `)
@@ -140,6 +144,7 @@ type Record struct { A first.Value; Z last.Value }
 }
 
 func TestGenerateOutputFailurePreservesArtifact(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, "type Record struct{}")
 	path := filepath.Join(cfg.Dir, cfg.Output)
 	prior := GeneratedMarker + "\nbroken old output"
@@ -196,6 +201,7 @@ func TestGenerateOutputFailurePreservesArtifact(t *testing.T) {
 }
 
 func TestImportedPrivateFieldRejected(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, "import \"github.com/stacklok/mecatl/kernel/hidden\";type Record struct { V hidden.Value `cbor:\"-\"` }")
 	writeFixture(t, filepath.Join(filepath.Dir(cfg.Dir), "hidden/value.go"), "package hidden\ntype Value struct { private []byte }")
 	if err := Generate(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "owner go:generate declaration") {
@@ -287,7 +293,7 @@ func registerFixtureOwner(t *testing.T, cfg LoadConfig, pkg string, names ...str
 	}
 	packageName := strings.Fields(string(data))[1]
 	writeFixture(t, filepath.Join(dir, "registry.go"), "//go:generate go -C "+back+" run "+generatorCommand+" -dir "+rel+" -types "+strings.Join(names, ",")+" -emit cbor,clone,equal -out zz_cbor_generated.go\npackage "+packageName+"\n")
-	owner := LoadConfig{Dir: dir, Types: names, Output: "zz_cbor_generated.go", Emit: "cbor,clone,equal"}
+	owner := LoadConfig{Dir: dir, Types: names, Output: "zz_cbor_generated.go", Emit: "cbor,clone,equal", Env: cfg.Env}
 	if err := Generate(context.Background(), owner); err != nil {
 		t.Fatal(err)
 	}
@@ -303,9 +309,9 @@ func runOwner(t *testing.T, cfg LoadConfig, arch string) {
 	}
 	cmd := exec.Command("go", args...)
 	cmd.Dir = filepath.Dir(cfg.Dir)
-	cmd.Env = loadEnvironment()
+	cmd.Env = loadEnvironment(cfg.Env)
 	if arch != "" {
-		cmd.Env = append(cmd.Env, "GOARCH="+arch)
+		cmd.Env = withEnv(cmd.Env, "GOARCH="+arch)
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compiled owner: %v\n%s", err, out)
@@ -313,6 +319,7 @@ func runOwner(t *testing.T, cfg LoadConfig, arch string) {
 }
 
 func TestGenerateExecutableOwnerAndDeterminism(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 import "github.com/stacklok/mecatl/kernel/codec"
 type Byte uint8
@@ -367,8 +374,12 @@ func TestOwner(t *testing.T){
 	reordered = strings.Replace(reordered, "type Byte uint8", declaration+"type Byte uint8", 1)
 	writeFixture(t, ownerPath, reordered)
 	cfg.Types = []string{"Other", "Record"}
-	t.Setenv("GOOS", "linux")
-	t.Setenv("GOARCH", "386")
+	// Pin 32-bit pointer size in the strict hybrid load: if TypesSizes were
+	// dropped, go/types would default to 64-bit pointers and reject [4 - 8]byte.
+	writeFixture(t, filepath.Join(cfg.Dir, "arch386.go"), "//go:build 386\n\npackage owner\nimport \"unsafe\"\nvar _ [4 - unsafe.Sizeof(uintptr(0))]byte\n")
+	// Cross-architecture settings travel in the run-scoped environment, not the
+	// process environment, so this test may run in parallel.
+	cfg.Env = isolatedTestEnv("GOOS=linux", "GOARCH=386")
 	if err := Generate(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}

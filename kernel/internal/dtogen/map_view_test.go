@@ -33,6 +33,7 @@ var _ = RecordView{}.Children
 `
 
 func TestMapViewsViewOnlyBootstrapAndFreshness(t *testing.T) {
+	t.Parallel()
 	cfg := primitiveFixture(t, mapViewSource)
 	cfg.Types = []string{"RecordView", "ChildView", "LeafView"}
 	cfg.Emit = "view"
@@ -50,12 +51,12 @@ func TestMapViewsViewOnlyBootstrapAndFreshness(t *testing.T) {
 	if !strings.Contains(output, "func(x string) string") || !strings.Contains(output, "dtogenViewChildView)") || strings.Contains(output, "&x") {
 		t.Fatal("map adapter shape")
 	}
-	if err := GenerateRepository(context.Background(), root, true); err != nil {
+	if err := generateRepository(context.Background(), root, true, isolatedTestEnv()); err != nil {
 		t.Fatal(err)
 	}
 	writeFixture(t, filepath.Join(cfg.Dir, "owner.go"), "package owner\n"+strings.Replace(mapViewSource, "Record documents map borrowing.", "Record documents updated map borrowing.", 1))
 	before := repositoryState(t, root)
-	if err := GenerateRepository(context.Background(), root, true); err == nil {
+	if err := generateRepository(context.Background(), root, true, isolatedTestEnv()); err == nil {
 		t.Fatal("source documentation freshness ignored")
 	}
 	if !reflect.DeepEqual(before, repositoryState(t, root)) {
@@ -107,6 +108,7 @@ func TestMapViews(t *testing.T){
 `
 
 func TestMapViewsUnsupportedShapesNoWrite(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, shape, extra, want string }{
 		{"by-value DTO", "map[string]Child", "", "unsupported map element"},
 		{"context-bearing pointer DTO", "map[string]*Child", "; scope string", "no context-free child view"},
@@ -116,9 +118,8 @@ func TestMapViewsUnsupportedShapesNoWrite(t *testing.T) {
 		{"nested map", "map[string]map[string]string", "", "unsupported map element"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cfg := primitiveFixture(t, `type Record struct { Data map[string]string };type Child struct { Data []byte };type RecordView struct {value *Record};type ChildView struct{value *Child}`)
-			cfg.Types = []string{"RecordView", "ChildView"}
-			cfg.Emit = "view"
+			t.Parallel()
+			cfg := withViews(t, moduleFixture(t, `type Record struct { Data map[string]string };type Child struct { Data []byte };type RecordView struct {value *Record};type ChildView struct{value *Child}`), "view", "bytes.go", "slice.go", "map.go")
 			if err := Generate(context.Background(), cfg); err != nil {
 				t.Fatal(err)
 			}
@@ -135,6 +136,7 @@ func TestMapViewsUnsupportedShapesNoWrite(t *testing.T) {
 }
 
 func TestPrimitiveImportedOwnerPrerequisiteClosure(t *testing.T) {
+	t.Parallel()
 	cfg := primitiveFixture(t, `import "github.com/stacklok/mecatl/kernel/middle";type Record struct { V middle.Payload `+"`cbor:\"v\"`"+` }`)
 	path := filepath.Join(filepath.Dir(cfg.Dir), "middle/value.go")
 	writeFixture(t, path, `package middle

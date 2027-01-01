@@ -560,6 +560,7 @@ func sourceDoc(root *packages.Package, t types.Type, field string) string {
 		if pkg.Types != n.Obj().Pkg() {
 			return
 		}
+		parseSourceDocs(pkg)
 		for _, file := range pkg.Syntax {
 			for _, decl := range file.Decls {
 				g, ok := decl.(*ast.GenDecl)
@@ -600,4 +601,21 @@ func sourceDoc(root *packages.Package, t types.Type, field string) string {
 		}
 	})
 	return text
+}
+
+// parseSourceDocs gives an export-loaded package, which has no syntax, its
+// unmodified sources parsed once for comments, so docs match a source-checked load.
+func parseSourceDocs(pkg *packages.Package) {
+	if len(pkg.Syntax) != 0 {
+		return
+	}
+	fset := pkg.Fset
+	if fset == nil {
+		fset = token.NewFileSet()
+	}
+	for _, path := range pkg.CompiledGoFiles {
+		if file, _ := parser.ParseFile(fset, path, nil, parser.ParseComments); file != nil {
+			pkg.Syntax = append(pkg.Syntax, file)
+		}
+	}
 }

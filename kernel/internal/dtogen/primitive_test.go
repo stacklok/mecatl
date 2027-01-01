@@ -36,6 +36,7 @@ func primitiveFixture(t *testing.T, source string) LoadConfig {
 }
 
 func TestPrimitiveOwnerCompositionBootstrap(t *testing.T) {
+	t.Parallel()
 	cfg := primitiveFixture(t, `
 import "github.com/stacklok/mecatl/kernel/value"
 type Record struct { Value value.Value `+"`cbor:\"v\"`"+`; Map value.Map `+"`cbor:\"m\" cborlimit:\"items=2\"`"+` }
@@ -81,7 +82,7 @@ var _ = Parent{}.Equal
 	}
 	owner.Module.Path = saved
 	// Primitive owners are handwritten and cannot become generation targets.
-	primitive := LoadConfig{Dir: filepath.Join(filepath.Dir(cfg.Dir), "value"), Types: []string{"Value"}, Output: cfg.Output, Emit: cfg.Emit}
+	primitive := LoadConfig{Dir: filepath.Join(filepath.Dir(cfg.Dir), "value"), Types: []string{"Value"}, Output: cfg.Output, Emit: cfg.Emit, Env: cfg.Env}
 	before := repositoryState(t, filepath.Dir(cfg.Dir))
 	if err := Generate(context.Background(), primitive); err == nil {
 		t.Fatal("generated colliding primitive methods")
@@ -92,6 +93,7 @@ var _ = Parent{}.Equal
 }
 
 func TestPrimitiveOwnerInvalidSignaturesNoWrite(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, old, new string }{
 		{"CheckCBOR", "CheckCBOR(b *codec.Budget, depth, fieldMax int)", "CheckCBOR(b *codec.Budget, depth, fieldMax int64)"},
 		{"AppendCBOR", "AppendCBOR(dst []byte) []byte", "AppendCBOR(dst []byte, extra ...byte) []byte"},
@@ -100,6 +102,7 @@ func TestPrimitiveOwnerInvalidSignaturesNoWrite(t *testing.T) {
 		{"Equal", "Equal(other Value) bool", "Equal(other Value, extra ...int) bool"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			cfg := primitiveFixture(t, `import "github.com/stacklok/mecatl/kernel/value"; type Record struct{ V value.Value `+"`cbor:\"v\"`"+` }`)
 			if err := Generate(context.Background(), cfg); err != nil {
 				t.Fatal(err)
@@ -142,8 +145,10 @@ func TestPrimitiveOwnerInvalidSignaturesNoWrite(t *testing.T) {
 // TestPrimitiveOwnerLoadedContractRejection mutates the typed load result rather
 // than rewriting method bodies to keep malformed signatures valid Go source.
 func TestPrimitiveOwnerLoadedContractRejection(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"Value", "Map"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			cfg := primitiveFixture(t, `import "github.com/stacklok/mecatl/kernel/value"; type Record struct{ V value.`+name+" `cbor:\"v\"` }")
 			if err := Generate(context.Background(), cfg); err != nil {
 				t.Fatal(err)
@@ -246,6 +251,7 @@ func TestPrimitiveOwnerLoadedContractRejection(t *testing.T) {
 }
 
 func TestPrimitiveLookalikesAndRecursionRejected(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, source, want string }{
 		{"same methods different owner", `import "github.com/stacklok/mecatl/kernel/other"; type Record struct { V other.Value ` + "`cbor:\"v\"`" + ` }`, "requires an owner"},
 		{"unknown name in exact package", `import "github.com/stacklok/mecatl/kernel/value"; type Record struct { V value.Other ` + "`cbor:\"v\"`" + ` }`, "requires an owner"},
@@ -253,7 +259,8 @@ func TestPrimitiveLookalikesAndRecursionRejected(t *testing.T) {
 		{"generic recursion", `type Link[T any] struct { Next *Link[T] };type Record struct { V Link[int] ` + "`cbor:\"v\"`" + ` }`, "generic types unsupported"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cfg := primitiveFixture(t, test.source)
+			t.Parallel()
+			cfg := moduleFixture(t, test.source)
 			// An arbitrary custom implementation must never acquire the primitive seam.
 			data := `package other
 import "github.com/stacklok/mecatl/kernel/codec"

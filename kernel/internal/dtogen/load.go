@@ -24,6 +24,9 @@ type LoadConfig struct {
 	Types  []string // explicit roots; omit to select source-local dtogen:include markers
 	Output string
 	Emit   string // explicit comma-separated cbor,clone,equal, or view-only capability
+	// Env is the go command environment; nil or empty inherits os.Environ().
+	// GOWORK is always replaced by GOWORK=off; Env itself is never modified.
+	Env []string
 }
 
 // Loaded contains type information from a synthetic public-entry-point overlay.
@@ -43,73 +46,41 @@ type Loaded struct {
 // Declared owner artifacts are replaced by load-only signatures; handwritten
 // diagnostics remain fatal. Imported families are validated from their sources.
 func Load(ctx context.Context, config LoadConfig) (*Loaded, error) {
-	return load(ctx, config, ownerCache{})
+	loaded, err := loadTargets(ctx, []LoadConfig{config}, loadEnvironment(config.Env))
+	if err != nil {
+		return nil, err
+	}
+	return loaded[0], nil
 }
 
 // --- Package-internal caller surface ---
 
 const codecImportPath = "github.com/stacklok/mecatl/kernel/codec"
 
-func load(ctx context.Context, config LoadConfig, cache ownerCache) (*Loaded, error) {
-	emit, dir, out, err := prepareLoad(config)
-	if err != nil {
-		return nil, err
-	}
-	// Exclude the artifact for metadata discovery, so Go selects the active
-	// handwritten files and package name using the real build context. This pass
-	// cannot type check callers until the artifact's public API has been stubbed.
-	targets, err := ownerTargets(dir, config)
-	if err != nil {
-		return nil, err
-	}
-	overlay := map[string][]byte{}
-	for _, target := range targets {
-		path := filepath.Join(target.Dir, target.Output)
-		if _, err := readOutput(path); err != nil {
+// loadTargets is Load for each target, in order, using the resolved run
+// environment env rather than targets' Env. Targets sharing a registry share
+// one owner overlay; each module is loaded once. Each result owns its Owners.
+func loadTargets(ctx context.Context, targets []LoadConfig, env []string) ([]*Loaded, error) {
+	prepared := make([]preparedLoad, len(targets))
+	var roots []string
+	selected := map[string][]LoadConfig{}
+	for i, config := range targets {
+		emit, dir, out, err := prepareLoad(config)
+		if err != nil {
 			return nil, err
 		}
-		overlay[path] = []byte("//go:build ignore\n\npackage ignored\n")
+		config.Dir = dir
+		prepared[i] = preparedLoad{emit: emit, dir: dir, out: out, root: registryRoot(dir)}
+		if _, ok := selected[prepared[i].root]; !ok {
+			roots = append(roots, prepared[i].root)
+		}
+		selected[prepared[i].root] = append(selected[prepared[i].root], config)
 	}
-	cfg := &packages.Config{
-		Context: ctx,
-		Dir:     dir,
-		Env:     loadEnvironment(),
-		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedModule,
-		Overlay: overlay,
-	}
-	metadata, err := loadOne(cfg)
-	if err != nil {
-		return nil, err
-	}
-	if metadata.Module == nil {
-		return nil, fmt.Errorf("declaring package must belong to a Go module")
-	}
-	owners, overlay, err := cache.overlays(ctx, targets, overlay)
-	if err != nil {
-		return nil, err
-	}
-	cfg.Overlay = overlay
-	cfg.Mode |= packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax | packages.NeedImports | packages.NeedDeps
-	pkg, err := loadOne(cfg)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(pkg.CompiledGoFiles, out) {
-		return nil, fmt.Errorf("output %s is not an active package Go file", out)
-	}
-	rootNames := owners[pkg.PkgPath].Config.Types
-	if emit.view {
-		rootNames = nil // selected views are handles, never value-operation roots
-	}
-	loaded, err := selectedRoots(pkg, out, rootNames)
-	if err != nil {
-		return nil, err
-	}
-	loaded.Emit = emit
-	loaded.Owners = owners
-	loaded.Validators = owners[pkg.PkgPath].Validators
-	if err := loaded.loadPrerequisites(); err != nil {
-		return nil, err
+	loaded := make([]*Loaded, len(targets))
+	for _, root := range roots {
+		if err := loadRegistry(ctx, root, selected[root], prepared, loaded, env); err != nil {
+			return nil, err
+		}
 	}
 	return loaded, nil
 }
@@ -118,23 +89,13 @@ func validOutputName(name string) bool {
 	return filepath.Base(name) == name && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_")
 }
 
-func loadEnvironment() []string {
-	env := slices.DeleteFunc(os.Environ(), func(value string) bool { return strings.HasPrefix(value, "GOWORK=") })
+// loadEnvironment resolves LoadConfig.Env into a fresh slice with GOWORK=off.
+func loadEnvironment(base []string) []string {
+	if len(base) == 0 {
+		base = os.Environ()
+	}
+	env := slices.DeleteFunc(slices.Clone(base), func(value string) bool { return strings.HasPrefix(value, "GOWORK=") })
 	return append(env, "GOWORK=off")
-}
-
-func loadOne(cfg *packages.Config) (*packages.Package, error) {
-	pkgs, err := packages.Load(cfg, ".")
-	if err != nil {
-		return nil, err
-	}
-	if err := loadDiagnostics(pkgs); err != nil {
-		return nil, err
-	}
-	if len(pkgs) != 1 {
-		return nil, fmt.Errorf("expected one declaring package, got %d", len(pkgs))
-	}
-	return pkgs[0], nil
 }
 
 func loadDiagnostics(pkgs []*packages.Package) error {
@@ -202,6 +163,77 @@ func checkDeclarations(files []string, out string, roots []string, emit capabili
 }
 
 // --- File-private helpers ---
+
+// preparedLoad is one validated loadTargets request.
+type preparedLoad struct {
+	emit           capabilities
+	dir, out, root string
+}
+
+// loadRegistry strictly loads every prepared target in registry root into its
+// loaded slot; see loadTargets.
+func loadRegistry(
+	ctx context.Context,
+	root string,
+	selected []LoadConfig,
+	prepared []preparedLoad,
+	loaded []*Loaded,
+	env []string,
+) error {
+	targets, err := ownerTargets(root, selected)
+	if err != nil {
+		return err
+	}
+	owners, overlay, err := ownerOverlays(ctx, targets, env)
+	if err != nil {
+		return err
+	}
+	var dirs []string
+	for _, p := range prepared {
+		if p.root == root {
+			dirs = append(dirs, p.dir)
+		}
+	}
+	cfg := packages.Config{Context: ctx, Env: env, Overlay: overlay}
+	pkgs, err := loadByModule(cfg, dirs, func(cfg *packages.Config, patterns []string) ([]*packages.Package, error) {
+		return loadHybrid(cfg, patterns, false)
+	})
+	if err != nil {
+		return err
+	}
+	for i, p := range prepared {
+		if p.root != root {
+			continue
+		}
+		if loaded[i], err = loadTarget(pkgs[p.dir], p, cloneOwners(owners)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadTarget selects p's roots from its strictly loaded package and validates
+// its imported owners, which may update owners' Wire and Names.
+func loadTarget(pkg *packages.Package, p preparedLoad, owners map[string]*ownerDeclaration) (*Loaded, error) {
+	if !slices.Contains(pkg.CompiledGoFiles, p.out) {
+		return nil, fmt.Errorf("output %s is not an active package Go file", p.out)
+	}
+	rootNames := owners[pkg.PkgPath].Config.Types
+	if p.emit.view {
+		rootNames = nil // selected views are handles, never value-operation roots
+	}
+	loaded, err := selectedRoots(pkg, p.out, rootNames)
+	if err != nil {
+		return nil, err
+	}
+	loaded.Emit = p.emit
+	loaded.Owners = owners
+	loaded.Validators = owners[pkg.PkgPath].Validators
+	if err := loaded.loadPrerequisites(); err != nil {
+		return nil, err
+	}
+	return loaded, nil
+}
 
 func prepareLoad(config LoadConfig) (capabilities, string, string, error) {
 	emit, err := parseEmit(config.Emit)

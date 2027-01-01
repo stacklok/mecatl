@@ -9,9 +9,11 @@ import (
 )
 
 func TestViewContextChildShapes(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"Child", "*Child", "[]Child", "*[]Child", "[]*Child"} {
 		t.Run(shape, func(t *testing.T) {
-			cfg := viewFixture(t, "view")
+			t.Parallel()
+			cfg := viewStubFixture(t, "view")
 			path := filepath.Join(cfg.Dir, "owner.go")
 			source := `package owner
  type Record struct { Item ` + shape + ` }
@@ -41,6 +43,7 @@ func TestViewContextChildShapes(t *testing.T) {
 }
 
 func TestViewExplicitSelectionAndAmbiguity(t *testing.T) {
+	t.Parallel()
 	cfg := viewFixture(t, "view")
 	path := filepath.Join(cfg.Dir, "owner.go")
 	source := readFixture(t, path)
@@ -99,6 +102,7 @@ func TestViewExplicitSelectionAndAmbiguity(t *testing.T) {
 }
 
 func TestViewTagsDoNotChangeValueCapabilities(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `type Record struct {
  Data []byte `+"`cbor:\"d\" view:\"manual\"`"+`
  Hidden []byte `+"`cbor:\"h\" view:\"-\"`"+`

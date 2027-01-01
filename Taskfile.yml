@@ -91,7 +91,6 @@ vars:
   RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
   # Module packages that test:race:shard runs on CI runners of their own: each is
   # one long test binary that would otherwise set the length of the whole suite.
-  # The kernel module's dtogen shards live in kernel/Taskfile.yml.
   RACE_SHARD_TUI: ./cmd/mecatui/ui
   RACE_SHARD_APP: ./internal/app
   # The server shard also runs the serverkit module (serverkit/server is its longest test binary).
@@ -594,40 +593,20 @@ tasks:
       - task: test:_suite
         vars: {RACE: '-race'}
 
-  # CI's `test` matrix runs test:race as these shards. dtogen and the TUI are single
-  # test binaries of up to 17 minutes under -race, so their top-level tests are
-  # split into parts; `kernel` runs every other kernel package; app and server run their
-  # RACE_SHARD_* packages, and server also runs the serverkit module; `root` runs every
-  # other root package; `modules` runs every other module and the microvm_dev gates.
-  # dtogen1-3 and kernel are the kernel module's shards (kernel_relevant in CI).
-  # Together the shards run exactly test:race.
+  # CI's `test` matrix runs test:race as these shards. The TUI is a single test
+  # binary of up to 17 minutes under -race, so its top-level tests are split into
+  # parts; `kernel` runs the entire kernel module (kernel_relevant in CI); app and
+  # server run their RACE_SHARD_* packages, and server also runs the serverkit
+  # module; `root` runs every other root package; `modules` runs every other module
+  # and the microvm_dev gates. Together the shards run exactly test:race.
   test:race:shard:
-    desc: Run one CI shard of the race suite (SHARD=dtogen1-3, kernel, tui1-3, app, server, root, or modules)
+    desc: Run one CI shard of the race suite (SHARD=kernel, tui1-3, app, server, root, or modules)
     requires:
       vars:
         - name: SHARD
-          enum: [dtogen1, dtogen2, dtogen3, kernel, tui1, tui2, tui3, app, server, root, modules]
+          enum: [kernel, tui1, tui2, tui3, app, server, root, modules]
     cmds:
       - task: 'test:_race-shard-{{.SHARD}}'
-
-  # The kernel module owns its dtogen split (kernel/Taskfile.yml).
-  test:_race-shard-dtogen1:
-    internal: true
-    cmds:
-      - task: kernel:test:race:shard
-        vars: {SHARD: dtogen1}
-
-  test:_race-shard-dtogen2:
-    internal: true
-    cmds:
-      - task: kernel:test:race:shard
-        vars: {SHARD: dtogen2}
-
-  test:_race-shard-dtogen3:
-    internal: true
-    cmds:
-      - task: kernel:test:race:shard
-        vars: {SHARD: dtogen3}
 
   test:_race-shard-kernel:
     internal: true

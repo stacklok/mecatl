@@ -117,6 +117,7 @@ func TestMutableCloneSelectedContextChild(t *testing.T) {
 `
 
 func TestViewMutableCloneSelection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, emit, roots, declaration string
 		want                           bool
@@ -130,6 +131,7 @@ func TestViewMutableCloneSelection(t *testing.T) {
 		{"explicit override", "clone", "Record", "//dtogen:override Clone\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			cfg := viewFixture(t, "view")
 			cfg.Types = []string{"RecordView"}
 			module := filepath.Dir(cfg.Dir)
@@ -172,6 +174,7 @@ func TestCapability(t *testing.T){
 }
 
 func TestViewMutableCloneInspectionOnlyLocal(t *testing.T) {
+	t.Parallel()
 	cfg := viewFixture(t, "view")
 	if err := Generate(context.Background(), cfg); err != nil {
 		t.Fatal(err)
@@ -188,13 +191,15 @@ func TestInspectionOnly(t *testing.T) {
 }
 
 func TestViewMutableCloneCollisions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, field, method string }{
 		{"value method", "", "func(RecordView) MutableClone() data.Record { return data.Record{} }"},
 		{"pointer method", "", "func(*RecordView) MutableClone() data.Record { return data.Record{} }"},
 		{"untagged DTO field", "; MutableClone string", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := viewFixture(t, "view")
+			t.Parallel()
+			cfg := viewStubFixture(t, "view")
 			cfg.Types = []string{"RecordView"}
 			dir := filepath.Join(filepath.Dir(cfg.Dir), "data")
 			writeFixture(t, filepath.Join(dir, "data.go"), "//go:generate go -C ../.. run "+generatorCommand+" -dir kernel/data -types Record -emit clone -out zz_data_generated.go\npackage data\ntype Record struct{Data []byte"+tc.field+"}\n")

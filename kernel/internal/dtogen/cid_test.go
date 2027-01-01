@@ -9,6 +9,7 @@ import (
 )
 
 func TestCIDSchemaRejections(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ name, source, reason string }{
 		{"wrong length", "type Record struct { binary [35]byte `cbor:\",cid\"` }", "cid requires [36]byte"},
 		{"slice", "type Record struct { binary []byte `cbor:\",cid\"` }", "cid requires [36]byte"},
@@ -19,7 +20,8 @@ func TestCIDSchemaRejections(t *testing.T) {
 		{"two representations", "type Record struct { A [36]byte `cbor:\",cid\"`; B string `cbor:\",value\"` }", "exactly one representation"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := executableFixture(t, tt.source)
+			t.Parallel()
+			cfg := moduleFixture(t, tt.source)
 			prior := GeneratedMarker + "\nbroken old output"
 			path := filepath.Join(cfg.Dir, cfg.Output)
 			writeFixture(t, path, prior)
@@ -34,6 +36,7 @@ func TestCIDSchemaRejections(t *testing.T) {
 }
 
 func TestCIDIdentityAndCompiledOwner(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 import "github.com/stacklok/mecatl/kernel/contentid"
 //dtogen:validate valid
@@ -83,7 +86,8 @@ func TestCID(t *testing.T){
 }
 
 func TestCIDLookalikePrivateStorageRejected(t *testing.T) {
-	cfg := executableFixture(t, `import "github.com/stacklok/mecatl/kernel/lookalike";type Record struct { V lookalike.CID `+"`cbor:\"-\"`"+` }`)
+	t.Parallel()
+	cfg := moduleFixture(t, `import "github.com/stacklok/mecatl/kernel/lookalike";type Record struct { V lookalike.CID `+"`cbor:\"-\"`"+` }`)
 	writeFixture(t, filepath.Join(filepath.Dir(cfg.Dir), "lookalike/cid.go"), "package lookalike\ntype CID struct { binary [36]byte }\n")
 	if err := Generate(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "owner go:generate declaration") {
 		t.Fatal("unregistered lookalike accepted", err)

@@ -10,6 +10,9 @@ import (
 
 // --- Package-internal caller surface ---
 
+// valueImportPath is the sole primitive owner package.
+const valueImportPath = "github.com/stacklok/mecatl/kernel/value"
+
 // primitiveName is an exact owner allowlist, not a serialization interface opt-in.
 func primitiveName(t types.Type) string {
 	n, ok := types.Unalias(t).(*types.Named)
@@ -134,7 +137,3 @@ func containsPrimitive(t types.Type, seen map[types.Type]bool) bool {
 	}
 	return false
 }
-
-// --- File-private state and helpers ---
-
-const valueImportPath = "github.com/stacklok/mecatl/kernel/value"

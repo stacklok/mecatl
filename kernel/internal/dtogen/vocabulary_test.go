@@ -8,6 +8,7 @@ import (
 )
 
 func TestGenerateReachableVocabulary(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 import "github.com/stacklok/mecatl/kernel/values"
 type Alias = values.Text
@@ -63,6 +64,7 @@ func TestVocabulary(t *testing.T){
 }
 
 func TestImportedInaccessibleNamedTypeRejected(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, "import \"github.com/stacklok/mecatl/kernel/values\";type Record struct { V values.Value `cbor:\"v\"` }")
 	writeFixture(t, filepath.Join(filepath.Dir(cfg.Dir), "values/value.go"), "package values\ntype hidden uint8\ntype Value struct { Bytes []hidden `cbor:\"bytes\"` }")
 	if err := Generate(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "owner go:generate declaration") {
