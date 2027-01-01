@@ -496906,6 +496906,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798838645896,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f66901689d47d9f73375f01a6beebc8cc53ebe2c",
+          "message": "chore(skills): support worktree-isolated and uncommitted handoff in panel-review (#3511)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-01T13:51:29-08:00",
+          "tree_id": "87a89dd4990cdf6a2261d79f34eb543046065372",
+          "url": "https://github.com/stacklok/mecatl/commit/f66901689d47d9f73375f01a6beebc8cc53ebe2c"
+        },
+        "date": 1798841050106,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -715505,6 +715539,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798841043820,
+  "lastUpdate": 1798841051104,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
