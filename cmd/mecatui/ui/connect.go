@@ -65,6 +65,7 @@ type connectState struct {
 	err                           string
 	reason                        client.AuthReason
 	failedTarget, resumeSessionID string
+	loginCommand                  string
 	targets                       []ConnectTarget
 	unavailable                   []string
 	items                         []bounded.ListItem
@@ -123,7 +124,7 @@ func (m Model) openConnect() (tea.Model, tea.Cmd) {
 
 func (m *Model) installConnect(err string, reason client.AuthReason, target, resume string) *connectState {
 	m.closeModal()
-	s := &connectState{deps: m.surfaceDeps(), lister: m.deps.Connect, err: err, reason: reason, failedTarget: target, resumeSessionID: resume, loading: true, compact: true}
+	s := &connectState{deps: m.surfaceDeps(), lister: m.deps.Connect, err: err, reason: reason, failedTarget: target, resumeSessionID: resume, loginCommand: m.deps.ConnectLoginCommand, loading: true, compact: true}
 	m.modal = s
 	m.prompt.Blur()
 	return s
@@ -440,7 +441,7 @@ func (s *connectState) navigationLines(width int) []string {
 func (s *connectState) modalMaxOuterWidth() int {
 	frame := s.deps.theme.Style("askCard").GetHorizontalFrameSize()
 	width := ansi.StringWidth("Connect to remote")
-	texts := []string{s.err, connectAuthHint(s.reason, s.failedTarget)}
+	texts := []string{s.err, connectAuthHint(s.reason, s.failedTarget, s.loginCommand)}
 	controls, _ := s.footerControls(128, RetryAfterCleanup)
 	for _, line := range append(controls, s.navigationLines(128)...) {
 		width = max(width, ansi.StringWidth(line))
@@ -484,7 +485,7 @@ func (s *connectState) renderPicker(title []string, width, height int, offer [2]
 	if s.err != "" {
 		prefix = append(prefix, skillsTextLines(th.Style("warning"), connectDisplay(s.err), width)...)
 	}
-	if hint := connectAuthHint(s.reason, s.failedTarget); hint != "" && !s.listFailed {
+	if hint := connectAuthHint(s.reason, s.failedTarget, s.loginCommand); hint != "" && !s.listFailed {
 		prefix = append(prefix, skillsTextLines(th.Style("muted"), connectDisplay(hint), width)...)
 	}
 	for _, text := range s.unavailable {
@@ -606,12 +607,15 @@ func (s *connectState) appendInventoryRows(lines, state []string, width, rows in
 	return append(lines, body...)
 }
 
-func connectAuthHint(reason client.AuthReason, target string) string {
+func connectAuthHint(reason client.AuthReason, target, loginCommand string) string {
+	if loginCommand == "" {
+		loginCommand = "mecatui login"
+	}
 	if reason == client.AuthNotEnrolled && target != "" {
-		return "The server requires caller authentication. Use --auth-token, or, if this server supports OIDC enrollment, run mecatui login " + terminaltext.Sanitize(target) + "."
+		return "The server requires caller authentication. Use --auth-token, or, if this server supports OIDC enrollment, run " + terminaltext.Sanitize(loginCommand) + " " + terminaltext.Sanitize(target) + "."
 	}
 	if reason == client.AuthAnonymousRejected && target != "" {
-		return "The server rejected --anonymous because it requires caller authentication. Retry without --anonymous to use saved OIDC, use --auth-token, or, if supported, run mecatui login " + terminaltext.Sanitize(target) + "."
+		return "The server rejected --anonymous because it requires caller authentication. Retry without --anonymous to use saved OIDC, use --auth-token, or, if supported, run " + terminaltext.Sanitize(loginCommand) + " " + terminaltext.Sanitize(target) + "."
 	}
 	switch reason {
 	case client.AuthNotEnrolled:

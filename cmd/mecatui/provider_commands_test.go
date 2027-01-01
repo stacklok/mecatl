@@ -39,7 +39,7 @@ func TestProviderFieldReaderRetainsBufferedLines(t *testing.T) {
 func TestProviderCommandsOIDCLoginPreparesAbsentPrivateRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing", "oidc")
 	definition := providerOIDCTestDefinition(root)
-	commands := newProviderCommands()
+	commands := newProviderCommands(defaultOSProfilePaths())
 	commands.backend.loadCredentials = providerCredentialConfigLoader(providerCredentialConfig{definitions: permconfig.ProviderDefinitions{"custom": definition}})
 	opened := false
 	commands.backend.openOIDCRuntime = func(context.Context, permconfig.ProviderDefinition, bool, io.Writer) (nativeEndpointRuntime, error) {
@@ -60,7 +60,7 @@ func TestProviderCommandsOIDCLoginPreparesAbsentPrivateRoot(t *testing.T) {
 
 func TestProviderCommandsPassiveOIDCStatusDoesNotCreateRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing", "oidc")
-	commands := newProviderCommands()
+	commands := newProviderCommands(defaultOSProfilePaths())
 	commands.backend.openOIDCRuntime = func(context.Context, permconfig.ProviderDefinition, bool, io.Writer) (nativeEndpointRuntime, error) {
 		return &statusProviderOIDCRuntime{}, nil
 	}

@@ -19,14 +19,13 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
-// withTrustEnv swaps the package-level trustEnv for the duration of a test (so the
-// declarative-trust read runs against a faked XDG/home — never the developer's
-// real ~/.config) and restores it on cleanup.
+// withTrustEnv points the process $XDG_CONFIG_HOME at env's config base for the
+// duration of a test, so a Config without permConfigEnv (configResolveEnv's
+// xdgconfig.OSEnv default) reads trust from that temp dir — never the developer's
+// real ~/.config. t.Setenv also forbids t.Parallel.
 func withTrustEnv(t *testing.T, env xdgconfig.ResolveEnv) {
 	t.Helper()
-	prev := trustEnv
-	trustEnv = env
-	t.Cleanup(func() { trustEnv = prev })
+	t.Setenv("XDG_CONFIG_HOME", env.Getenv("XDG_CONFIG_HOME"))
 }
 
 // isolateUserConfig points the real-env user-config resolution (xdgconfig.OSEnv)
@@ -59,25 +58,21 @@ func isolatedPermConfigEnv(t *testing.T) *xdgconfig.ResolveEnv {
 	}
 }
 
-// trustSettingsEnv returns an injected env whose user-global settings.yaml returns
-// the given bytes, with $XDG_CONFIG_HOME pointed at configDir.
-func trustSettingsEnv(configDir string, settings []byte) xdgconfig.ResolveEnv {
-	want := filepath.Join(configDir, "mecatl", "settings.yaml")
-	return xdgconfig.ResolveEnv{
-		Getenv: func(k string) string {
-			if k == "XDG_CONFIG_HOME" {
-				return configDir
-			}
-			return ""
-		},
-		UserHomeDir: func() (string, error) { return "", errors.New("no home") },
-		ReadFile: func(p string) ([]byte, error) {
-			if p == want && settings != nil {
-				return settings, nil
-			}
-			return nil, errors.New("not found")
-		},
+// trustSettingsEnv writes settings (when non-nil) as configDir's user-global
+// mecatl/settings.yaml and returns an env with $XDG_CONFIG_HOME pointed at
+// configDir that reads it from disk.
+func trustSettingsEnv(t *testing.T, configDir string, settings []byte) xdgconfig.ResolveEnv {
+	t.Helper()
+	if settings != nil {
+		dir := filepath.Join(configDir, "mecatl")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.yaml"), settings, 0o600); err != nil {
+			t.Fatalf("write settings.yaml: %v", err)
+		}
 	}
+	return realConfigTrustEnv(configDir)
 }
 
 // realWS creates a real workspace dir and returns its realpath.
@@ -97,7 +92,7 @@ func realWS(t *testing.T) string {
 // TestResolveTrustFlagWins asserts --trust-project ⇒ Trusted, Source=flag,
 // regardless of (and without consulting) the declarative list.
 func TestResolveTrustFlagWins(t *testing.T) {
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil)) // no declarations
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil)) // no declarations
 	d := resolveTrust(Config{Workspace: realWS(t), TrustProject: true})
 	if !d.Trusted || d.Source != TrustFlag {
 		t.Fatalf("resolveTrust(--trust-project) = %+v, want Trusted with Source=flag", d)
@@ -113,7 +108,7 @@ func TestResolveTrustDeclared(t *testing.T) {
 	ws := realWS(t)
 	cfg := t.TempDir()
 	settings := []byte("trustedWorkspaces:\n  - " + ws + "\n")
-	withTrustEnv(t, trustSettingsEnv(cfg, settings))
+	withTrustEnv(t, trustSettingsEnv(t, cfg, settings))
 
 	d := resolveTrust(Config{Workspace: ws}) // no --trust-project
 	if !d.Trusted || d.Source != TrustDeclared {
@@ -127,7 +122,7 @@ func TestResolveTrustNone(t *testing.T) {
 	cfg := t.TempDir()
 	// Declare a DIFFERENT path.
 	settings := []byte("trustedWorkspaces:\n  - " + filepath.Dir(ws) + "\n")
-	withTrustEnv(t, trustSettingsEnv(cfg, settings))
+	withTrustEnv(t, trustSettingsEnv(t, cfg, settings))
 
 	d := resolveTrust(Config{Workspace: ws})
 	if d.Trusted || d.Source != TrustNone {
@@ -142,7 +137,7 @@ func TestResolveTrustFlagWinsSourceOverDeclared(t *testing.T) {
 	ws := realWS(t)
 	cfg := t.TempDir()
 	settings := []byte("trustedWorkspaces:\n  - " + ws + "\n")
-	withTrustEnv(t, trustSettingsEnv(cfg, settings))
+	withTrustEnv(t, trustSettingsEnv(t, cfg, settings))
 
 	d := resolveTrust(Config{Workspace: ws, TrustProject: true})
 	if !d.Trusted || d.Source != TrustFlag {
@@ -157,14 +152,14 @@ func TestResolveTrustMalformedEntryFailSafe(t *testing.T) {
 	cfg := t.TempDir()
 
 	// Unparseable ⇒ untrusted (fail-safe).
-	withTrustEnv(t, trustSettingsEnv(cfg, []byte("trustedWorkspaces: [unterminated\n : :")))
+	withTrustEnv(t, trustSettingsEnv(t, cfg, []byte("trustedWorkspaces: [unterminated\n : :")))
 	if d := resolveTrust(Config{Workspace: ws}); d.Trusted {
 		t.Fatalf("unparseable settings.yaml granted trust: %+v", d)
 	}
 
 	// Bad entry first, valid entry second ⇒ still trusted (declared).
 	settings := []byte("trustedWorkspaces:\n  - /nonexistent/does/not/resolve\n  - " + ws + "\n")
-	withTrustEnv(t, trustSettingsEnv(cfg, settings))
+	withTrustEnv(t, trustSettingsEnv(t, cfg, settings))
 	if d := resolveTrust(Config{Workspace: ws}); !d.Trusted || d.Source != TrustDeclared {
 		t.Fatalf("bad entry suppressed a valid declaration: %+v", d)
 	}
@@ -173,7 +168,7 @@ func TestResolveTrustMalformedEntryFailSafe(t *testing.T) {
 // TestResolveTrustEmptyWorkspaceNoDeclared asserts an empty workspace is never
 // declared-trusted (only the flag can trust an empty-workspace run).
 func TestResolveTrustEmptyWorkspaceNoDeclared(t *testing.T) {
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), []byte("trustedWorkspaces:\n  - /x\n")))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), []byte("trustedWorkspaces:\n  - /x\n")))
 	if d := resolveTrust(Config{Workspace: ""}); d.Trusted {
 		t.Fatalf("empty workspace declared-trusted: %+v", d)
 	}
@@ -190,7 +185,7 @@ func TestDeclaredTrustFeedsSoulGate(t *testing.T) {
 
 	cfgDir := t.TempDir()
 	settings := []byte("trustedWorkspaces:\n  - " + ws + "\n")
-	withTrustEnv(t, trustSettingsEnv(cfgDir, settings))
+	withTrustEnv(t, trustSettingsEnv(t, cfgDir, settings))
 
 	cfg := Config{Workspace: ws} // NO --trust-project
 	d := resolveTrust(cfg)
@@ -216,7 +211,7 @@ func TestNonDeclaredDropsSoul(t *testing.T) {
 	writeProjectSoul(t, ws, "You are a project persona.")
 	xdg := t.TempDir()
 	fakeSoulEnv(t, xdg)
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil)) // no declarations
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil)) // no declarations
 
 	cfg := Config{Workspace: ws}
 	cfg.TrustProject = resolveTrust(cfg).Trusted // false
@@ -238,7 +233,7 @@ func TestNonDeclaredDropsSoul(t *testing.T) {
 // from, so neither source can be a Deny-overriding back door.
 func TestResolveTrustMonotonicPositiveDenyHonoured(t *testing.T) {
 	// The permconfig.New{Conventional:true} below reads the CONVENTIONAL user-global
-	// settings.yaml via xdgconfig.OSEnv (separate from the trustEnv seam above) —
+	// settings.yaml via xdgconfig.OSEnv —
 	// isolate it or the developer's real ~/.config allow rules leak into the fold.
 	isolateUserConfig(t)
 	cases := []struct {
@@ -254,7 +249,7 @@ func TestResolveTrustMonotonicPositiveDenyHonoured(t *testing.T) {
 			setup: func(t *testing.T, ws string) Config {
 				t.Helper()
 				cfgDir := t.TempDir()
-				withTrustEnv(t, trustSettingsEnv(cfgDir, []byte("trustedWorkspaces:\n  - "+ws+"\n")))
+				withTrustEnv(t, trustSettingsEnv(t, cfgDir, []byte("trustedWorkspaces:\n  - "+ws+"\n")))
 				return Config{Workspace: ws} // NO --trust-project
 			},
 		},
@@ -263,7 +258,7 @@ func TestResolveTrustMonotonicPositiveDenyHonoured(t *testing.T) {
 			wantSource: TrustFlag,
 			setup: func(t *testing.T, ws string) Config {
 				t.Helper()
-				withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil)) // no declarations
+				withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil)) // no declarations
 				return Config{Workspace: ws, TrustProject: true}
 			},
 		},
@@ -593,7 +588,7 @@ func TestResolveTrustExportedDelegates(t *testing.T) {
 	ws := realWS(t)
 	cfg := t.TempDir()
 	settings := []byte("trustedWorkspaces:\n  - " + ws + "\n")
-	withTrustEnv(t, trustSettingsEnv(cfg, settings))
+	withTrustEnv(t, trustSettingsEnv(t, cfg, settings))
 
 	got := ResolveTrust(Config{Workspace: ws})
 	want := resolveTrust(Config{Workspace: ws})
@@ -608,7 +603,7 @@ func TestResolveTrustExportedDelegates(t *testing.T) {
 // TestHasProjectAuthorityComposition asserts the composition wrapper detects a
 // project soul and skips an empty workspace.
 func TestHasProjectAuthorityComposition(t *testing.T) {
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 	if HasProjectAuthority(Config{Workspace: ""}) {
 		t.Fatal("empty workspace reported authority")
 	}
@@ -625,7 +620,7 @@ func TestHasProjectAuthorityComposition(t *testing.T) {
 // can't silently diverge: it covers each authority member type (soul / agent /
 // command / skill / .mecatl allow-rule / .claude allow-rule) and the two
 // NOT-authority cases (deny-only, empty-allow). It writes to a real workspace (the
-// probe walks the real tree); trustEnv is faked only so no real ~/.config is read.
+// probe walks the real tree); user config is faked only so no real ~/.config is read.
 func TestHasProjectAuthorityCompositionPerType(t *testing.T) {
 	cases := []struct {
 		name string
@@ -644,7 +639,7 @@ func TestHasProjectAuthorityCompositionPerType(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+			withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 			ws := realWS(t)
 			p := filepath.Join(ws, tc.rel)
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

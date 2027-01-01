@@ -15,7 +15,6 @@ import (
 
 	"github.com/stacklok/mecatl/internal/adapter/authfile"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
 const (
@@ -24,10 +23,6 @@ const (
 	providerAuthNone    = "none"
 	providerRollbackMax = 5 * time.Second
 )
-
-func defaultProviderSettingsPath() string {
-	return filepath.Join(xdgconfig.UserConfigDir(xdgconfig.OSEnv), permconfig.UserSettingsRelPath)
-}
 
 func readProviderFieldFromTerminal(ctx context.Context, prompt string) (string, error) {
 	return readProviderField(ctx, bufio.NewReader(os.Stdin), prompt)
@@ -61,7 +56,7 @@ func (c providerCommands) runAdd(ctx context.Context, res invocationResolution, 
 		return fmt.Errorf("providers add: inspect configured providers: %w", err)
 	}
 	if _, exists := inspection.definitions[res.providerName]; exists {
-		return fmt.Errorf("providers add: provider %q is already configured; use `mecatui providers login %s` to replace its credential", res.providerName, res.providerName)
+		return fmt.Errorf("providers add: provider %q is already configured; use `%s` to replace its credential", res.providerName, c.paths.ProvidersCommand("login "+res.providerName))
 	}
 	definition, err := c.collectDefinition(ctx)
 	if err != nil {
@@ -71,7 +66,7 @@ func (c providerCommands) runAdd(ctx context.Context, res invocationResolution, 
 		return fmt.Errorf("providers add: collect definition: %w", err)
 	}
 
-	store := defaultProviderOIDCCredentialStore(definition)
+	store := defaultProviderOIDCCredentialStore(c.paths, definition)
 	state, err := c.backend.updateProviderMap(ctx, c.backend.settingsPath(), permconfig.ProviderMapUpdate{
 		Provider:                          res.providerName,
 		Definition:                        &definition,
@@ -93,7 +88,7 @@ func (c providerCommands) runAdd(ctx context.Context, res invocationResolution, 
 		if definition.Auth.Method == providerAuthNone {
 			_, err = fmt.Fprintf(stdout, "Provider definition saved for %q\n", res.providerName)
 		} else {
-			_, err = fmt.Fprintf(stdout, "Provider definition saved for %q\nNext login command: mecatui providers login %s\n", res.providerName, res.providerName)
+			_, err = fmt.Fprintf(stdout, "Provider definition saved for %q\nNext login command: %s\n", res.providerName, c.paths.ProvidersCommand("login "+res.providerName))
 		}
 		return err
 	}
@@ -192,16 +187,18 @@ func (c providerCommands) readChoice(ctx context.Context, label string, choices 
 	return choices[index-1], nil
 }
 
-func defaultProviderOIDCCredentialStore(definition permconfig.ProviderDefinition) *permconfig.OIDCCredentialStore {
+// defaultProviderOIDCCredentialStore places OIDC state in the profile's
+// provider-oidc directory; a relative (or unresolvable) base fails safe to none.
+func defaultProviderOIDCCredentialStore(paths profilePaths, definition permconfig.ProviderDefinition) *permconfig.OIDCCredentialStore {
 	if definition.Auth.Method != providerAuthOIDC {
 		return nil
 	}
-	base := xdgconfig.UserStateDir(xdgconfig.OSEnv)
-	if !filepath.IsAbs(base) {
+	home := paths.ProviderOIDCDir()
+	if !filepath.IsAbs(home) {
 		return nil
 	}
 	return &permconfig.OIDCCredentialStore{
-		Home: filepath.Join(base, "mecatl", "provider-oidc"),
+		Home: home,
 		Key:  permconfig.NativeCredentialKey{Source: "keyring"},
 	}
 }

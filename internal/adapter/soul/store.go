@@ -50,10 +50,9 @@ import (
 // fragment), not truncated: a half-truncated persona is worse than none.
 const DefaultMaxBytes = soulbody.DefaultMaxBytes
 
-// soulSubpath is the conventional soul file relative to the XDG config base, i.e.
-// <config>/mecatl/soul.md (fallback ~/.config/mecatl/soul.md). Mirrors
-// permconfig.userSubdirMecatl / skills.userSubdirMecatl path conventions.
-const soulSubpath = "mecatl/soul.md"
+// SoulFileName is the leaf name of the user soul file inside the mecatl config
+// directory (xdgconfig.AppConfigDir), i.e. <config>/mecatl/soul.md by default.
+const SoulFileName = "soul.md"
 
 // readFunc opens a soul file for a bounded read and returns its content limited to
 // at most limit bytes (the caller passes MaxBytes+1 to detect an over-cap file
@@ -145,8 +144,8 @@ func (s *Store) resolvePath() string {
 	if s.path != "" {
 		return s.path
 	}
-	if base := xdgconfig.UserConfigDir(s.env); base != "" {
-		return filepath.Join(base, soulSubpath)
+	if dir := xdgconfig.AppConfigDir(s.env); dir != "" {
+		return filepath.Join(dir, SoulFileName)
 	}
 	return ""
 }

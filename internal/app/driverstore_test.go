@@ -309,7 +309,7 @@ func TestValidateDriverConfigRejectsDefaultUserModelDirectoryCollisions(t *testi
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("HOME", "")
-	defaultDir := filepath.Join(xdg, userModelSubdir)
+	defaultDir := filepath.Join(xdg, "mecatl", userModelSubdir)
 	if err := os.MkdirAll(defaultDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1458,5 +1459,207 @@ func TestUsageErrorTrailerMarkers(t *testing.T) {
 func TestUnknownCommandErrorIsConcise(t *testing.T) {
 	if got, want := unknownCommandError("local").Error(), `unknown command "local"`; got != want {
 		t.Errorf("unknown-command error = %q, want %q", got, want)
+	}
+}
+
+// --- Profile selector grammar ----------------------------------------------
+
+func TestResolveInvocationLeadingProfileDispatch(t *testing.T) {
+	work := profileSelection{Profile: "work", ProfileSet: true}
+	dirs := profileSelection{ConfigDir: "/c", StateDir: "/s", DataDir: "/d", ConfigDirSet: true, StateDirSet: true, DataDirSet: true}
+	for _, tc := range []struct {
+		name          string
+		argv          []string
+		sel           profileSelection
+		mode          transportMode
+		address       string
+		browse        bool
+		debugTarget   string
+		providerName  string
+		action        string
+		remaining     []string
+		wantHelpIndex bool
+	}{
+		{name: "bare", argv: []string{"mecatui", "--profile", "work"}, sel: work, mode: modeLocal},
+		{name: "equals form", argv: []string{"mecatui", "--profile=work"}, sel: work, mode: modeLocal},
+		{name: "single dash", argv: []string{"mecatui", "-profile", "work"}, sel: work, mode: modeLocal},
+		{name: "providers setup", argv: []string{"mecatui", "--profile", "work", "providers", "setup"}, sel: work, mode: modeProviderSetup, action: providerActionSetup},
+		{name: "providers bare", argv: []string{"mecatui", "--profile", "work", "providers"}, sel: work, mode: modeProviderStatus, action: providerActionStatus},
+		{name: "providers login", argv: []string{"mecatui", "--profile", "work", "providers", "login", "p"}, sel: work, mode: modeProviderCredential, action: providerActionLogin, providerName: "p"},
+		{name: "login", argv: []string{"mecatui", "--profile", "work", "login", "gw.example:443"}, sel: work, mode: modeRemoteLogin, address: "gw.example:443"},
+		{name: "logout", argv: []string{"mecatui", "--profile", "work", "logout", "gw.example:443"}, sel: work, mode: modeRemoteLogout, address: "gw.example:443"},
+		{name: "connect", argv: []string{"mecatui", "--profile", "work", "connect", "h:1"}, sel: work, mode: modeConnect, address: "h:1"},
+		{name: "connect sessions", argv: []string{"mecatui", "--profile", "work", "connect", "h:1", "sessions"}, sel: work, mode: modeConnect, address: "h:1", browse: true},
+		{name: "sessions", argv: []string{"mecatui", "--profile", "work", "sessions"}, sel: work, mode: modeLocal, browse: true},
+		{name: "debug", argv: []string{"mecatui", "--profile", "work", "debug", "abc"}, sel: work, mode: modeLocal, debugTarget: "abc"},
+		{name: "connect debug", argv: []string{"mecatui", "--profile", "work", "connect", "h:1", "debug", "abc"}, sel: work, mode: modeConnect, address: "h:1", debugTarget: "abc"},
+		{name: "dir triple", argv: []string{"mecatui", "--config-dir", "/c", "--state-dir=/s", "--data-dir", "/d", "sessions"}, sel: dirs, mode: modeLocal, browse: true},
+		{name: "then local flag", argv: []string{"mecatui", "--profile", "work", "--mock"}, sel: work, mode: modeLocal, remaining: []string{"--mock"}},
+		{name: "local flag then profile is trailing", argv: []string{"mecatui", "--mock", "--profile", "work"}, mode: modeLocal, remaining: []string{"--mock", "--profile", "work"}},
+		{name: "help flag", argv: []string{"mecatui", "--profile", "work", "--help"}, sel: work, wantHelpIndex: true},
+		{name: "short help flag", argv: []string{"mecatui", "--profile", "work", "-h"}, sel: work, wantHelpIndex: true},
+		{name: "help command", argv: []string{"mecatui", "--profile", "work", "help"}, sel: work, wantHelpIndex: true},
+		{name: "help COMMAND", argv: []string{"mecatui", "--profile", "work", "help", "providers"}, sel: work, mode: modeProviderStatus, remaining: []string{"--help"}},
+		{name: "command help", argv: []string{"mecatui", "--profile", "work", "sessions", "--help"}, sel: work, mode: modeLocal, browse: true, remaining: []string{"--help"}},
+		{name: "stops at --", argv: []string{"mecatui", "--profile", "work", "--", "--profile", "x"}, sel: work, mode: modeLocal, remaining: []string{"--", "--profile", "x"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := resolveInvocation(tc.argv)
+			if res.err != nil {
+				t.Fatalf("err = %v", res.err)
+			}
+			if res.profile != tc.sel {
+				t.Errorf("profile = %+v, want %+v", res.profile, tc.sel)
+			}
+			if res.helpIndex != tc.wantHelpIndex {
+				t.Errorf("helpIndex = %v, want %v", res.helpIndex, tc.wantHelpIndex)
+			}
+			if tc.wantHelpIndex {
+				return
+			}
+			if res.mode != tc.mode || res.address != tc.address || res.browseSessions != tc.browse ||
+				res.debugTarget != tc.debugTarget || res.providerName != tc.providerName || res.providerAction != tc.action {
+				t.Errorf("resolution = %+v", res)
+			}
+			if strings.Join(res.remaining, "\x00") != strings.Join(tc.remaining, "\x00") {
+				t.Errorf("remaining = %q, want %q", res.remaining, tc.remaining)
+			}
+		})
+	}
+}
+
+func TestResolveInvocationLeadingProfileErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{"missing value", []string{"mecatui", "--profile"}, "--profile requires a value"},
+		{"missing value before command", []string{"mecatui", "--config-dir"}, "--config-dir requires a value"},
+		{"repeated profile", []string{"mecatui", "--profile", "a", "--profile", "b"}, "--profile"},
+		{"repeated dir", []string{"mecatui", "--config-dir", "/a", "--config-dir=/b", "sessions"}, "--config-dir"},
+		{"profile with dir", []string{"mecatui", "--profile", "a", "--config-dir", "/x"}, "--profile"},
+		{"dir with profile", []string{"mecatui", "--state-dir", "/x", "--profile", "a", "sessions"}, "--profile"},
+		{"unknown command after selector", []string{"mecatui", "--profile", "a", "loal"}, "unknown command"},
+		{"login still needs address", []string{"mecatui", "--profile", "a", "login"}, "missing ADDRESS"},
+		{"connect still needs address", []string{"mecatui", "--profile", "a", "connect"}, "missing ADDRESS"},
+		{"login middle selector still needs address", []string{"mecatui", "login", "--profile", "a"}, "missing ADDRESS"},
+		{"logout middle selector still needs address", []string{"mecatui", "logout", "--profile", "a"}, "missing ADDRESS"},
+		{"connect middle selector still needs address", []string{"mecatui", "connect", "--profile", "a"}, "missing ADDRESS"},
+		{"debug middle selector still needs target", []string{"mecatui", "debug", "--profile", "a"}, "debug requires TARGET"},
+		{"providers duplicate leading and trailing selector", []string{"mecatui", "--profile", "a", "providers", "status", "--profile", "b"}, "--profile"},
+		{"providers duplicate trailing selectors", []string{"mecatui", "providers", "status", "--profile", "a", "--profile=b"}, "--profile"},
+		{"providers mixed trailing profile and dir", []string{"mecatui", "providers", "setup", "--profile", "a", "--config-dir", "/c"}, "--profile"},
+		{"providers trailing selector missing value", []string{"mecatui", "providers", "setup", "--profile"}, "--profile requires a value"},
+		{"providers set-default rejects flag-like model", []string{"mecatui", "providers", "set-default", "openai", "-x"}, "providers: usage"},
+		{"providers stops extracting after --", []string{"mecatui", "providers", "set-default", "openai", "--", "--profile", "work"}, "providers: usage"},
+		{"login duplicate leading and middle selector", []string{"mecatui", "--profile", "a", "login", "--profile", "b", "gw:443"}, "--profile"},
+		{"connect duplicate middle and debug selector", []string{"mecatui", "connect", "--profile", "a", "gw:443", "debug", "--profile", "b", "sess-1"}, "--profile"},
+		{"help rejects extra operands", []string{"mecatui", "--profile", "a", "--help", "x"}, "help does not accept additional operands"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := resolveInvocation(tc.argv)
+			if res.err == nil {
+				t.Fatalf("accepted: %+v", res)
+			}
+			if !strings.Contains(res.err.Error(), tc.want) {
+				t.Errorf("err = %q, want %q", res.err, tc.want)
+			}
+		})
+	}
+}
+
+// Profile selectors placed after subcommands are accepted uniformly: providers
+// extracts them directly (it has no value-taking flags), middle selectors before
+// ADDRESS/TARGET are peeled, and login/logout forward trailing flags to their FlagSet.
+func TestResolveInvocationTrailingAndMiddleProfileSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		argv     []string
+		wantMode transportMode
+		wantProf string
+		wantAddr string
+		wantProv string
+		wantRem  []string
+	}{
+		{"providers bare trailing", []string{"mecatui", "providers", "--profile", "work"}, modeProviderStatus, "work", "", "", nil},
+		{"providers setup trailing", []string{"mecatui", "providers", "setup", "--profile", "work"}, modeProviderSetup, "work", "", "", nil},
+		{"providers middle before action", []string{"mecatui", "providers", "--profile", "work", "setup", "openai"}, modeProviderSetup, "work", "", "openai", nil},
+		{"providers set-default trailing equals", []string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, modeProviderSetDefault, "work", "", "openai", []string{}},
+		{"providers set-default model then trailing", []string{"mecatui", "providers", "set-default", "openai", "gpt-5", "--profile", "work"}, modeProviderSetDefault, "work", "", "openai", []string{"gpt-5"}},
+		{"providers add with bool and trailing", []string{"mecatui", "providers", "add", "corp", "--no-login", "--profile", "work"}, modeProviderAdd, "work", "", "corp", []string{"--no-login"}},
+		{"providers login with middle and bool", []string{"mecatui", "providers", "login", "corp", "--profile", "work", "--no-browser"}, modeProviderCredential, "work", "", "corp", []string{"--no-browser"}},
+		{"login middle before address", []string{"mecatui", "login", "--profile", "work", "gw:443"}, modeRemoteLogin, "work", "gw:443", "", []string{}},
+		{"login trailing forwarded to FlagSet", []string{"mecatui", "login", "gw:443", "--no-browser", "--profile=work"}, modeRemoteLogin, "", "gw:443", "", []string{"--no-browser", "--profile=work"}},
+		{"logout middle before address", []string{"mecatui", "logout", "--profile", "work", "gw:443"}, modeRemoteLogout, "work", "gw:443", "", []string{}},
+		{"logout trailing forwarded to FlagSet", []string{"mecatui", "logout", "gw:443", "--profile", "work"}, modeRemoteLogout, "", "gw:443", "", []string{"--profile", "work"}},
+		{"connect middle before address", []string{"mecatui", "connect", "--profile", "work", "gw:443"}, modeConnect, "work", "gw:443", "", []string{}},
+		{"debug middle before target", []string{"mecatui", "debug", "--profile", "work", "sess-1"}, modeLocal, "work", "", "", []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := resolveInvocation(tc.argv)
+			if res.err != nil {
+				t.Fatalf("unexpected error: %v", res.err)
+			}
+			if res.mode != tc.wantMode || res.profile.Profile != tc.wantProf || res.address != tc.wantAddr || res.providerName != tc.wantProv {
+				t.Fatalf("got %+v, want mode=%q prof=%q addr=%q prov=%q", res, tc.wantMode, tc.wantProf, tc.wantAddr, tc.wantProv)
+			}
+			if tc.wantRem != nil && !slices.Equal(res.remaining, tc.wantRem) {
+				t.Errorf("remaining = %q, want %q", res.remaining, tc.wantRem)
+			}
+		})
+	}
+	// Tokens after `--` remain untouched for login's FlagSet.
+	if res := resolveInvocation([]string{"mecatui", "login", "gw:443", "--", "--profile", "work"}); res.err != nil || res.profile.any() {
+		t.Fatalf("after `--`: resolution = %+v", res)
+	}
+	// Custom directory triple works as trailing flags on providers.
+	res := resolveInvocation([]string{"mecatui", "providers", "status", "--config-dir", "/c", "--state-dir", "/s", "--data-dir", "/d"})
+	if res.err != nil || res.profile.ConfigDir != "/c" || res.profile.StateDir != "/s" || res.profile.DataDir != "/d" {
+		t.Fatalf("providers trailing dir triple = %+v", res)
+	}
+}
+
+func TestResolveInvocationProfileDoesNotTouchDisk(t *testing.T) {
+	t.Setenv("MECATL_CONFIG_DIR", "/definitely/not/here")
+	t.Setenv("MECATL_PROFILE", "Not A Valid Name")
+	for _, argv := range [][]string{
+		{"mecatui", "--profile", "work", "--help"},
+		{"mecatui", "--profile", "work", "help", "sessions"},
+		{"mecatui", "--profile", "work", "sessions", "--help"},
+	} {
+		if res := resolveInvocation(argv); res.err != nil {
+			t.Errorf("%v: err = %v", argv, res.err)
+		}
+	}
+}
+
+func TestHelpMetaProfileFlags(t *testing.T) {
+	for _, name := range profileFlagNames {
+		for _, mode := range []transportMode{modeLocal, modeConnect} {
+			if !applicableIn(name, mode) {
+				t.Errorf("--%s must apply in %q mode", name, mode)
+			}
+		}
+		if flagApplicabilityByFlag[name].group != groupProfile {
+			t.Errorf("--%s group = %q", name, flagApplicabilityByFlag[name].group)
+		}
+	}
+	for _, mode := range []transportMode{modeLocal, modeConnect} {
+		args := []string{"--help-all"}
+		out := helpRenderOut(t, mode, args)
+		for _, name := range profileFlagNames {
+			if !hasFlagHeader(out, name) {
+				t.Errorf("%s --help-all missing --%s:\n%s", mode, name, out)
+			}
+		}
+	}
+	if out := helpRenderOut(t, modeLocal, []string{"--help-flags"}); !hasFlagHeader(out, "profile") || !strings.Contains(out, "Profile:") {
+		t.Errorf("common help missing the profile group:\n%s", out)
+	}
+	var top strings.Builder
+	writeTopLevelHelp(&top)
+	if !strings.Contains(top.String(), "--profile NAME") {
+		t.Errorf("top-level help does not mention leading --profile:\n%s", top.String())
 	}
 }

@@ -292,7 +292,7 @@ func TestStartupLineNamesCheckerState(t *testing.T) {
 // headlessCfg is a headless root with no trust source.
 func headlessCfg(t *testing.T, token string, diag port.Diagnostics) Config {
 	t.Helper()
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 	cfg := permissionModeCfg(t, token, diag)
 	cfg.Headless = true
 	return cfg
@@ -301,7 +301,7 @@ func headlessCfg(t *testing.T, token string, diag port.Diagnostics) Config {
 func TestHeadlessTrustTokenRefused(t *testing.T) {
 	// The trust-raising posture (PostureTrusted) on a headless root with no trust
 	// source is refused. Reachable via the deprecated --posture trusted flag.
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 	cfg := Config{
 		Workspace:      t.TempDir(),
 		Model:          "mock",
@@ -326,7 +326,7 @@ func TestHeadlessTrustTokenRefused(t *testing.T) {
 func TestHeadlessTrustTokenAcceptsEveryTrustSource(t *testing.T) {
 	baseHeadlessTrusted := func(t *testing.T) Config {
 		t.Helper()
-		withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+		withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 		return Config{
 			Workspace:      t.TempDir(),
 			Model:          "mock",
@@ -349,7 +349,7 @@ func TestHeadlessTrustTokenAcceptsEveryTrustSource(t *testing.T) {
 	})
 	t.Run("declared trustedWorkspaces", func(t *testing.T) {
 		ws := t.TempDir()
-		withTrustEnv(t, trustSettingsEnv(t.TempDir(), []byte("trustedWorkspaces:\n  - "+ws+"\n")))
+		withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), []byte("trustedWorkspaces:\n  - "+ws+"\n")))
 		cfg := Config{
 			Workspace:      ws,
 			Model:          "mock",
@@ -392,7 +392,7 @@ func TestHeadlessAllowAllStartsWithoutTrust(t *testing.T) {
 }
 
 func TestInteractiveTrustTokenGrantsTrust(t *testing.T) {
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 	rec := slogdiagBuffer(t)
 	built, err := buildIsolated(t, context.Background(), Config{
 		Workspace:      t.TempDir(),
@@ -431,7 +431,7 @@ func TestPermissionModeTokenDerivesNoTrust(t *testing.T) {
 	}
 	for _, token := range PermissionModeNames() {
 		t.Run(token, func(t *testing.T) {
-			withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+			withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 			rec := slogdiagBuffer(t)
 			cfg := permissionModeCfg(t, token, rec.diag)
 			switch token {
@@ -451,7 +451,7 @@ func TestPermissionModeTokenDerivesNoTrust(t *testing.T) {
 			}
 		})
 	}
-	withTrustEnv(t, trustSettingsEnv(t.TempDir(), nil))
+	withTrustEnv(t, trustSettingsEnv(t, t.TempDir(), nil))
 	rec := slogdiagBuffer(t)
 	legacy := Config{Workspace: t.TempDir(), Model: "mock", UseMock: true, NoSoul: true, Posture: PostureYolo, PostureFlagSet: true, GuardrailsDisabled: true, Diagnostics: rec.diag}
 	if !trustOf(t, legacy, rec) {
@@ -648,7 +648,7 @@ func TestPermissionModeIsOperatorTierOnly(t *testing.T) {
 		}
 	})
 	t.Run("user-global tier honoured", func(t *testing.T) {
-		env := trustSettingsEnv(t.TempDir(), []byte("permissionMode: plan\n"))
+		env := trustSettingsEnv(t, t.TempDir(), []byte("permissionMode: plan\n"))
 		withTrustEnv(t, env)
 		cfg := base(t)
 		cfg.PermissionsConventional = true

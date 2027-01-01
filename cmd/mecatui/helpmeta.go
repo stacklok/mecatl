@@ -34,6 +34,7 @@ type flagApplicability struct {
 // Group headings for the progressive common-help renderer.
 const (
 	groupTransport      = "Transport"
+	groupProfile        = "Profile"
 	groupSession        = "Session"
 	groupUI             = "UI"
 	groupProvider       = "Provider"
@@ -65,6 +66,12 @@ var flagApplicabilityByFlag = map[string]flagApplicability{
 	"tls":        {group: groupTransport, common: true, local: false, connect: true},
 	"tls-ca":     {group: groupTransport, common: false, local: false, connect: true},
 	"insecure":   {group: groupTransport, common: false, local: false, connect: true},
+
+	// ── Profile (shared) ──────────────────────────────────────────────────
+	flagProfile:   {group: groupProfile, common: true, local: true, connect: true},
+	flagConfigDir: {group: groupProfile, common: false, local: true, connect: true},
+	flagStateDir:  {group: groupProfile, common: false, local: true, connect: true},
+	flagDataDir:   {group: groupProfile, common: false, local: true, connect: true},
 
 	// ── Session (shared) ──────────────────────────────────────────────────
 	"workspace":     {group: groupSession, common: true, local: true, connect: false},
@@ -183,6 +190,7 @@ var flagApplicabilityByFlag = map[string]flagApplicability{
 // groupOrder is the stable presentation order for groups in common help.
 var groupOrder = []string{
 	groupTransport,
+	groupProfile,
 	groupSession,
 	groupUI,
 	groupProvider,

@@ -16,7 +16,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/llmendpoint"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/internal/cliconfig"
 )
@@ -71,11 +70,11 @@ func (c providerCommands) runStatus(ctx context.Context, res invocationResolutio
 				return writeProviderStatus(stdout, status)
 			}
 		}
-		return fmt.Errorf("unknown provider %q; run `mecatui providers` to inspect configured providers", res.providerName)
+		return fmt.Errorf("unknown provider %q; run `%s` to inspect configured providers", res.providerName, c.paths.ProvidersCommand(""))
 	}
 	statuses := c.statuses(ctx, inspection, false)
 	if len(statuses) == 0 {
-		_, err := fmt.Fprintln(stdout, "No local providers are configured.\n\nRun `mecatui providers setup` to configure a built-in provider, or `mecatui providers add PROVIDER` to add a custom provider.")
+		_, err := fmt.Fprintf(stdout, "No local providers are configured.\n\nRun `%s` to configure a built-in provider, or `%s` to add a custom provider.\n", c.paths.ProvidersCommand("setup"), c.paths.ProvidersCommand("add PROVIDER"))
 		return err
 	}
 	for i, status := range statuses {
@@ -123,7 +122,7 @@ func (c providerCommands) statuses(ctx context.Context, inspection providerInspe
 	if keys.OpenRouter == "" && inspection.sources[providerOpenRouterID] == "OPENAI_API_KEY (environment fallback)" {
 		keys.OpenRouter = keys.OpenAI
 	}
-	statuses := builtinProviderStatuses(keys, inspection.shadowed)
+	statuses := builtinProviderStatuses(keys, inspection.shadowed, c.paths)
 	if !includeUnconfiguredBuiltin {
 		statuses = slices.DeleteFunc(statuses, func(status providerStatus) bool {
 			return status.Class == providerClassBuiltin && !status.Configured && status.Name != inspection.selectedProvider && (status.Name != openAICodexEndpointID || keys.AuthFileWarning == "")
@@ -143,9 +142,9 @@ func (c providerCommands) statuses(ctx context.Context, inspection providerInspe
 			status.Auth, status.Next = c.oidcStatus(ctx, definition)
 			status.Configured = status.Auth == "OIDC enrolled"
 		} else if status.Configured {
-			status.Next = "select a default with `mecatui providers set-default " + id + "`"
+			status.Next = "select a default with `" + c.paths.ProvidersCommand("set-default "+id) + "`"
 		} else if definition.Auth.Method == providerAuthAPIKey {
-			status.Next = "run `mecatui providers login " + id + "`"
+			status.Next = "run `" + c.paths.ProvidersCommand("login "+id) + "`"
 		}
 		statuses = append(statuses, status)
 	}
@@ -153,7 +152,7 @@ func (c providerCommands) statuses(ctx context.Context, inspection providerInspe
 		statuses = append(statuses, toolHiveProviderStatus())
 	}
 	if inspection.selectedProvider != "" && !slices.ContainsFunc(statuses, func(s providerStatus) bool { return s.Name == inspection.selectedProvider }) {
-		statuses = append(statuses, providerStatus{Name: inspection.selectedProvider, Class: "unavailable", Auth: "not configured", Next: "restore this provider or select another with `mecatui providers set-default PROVIDER MODEL`"})
+		statuses = append(statuses, providerStatus{Name: inspection.selectedProvider, Class: "unavailable", Auth: "not configured", Next: "restore this provider or select another with `" + c.paths.ProvidersCommand("set-default PROVIDER MODEL") + "`"})
 	}
 	for i := range statuses {
 		status := &statuses[i]
@@ -198,13 +197,16 @@ func currentToolHiveAvailable() bool {
 }
 
 //nolint:gocyclo // Resolve credentials and their provenance from ordinary local configuration inputs.
-func inspectLocalProviders() (providerInspection, error) {
-	resolver := permconfig.NewWithEnv(permconfig.Options{Conventional: true}, xdgconfig.OSEnv)
+func inspectLocalProviders(paths profilePaths) (providerInspection, error) {
+	env := paths.ResolveEnv()
+	resolver := permconfig.NewWithEnv(permconfig.Options{Conventional: true}, env)
 	definitions, _, err := resolver.OperatorProviders()
 	if err != nil {
 		return providerInspection{}, err
 	}
-	source := cliconfig.NewCredentialSource(nil, cliconfig.ResolvedCredentials{})
+	flags := &cliconfig.ProviderFlags{}
+	flags.SetEnv(env)
+	source := cliconfig.NewCredentialSource(flags, cliconfig.ResolvedCredentials{})
 	credentialStore := resolver.OperatorCredentialStore()
 	if credentialStore != nil && credentialStore.APIKey != nil {
 		source.SetAPIKeyFile(credentialStore.APIKey.File)
@@ -229,7 +231,7 @@ func inspectLocalProviders() (providerInspection, error) {
 	for id := range definitions {
 		known = append(known, id)
 	}
-	file, err := authfile.LoadStrict(path, explicit, xdgconfig.OSEnv, known)
+	file, err := authfile.LoadStrict(path, explicit, env, known)
 	if err != nil {
 		return providerInspection{}, providerCredentialInputError(source)
 	}
@@ -297,18 +299,18 @@ func (c providerCommands) oidcStatus(ctx context.Context, definition permconfig.
 	case llmendpoint.StatusUsable:
 		return "OIDC enrolled", "ready to use"
 	case llmendpoint.StatusNotEnrolled:
-		return "OIDC not enrolled", "run `mecatui providers login " + definition.ID + "`"
+		return "OIDC not enrolled", "run `" + c.paths.ProvidersCommand("login "+definition.ID) + "`"
 	case llmendpoint.StatusExpired:
-		return "OIDC enrollment expired", "run `mecatui providers login " + definition.ID + "`"
+		return "OIDC enrollment expired", "run `" + c.paths.ProvidersCommand("login "+definition.ID) + "`"
 	default:
 		return "OIDC storage unavailable", "check locally managed OIDC enrollment"
 	}
 }
 
-func builtinProviderStatuses(keys cliconfig.ResolvedCredentials, shadowed map[string]bool) []providerStatus {
+func builtinProviderStatuses(keys cliconfig.ResolvedCredentials, shadowed map[string]bool, paths profilePaths) []providerStatus {
 	statuses := make([]providerStatus, 0, len(stockAPIKeyProviders)+1)
 	for _, provider := range stockAPIKeyProviders {
-		statuses = append(statuses, builtinAPIKeyStatus(provider, shadowed[provider.id], keys))
+		statuses = append(statuses, builtinAPIKeyStatus(provider, shadowed[provider.id], keys, paths))
 	}
 	return append(statuses, codexProviderStatus(keys))
 }
@@ -323,12 +325,12 @@ func codexProviderStatus(keys cliconfig.ResolvedCredentials) providerStatus {
 	return providerStatus{Name: openAICodexEndpointID, Class: providerClassBuiltin, AuthMethod: "manual", Configured: keys.HasOpenAICodex(), Auth: auth, DefaultModel: "explicit model selector required", Next: "see manual OpenAI Codex token guidance at https://mecatl.dev/docs/features/choose-models#reuse-a-manual-openai-codex-token; no login, refresh, import, or removal here"}
 }
 
-func builtinAPIKeyStatus(provider stockAPIKeyProvider, shadowed bool, keys cliconfig.ResolvedCredentials) providerStatus {
+func builtinAPIKeyStatus(provider stockAPIKeyProvider, shadowed bool, keys cliconfig.ResolvedCredentials, paths profilePaths) providerStatus {
 	available := provider.credential(keys) != ""
 	return providerStatus{
 		Name: provider.id, Class: providerClassBuiltin, AuthMethod: providerAuthAPIKey,
 		Configured: available, Auth: configuredSource(available, shadowed),
-		DefaultModel: app.BuiltinDefaultModelFor(provider.id), Next: nextForAPIKey(available),
+		DefaultModel: app.BuiltinDefaultModelFor(provider.id), Next: nextForAPIKey(available, paths),
 	}
 }
 
@@ -353,9 +355,9 @@ func configuredSource(ok, shadowed bool) string {
 	return configured(ok)
 }
 
-func nextForAPIKey(configured bool) string {
+func nextForAPIKey(configured bool, paths profilePaths) string {
 	if configured {
-		return "select a default with `mecatui providers set-default PROVIDER MODEL`"
+		return "select a default with `" + paths.ProvidersCommand("set-default PROVIDER MODEL") + "`"
 	}
 	return "configure an API key"
 }

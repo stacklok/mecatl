@@ -36,9 +36,10 @@ const (
 	// it here (loadUserRules), and `mecated config init` WRITES it via this same const
 	// (re-exported through internal/configgen), so the read and write paths can never
 	// resolve different files.
-	UserSettingsRelPath = "mecatl/settings.yaml"
-	// userSubdirMecatl is the historical internal alias for UserSettingsRelPath.
-	userSubdirMecatl = UserSettingsRelPath // joined under <config>/...
+	UserSettingsRelPath = "mecatl/" + SettingsFileName
+	// SettingsFileName is the leaf name of the operator settings file inside the
+	// mecatl config directory (xdgconfig.AppConfigDir).
+	SettingsFileName = "settings.yaml"
 	// userSubdirClaude is the Claude-Code-compatible user-level settings file,
 	// rooted at the home directory (~/.claude/settings.json).
 	userSubdirClaude = ".claude/settings.json"
@@ -969,8 +970,8 @@ func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
 	}
 
 	// User-global YAML under the XDG config dir.
-	if cfgDir := xdgconfig.UserConfigDir(r.env); cfgDir != "" {
-		path := filepath.Join(cfgDir, userSubdirMecatl)
+	if cfgDir := xdgconfig.AppConfigDir(r.env); cfgDir != "" {
+		path := filepath.Join(cfgDir, SettingsFileName)
 		if data, err := r.env.ReadFile(path); err == nil {
 			if cfg, perr := parseYAML(data); perr != nil {
 				r.captureOperatorParseError(data, perr)

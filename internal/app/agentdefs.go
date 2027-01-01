@@ -1495,8 +1495,8 @@ const agentMemoryDirName = "agents-memory"
 // never specifically vetted.
 //
 // Tier → root dir:
-//   - "user"    => <UserConfigDir>/mecatl/agents-memory/ (the SAME XDG base
-//     buildUserModelStore uses; "" XDG base ⇒ fail-soft);
+//   - "user"    => <mecatl config dir>/agents-memory/ (the SAME directory
+//     buildUserModelStore uses, honouring cfg.ConfigDir; unresolvable ⇒ fail-soft);
 //   - "project" => <sessionRoot>/.mecatl/agents-memory/ ONLY when sessionRoot
 //     is set AND ADMITTED for THAT root (projectIngestionAdmittedForRoot — the
 //     ROOT-AWARE variant, never the bare global-flag projectIngestionAdmitted:
@@ -1515,11 +1515,11 @@ func resolveAgentMemoryHead(cfg Config, def agents.AgentDef, sessionRoot string)
 	var root, tierLabel string
 	switch tier {
 	case "user":
-		base := xdgconfig.UserConfigDir(xdgconfig.OSEnv)
+		base := xdgconfig.AppConfigDir(configResolveEnv(cfg))
 		if base == "" {
 			return "", false
 		}
-		root = filepath.Join(base, "mecatl", agentMemoryDirName)
+		root = filepath.Join(base, agentMemoryDirName)
 		tierLabel = "user"
 	case "project":
 		if sessionRoot == "" || !projectIngestionAdmittedForRoot(cfg, sessionRoot) {
@@ -1730,6 +1730,7 @@ func resolveAgentRegistry(ctx context.Context, cfg Config) *agents.Registry {
 		Conventional:       cfg.AgentsConventional,
 		Workspace:          cfg.Workspace,
 		IncludeProjectTier: projectIngestionAdmitted(cfg),
+		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
 	})
 	if len(sources) == 0 {
 		cfg.diag().Log(ctx, port.LevelInfo, "agent definitions DISABLED (no agents dirs configured)")

@@ -1,10 +1,19 @@
 package cliconfig
 
-import "github.com/stacklok/mecatl/internal/adapter/permconfig"
+import (
+	"github.com/stacklok/mecatl/internal/adapter/permconfig"
+	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
+)
 
 // ResolveCommandRunnerConfig loads operator settings and applies them below an explicitly present CLI flag.
 func ResolveCommandRunnerConfig(cliValue string, cliSet, conventional bool, explicitFiles []string) (string, error) {
-	resolver := permconfig.New(permconfig.Options{Conventional: conventional, ExplicitFiles: explicitFiles})
+	return ResolveCommandRunnerConfigWithEnv(xdgconfig.OSEnv, cliValue, cliSet, conventional, explicitFiles)
+}
+
+// ResolveCommandRunnerConfigWithEnv is ResolveCommandRunnerConfig with user-global
+// settings discovered through env.
+func ResolveCommandRunnerConfigWithEnv(env xdgconfig.ResolveEnv, cliValue string, cliSet, conventional bool, explicitFiles []string) (string, error) {
+	resolver := permconfig.NewWithEnv(permconfig.Options{Conventional: conventional, ExplicitFiles: explicitFiles}, env)
 	return ResolveCommandRunnerShell(resolver, cliValue, cliSet)
 }
 

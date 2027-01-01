@@ -44,5 +44,15 @@ func Preflight(path, conventionalPath string, maxBytes int64, validate func([]by
 // process. conventionalPath may name the one target whose missing 0700 parent
 // directory may be created.
 func Update(ctx context.Context, path, conventionalPath string, maxBytes int64, mutate Mutate) (CommitState, error) {
-	return update(ctx, path, conventionalPath, maxBytes, mutate)
+	return update(ctx, path, conventionalPath, false, maxBytes, mutate)
+}
+
+// UpdateNested is Update for a conventional target whose private parent may be
+// several levels below the deepest existing directory, such as a fresh
+// <config>/mecatl/profiles/<name>. Every missing level is created 0700 and
+// opened with O_NOFOLLOW; a symlink at any created or traversed level, or as the
+// parent itself, is rejected. The deepest existing ancestor is resolved like a
+// home alias.
+func UpdateNested(ctx context.Context, path, conventionalPath string, maxBytes int64, mutate Mutate) (CommitState, error) {
+	return update(ctx, path, conventionalPath, true, maxBytes, mutate)
 }

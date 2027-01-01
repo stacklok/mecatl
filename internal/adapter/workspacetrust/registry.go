@@ -58,11 +58,11 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/yamldiag"
 )
 
-// userSubdirTrust is the machine-written trust registry relative to the XDG config
-// base: <config>/mecatl/trust.yaml. It is a SIBLING of settings.yaml
-// (userSubdirMecatl) but a SEPARATE file: the human edits settings.yaml; only the
-// harness writes trust.yaml. The two never share a parser.
-const userSubdirTrust = "mecatl/trust.yaml"
+// TrustFileName is the leaf name of the machine-written trust registry inside the
+// mecatl config directory (xdgconfig.AppConfigDir): <config>/mecatl/trust.yaml.
+// It is a SIBLING of settings.yaml but a SEPARATE file: the human edits
+// settings.yaml; only the harness writes trust.yaml. The two never share a parser.
+const TrustFileName = "trust.yaml"
 
 // maxRegistryBytes caps the trust.yaml read. A pathological registry never grants
 // trust and never blows memory: over the cap it is ignored fail-safe (no remembered
@@ -141,11 +141,11 @@ func (r *Reader) Remembered(workspace, currentAnchorHash string) (remembered, dr
 // realpath at read time so a registry hand-edited with a non-canonical path still
 // matches the canonical lookup; an entry whose key does not resolve is dropped.
 func (r *Reader) registryEntries() map[string]registryEntry {
-	cfgDir := xdgconfig.UserConfigDir(r.env)
+	cfgDir := xdgconfig.AppConfigDir(r.env)
 	if cfgDir == "" {
 		return nil
 	}
-	path := filepath.Join(cfgDir, userSubdirTrust)
+	path := filepath.Join(cfgDir, TrustFileName)
 	data, err := r.env.ReadFile(path)
 	if err != nil {
 		// Absent/unreadable registry ⇒ no remembered trust. A missing registry is the
@@ -222,11 +222,11 @@ func (r *Reader) Remember(workspace, anchorHash string, trustedAt time.Time) err
 	if err != nil {
 		return err
 	}
-	cfgDir := xdgconfig.UserConfigDir(r.env)
+	cfgDir := xdgconfig.AppConfigDir(r.env)
 	if cfgDir == "" {
-		return errors.New("workspacetrust: no XDG config dir to write trust.yaml")
+		return errors.New("workspacetrust: no mecatl config dir to write trust.yaml")
 	}
-	path := filepath.Join(cfgDir, userSubdirTrust)
+	path := filepath.Join(cfgDir, TrustFileName)
 
 	// Read-modify-write: preserve existing entries. A corrupt/absent registry is
 	// treated as empty (start fresh) — a remembered write must not be blocked by an

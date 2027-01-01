@@ -38,12 +38,12 @@ func TestOAuthProtectedResource_Scenario4_ShorthandEnrollment(t *testing.T) {
 		return true, nil
 	}
 	var got clientauth.Connection
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		got = conn
 		return nil
 	}
 
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !confirmed || got.Identity.Target != "api.example.com:443" || got.Identity.Issuer != "https://ISSUER.example.com" || got.Identity.Audience != "api" || got.Identity.ClientID != "client" {
@@ -77,12 +77,12 @@ func TestDiscoveredLoginFirstEnrollmentConfirmsWithoutCreatingRegistry(t *testin
 		return true, nil
 	}
 	loggedIn := false
-	executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error {
+	executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
 		loggedIn = true
 		return nil
 	}
 
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !confirmed || !loggedIn {
@@ -115,9 +115,11 @@ func TestDiscoveredLoginExistingEmptyRegistryConfirmsWithoutWriting(t *testing.T
 		}
 		return true, nil
 	}
-	executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error { return nil }
+	executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
+		return nil
+	}
 
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -146,12 +148,12 @@ func TestDiscoveredLoginCorruptRegistryConfirms(t *testing.T) {
 		return true, nil
 	}
 	loggedIn := false
-	executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error {
+	executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
 		loggedIn = true
 		return nil
 	}
 
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !confirmed || !loggedIn {
@@ -185,12 +187,12 @@ func TestDiscoveredLoginMatchingSavedEnrollmentSkipsConfirmation(t *testing.T) {
 		return false, nil
 	}
 	loggedIn := false
-	executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error {
+	executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
 		loggedIn = true
 		return nil
 	}
 
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !loggedIn {
@@ -232,7 +234,7 @@ func TestSavedDiscoveredEnrollmentChangedServerCARequiresConfirmation(t *testing
 		return true, nil
 	}
 	loggedIn := false
-	executeRemoteLogin = func(_ context.Context, got clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, got clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		loggedIn = true
 		if got.ServerCAFile != "/new-server-ca.pem" {
 			t.Fatalf("login server CA = %q, want changed server CA", got.ServerCAFile)
@@ -240,7 +242,7 @@ func TestSavedDiscoveredEnrollmentChangedServerCARequiresConfirmation(t *testing
 		return nil
 	}
 
-	if err := runRemoteLogin("api.example.com", []string{"--server-tls-ca", "/new-server-ca.pem"}); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", []string{"--server-tls-ca", "/new-server-ca.pem"}); err != nil {
 		t.Fatal(err)
 	}
 	if !confirmed || !loggedIn {
@@ -289,8 +291,10 @@ func TestDiscoveredLoginChangedEnrollmentConfirms(t *testing.T) {
 				confirmed = true
 				return true, nil
 			}
-			executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error { return nil }
-			if err := runRemoteLogin("api.example.com", nil); err != nil {
+			executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
+				return nil
+			}
+			if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 				t.Fatal(err)
 			}
 			if !confirmed {
@@ -353,11 +357,11 @@ func TestDiscoveredIdentityConfirmation(t *testing.T) {
 		return false, nil
 	}
 	called := false
-	executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error {
+	executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
 		called = true
 		return nil
 	}
-	if err := runRemoteLogin("api.example.com", nil); err == nil || called {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err == nil || called {
 		t.Fatalf("rejected confirmation = err %v, login called %v", err, called)
 	}
 
@@ -379,7 +383,7 @@ func TestDiscoveredIdentityConfirmation(t *testing.T) {
 	confirmed := enrollment
 	discoveryCalls = 0
 	confirmDiscoveredEnrollment = func(io.Reader, io.Writer, discoveredEnrollment) (bool, error) { return true, nil }
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		if discoveryCalls != 1 {
 			t.Fatalf("discovery calls before authorization = %d, want one", discoveryCalls)
 		}
@@ -388,7 +392,7 @@ func TestDiscoveredIdentityConfirmation(t *testing.T) {
 		}
 		return nil
 	}
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -420,12 +424,12 @@ func TestMecatuiServerOwnedDiscoveryScopes_Scenario1_OmittedMetadataUsesBaseline
 		confirmed = enrollment.Connection
 		return true, nil
 	}
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		loggedIn = conn
 		return nil
 	}
 
-	if err := runRemoteLogin("api.example.com", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "api.example.com", nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"offline_access", "openid", "profile"}
@@ -450,12 +454,12 @@ func TestMecatuiServerOwnedDiscoveryScopes_Scenario1_RejectsDiscoveryScopesFlag(
 	confirmed := false
 	confirmDiscoveredEnrollment = func(io.Reader, io.Writer, discoveredEnrollment) (bool, error) { confirmed = true; return true, nil }
 	loggedIn := false
-	executeRemoteLogin = func(context.Context, clientauth.Connection, bool, credentialbackend.Mode) error {
+	executeRemoteLogin = func(context.Context, string, clientauth.Connection, bool, credentialbackend.Mode) error {
 		loggedIn = true
 		return nil
 	}
 
-	err := runRemoteLogin("api.example.com", []string{"--scopes", "api.read"})
+	err := runRemoteLogin(profileSelection{}, "api.example.com", []string{"--scopes", "api.read"})
 	if err == nil || !strings.Contains(err.Error(), "--scopes is only valid with explicit") {
 		t.Fatalf("discovery --scopes error = %v", err)
 	}
@@ -479,13 +483,13 @@ func TestExplicitEnrollmentCompatibility(t *testing.T) {
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
 	marker := errors.New("captured")
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		if conn.Identity.Target != "remote.example:443" || conn.IssuerAddressPolicy != clientauth.IssuerAddressPolicyPrivate || conn.Identity.Scopes[0] != "custom" {
 			t.Fatalf("explicit enrollment changed: %#v", conn)
 		}
 		return marker
 	}
-	err := runRemoteLogin("remote.example:443", []string{"--issuer", "https://issuer.example", "--client-id", "client", "--audience", "audience", "--tls-ca", "ca.pem", "--private-issuer", "--scopes", "custom"})
+	err := runRemoteLogin(profileSelection{}, "remote.example:443", []string{"--issuer", "https://issuer.example", "--client-id", "client", "--audience", "audience", "--tls-ca", "ca.pem", "--private-issuer", "--scopes", "custom"})
 	if !errors.Is(err, marker) {
 		t.Fatalf("explicit enrollment error = %v", err)
 	}
@@ -511,11 +515,11 @@ func TestOAuthProtectedResource_Scenario6_EndToEnd(t *testing.T) {
 	confirmed := false
 	confirmDiscoveredEnrollment = func(io.Reader, io.Writer, discoveredEnrollment) (bool, error) { confirmed = true; return true, nil }
 	var received clientauth.Connection
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+	executeRemoteLogin = func(_ context.Context, _ string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		received = conn
 		return nil
 	}
-	if err := runRemoteLogin("https://api.example.com/mcp", nil); err != nil {
+	if err := runRemoteLogin(profileSelection{}, "https://api.example.com/mcp", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !confirmed {

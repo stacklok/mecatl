@@ -32,7 +32,7 @@ func TestSelectionStoreRoundTrip(t *testing.T) {
 	stateHome := t.TempDir()
 	wsA := t.TempDir()
 	wsB := t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	selA := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
 	if err := store.Save(wsA, selA); err != nil {
@@ -40,7 +40,7 @@ func TestSelectionStoreRoundTrip(t *testing.T) {
 	}
 
 	// A fresh store (simulating a relaunch) reads the per-workspace entry back.
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(wsA); got != selA {
 		t.Fatalf("Load(wsA) = %+v, want %+v", got, selA)
 	}
@@ -56,7 +56,7 @@ func TestSelectionStoreRoundTrip(t *testing.T) {
 	if err := store2.Save(wsB, selB); err != nil {
 		t.Fatalf("Save(wsB): %v", err)
 	}
-	store3 := newSelectionStore(fakeStateEnv(stateHome))
+	store3 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store3.Load(wsA); got != selA {
 		t.Fatalf("Load(wsA) after wsB save = %+v, want %+v (per-workspace preserved)", got, selA)
 	}
@@ -76,7 +76,7 @@ func TestSelectionStoreRoundTrip(t *testing.T) {
 func TestSelectionStoreReasoningEffortRoundTrip(t *testing.T) {
 	stateHome := t.TempDir()
 	ws := t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5", ReasoningEffort: "high"}
 	if err := store.Save(ws, sel); err != nil {
@@ -84,7 +84,7 @@ func TestSelectionStoreReasoningEffortRoundTrip(t *testing.T) {
 	}
 
 	// A fresh store (relaunch) reads the effort back via both Load and LoadWorkspace.
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(ws); got != sel {
 		t.Fatalf("Load = %+v, want %+v (effort must survive)", got, sel)
 	}
@@ -98,7 +98,7 @@ func TestSelectionStoreReasoningEffortRoundTrip(t *testing.T) {
 	if err := store2.SaveGlobalDefault(def); err != nil {
 		t.Fatalf("SaveGlobalDefault: %v", err)
 	}
-	store3 := newSelectionStore(fakeStateEnv(stateHome))
+	store3 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store3.LoadGlobalDefault(); got != def {
 		t.Fatalf("LoadGlobalDefault = %+v, want %+v (effort must survive)", got, def)
 	}
@@ -109,7 +109,7 @@ func TestSelectionStoreReasoningEffortRoundTrip(t *testing.T) {
 	if err := store3.Save(wsB, effortOnly); err != nil {
 		t.Fatalf("Save(effort-only): %v", err)
 	}
-	if got := newSelectionStore(fakeStateEnv(stateHome)).Load(wsB); got != effortOnly {
+	if got := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", "")).Load(wsB); got != effortOnly {
 		t.Fatalf("Load(effort-only) = %+v, want %+v", got, effortOnly)
 	}
 }
@@ -121,7 +121,7 @@ func TestSelectionStoreReasoningEffortRoundTrip(t *testing.T) {
 func TestSelectionStoreBackCompatNoEffortKey(t *testing.T) {
 	stateHome := t.TempDir()
 	ws := t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	// Save with an UNSET effort: the file must carry no reasoningEffort key.
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
@@ -137,7 +137,7 @@ func TestSelectionStoreBackCompatNoEffortKey(t *testing.T) {
 	}
 
 	// And loading such a file yields the empty effort (the auto/unset tier).
-	got := newSelectionStore(fakeStateEnv(stateHome)).Load(ws)
+	got := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", "")).Load(ws)
 	if got.ReasoningEffort != "" {
 		t.Fatalf("Load.ReasoningEffort = %q, want empty (back-compat)", got.ReasoningEffort)
 	}
@@ -155,7 +155,7 @@ func TestSelectionStoreRealpathKeying(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
 	if err := store.Save(target, sel); err != nil {
@@ -167,7 +167,7 @@ func TestSelectionStoreRealpathKeying(t *testing.T) {
 	if err := store.Save(t.TempDir(), client.ModelSelection{ProviderID: "openai", ModelID: "other"}); err != nil {
 		t.Fatalf("Save(other): %v", err)
 	}
-	got := newSelectionStore(fakeStateEnv(stateHome)).Load(link)
+	got := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", "")).Load(link)
 	if got != sel {
 		t.Fatalf("Load(symlink) = %+v, want the target's entry %+v (realpath-keyed)", got, sel)
 	}
@@ -216,7 +216,7 @@ func TestSelectionStoreWorktreesShareRepoIdentity(t *testing.T) {
 	repoRoot := t.TempDir()
 	worktreeRoot := filepath.Join(t.TempDir(), "wt")
 	writeGitWorktreeLayout(t, repoRoot, worktreeRoot, "wt")
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	// A pick made from inside the WORKTREE...
 	sel := client.ModelSelection{ProviderID: "toolhive", ModelID: "gpt-5.6-luna"}
@@ -225,7 +225,7 @@ func TestSelectionStoreWorktreesShareRepoIdentity(t *testing.T) {
 	}
 
 	// ...is visible from the MAIN checkout root, and vice versa.
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(repoRoot); got != sel {
 		t.Fatalf("Load(repoRoot) = %+v, want the worktree's pick %+v (shared repo identity)", got, sel)
 	}
@@ -238,7 +238,7 @@ func TestSelectionStoreWorktreesShareRepoIdentity(t *testing.T) {
 	if err := store2.Save(repoRoot, sel2); err != nil {
 		t.Fatalf("Save(repoRoot): %v", err)
 	}
-	store3 := newSelectionStore(fakeStateEnv(stateHome))
+	store3 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store3.Load(worktreeRoot); got != sel2 {
 		t.Fatalf("Load(worktreeRoot) after main-checkout save = %+v, want %+v (one shared identity)", got, sel2)
 	}
@@ -294,14 +294,14 @@ func TestSelectionStoreBareRepoWorktreeDoesNotUnify(t *testing.T) {
 	wtB := filepath.Join(t.TempDir(), "wt-b")
 	writeBareGitWorktreeLayout(t, bareA, wtA, "wt-a", "[core]\n\tbare = true\n")
 	writeBareGitWorktreeLayout(t, bareB, wtB, "wt-b", "[core]\n\tbare = true\n")
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	selA := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
 	if err := store.Save(wtA, selA); err != nil {
 		t.Fatalf("Save(wtA): %v", err)
 	}
 
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(wtB); got != (client.ModelSelection{}) {
 		t.Fatalf("Load(wtB) = %+v, want the zero selection — worktrees of DIFFERENT bare repos under the same parent must not collide", got)
 	}
@@ -366,14 +366,14 @@ func TestSelectionStoreBareRepoAlternateBooleanSpellingDoesNotUnify(t *testing.T
 	bareRepo := t.TempDir()
 	worktreeRoot := filepath.Join(t.TempDir(), "wt")
 	writeBareGitWorktreeLayout(t, bareRepo, worktreeRoot, "wt", "[core]\n\tbare = yes\n")
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
 	if err := store.Save(worktreeRoot, sel); err != nil {
 		t.Fatalf("Save(worktreeRoot): %v", err)
 	}
 
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(filepath.Dir(bareRepo)); got != (client.ModelSelection{}) {
 		t.Fatalf("Load(bareRepo parent) = %+v, want the zero selection (\"bare = yes\" must still be treated as bare)", got)
 	}
@@ -401,14 +401,14 @@ func TestSelectionStoreWorktreeNestedSubdirPreservesOffset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
 	if err := store.Save(filepath.Join(worktreeRoot, "service-a"), sel); err != nil {
 		t.Fatalf("Save(worktree/service-a): %v", err)
 	}
 
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(filepath.Join(mainRoot, "service-a")); got != sel {
 		t.Fatalf("Load(main/service-a) = %+v, want %+v (offset preserved across the worktree boundary)", got, sel)
 	}
@@ -431,13 +431,13 @@ func TestSelectionStoreOrdinaryCheckoutUnaffected(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(other, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	sel := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
 	if err := store.Save(repoRoot, sel); err != nil {
 		t.Fatalf("Save(repoRoot): %v", err)
 	}
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.Load(other); got != (client.ModelSelection{}) {
 		t.Fatalf("Load(other) = %+v, want the zero selection — unrelated repos still don't share an entry", got)
 	}
@@ -452,7 +452,7 @@ func TestSelectionStoreOrdinaryCheckoutUnaffected(t *testing.T) {
 func TestSelectionStoreSaveGlobalDefault(t *testing.T) {
 	stateHome := t.TempDir()
 	ws := t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	// Seed a per-workspace entry first, so the global save must preserve it.
 	wsSel := client.ModelSelection{ProviderID: "openrouter", ModelID: "anthropic/claude"}
@@ -466,7 +466,7 @@ func TestSelectionStoreSaveGlobalDefault(t *testing.T) {
 
 	// A fresh store (relaunch) reads the global default back AND still has the
 	// per-workspace entry — the global write did not clobber it.
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store2.LoadGlobalDefault(); got != def {
 		t.Fatalf("LoadGlobalDefault = %+v, want %+v", got, def)
 	}
@@ -479,7 +479,7 @@ func TestSelectionStoreSaveGlobalDefault(t *testing.T) {
 	if err := store2.SaveGlobalDefault(def2); err != nil {
 		t.Fatalf("SaveGlobalDefault(2): %v", err)
 	}
-	store3 := newSelectionStore(fakeStateEnv(stateHome))
+	store3 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if got := store3.LoadGlobalDefault(); got != def2 {
 		t.Fatalf("LoadGlobalDefault(2) = %+v, want %+v", got, def2)
 	}
@@ -496,7 +496,7 @@ func TestSelectionStoreLoadPrefersWorkspaceOverDefault(t *testing.T) {
 	stateHome := t.TempDir()
 	wsWith := t.TempDir()
 	wsWithout := t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	def := client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}
 	if err := store.SaveGlobalDefault(def); err != nil {
@@ -507,7 +507,7 @@ func TestSelectionStoreLoadPrefersWorkspaceOverDefault(t *testing.T) {
 		t.Fatalf("Save(wsWith): %v", err)
 	}
 
-	store2 := newSelectionStore(fakeStateEnv(stateHome))
+	store2 := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	// The workspace WITH an entry resolves to its entry, NOT the global default.
 	if got := store2.Load(wsWith); got != wsSel {
 		t.Fatalf("Load(wsWith) = %+v, want the workspace entry %+v (workspace wins over default)", got, wsSel)
@@ -529,7 +529,7 @@ func TestSelectionStoreLoadPrefersWorkspaceOverDefault(t *testing.T) {
 // and a malformed file both yield the zero selection, never a crash.
 func TestSelectionStoreFailSoftRead(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
-		store := newSelectionStore(fakeStateEnv(t.TempDir()))
+		store := newSelectionStore(defaultProfilePaths(fakeStateEnv(t.TempDir()), "", ""))
 		if got := store.Load(t.TempDir()); !got.IsZero() {
 			t.Fatalf("Load on missing file = %+v, want zero", got)
 		}
@@ -543,7 +543,7 @@ func TestSelectionStoreFailSoftRead(t *testing.T) {
 		if err := os.WriteFile(path, []byte(":\n  not: [valid"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		store := newSelectionStore(fakeStateEnv(stateHome))
+		store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 		if got := store.Load(t.TempDir()); !got.IsZero() {
 			t.Fatalf("Load on malformed file = %+v, want zero (fail-soft)", got)
 		}
@@ -557,7 +557,7 @@ func TestSelectionStoreFailSoftRead(t *testing.T) {
 		if err := os.WriteFile(path, []byte("version: 999\ndefault: {providerId: x, modelId: y}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		store := newSelectionStore(fakeStateEnv(stateHome))
+		store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 		if got := store.Load(t.TempDir()); !got.IsZero() {
 			t.Fatalf("Load on wrong-version file = %+v, want zero (fail-safe)", got)
 		}
@@ -568,7 +568,7 @@ func TestSelectionStoreFailSoftRead(t *testing.T) {
 // (0o600), matching the trust registry discipline.
 func TestSelectionStoreAtomicWritePerms(t *testing.T) {
 	stateHome := t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 	if err := store.Save(t.TempDir(), client.ModelSelection{ProviderID: "openai", ModelID: "gpt-5"}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -590,7 +590,7 @@ func TestSelectionStoreNoStateDir(t *testing.T) {
 		UserHomeDir: func() (string, error) { return "", os.ErrNotExist },
 		ReadFile:    os.ReadFile,
 	}
-	store := newSelectionStore(env)
+	store := newSelectionStore(defaultProfilePaths(env, "", ""))
 	if got := store.Load(t.TempDir()); !got.IsZero() {
 		t.Fatalf("Load with no state dir = %+v, want zero", got)
 	}
@@ -607,7 +607,7 @@ func TestSelectionStoreNoStateDir(t *testing.T) {
 func TestSelectionStoreClearWorkspaceAndGlobalDefault(t *testing.T) {
 	stateHome := t.TempDir()
 	wsA, wsB := t.TempDir(), t.TempDir()
-	store := newSelectionStore(fakeStateEnv(stateHome))
+	store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 
 	// Clearing the global default before any file exists is a clean no-op
 	// (creates no file).
@@ -712,7 +712,7 @@ func TestSelectionStoreWorkspaceResetIsOrderIndependent(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := t.TempDir()
-			store := newSelectionStore(fakeStateEnv(t.TempDir()))
+			store := newSelectionStore(defaultProfilePaths(fakeStateEnv(t.TempDir()), "", ""))
 			tc.steps(t, store, ws)
 			if got, ok := store.LoadWorkspace(ws); !ok || !got.IsZero() {
 				t.Fatalf("LoadWorkspace = (%+v, %v), want (zero, true)", got, ok)

@@ -51,6 +51,37 @@ func TestConnectAuthReasonsRenderHonestAffordances(t *testing.T) {
 	}
 }
 
+func TestConnectAuthHintUsesProfileLoginCommandAndSanitizes(t *testing.T) {
+	for _, reason := range []client.AuthReason{client.AuthNotEnrolled, client.AuthAnonymousRejected} {
+		t.Run(string(reason), func(t *testing.T) {
+			m := New(Deps{
+				Connect:             fakeConnect{targets: []ConnectTarget{{Target: "remote.example:443"}}},
+				ConnectOpen:         true,
+				ConnectError:        "Authentication needs attention.",
+				ConnectReason:       reason,
+				ConnectTarget:       "remote.example:443",
+				ConnectLoginCommand: "mecatui --profile work login",
+				Theme:               theme.New("aztec", theme.AztecPalette()),
+				Ctx:                 context.Background(),
+				NoAltScreen:         true,
+			})
+			m = applyAll(m, tea.WindowSizeMsg{Width: 140, Height: 40}, m.Init()())
+			rendered, _ := m.modal.(*connectState).Render(240, 40)
+			view := stripANSIstr(rendered)
+			if !strings.Contains(view, "run mecatui --profile work login remote.example:443.") {
+				t.Fatalf("view missing profile-aware login hint:\n%s", view)
+			}
+			if strings.Contains(view, "run mecatui login remote.example:443") {
+				t.Fatalf("view contains bare default login hint:\n%s", view)
+			}
+		})
+	}
+	hint := connectAuthHint(client.AuthNotEnrolled, "remote.example:443", "mecatui --config-dir /tmp/\x1b[31mbad\x07 login")
+	if strings.Contains(hint, "\x1b") || strings.Contains(hint, "\x07") {
+		t.Fatalf("unsanitized control characters in hint: %q", hint)
+	}
+}
+
 func TestConnectChooserLabelsEnrollmentAsOIDCSignIn(t *testing.T) {
 	m := openTestConnect(newConnectModel(nil), "", "", "")
 	if got := stripANSIstr(m.View().Content); !strings.Contains(got, "OIDC sign-in for a new target") {

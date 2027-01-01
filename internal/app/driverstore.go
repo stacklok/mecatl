@@ -79,7 +79,7 @@ func validateMemoryDirIsolation(cfg Config) error {
 	if cfg.MemoryDir == "" || cfg.NoUserModel {
 		return nil
 	}
-	userPath := resolveUserModelDir(cfg.UserModelDir)
+	userPath := resolveUserModelDir(cfg)
 	if userPath == "" {
 		return nil
 	}

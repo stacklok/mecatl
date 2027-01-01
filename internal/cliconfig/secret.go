@@ -74,7 +74,7 @@ func NewCredentialSource(flags *ProviderFlags, preliminary ResolvedCredentials) 
 	if preliminary.source != nil {
 		return preliminary.source
 	}
-	return newCredentialSource(flags, xdgconfig.OSEnv)
+	return newCredentialSource(flags, flags.resolveEnv())
 }
 
 func newCredentialSource(flags *ProviderFlags, env xdgconfig.ResolveEnv) *CredentialSource {

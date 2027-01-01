@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/adrg/xdg"
-
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
 	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
@@ -71,7 +69,7 @@ func newSavedLoginContextWithNotifier(timeout time.Duration, notify notifyContex
 	}
 }
 
-func runRemoteLogin(address string, args []string) error {
+func runRemoteLogin(sel profileSelection, address string, args []string) error {
 	fs := flag.NewFlagSet("mecatui login", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var issuer, clientID, audience, tlsCA, serverTLSCA, grpcTarget string
@@ -79,6 +77,8 @@ func runRemoteLogin(address string, args []string) error {
 	var noBrowser bool
 	var scopes, credentialStore string
 	var timeout time.Duration
+	var trailing profileSelection
+	registerProfileFlags(fs, &trailing)
 	fs.StringVar(&credentialStore, "credential-store", "auto", "credential backend: auto, keyring, or file (pinned per local store root)")
 	fs.StringVar(&issuer, "issuer", "", "HTTPS OIDC issuer")
 	fs.StringVar(&clientID, "client-id", "", "public OIDC client ID")
@@ -100,6 +100,11 @@ func runRemoteLogin(address string, args []string) error {
 	if err := validateRemoteLoginOptions(fs.NArg(), timeout, credentialStore); err != nil {
 		return err
 	}
+	paths, err := resolveMergedProfilePaths(sel, trailing)
+	if err != nil {
+		return err
+	}
+	root := paths.ClientAuthDir()
 	storeMode := credentialbackend.Mode(credentialStore)
 	serverCAFile, err := resolveCAFlag(serverTLSCA, serverCAFlag)
 	if err != nil {
@@ -114,6 +119,7 @@ func runRemoteLogin(address string, args []string) error {
 			return errors.New("login: --tls-ca and --private-issuer require explicit --issuer, --client-id, and --audience")
 		}
 		return runDiscoveredRemoteLogin(
+			root,         // clientAuthDir
 			address,      // resourceAddress
 			grpcTarget,   // discoveryGRPCTargetOverride
 			serverCAFile, // savedServerCAFile
@@ -142,7 +148,7 @@ func runRemoteLogin(address string, args []string) error {
 		policy = clientauth.IssuerAddressPolicyPrivate
 	}
 	conn := clientauth.Connection{Identity: clientauth.Identity{Target: address, Issuer: issuer, ClientID: clientID, Audience: audience, RedirectURI: oauthlogin.ExactRedirectURL, Scopes: splitScopes(scopes)}, IssuerCAFile: issuerCAFile, ServerCAFile: serverCAFile, IssuerAddressPolicy: policy}
-	if err := executeRemoteLogin(ctx, conn, noBrowser, storeMode); err != nil {
+	if err := executeRemoteLogin(ctx, root, conn, noBrowser, storeMode); err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "login cancelled")
 			return nil
@@ -177,7 +183,7 @@ func resolveCAFlag(path string, name caFlagName) (string, error) {
 	return filepath.Clean(absolute), nil
 }
 
-func runDiscoveredRemoteLogin(address, grpcTarget, serverCAFile string, scopesExplicit, noBrowser bool, timeout time.Duration, storeMode credentialbackend.Mode) error {
+func runDiscoveredRemoteLogin(root, address, grpcTarget, serverCAFile string, scopesExplicit, noBrowser bool, timeout time.Duration, storeMode credentialbackend.Mode) error {
 	if scopesExplicit {
 		return errors.New("login: --scopes is only valid with explicit --issuer, --client-id, and --audience")
 	}
@@ -202,7 +208,7 @@ func runDiscoveredRemoteLogin(address, grpcTarget, serverCAFile string, scopesEx
 		return errors.New("login: protected-resource discovery returned an invalid enrollment profile")
 	}
 	enrollment.Connection.ServerCAFile = serverCAFile
-	if !savedDiscoveredEnrollmentMatches(enrollment) {
+	if !savedDiscoveredEnrollmentMatches(root, enrollment) {
 		confirmed, err := confirmDiscoveredEnrollment(os.Stdin, os.Stderr, enrollment)
 		if err != nil {
 			return fmt.Errorf("login: confirmation failed: %w", err)
@@ -213,7 +219,7 @@ func runDiscoveredRemoteLogin(address, grpcTarget, serverCAFile string, scopesEx
 	}
 	loginCtx, cancelLogin := context.WithTimeout(ctx, timeout)
 	defer cancelLogin()
-	if err := executeRemoteLogin(loginCtx, enrollment.Connection, noBrowser, storeMode); err != nil {
+	if err := executeRemoteLogin(loginCtx, root, enrollment.Connection, noBrowser, storeMode); err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "login cancelled")
 			return nil
@@ -224,8 +230,8 @@ func runDiscoveredRemoteLogin(address, grpcTarget, serverCAFile string, scopesEx
 	return nil
 }
 
-func savedDiscoveredEnrollmentMatches(enrollment discoveredEnrollment) bool {
-	registry, err := clientauth.OpenExistingRegistry(filepath.Join(xdg.ConfigHome, "mecatl"))
+func savedDiscoveredEnrollmentMatches(root string, enrollment discoveredEnrollment) bool {
+	registry, err := clientauth.OpenExistingRegistry(root)
 	if err != nil {
 		return false
 	}
@@ -359,12 +365,19 @@ func credentialStorageUnavailable(err error) error {
 	return storageUnavailable(client.AuthStorageCredentialStore)
 }
 
-func prepareSavedRemoteLogin(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
-	return prepareSelectedRemoteLogin(ctx, conn, credentialbackend.ModeAuto)
+func prepareSavedRemoteLogin(ctx context.Context, root string, conn clientauth.Connection) (preparedSavedLogin, error) {
+	return prepareSelectedRemoteLogin(ctx, root, conn, credentialbackend.ModeAuto)
 }
 
-func prepareSelectedRemoteLogin(ctx context.Context, conn clientauth.Connection, mode credentialbackend.Mode) (preparedSavedLogin, error) {
-	root := filepath.Join(xdg.ConfigHome, "mecatl")
+// prepareSelectedRemoteLogin opens (creating when missing) the clientauth state
+// under root. A missing root — a fresh named or custom profile, possibly several
+// levels deep — is created owner-only with symlinked components rejected.
+func prepareSelectedRemoteLogin(ctx context.Context, root string, conn clientauth.Connection, mode credentialbackend.Mode) (preparedSavedLogin, error) {
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) { //nolint:gosec // operator-selected profile clientauth root; created owner-only without following symlinks.
+		if err := credentialstore.EnsurePrivateRoot(root); err != nil {
+			return preparedSavedLogin{}, storageUnavailable(client.AuthStorageConfigDirectory)
+		}
+	}
 	selection, err := clientauth.ResolveCredentialStore(ctx, root, mode)
 	if err != nil {
 		return preparedSavedLogin{}, err
@@ -446,8 +459,7 @@ func snapshotSavedLoginState(ctx context.Context, conn clientauth.Connection, re
 // prepareExistingSavedRemoteLogin opens only existing saved-target state. It is
 // used by TUI reauthentication so a broken or removed local store is recovered
 // in the UI rather than starting an enrollment browser flow.
-func prepareExistingSavedRemoteLogin(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
-	root := filepath.Join(xdg.ConfigHome, "mecatl")
+func prepareExistingSavedRemoteLogin(ctx context.Context, root string, conn clientauth.Connection) (preparedSavedLogin, error) {
 	registry, err := clientauth.OpenExistingRegistry(root)
 	if err != nil {
 		return preparedSavedLogin{}, storageUnavailable(client.AuthStorageConfigDirectory)
@@ -473,20 +485,24 @@ func prepareExistingSavedRemoteLogin(ctx context.Context, conn clientauth.Connec
 // runSavedRemoteLogin performs the ordinary OIDC flow for an already-saved public
 // target. It runs only after Bubble Tea has exited; neither the UI nor its restart
 // intent receives OAuth material.
-func runSelectedRemoteLogin(ctx context.Context, conn clientauth.Connection, noBrowser bool, mode credentialbackend.Mode) error {
+func runSelectedRemoteLogin(ctx context.Context, root string, conn clientauth.Connection, noBrowser bool, mode credentialbackend.Mode) error {
 	return runSavedRemoteLoginWith(ctx, conn, noBrowser, func(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
-		return prepareSelectedRemoteLogin(ctx, conn, mode)
+		return prepareSelectedRemoteLogin(ctx, root, conn, mode)
 	})
 }
 
-func runSavedRemoteLogin(ctx context.Context, conn clientauth.Connection, noBrowser bool) error {
-	return runSavedRemoteLoginWith(ctx, conn, noBrowser, prepareSavedLogin)
+func runSavedRemoteLogin(ctx context.Context, root string, conn clientauth.Connection) error {
+	return runSavedRemoteLoginWith(ctx, conn, false, func(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
+		return prepareSavedLogin(ctx, root, conn)
+	})
 }
 
 // runExistingSavedRemoteLogin reauthenticates a saved target without initializing
 // replacement local storage.
-func runExistingSavedRemoteLogin(ctx context.Context, conn clientauth.Connection, noBrowser bool) error {
-	return runSavedRemoteLoginWith(ctx, conn, noBrowser, prepareExistingSavedLogin)
+func runExistingSavedRemoteLogin(ctx context.Context, root string, conn clientauth.Connection, noBrowser bool) error {
+	return runSavedRemoteLoginWith(ctx, conn, noBrowser, func(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
+		return prepareExistingSavedLogin(ctx, root, conn)
+	})
 }
 
 func runSavedRemoteLoginWith(ctx context.Context, conn clientauth.Connection, noBrowser bool, prepare func(context.Context, clientauth.Connection) (preparedSavedLogin, error)) error {

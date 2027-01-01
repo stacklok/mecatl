@@ -29,7 +29,7 @@ func (c providerCommands) runSetDefault(ctx context.Context, res invocationResol
 	}
 	state, err := c.backend.updateDefaults(ctx, c.backend.settingsPath(), permconfig.DefaultUpdate{Provider: provider, Model: model})
 	if state == authfile.CommitReplacementAppliedDurabilityUnknown {
-		return fmt.Errorf("providers set-default: replacement_applied_durability_unknown; the default may already be active. Inspect `mecatui providers status` and settings before a manual retry: %w", err)
+		return fmt.Errorf("providers set-default: replacement_applied_durability_unknown; the default may already be active. Inspect `%s` and settings before a manual retry: %w", c.paths.ProvidersCommand("status"), err)
 	}
 	if err != nil {
 		if state == authfile.CommitNotApplied && errors.Is(err, context.Canceled) {
@@ -51,8 +51,8 @@ func optionalProviderDefaultModel(args []string) string {
 	return ""
 }
 
-func resolveProviderDefaultWithContext(ctx context.Context, provider, model string) (string, string, error) {
-	inspection, err := inspectLocalProviders()
+func resolveProviderDefaultWithContext(ctx context.Context, paths profilePaths, provider, model string) (string, string, error) {
+	inspection, err := inspectLocalProviders(paths)
 	if err != nil {
 		return "", "", fmt.Errorf("inspect local providers: %w", err)
 	}
@@ -64,6 +64,7 @@ func resolveProviderDefaultWithContext(ctx context.Context, provider, model stri
 	nativeLoader := &cliconfig.NativeEndpointLoader{}
 	defer func() { _ = nativeLoader.Close() }()
 	resolvedProvider, resolvedModel, err := app.ResolveDeploymentDefault(ctx, app.Config{
+		ConfigDir:                      paths.AppConfigDir(),
 		DefaultProvider:                provider,
 		DefaultModel:                   model,
 		ModelAliases:                   inspection.aliases,

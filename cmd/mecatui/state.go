@@ -14,23 +14,21 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 	"github.com/stacklok/mecatl/internal/adapter/yamldiag"
 )
 
 // state.go is the mecatui CLIENT-SIDE model-selection state file: the last-used
 // (provider, model) the /models picker writes and the next launch reads. It lives
 // in the cmd/mecatui MAIN (the composition root), NOT in cmd/mecatui/client — the
-// client stays proto/grpc-only and never touches os/xdg. main already imports
-// internal/app + adapters, so reusing internal/adapter/xdgconfig here is the same
-// legal composition-side import as trust.go's internal/app use.
+// client stays proto/grpc-only and never touches os/xdg.
 //
 // # File: settings-vs-state split
 //
 // The file is machine-written STATE, so it lives under XDG_STATE_HOME (not the
 // human config base) — the same split the workspace-trust feature established
 // (trust.yaml is state under XDG, settings.yaml is human config). Path:
-// <XDG_STATE_HOME or ~/.local/state>/mecatui/models.yaml.
+// <XDG_STATE_HOME or ~/.local/state>/mecatui/models.yaml for the default profile,
+// <state-dir>/models.yaml for a named or custom one.
 //
 // # Format: per-workspace map + a global default
 //
@@ -86,7 +84,7 @@ const stateVersion = 1
 // registry's cap.
 const maxStateBytes = 1 << 20 // 1 MiB
 
-// stateSubpath is the state file relative to the XDG state base.
+// stateSubpath is the default-profile state file relative to the XDG state base.
 var stateSubpath = filepath.Join("mecatui", "models.yaml")
 
 // modelSelectionEntry is one persisted (provider, model, effort) tuple on disk. The
@@ -115,16 +113,11 @@ type selectionStore struct {
 	path string
 }
 
-// newSelectionStore resolves the models.yaml path under XDG_STATE_HOME (via the
-// shared xdgconfig leaf) and returns a store bound to it. When no state dir
-// resolves (no XDG_STATE_HOME and no home) the path is "" — persistence degrades to
-// a no-op rather than anchoring state at a bogus path.
-func newSelectionStore(env xdgconfig.ResolveEnv) *selectionStore {
-	base := xdgconfig.UserStateDir(env)
-	if base == "" {
-		return &selectionStore{}
-	}
-	return &selectionStore{path: filepath.Join(base, stateSubpath)}
+// newSelectionStore returns a store bound to the profile's models.yaml. When no
+// state dir resolves (no XDG_STATE_HOME and no home) the path is "" — persistence
+// degrades to a no-op rather than anchoring state at a bogus path.
+func newSelectionStore(paths profilePaths) *selectionStore {
+	return &selectionStore{path: paths.ModelsStatePath()}
 }
 
 // Load returns the persisted selection for workspace: the per-workspace entry

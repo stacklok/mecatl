@@ -46,7 +46,7 @@ func TestProviderUnification_Scenario2_LoginUsesSelectedAuthentication(t *testin
 func TestProviderUnification_Scenario2_LogoutPreservesProvider(t *testing.T) {
 	settings := strings.ReplaceAll(followupCustomSettings, "method: none", "method: api_key")
 	sp, ap := followupHome(t, settings, "providers:\n  custom:\n    api_key: managed-secret\n")
-	commands := newProviderCommands()
+	commands := newProviderCommands(defaultOSProfilePaths())
 	if err := commands.runCredential(context.Background(), providerCredentialResolution(providerActionLogout, "custom"), io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}

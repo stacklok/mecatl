@@ -89,6 +89,21 @@ type ProviderFlags struct {
 	anthropicBaseURL  *string
 	openCodeBaseURL   *string
 	authFile          *string
+	// env is bound by SetEnv; nil means xdgconfig.OSEnv.
+	env *xdgconfig.ResolveEnv
+}
+
+// SetEnv binds the user-config resolution environment (for example one whose
+// ConfigDir selects a configuration profile) that Resolve, Apply, AuthFilePath,
+// and NewCredentialSource use to locate auth.yaml. Without it they use
+// xdgconfig.OSEnv.
+func (pf *ProviderFlags) SetEnv(env xdgconfig.ResolveEnv) { pf.env = &env }
+
+func (pf *ProviderFlags) resolveEnv() xdgconfig.ResolveEnv {
+	if pf == nil || pf.env == nil {
+		return xdgconfig.OSEnv
+	}
+	return *pf.env
 }
 
 // RegisterProviderFlags registers --openai-base-url / --openrouter-base-url /
@@ -128,7 +143,7 @@ func (pf *ProviderFlags) Apply(cfg *app.Config) ResolvedKeys {
 // returns the immutable credential snapshot command roots cache for their
 // lifetime. The manual Codex token intentionally has no environment seam.
 func (pf *ProviderFlags) Resolve() ResolvedCredentials {
-	return pf.resolve(xdgconfig.OSEnv, time.Now())
+	return pf.resolve(pf.resolveEnv(), time.Now())
 }
 
 func (pf *ProviderFlags) resolve(env xdgconfig.ResolveEnv, now time.Time) ResolvedCredentials {
@@ -172,10 +187,16 @@ func loadCodexCredential(keys *ResolvedCredentials, file *authfile.File, path st
 // least one custom provider. It is an embedded-server preflight only; app.Build remains
 // the sole owner of the resolved definitions used for construction.
 func HasOperatorProviderDefinitions(conventional, importClaude bool, files []string) (bool, error) {
+	return HasOperatorProviderDefinitionsWithEnv(xdgconfig.OSEnv, conventional, importClaude, files)
+}
+
+// HasOperatorProviderDefinitionsWithEnv is HasOperatorProviderDefinitions with
+// user-global settings discovered through env.
+func HasOperatorProviderDefinitionsWithEnv(env xdgconfig.ResolveEnv, conventional, importClaude bool, files []string) (bool, error) {
 	resolver := permconfig.NewWithEnv(permconfig.Options{
 		Conventional: conventional, ImportClaude: importClaude, ExplicitFiles: files,
 		Diagnostics: port.NopDiagnostics{},
-	}, xdgconfig.OSEnv)
+	}, env)
 	definitions, _, err := resolver.OperatorProviders()
 	return len(definitions) > 0, err
 }
@@ -242,7 +263,7 @@ func (pf *ProviderFlags) AuthFilePath() (path string, explicit bool) {
 	if pf != nil && value(pf.authFile) != "" {
 		return value(pf.authFile), true
 	}
-	return authfile.DefaultPath(xdgconfig.OSEnv), false
+	return authfile.DefaultPath(pf.resolveEnv()), false
 }
 
 // ApplyResolved projects a previously resolved snapshot without touching the

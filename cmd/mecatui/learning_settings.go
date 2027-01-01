@@ -14,7 +14,6 @@ import (
 	"github.com/gofrs/flock"
 
 	"github.com/stacklok/mecatl/engine/learning"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 	"github.com/stacklok/mecatl/internal/adapter/yamldiag"
 )
 
@@ -27,18 +26,19 @@ type operatorLearningSettings struct {
 }
 
 func learningSettingsForConfig(cfg config) *operatorLearningSettings {
-	return newOperatorLearningSettings(cfg.transportMode == modeConnect)
+	return newOperatorLearningSettings(cfg.transportMode == modeConnect, cfg.paths().SettingsPath())
 }
 
-func newOperatorLearningSettings(remote bool) *operatorLearningSettings {
+// newOperatorLearningSettings binds /learning to the active profile's
+// settings.yaml; an empty path (no resolvable config dir) disables it locally.
+func newOperatorLearningSettings(remote bool, path string) *operatorLearningSettings {
 	if remote {
 		return &operatorLearningSettings{remote: true}
 	}
-	base := xdgconfig.UserConfigDir(xdgconfig.OSEnv)
-	if base == "" {
+	if path == "" {
 		return nil
 	}
-	return &operatorLearningSettings{path: filepath.Join(base, "mecatl", "settings.yaml")}
+	return &operatorLearningSettings{path: path}
 }
 
 // Advance atomically advances Off → Review → Auto → Off and returns display-ready
@@ -508,7 +508,7 @@ func rejectSymlinkPath(path string) error {
 			continue
 		}
 		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
+		info, err := os.Lstat(current) //nolint:gosec // operator-selected profile settings path; walking ancestors to reject symlinks.
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

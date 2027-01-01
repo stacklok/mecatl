@@ -6,7 +6,6 @@ import (
 
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/workspacetrust"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
 // trust.go is the COMPOSITION-LAYER workspace-trust resolver. It folds the
@@ -74,12 +73,12 @@ type TrustDecision struct {
 	Drifted bool
 }
 
-// trustEnv is the PATH-RESOLUTION environment the declarative-trust reader uses to
-// locate the user-global settings.yaml. It defaults to the real process
-// environment; tests override it (with t.Cleanup-style restoration) so the
-// declarative-trust checks run fully offline against a faked XDG/home — never the
-// developer's real ~/.config.
-var trustEnv = xdgconfig.OSEnv
+// trustReader builds the workspace-trust reader over cfg's user-config
+// environment (configResolveEnv), so settings.yaml and trust.yaml resolve from
+// the same directory as every other user-config file.
+func trustReader(cfg Config) *workspacetrust.Reader {
+	return workspacetrust.NewWithEnv(configResolveEnv(cfg)).WithDiagnostics(cfg.diag())
+}
 
 // resolveTrust folds, highest first, the per-invocation flag, the declarative list,
 // and the machine-written registry into a TrustDecision for cfg.Workspace
@@ -110,7 +109,7 @@ func resolveTrust(cfg Config) TrustDecision {
 		return TrustDecision{Trusted: false, Source: TrustNone}
 	}
 
-	reader := workspacetrust.NewWithEnv(trustEnv).WithDiagnostics(cfg.diag())
+	reader := trustReader(cfg)
 	if reader.IsDeclared(cfg.Workspace) {
 		return TrustDecision{Trusted: true, Source: TrustDeclared}
 	}
@@ -153,13 +152,14 @@ func ResolveTrust(cfg Config) TrustDecision { return resolveTrust(cfg) }
 // composition-side wrapper over the workspacetrust adapter's presence probe, so the
 // mecatui prompt asks ONLY when a trust grant would actually change what is
 // admitted — a not-trusted repo with nothing to gate is never nagged. It reuses
-// trustEnv only for symmetry; the probe itself walks the workspace tree (no XDG
-// read), so it is fail-safe quiet (any IO/parse failure ⇒ "no authority").
+// trustReader only for symmetry; the probe itself walks the workspace tree (no
+// user-config read), so it is fail-safe quiet (any IO/parse failure ⇒ "no
+// authority").
 func HasProjectAuthority(cfg Config) bool {
 	if cfg.Workspace == "" {
 		return false
 	}
-	return workspacetrust.NewWithEnv(trustEnv).WithDiagnostics(cfg.diag()).HasProjectAuthority(cfg.Workspace)
+	return trustReader(cfg).HasProjectAuthority(cfg.Workspace)
 }
 
 // RememberTrust persists a "trust" grant for cfg.Workspace to the machine-written
@@ -174,7 +174,7 @@ func RememberTrust(cfg Config, trustedAt time.Time) error {
 	if cfg.Workspace == "" {
 		return nil
 	}
-	reader := workspacetrust.NewWithEnv(trustEnv).WithDiagnostics(cfg.diag())
+	reader := trustReader(cfg)
 	return reader.Remember(cfg.Workspace, reader.AnchorHash(cfg.Workspace), trustedAt)
 }
 

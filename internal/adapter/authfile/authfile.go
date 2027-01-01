@@ -34,10 +34,10 @@ import (
 // handful of short strings and is never legitimately large.
 const maxFileBytes = 16 * 1024
 
-// relPath is the SINGLE definition of where the conventional auth.yaml lives,
-// resolved against xdgconfig.UserConfigDir — the credential-file sibling of
-// permconfig's "mecatl/settings.yaml".
-const relPath = "mecatl/auth.yaml"
+// AuthFileName is the leaf name of the credentials file inside the mecatl config
+// directory (xdgconfig.AppConfigDir) — the credential-file sibling of
+// permconfig.SettingsFileName.
+const AuthFileName = "auth.yaml"
 
 // OAuthEntry is the raw, immutable-at-runtime OAuth shape accepted at the file
 // boundary. Parsing routing metadata and expiry is deliberately left to the
@@ -172,15 +172,16 @@ func LoadStrict(path string, explicit bool, env xdgconfig.ResolveEnv, knownProvi
 	return file, nil
 }
 
-// DefaultPath returns the conventional auth.yaml location:
+// DefaultPath returns the conventional auth.yaml location inside
+// xdgconfig.AppConfigDir: env.ConfigDir when set, else
 // $XDG_CONFIG_HOME/mecatl/auth.yaml, falling back to ~/.config/mecatl/auth.yaml.
-// Empty when neither can be resolved (matches xdgconfig.UserConfigDir).
+// Empty when none can be resolved.
 func DefaultPath(env xdgconfig.ResolveEnv) string {
-	base := xdgconfig.UserConfigDir(env)
-	if base == "" {
+	dir := xdgconfig.AppConfigDir(env)
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(base, relPath)
+	return filepath.Join(dir, AuthFileName)
 }
 
 // Load reads and strictly parses the auth.yaml at path, returning the parsed

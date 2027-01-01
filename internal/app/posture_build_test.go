@@ -73,7 +73,7 @@ func TestBuildOperatorYAMLPostureSeam(t *testing.T) {
 	})
 
 	t.Run("injected user-global posture is discovered", func(t *testing.T) {
-		env := trustSettingsEnv(t.TempDir(), []byte("posture: auto\n"))
+		env := trustSettingsEnv(t, t.TempDir(), []byte("posture: auto\n"))
 		withTrustEnv(t, env)
 		built, err := buildIsolated(t, context.Background(), withInertEnforcingChecker(Config{
 			Workspace:               t.TempDir(),

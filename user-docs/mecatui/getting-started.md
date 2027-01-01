@@ -88,6 +88,7 @@ mecatui --workspace "$PWD" --resume-latest
 - [Work in the TUI](./using-the-tui.md) to steer runs, review tools, and approve
   actions.
 - [Manage sessions](./sessions.md) to resume, inspect, and fork conversations.
+- [Use configuration profiles](./profiles.md) to keep separate settings, credentials, and sessions for work, personal, or test setups.
 
 ## Related information
 

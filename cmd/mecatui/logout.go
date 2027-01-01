@@ -9,20 +9,21 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
-	"github.com/adrg/xdg"
-
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/flaghelp"
 )
 
-func runRemoteLogout(address string, args []string) error {
+func runRemoteLogout(sel profileSelection, address string, args []string) error {
 	fs := flag.NewFlagSet("mecatui logout", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	var trailing profileSelection
+	registerProfileFlags(fs, &trailing)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: mecatui logout ADDRESS")
 		fmt.Fprintln(os.Stderr, "Remove the saved target and credential. Provider revocation is bounded best effort; local removal still proceeds if the issuer is unavailable.")
+		flaghelp.PrintDefaults(fs.Output(), fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -30,9 +31,14 @@ func runRemoteLogout(address string, args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("logout: unexpected arguments after ADDRESS; usage: mecatui logout ADDRESS")
 	}
+	paths, err := resolveMergedProfilePaths(sel, trailing)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	root := filepath.Join(xdg.ConfigHome, "mecatl")
+	// Existing-only opens: logout never creates a missing profile directory.
+	root := paths.ClientAuthDir()
 	registry, err := clientauth.OpenExistingRegistry(root)
 	if err != nil {
 		return fmt.Errorf("logout: opening the connection registry failed: %w", err)

@@ -568,7 +568,7 @@ func TestSelfKnowledgeBehaviouralClaimsMatchImplementation(t *testing.T) {
 		// the fact the axes clause now depends on.
 		ws := realWS(t)
 		configDir := t.TempDir()
-		withTrustEnv(t, trustSettingsEnv(configDir, []byte("trustedWorkspaces:\n  - "+ws+"\n")))
+		withTrustEnv(t, trustSettingsEnv(t, configDir, []byte("trustedWorkspaces:\n  - "+ws+"\n")))
 
 		d := resolveTrust(Config{Workspace: ws, Headless: true})
 		if !d.Trusted || d.Source != TrustDeclared {

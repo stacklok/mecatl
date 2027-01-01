@@ -231,6 +231,10 @@ type Deps struct {
 	ConnectReason          client.AuthReason
 	ConnectTarget          string
 	ConnectResumeSessionID string
+	// ConnectLoginCommand is the profile-aware login command prefix (e.g.
+	// "mecatui --profile work login") for auth recovery hints; empty defaults
+	// to "mecatui login".
+	ConnectLoginCommand string
 	// BearerBacked records credential provenance for classifying server auth
 	// responses. It contains no credential material.
 	BearerBacked bool

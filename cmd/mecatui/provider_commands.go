@@ -41,16 +41,22 @@ type providerBackend struct {
 type providerCommands struct {
 	terminal                    providerTerminal
 	backend                     providerBackend
-	deferCredentialCancellation bool // add must establish rollback before claiming no changes
+	paths                       profilePaths // the selected profile's locations
+	deferCredentialCancellation bool         // add must establish rollback before claiming no changes
 }
 
 var executeToolHiveLogin = func(ctx context.Context, skipBrowser bool) error {
 	return toolhivellm.RunInteractiveLogin(ctx, "", skipBrowser, nil)
 }
 
-func newProviderCommands() providerCommands {
+// newProviderCommands binds every provider read and write to paths, the selected
+// profile. Writers may create a missing profile config directory; inspection
+// never does.
+func newProviderCommands(paths profilePaths) providerCommands {
 	input := bufio.NewReader(os.Stdin)
+	env := paths.ResolveEnv()
 	return providerCommands{
+		paths: paths,
 		terminal: providerTerminal{
 			readField: func(ctx context.Context, prompt string) (string, error) {
 				return readProviderField(ctx, input, prompt)
@@ -59,19 +65,27 @@ func newProviderCommands() providerCommands {
 			readRemoval: readProviderRemovalConfirmationFromTerminal,
 		},
 		backend: providerBackend{
-			settingsPath:      defaultProviderSettingsPath,
-			inspect:           inspectLocalProviders,
-			loadCredentials:   currentProviderCredentialConfig,
-			updateProviderMap: permconfig.UpdateProviderMap,
-			updateAPIKey:      authfile.UpdateAPIKey,
-			updateDefaults:    permconfig.UpdateDefaults,
+			settingsPath:    paths.SettingsPath,
+			inspect:         func() (providerInspection, error) { return inspectLocalProviders(paths) },
+			loadCredentials: func() (providerCredentialConfig, error) { return currentProviderCredentialConfig(paths) },
+			updateProviderMap: func(ctx context.Context, path string, update permconfig.ProviderMapUpdate) (authfile.CommitState, error) {
+				return permconfig.UpdateProviderMapWithEnv(ctx, env, path, update)
+			},
+			updateAPIKey: func(ctx context.Context, path string, update authfile.APIKeyUpdate) (authfile.CommitState, error) {
+				return authfile.UpdateAPIKeyWithEnv(ctx, env, path, update)
+			},
+			updateDefaults: func(ctx context.Context, path string, update permconfig.DefaultUpdate) (authfile.CommitState, error) {
+				return permconfig.UpdateDefaultsWithEnv(ctx, env, path, update)
+			},
 			openOIDCRuntime: func(ctx context.Context, definition permconfig.ProviderDefinition, noBrowser bool, urlWriter io.Writer) (nativeEndpointRuntime, error) {
 				return openNativeEndpointRuntime(ctx, definition, noBrowser, urlWriter)
 			},
 			prepareOIDCRoot:   credentialstore.EnsurePrivateRoot,
 			toolHiveAvailable: currentToolHiveAvailable,
 			toolHiveLogin:     executeToolHiveLogin,
-			resolveDefault:    resolveProviderDefaultWithContext,
+			resolveDefault: func(ctx context.Context, provider, model string) (string, string, error) {
+				return resolveProviderDefaultWithContext(ctx, paths, provider, model)
+			},
 		},
 	}
 }

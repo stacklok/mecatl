@@ -57,11 +57,12 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/yamldiag"
 )
 
-// userSubdirMecatl is the user-level YAML config under the XDG config dir,
-// i.e. <config>/mecatl/settings.yaml. It mirrors permconfig.userSubdirMecatl: the
-// declarative trust list lives in the SAME human-authored, read-only file as the
-// user-scoped permission config, so an operator declares both in one place.
-const userSubdirMecatl = "mecatl/settings.yaml"
+// settingsFileName is the user-level YAML config leaf inside the mecatl config
+// directory, i.e. <config>/mecatl/settings.yaml. It mirrors
+// permconfig.SettingsFileName: the declarative trust list lives in the SAME
+// human-authored, read-only file as the user-scoped permission config, so an
+// operator declares both in one place.
+const settingsFileName = "settings.yaml"
 
 // maxConfigBytes caps the settings.yaml read (mirrors permconfig's byte cap): a
 // pathological file never grants trust and never blows memory. An oversized file
@@ -175,11 +176,11 @@ func (r *Reader) IsDeclared(workspace string) bool {
 // user-global settings.yaml. It returns nil (no declared trust) on any read or
 // parse failure — fail-safe, logged at Warn, never an error that aborts startup.
 func (r *Reader) declaredEntries() []string {
-	cfgDir := xdgconfig.UserConfigDir(r.env)
+	cfgDir := xdgconfig.AppConfigDir(r.env)
 	if cfgDir == "" {
 		return nil
 	}
-	path := filepath.Join(cfgDir, userSubdirMecatl)
+	path := filepath.Join(cfgDir, settingsFileName)
 	data, err := r.env.ReadFile(path)
 	if err != nil {
 		// Absent/unreadable settings.yaml ⇒ no declared trust. Not logged at Warn

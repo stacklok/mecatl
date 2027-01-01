@@ -15,7 +15,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/llmendpoint"
 	"github.com/stacklok/mecatl/internal/adapter/oidcclient"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
@@ -24,13 +23,14 @@ type providerCredentialConfig struct {
 	authPath    string
 }
 
-func currentProviderCredentialConfig() (providerCredentialConfig, error) {
-	resolver := permconfig.NewWithEnv(permconfig.Options{Conventional: true}, xdgconfig.OSEnv)
+func currentProviderCredentialConfig(paths profilePaths) (providerCredentialConfig, error) {
+	env := paths.ResolveEnv()
+	resolver := permconfig.NewWithEnv(permconfig.Options{Conventional: true}, env)
 	definitions, _, err := resolver.OperatorProviders()
 	if err != nil {
 		return providerCredentialConfig{}, err
 	}
-	path := authfile.DefaultPath(xdgconfig.OSEnv)
+	path := authfile.DefaultPath(env)
 	if store := resolver.OperatorCredentialStore(); store != nil && store.APIKey != nil {
 		path = store.APIKey.File
 	}
@@ -125,7 +125,7 @@ func (c providerCommands) runAPIKey(ctx context.Context, res invocationResolutio
 	}
 	state, err := c.backend.updateAPIKey(ctx, authPath, authfile.APIKeyUpdate{Provider: res.providerName, APIKey: key})
 	if state == authfile.CommitReplacementAppliedDurabilityUnknown {
-		return fmt.Errorf("providers: replacement_applied_durability_unknown; the API key change may already be active; crash durability is uncertain. Inspect `mecatui providers status %s` and the configured credential file before a manual retry", providerDisplay(res.providerName))
+		return fmt.Errorf("providers: replacement_applied_durability_unknown; the API key change may already be active; crash durability is uncertain. Inspect `%s` and the configured credential file before a manual retry", c.paths.ProvidersCommand("status "+providerDisplay(res.providerName)))
 	}
 	if err != nil {
 		if state == authfile.CommitNotApplied && errors.Is(err, context.Canceled) {
@@ -178,12 +178,12 @@ func (c providerCommands) runOIDC(ctx context.Context, res invocationResolution,
 	rootWasAbsent := false
 	if res.providerAction == providerActionLogin && c.backend.prepareOIDCRoot != nil {
 		if definition.Auth.OIDC == nil || definition.Auth.OIDC.CredentialStore == nil {
-			return providerOIDCLifecycleError(res.providerAction, res.providerName, errors.New("OIDC credential store is not configured"))
+			return c.oidcLifecycleError(res.providerAction, res.providerName, errors.New("OIDC credential store is not configured"))
 		}
 		_, statErr := os.Lstat(definition.Auth.OIDC.CredentialStore.Home)
 		rootWasAbsent = errors.Is(statErr, os.ErrNotExist)
 		if err := c.backend.prepareOIDCRoot(definition.Auth.OIDC.CredentialStore.Home); err != nil {
-			return providerOIDCLifecycleError(res.providerAction, res.providerName, err)
+			return c.oidcLifecycleError(res.providerAction, res.providerName, err)
 		}
 	}
 	runtime, err := c.backend.openOIDCRuntime(ctx, definition, noBrowser, stderr)
@@ -197,9 +197,10 @@ func (c providerCommands) runOIDC(ctx context.Context, res invocationResolution,
 	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			message := "Cancelled; OIDC enrollment did not complete. Inspect `mecatui providers status` before retrying; local and remote credential state is not asserted unchanged."
+			statusCmd := c.paths.ProvidersCommand("status")
+			message := fmt.Sprintf("Cancelled; OIDC enrollment did not complete. Inspect `%s` before retrying; local and remote credential state is not asserted unchanged.", statusCmd)
 			if res.providerAction != providerActionLogin {
-				message = "Cancelled; OIDC logout did not complete. Inspect `mecatui providers status` before retrying."
+				message = fmt.Sprintf("Cancelled; OIDC logout did not complete. Inspect `%s` before retrying.", statusCmd)
 			}
 			if rootWasAbsent {
 				message += " A local credential directory may have been created; it was not removed."
@@ -209,7 +210,7 @@ func (c providerCommands) runOIDC(ctx context.Context, res invocationResolution,
 			}
 			return errProviderCredentialCancelled
 		}
-		return providerOIDCLifecycleError(res.providerAction, res.providerName, err)
+		return c.oidcLifecycleError(res.providerAction, res.providerName, err)
 	}
 	if res.providerAction == providerActionLogin {
 		_, err = fmt.Fprintf(stdout, "OIDC login successful for provider %q\n", res.providerName)
@@ -270,7 +271,7 @@ func (c providerCommands) runToolHiveCredential(ctx context.Context, res invocat
 	return err
 }
 
-func providerOIDCLifecycleError(action, provider string, err error) error {
+func (c providerCommands) oidcLifecycleError(action, provider string, err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("provider OIDC lifecycle timed out; retry and complete the browser callback within five minutes")
@@ -286,11 +287,11 @@ func providerOIDCLifecycleError(action, provider string, err error) error {
 		return errors.New("provider OIDC token was rejected; check the resource audience, scopes, and OIDC configuration, then retry login")
 	case errors.Is(err, llmendpoint.ErrNotEnrolled):
 		if action == providerActionLogout {
-			return fmt.Errorf("provider OIDC enrollment is unavailable for logout; check the provider configuration and run `mecatui providers status %s`", provider)
+			return fmt.Errorf("provider OIDC enrollment is unavailable for logout; check the provider configuration and run `%s`", c.paths.ProvidersCommand("status "+provider))
 		}
-		return fmt.Errorf("provider is not enrolled; run `mecatui providers login %s`", provider)
+		return fmt.Errorf("provider is not enrolled; run `%s`", c.paths.ProvidersCommand("login "+provider))
 	default:
-		return fmt.Errorf("provider %s OIDC lifecycle failed; retry or run `mecatui providers status %s` for local state", action, provider)
+		return fmt.Errorf("provider %s OIDC lifecycle failed; retry or run `%s` for local state", action, c.paths.ProvidersCommand("status "+provider))
 	}
 }
 

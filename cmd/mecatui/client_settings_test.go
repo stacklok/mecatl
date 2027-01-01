@@ -78,7 +78,7 @@ func TestGoccyYAMLMigration_Scenario5_MecatuiReadersRetainFallbacks(t *testing.T
 
 	t.Run("malformed state falls back to zero selection", func(t *testing.T) {
 		stateHome := t.TempDir()
-		store := newSelectionStore(fakeStateEnv(stateHome))
+		store := newSelectionStore(defaultProfilePaths(fakeStateEnv(stateHome), "", ""))
 		if err := os.MkdirAll(filepath.Dir(store.path), 0o700); err != nil {
 			t.Fatal(err)
 		}

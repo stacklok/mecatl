@@ -177,7 +177,7 @@ func (c providerCommands) setupCustomProvider(ctx context.Context, provider stri
 		return fmt.Errorf("provider definition was saved; inspect before continuing: %w", err)
 	}
 	if _, exists := inspection.definitions[provider]; !exists {
-		return errors.New("provider definition is no longer present; credentials may remain saved. Inspect `mecatui providers status` and settings before retrying")
+		return fmt.Errorf("provider definition is no longer present; credentials may remain saved. Inspect `%s` and settings before retrying", c.paths.ProvidersCommand("status"))
 	}
 	for _, status := range c.statuses(ctx, inspection, true) {
 		if status.Name == provider && (status.Configured || status.AuthMethod == providerAuthNone) {

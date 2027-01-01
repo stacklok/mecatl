@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -130,7 +131,13 @@ type invocationResolution struct {
 	remaining      []string
 	providerAction string
 	providerName   string
-	err            error
+	// profile is the selector flags resolved during command classification
+	// (leading flags before the command word, middle flags before ADDRESS/TARGET,
+	// and any flags on `providers`). Trailing flags on flag.FlagSet commands
+	// (bare/sessions/debug/connect/login/logout) are merged when those commands
+	// parse their own flags.
+	profile profileSelection
+	err     error
 }
 
 // resolveInvocation classifies argv (the FULL arg vector, argv[0] included as
@@ -147,7 +154,81 @@ type invocationResolution struct {
 // connect and top-level login REQUIRE an ADDRESS immediately after the command
 // word: a missing ADDRESS or a flag-first token (--x) is a usage error. Unknown
 // leading commands fail closed.
+//
+// Profile selector flags (--profile, --config-dir, --state-dir, --data-dir) may
+// precede any command word; leading flags are peeled first, and per-command
+// resolvers or FlagSets accept and merge selectors placed after the command word.
 func resolveInvocation(argv []string) invocationResolution {
+	if len(argv) < 2 {
+		return resolveCommandWord(argv)
+	}
+	sel, rest, err := peelProfileFlags(argv[1:])
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	var res invocationResolution
+	if sel.any() {
+		res = resolveCommandWord(append([]string{argv[0]}, rest...))
+	} else {
+		res = resolveCommandWord(argv)
+	}
+	if res.err != nil {
+		return res
+	}
+	if sel.any() {
+		merged, err := mergeProfileSelection(sel, res.profile)
+		if err != nil {
+			return invocationResolution{err: err}
+		}
+		res.profile = merged
+	}
+	return res
+}
+
+// peelProfileFlags consumes leading selector flags in `--flag value`, `--flag=value`
+// (and single-dash) form. It stops at `--` or the first other token, so it never
+// reaches into a command's own operands. A selector repeated, or --profile mixed
+// with a dir flag, is a usage error.
+func peelProfileFlags(args []string) (profileSelection, []string, error) {
+	var sel profileSelection
+	for len(args) > 0 {
+		name, value, hasValue, ok := leadingProfileFlag(args[0])
+		if !ok {
+			break
+		}
+		args = args[1:]
+		if !hasValue {
+			if len(args) == 0 {
+				return profileSelection{}, nil, helpUsageError(fmt.Sprintf("flag --%s requires a value", name))
+			}
+			value, args = args[0], args[1:]
+		}
+		if err := sel.set(name, value); err != nil {
+			return profileSelection{}, nil, err
+		}
+	}
+	if err := sel.validate(); err != nil {
+		return profileSelection{}, nil, err
+	}
+	return sel, args, nil
+}
+
+// leadingProfileFlag reports whether arg spells a selector flag, returning its
+// name and any inline `=value`.
+func leadingProfileFlag(arg string) (name, value string, hasValue, ok bool) {
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+	if trimmed == arg || trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return "", "", false, false
+	}
+	name, value, hasValue = strings.Cut(trimmed, "=")
+	if !slices.Contains(profileFlagNames, name) {
+		return "", "", false, false
+	}
+	return name, value, hasValue, true
+}
+
+// resolveCommandWord classifies argv (selector flags already removed).
+func resolveCommandWord(argv []string) invocationResolution {
 	args := argv
 	if len(args) == 0 {
 		// A nil/empty argv is still the bare embedded invocation. Keep this
@@ -231,9 +312,47 @@ func hasUnexpectedHelpOperands(command string, args []string) bool {
 	return len(args) > 1 && isHelpMetaFlag(args[0])
 }
 
+// extractProfileFlags strips profile selector flags from anywhere before `--`
+// in args and returns the selection alongside the remaining arguments. Only
+// safe for commands whose own flags take no values (`providers`, whose only
+// flags are booleans `--no-login`, `--no-browser`, and help).
+func extractProfileFlags(args []string) (profileSelection, []string, error) {
+	var sel profileSelection
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		name, value, hasValue, ok := leadingProfileFlag(args[i])
+		if !ok {
+			rest = append(rest, args[i])
+			continue
+		}
+		if !hasValue {
+			if i+1 >= len(args) {
+				return profileSelection{}, nil, helpUsageError(fmt.Sprintf("flag --%s requires a value", name))
+			}
+			i++
+			value = args[i]
+		}
+		if err := sel.set(name, value); err != nil {
+			return profileSelection{}, nil, err
+		}
+	}
+	if err := sel.validate(); err != nil {
+		return profileSelection{}, nil, err
+	}
+	return sel, rest, nil
+}
+
 func resolveRemoteLoginCommand(args []string) invocationResolution {
+	sel, args, err := peelProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
 	if len(args) == 1 && isHelpMetaFlag(args[0]) {
-		return invocationResolution{mode: modeRemoteLogin, remaining: args}
+		return invocationResolution{mode: modeRemoteLogin, remaining: args, profile: sel}
 	}
 	if len(args) == 0 {
 		return invocationResolution{err: errors.New("login: missing ADDRESS; usage: mecatui login ADDRESS")}
@@ -241,12 +360,16 @@ func resolveRemoteLoginCommand(args []string) invocationResolution {
 	if strings.HasPrefix(args[0], "-") {
 		return invocationResolution{err: fmt.Errorf("login: ADDRESS must immediately follow 'login' (got flag %q); usage: mecatui login ADDRESS", args[0])}
 	}
-	return invocationResolution{mode: modeRemoteLogin, address: args[0], remaining: args[1:]}
+	return invocationResolution{mode: modeRemoteLogin, address: args[0], remaining: args[1:], profile: sel}
 }
 
 func resolveRemoteLogoutCommand(args []string) invocationResolution {
+	sel, args, err := peelProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
 	if len(args) == 1 && isHelpMetaFlag(args[0]) {
-		return invocationResolution{mode: modeRemoteLogout, remaining: args}
+		return invocationResolution{mode: modeRemoteLogout, remaining: args, profile: sel}
 	}
 	if len(args) == 0 {
 		return invocationResolution{err: errors.New("logout: missing ADDRESS; usage: mecatui logout ADDRESS")}
@@ -254,11 +377,24 @@ func resolveRemoteLogoutCommand(args []string) invocationResolution {
 	if strings.HasPrefix(args[0], "-") {
 		return invocationResolution{err: fmt.Errorf("logout: ADDRESS must immediately follow 'logout' (got flag %q); usage: mecatui logout ADDRESS", args[0])}
 	}
-	return invocationResolution{mode: modeRemoteLogout, address: args[0], remaining: args[1:]}
+	return invocationResolution{mode: modeRemoteLogout, address: args[0], remaining: args[1:], profile: sel}
 }
 
 func resolveProvidersCommand(args []string) invocationResolution {
 	const usage = "providers: usage: mecatui providers [status [PROVIDER] | setup [PROVIDER] | add PROVIDER [--no-login] | login PROVIDER [--no-browser] | logout PROVIDER | set-default PROVIDER [MODEL] | remove PROVIDER]"
+	sel, args, err := extractProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	res := resolveProvidersArgs(args, usage)
+	if res.err != nil {
+		return res
+	}
+	res.profile = sel
+	return res
+}
+
+func resolveProvidersArgs(args []string, usage string) invocationResolution {
 	if len(args) == 1 && isHelpMetaFlag(args[0]) {
 		return invocationResolution{mode: modeProviderStatus, remaining: args}
 	}
@@ -336,6 +472,9 @@ func resolveProviderSetDefaultCommand(args []string) (invocationResolution, bool
 	if len(args) < 2 || len(args) > 3 || args[0] != providerActionSetDefault || strings.HasPrefix(args[1], "-") {
 		return invocationResolution{}, false
 	}
+	if len(args) == 3 && strings.HasPrefix(args[2], "-") {
+		return invocationResolution{}, false
+	}
 	return invocationResolution{mode: modeProviderSetDefault, providerAction: providerActionSetDefault, providerName: args[1], remaining: args[2:]}, true
 }
 
@@ -360,8 +499,13 @@ func resolveProviderCredentialCommand(args []string) (invocationResolution, bool
 }
 
 // resolveConnectCommand preserves connect's special grammar: ADDRESS must
-// immediately follow the command, except that its help meta-flags may omit it.
+// immediately follow the command (after any profile selectors), except that
+// its help meta-flags may omit it.
 func resolveConnectCommand(args []string) invocationResolution {
+	sel, args, err := peelProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
 	if len(args) == 0 {
 		return invocationResolution{err: connectUsageError(args)}
 	}
@@ -370,7 +514,7 @@ func resolveConnectCommand(args []string) invocationResolution {
 	}
 	if isHelpMetaFlag(args[0]) {
 		// Help requests need no ADDRESS; parseTransportFlags renders connect help.
-		return invocationResolution{mode: modeConnect, remaining: args}
+		return invocationResolution{mode: modeConnect, remaining: args, profile: sel}
 	}
 	remaining := args[1:]
 	browseSessions := len(remaining) > 0 && remaining[0] == "sessions"
@@ -378,24 +522,38 @@ func resolveConnectCommand(args []string) invocationResolution {
 		remaining = remaining[1:]
 	}
 	if len(remaining) > 0 && remaining[0] == "debug" {
-		return resolveDebugCommand(modeConnect, args[0], remaining[1:])
+		res := resolveDebugCommand(modeConnect, args[0], remaining[1:])
+		if res.err != nil {
+			return res
+		}
+		merged, err := mergeProfileSelection(sel, res.profile)
+		if err != nil {
+			return invocationResolution{err: err}
+		}
+		res.profile = merged
+		return res
 	}
 	return invocationResolution{
 		mode:           modeConnect,
 		address:        args[0],
 		browseSessions: browseSessions,
 		remaining:      remaining,
+		profile:        sel,
 	}
 }
 
 func resolveDebugCommand(mode transportMode, address string, args []string) invocationResolution {
+	sel, args, err := peelProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
 	if len(args) == 1 && isHelpMetaFlag(args[0]) {
-		return invocationResolution{mode: mode, address: address, debugHelp: true}
+		return invocationResolution{mode: mode, address: address, debugHelp: true, profile: sel}
 	}
 	if len(args) == 0 || args[0] == "" {
 		return invocationResolution{err: helpUsageError("debug requires TARGET")}
 	}
-	return invocationResolution{mode: mode, address: address, debugTarget: args[0], remaining: args[1:]}
+	return invocationResolution{mode: mode, address: address, debugTarget: args[0], remaining: args[1:], profile: sel}
 }
 
 // isHelpMetaFlag reports whether arg is one of the help meta-flags (--help/-h/
@@ -452,6 +610,7 @@ func writeTopLevelHelp(out io.Writer) {
 	_, _ = fmt.Fprintln(out, "       mecatui <command> [flags]")
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintln(out, "Run mecatui with no command to start an embedded server and open the TUI.")
+	_, _ = fmt.Fprintln(out, "Select a profile with --profile NAME on any command: mecatui --profile NAME providers.")
 	_, _ = fmt.Fprintln(out)
 	writeCommandSummary(out)
 	_, _ = fmt.Fprintln(out, "\nHelp:")

@@ -12,15 +12,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/hashutil"
 	"github.com/stacklok/mecatl/internal/adapter/osfs"
 	"github.com/stacklok/mecatl/internal/adapter/soul"
-	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
-
-// soulEnv is the PATH-RESOLUTION environment used to resolve the conventional
-// user-scoped soul (<xdg>/mecatl/soul.md). It defaults to the real process
-// environment; tests override it (with t.Cleanup-style restoration) so the
-// user-soul precedence checks run fully offline against a faked XDG/home — never the
-// developer's real ~/.config. It is used only to compute a path string (no write).
-var soulEnv = xdgconfig.OSEnv
 
 // soulselect.go is the composition-layer SOUL PROVENANCE + TRUST GATE (issue #14).
 // The soul is fenced DATA, never a permission scope, so this is
@@ -256,7 +248,7 @@ func selectSoulSource(cfg Config, io baselineIO, gate soulGate) (prompt.SoulSour
 		// test/legacy path — Build's probe is the FATAL gate): like "no user
 		// soul", consider the project soul below.
 	} else {
-		userStore := soul.NewWithEnv(soul.Options{Path: cfg.SoulPath, Diagnostics: cfg.diag()}, soulEnv)
+		userStore := soul.NewWithEnv(soul.Options{Path: cfg.SoulPath, Diagnostics: cfg.diag()}, configResolveEnv(cfg))
 		userRes, _ := userStore.LoadWithMeta(context.Background())
 		if userRes.Body != "" {
 			// USER-WINS: a present user soul is selected; the project soul is ignored.
@@ -291,7 +283,7 @@ func selectSoulSource(cfg Config, io baselineIO, gate soulGate) (prompt.SoulSour
 		return nil, soulMeta{}
 	}
 	projectPath := filepath.Join(cfg.Workspace, projectSoulSubpath)
-	projectStore := soul.NewWithEnv(soul.Options{Path: projectPath, Diagnostics: cfg.diag()}, soulEnv)
+	projectStore := soul.NewWithEnv(soul.Options{Path: projectPath, Diagnostics: cfg.diag()}, configResolveEnv(cfg))
 	projRes, _ := projectStore.LoadWithMeta(context.Background())
 	if projRes.Body == "" {
 		// No project soul on disk (or it was rejected by the loader's discipline).
