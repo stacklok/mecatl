@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 )
 
@@ -28,10 +29,10 @@ func lifecycleStore(t *testing.T, root, backend string, existing bool) credentia
 			}
 			return s
 		}
-		if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err != nil {
+		if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err != nil {
 			t.Fatal(err)
 		}
-		s, err := OpenCredentialStore(t.Context(), root, CredentialBackendFile)
+		s, err := OpenCredentialStore(t.Context(), root, credentialbackend.BackendFile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +48,7 @@ func lifecycleStore(t *testing.T, root, backend string, existing bool) credentia
 		}
 		return s
 	}
-	if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreKeyring); err != nil {
+	if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeKeyring); err != nil {
 		t.Fatal(err)
 	}
 	s, err := OpenStore(t.Context(), root, keys)

@@ -23,6 +23,28 @@ func (*EncryptedFileStore) ReplaceCorrupt(context.Context, []byte, []byte) (Reco
 }
 
 // OpenExistingEncryptedFile is unavailable on unsupported platforms.
-func OpenExistingEncryptedFile(root, namespace string, key []byte) (*EncryptedFileStore, error) {
+func OpenExistingEncryptedFile(_, _ string, _ []byte) (*EncryptedFileStore, error) {
 	return nil, ErrUnavailable
 }
+
+// Get is unavailable on unsupported platforms.
+func (*EncryptedFileStore) Get(context.Context, []byte) (Record, error) {
+	return Record{}, ErrUnavailable
+}
+
+// Put is unavailable on unsupported platforms.
+func (*EncryptedFileStore) Put(context.Context, []byte, []byte, *Version) (Record, error) {
+	return Record{}, ErrUnavailable
+}
+
+// Delete is unavailable on unsupported platforms.
+func (*EncryptedFileStore) Delete(context.Context, []byte, Version) error { return ErrUnavailable }
+
+// DeleteCorrupt is unavailable on unsupported platforms.
+func (*EncryptedFileStore) DeleteCorrupt(context.Context, []byte) error { return ErrUnavailable }
+
+// Close has no resource to release on unsupported platforms.
+func (*EncryptedFileStore) Close() error { return nil }
+
+// Capabilities reports no persistence or CAS on unsupported platforms.
+func (*EncryptedFileStore) Capabilities() Capabilities { return Capabilities{} }

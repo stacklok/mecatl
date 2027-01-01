@@ -8,13 +8,15 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 )
 
 func TestBackendMetadataFilesystemMatrix(t *testing.T) {
 	for _, kind := range []string{"mode", "symlink", "hardlink", "fifo", "directory"} {
 		t.Run(kind, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "root")
-			if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err != nil {
+			if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err != nil {
 				t.Fatal(err)
 			}
 			marker := filepath.Join(root, backendMarker)
@@ -41,7 +43,7 @@ func TestBackendMetadataFilesystemMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreAuto); err == nil {
+			if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeAuto); err == nil {
 				t.Fatal("unsafe marker selected backend")
 			}
 			if s, _, err := OpenExistingCredentialStore(t.Context(), root); err == nil {
@@ -56,33 +58,5 @@ func TestBackendMetadataFilesystemMatrix(t *testing.T) {
 				t.Fatal("unsafe marker created credential state")
 			}
 		})
-	}
-}
-
-type backendOwnerInfo struct {
-	os.FileInfo
-	stat syscall.Stat_t
-}
-
-func (i backendOwnerInfo) Sys() any { return &i.stat }
-
-func TestBackendMetadataRejectsForeignOwner(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "root")
-	if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{root, filepath.Join(root, backendMarker)} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !privateBackendInfo(info, info.IsDir()) {
-			t.Fatal("fixture not admitted")
-		}
-		stat := *info.Sys().(*syscall.Stat_t)
-		stat.Uid++
-		if privateBackendInfo(backendOwnerInfo{info, stat}, info.IsDir()) {
-			t.Fatal("foreign owner admitted")
-		}
 	}
 }

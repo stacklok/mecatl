@@ -250,6 +250,73 @@ func TestEncryptedFileCloseClearsOwnedKeyAndCopiesInput(t *testing.T) {
 	}
 }
 
+func TestLocalFileStoreDeleteCorrupt(t *testing.T) {
+	type target struct {
+		name string
+		open func(t *testing.T) (*localFileStore, func(key []byte) string)
+	}
+	targets := []target{
+		{
+			name: "encrypted",
+			open: func(t *testing.T) (*localFileStore, func([]byte) string) {
+				s := openFileStore(t, filepath.Join(t.TempDir(), "credentials"), "namespace", bytes.Repeat([]byte{10}, 32))
+				return s.localFileStore, func(k []byte) string { return filepath.Join(s.nsPath, s.recordNames(k).data) }
+			},
+		},
+		{
+			name: "plain",
+			open: func(t *testing.T) (*localFileStore, func([]byte) string) {
+				s, err := NewPlainFile(filepath.Join(t.TempDir(), "credentials"), "namespace")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = s.Close() })
+				return s.localFileStore, func(k []byte) string { return filepath.Join(s.nsPath, s.recordNames(k).data) }
+			},
+		},
+	}
+	ctx := t.Context()
+	for _, tc := range targets {
+		t.Run(tc.name, func(t *testing.T) {
+			store, dataPath := tc.open(t)
+			key := []byte("key")
+
+			if err := store.DeleteCorrupt(ctx, nil); !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("empty key DeleteCorrupt = %v, want ErrInvalidKey", err)
+			}
+			if err := store.DeleteCorrupt(ctx, key); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("missing DeleteCorrupt = %v, want ErrNotFound", err)
+			}
+
+			rec, err := store.Put(ctx, key, []byte("secret"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.DeleteCorrupt(ctx, key); !errors.Is(err, ErrConflict) {
+				t.Fatalf("valid DeleteCorrupt = %v, want ErrConflict", err)
+			}
+			got, err := store.Get(ctx, key)
+			if err != nil || !bytes.Equal(got.Value, []byte("secret")) || !got.Version.Equal(rec.Version) {
+				t.Fatalf("valid record altered after ErrConflict: %q, %v", got.Value, err)
+			}
+
+			path := dataPath(key)
+			if err := os.WriteFile(path, []byte("not an envelope"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.DeleteCorrupt(ctx, key); err != nil {
+				t.Fatalf("corrupt DeleteCorrupt = %v", err)
+			}
+			if _, err := store.Get(ctx, key); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("Get after DeleteCorrupt = %v, want ErrNotFound", err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("record file still exists after DeleteCorrupt: %v", err)
+			}
+		})
+	}
+}
+
 func openFileStore(t *testing.T, root, namespace string, key []byte) *EncryptedFileStore {
 	t.Helper()
 	store, err := NewEncryptedFile(root, namespace, key)

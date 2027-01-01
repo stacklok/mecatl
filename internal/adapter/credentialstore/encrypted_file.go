@@ -60,16 +60,6 @@ type localFileStore struct {
 // EncryptedFileStore is an encrypted local-file credential store.
 type EncryptedFileStore struct{ *localFileStore }
 
-// PlainFileStore is an owner-only plaintext local-file credential store.
-type PlainFileStore struct{ *localFileStore }
-
-var (
-	_ Reader            = (*EncryptedFileStore)(nil)
-	_ ConditionalWriter = (*EncryptedFileStore)(nil)
-	_ Store             = (*EncryptedFileStore)(nil)
-	_ Store             = (*PlainFileStore)(nil)
-)
-
 // NewEncryptedFile constructs a local encrypted-file store. root must be an
 // explicit absolute owner-only path and key must contain exactly 32 bytes of
 // already-derived random key material. No key or path discovery is performed.
@@ -180,62 +170,6 @@ func OpenExistingEncryptedFile(root, namespace string, key []byte) (*EncryptedFi
 	return store, nil
 }
 
-// NewPlainFile constructs an owner-only plaintext store below the dedicated
-// clientauth-plaintext directory. It shares the encrypted store's local CAS and
-// filesystem-safety substrate but performs no encryption.
-func NewPlainFile(root, namespace string) (*PlainFileStore, error) {
-	return openPlainFile(root, namespace, false)
-}
-
-// OpenExistingPlainFile opens an existing plaintext store without creating or
-// changing the root or namespace.
-func OpenExistingPlainFile(root, namespace string) (*PlainFileStore, error) {
-	return openPlainFile(root, namespace, true)
-}
-
-func openPlainFile(root, namespace string, existing bool) (*PlainFileStore, error) {
-	if err := validateNamespace(namespace); err != nil {
-		return nil, fmt.Errorf("open plaintext credential store: %w", err)
-	}
-	if root == "" || !filepath.IsAbs(root) {
-		return nil, fmt.Errorf("open plaintext credential store: %w", ErrUnavailable)
-	}
-	root = filepath.Clean(root)
-	canonicalRoot, err := canonicalPrivateRoot(root)
-	if err != nil {
-		return nil, fmt.Errorf("open plaintext credential store: %w", err)
-	}
-	root = canonicalRoot
-	if existing {
-		err = validateExistingPrivateRoot(root)
-	} else {
-		err = ensurePrivateRoot(root, syncDirectory)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open plaintext credential store: %w", err)
-	}
-	rootHandle, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, unavailable("open credential root", err)
-	}
-	defer func() { _ = rootHandle.Close() }()
-	if existing {
-		err = validateExistingPrivateDir(rootHandle, plainDirectory)
-	} else {
-		err = ensurePrivateDir(rootHandle, plainDirectory, syncDirectory)
-	}
-	if err != nil {
-		return nil, err
-	}
-	nsRoot, err := rootHandle.OpenRoot(plainDirectory)
-	if err != nil {
-		return nil, unavailable("open plaintext credential namespace", err)
-	}
-	return &PlainFileStore{localFileStore: &localFileStore{
-		plain: true, namespace: []byte(namespace), nsPath: filepath.Join(root, plainDirectory), nsRoot: nsRoot, ops: defaultFileOps(),
-	}}, nil
-}
-
 // Get returns the authenticated current record.
 func (s *localFileStore) Get(ctx context.Context, key []byte) (Record, error) {
 	if err := validateRecordKey(key); err != nil {
@@ -324,6 +258,34 @@ func (s *localFileStore) ReplaceCorrupt(ctx context.Context, key, value []byte) 
 		return nil
 	})
 	return out, err
+}
+
+// DeleteCorrupt removes a record only while it remains unreadable as an
+// authenticated envelope. Valid, missing, and operationally unreadable
+// records are never deleted.
+func (s *localFileStore) DeleteCorrupt(ctx context.Context, key []byte) error {
+	if err := validateRecordKey(key); err != nil {
+		return err
+	}
+	return s.withRecordLock(ctx, key, func(names recordNames) error {
+		_, _, exists, err := s.readCurrent(names.data, key)
+		if err == nil || !errors.Is(err, ErrCorrupt) {
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return ErrNotFound
+			}
+			return ErrConflict
+		}
+		if err := s.ops.beforeCommit(ctx, "delete"); err != nil {
+			return err
+		}
+		if err := s.ops.remove(s.nsRoot, names.data); err != nil {
+			return unavailable("delete credential record", err)
+		}
+		return s.syncNamespace()
+	})
 }
 
 // Delete conditionally removes an authenticated record.

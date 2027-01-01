@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package clientauth
+package credentialbackend
 
 import (
 	"context"
@@ -13,6 +13,12 @@ import (
 	"testing"
 	"time"
 )
+
+func TestDefaultDetectionBudget(t *testing.T) {
+	if detectionBudget != 500*time.Millisecond {
+		t.Fatalf("detectionBudget = %v", detectionBudget)
+	}
+}
 
 func TestHeadlessCredentialStorage_Scenario1_HelperFailuresFailClosed(t *testing.T) {
 	for _, mode := range []string{"80", "81", "82", "0", "unknown", "crash"} {
@@ -122,7 +128,7 @@ func TestDetectorStartAndDeadlineFailures(t *testing.T) {
 			if kind == "parent-deadline" && !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatal("parent deadline lost")
 			}
-			if kind != "parent-deadline" && err != errSecretServiceDetection {
+			if kind != "parent-deadline" && err != ErrSecretServiceDetection {
 				t.Fatal("raw helper error escaped")
 			}
 		})

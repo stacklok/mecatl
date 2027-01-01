@@ -7,54 +7,37 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 )
 
-func TestHeadlessCredentialStorage_Scenario1_LinuxAutoSelection(t *testing.T) {
-	for _, state := range []secretServiceState{secretServicePresent, secretServiceAbsent, 0} {
-		for _, platform := range []string{"linux", "darwin"} {
-			calls := 0
-			backend, err := chooseFreshCredentialBackend(t.Context(), CredentialStoreAuto, platform, func(context.Context) (secretServiceState, error) { calls++; return state, nil })
-			if platform == "darwin" {
-				if calls != 0 || backend != CredentialBackendKeyring || err != nil {
-					t.Fatal("macOS probed")
-				}
-				continue
-			}
-			if calls != 1 {
-				t.Fatal("Linux did not detect")
-			}
-			switch state {
-			case secretServicePresent:
-				if err != nil || backend != CredentialBackendKeyring {
-					t.Fatal("present misrouted")
-				}
-			case secretServiceAbsent:
-				if err != nil || backend != CredentialBackendFile {
-					t.Fatal("absent misrouted")
-				}
-			default:
-				if err == nil {
-					t.Fatal("unknown state accepted")
-				}
-			}
-		}
+func TestCredentialBackendConfigGolden(t *testing.T) {
+	cfg := resolveConfig()
+	if cfg.LegacyEvidence == nil || cfg.Keyring != nil {
+		t.Fatal("clientauth must supply legacy evidence and default to the OS keyring")
 	}
-	failure := errors.New("detection failure")
-	if _, err := chooseFreshCredentialBackend(t.Context(), CredentialStoreAuto, "linux", func(context.Context) (secretServiceState, error) { return 0, failure }); !errors.Is(err, failure) {
-		t.Fatal("failure downgraded")
+	cfg.LegacyEvidence = nil
+	want := credentialbackend.Config{
+		ErrorPrefix:          "clientauth",
+		Namespace:            "mecatl/clientauth/oidc/v1",
+		KeyringService:       "mecatl.mecatui.clientauth",
+		KeyringAccountPrefix: "encrypted-store-key/v1",
+		KeyringAccountDomain: "mecatl/clientauth/keyring-account/v1\x00",
+		MarkerFile:           "clientauth-credential-backend.json",
+		LockFile:             ".clientauth-store-key.lock",
+		TempPrefix:           ".clientauth-backend-*",
+		PlainDir:             "clientauth-plaintext",
+		LegacyKeyringAccount: "encrypted-store-key/v1",
 	}
-	for _, mode := range []CredentialStoreMode{CredentialStoreFile, CredentialStoreKeyring} {
-		_, err := chooseFreshCredentialBackend(t.Context(), mode, "linux", func(context.Context) (secretServiceState, error) {
-			t.Fatal("explicit selector detected")
-			return 0, nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("clientauth backend config = %#v", cfg)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -67,21 +50,21 @@ func TestHeadlessCredentialStorage_Scenario4_LegacyKeyringPin(t *testing.T) {
 	if _, err := registry.Upsert(Connection{Identity: identity("example.test:443")}); err != nil {
 		t.Fatal(err)
 	}
-	selection, err := ResolveCredentialStore(t.Context(), root, CredentialStoreAuto)
-	if err != nil || selection.Backend != CredentialBackendKeyring || !selection.NewlyPinned {
+	selection, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeAuto)
+	if err != nil || selection.Backend != credentialbackend.BackendKeyring || !selection.NewlyPinned {
 		t.Fatalf("legacy pin: %#v %v", selection, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "clientauth-plaintext")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("legacy created plaintext state")
 	}
-	if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err == nil {
+	if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err == nil {
 		t.Fatal("legacy pin downgraded")
 	}
 }
 
 func TestHeadlessCredentialStorage_Scenario2_IdentityAndRotation(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "root")
-	sel, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile)
+	sel, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,12 +105,12 @@ func TestHeadlessCredentialStorage_Scenario1_PersistBeforeOAuth(t *testing.T) {
 	pins := 0
 	for range 8 {
 		wg.Go(func() {
-			sel, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile)
+			sel, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile)
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			if sel.Backend != CredentialBackendFile {
+			if sel.Backend != credentialbackend.BackendFile {
 				t.Error("wrong backend")
 			}
 			if sel.NewlyPinned {
@@ -143,22 +126,22 @@ func TestHeadlessCredentialStorage_Scenario1_PersistBeforeOAuth(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ResolveCredentialStore(ctx, root, CredentialStoreAuto); !errors.Is(err, context.Canceled) {
+	if _, err := ResolveCredentialStore(ctx, root, credentialbackend.ModeAuto); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancel not honored")
 	}
-	sel, err := ResolveCredentialStore(t.Context(), root, CredentialStoreAuto)
-	if err != nil || sel.NewlyPinned || sel.Backend != CredentialBackendFile {
+	sel, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeAuto)
+	if err != nil || sel.NewlyPinned || sel.Backend != credentialbackend.BackendFile {
 		t.Fatal("pin not retained")
 	}
 }
 
 func TestHeadlessCredentialStorage_Scenario2_NoImplicitMigration(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "root")
-	sel, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile)
+	sel, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreKeyring); err == nil {
+	if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeKeyring); err == nil {
 		t.Fatal("conflicting backend accepted")
 	}
 	store, err := OpenCredentialStore(t.Context(), root, sel.Backend)
@@ -175,7 +158,7 @@ func TestHeadlessCredentialStorage_Scenario2_NoImplicitMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = store.Close() }()
-	if backend != CredentialBackendFile {
+	if backend != credentialbackend.BackendFile {
 		t.Fatal("pin changed")
 	}
 	got, err := store.Get(t.Context(), []byte("fixture-key"))
@@ -193,7 +176,7 @@ func TestHeadlessCredentialStorage_Scenario4_FailClosedLegacyEvidence(t *testing
 		if err := os.WriteFile(filepath.Join(root, "clientauth-credential-backend.json"), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err == nil {
+		if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err == nil {
 			t.Fatal("invalid metadata accepted")
 		}
 	}
@@ -204,7 +187,7 @@ func TestHeadlessCredentialStorage_Scenario4_FailClosedLegacyEvidence(t *testing
 	if err := os.WriteFile(filepath.Join(root, "clientauth-connections.json"), []byte(`{"version":1,"connections":[{}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile); err == nil {
+	if _, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err == nil {
 		t.Fatal("invalid legacy evidence accepted")
 	}
 	if _, err := os.Stat(filepath.Join(root, "clientauth-credential-backend.json")); !errors.Is(err, os.ErrNotExist) {
@@ -214,14 +197,14 @@ func TestHeadlessCredentialStorage_Scenario4_FailClosedLegacyEvidence(t *testing
 
 func TestHeadlessCredentialStorage_Scenario1_NoFallback(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "root")
-	sel, err := ResolveCredentialStore(t.Context(), root, CredentialStoreFile)
+	sel, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := OpenExistingCredentialStore(t.Context(), root); err == nil {
 		t.Fatal("missing pinned store silently initialized")
 	}
-	if _, err := OpenCredentialStore(t.Context(), root, CredentialBackendKeyring); err == nil {
+	if _, err := OpenCredentialStore(t.Context(), root, credentialbackend.BackendKeyring); err == nil {
 		t.Fatal("opener bypassed pin")
 	}
 	s, err := OpenCredentialStore(t.Context(), root, sel.Backend)

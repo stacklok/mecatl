@@ -36,6 +36,7 @@ import (
 	"github.com/stacklok/mecatl/cmd/mecatui/ui"
 	mecatlv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/v1"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 )
 
 type connectRestartModel struct{ intent ui.ConnectRestartIntent }
@@ -745,10 +746,10 @@ func TestConnectUsesSavedServerCAForLazyTLSRPC(t *testing.T) {
 
 	address := listener.Addr().String()
 	id := clientauth.Identity{Target: address, Issuer: issuer.Server.URL, ClientID: "client", Audience: "audience", RedirectURI: "http://127.0.0.1:18473/oauth/callback", Scopes: []string{"openid"}}
-	if _, err := clientauth.ResolveCredentialStore(t.Context(), root, clientauth.CredentialStoreFile); err != nil {
+	if _, err := clientauth.ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err != nil {
 		t.Fatal(err)
 	}
-	store, err := clientauth.OpenCredentialStore(t.Context(), root, clientauth.CredentialBackendFile)
+	store, err := clientauth.OpenCredentialStore(t.Context(), root, credentialbackend.BackendFile)
 	if err != nil {
 		t.Fatal(err)
 	}

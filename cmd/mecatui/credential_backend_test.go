@@ -11,6 +11,7 @@ import (
 	"github.com/adrg/xdg"
 
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
@@ -40,13 +41,13 @@ func TestHeadlessCredentialStorage_Scenario3_TruthfulNotice(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = store.Close() }()
-		if backend != clientauth.CredentialBackendFile {
+		if backend != credentialbackend.BackendFile {
 			t.Fatal("OAuth boundary reopened another backend")
 		}
 		return nil, stop
 	}
 	conn := clientauth.Connection{Identity: clientauth.Identity{Target: "example.test:443", Issuer: "https://issuer.test", ClientID: "client", Audience: "api", RedirectURI: oauthlogin.ExactRedirectURL}}
-	for _, mode := range []clientauth.CredentialStoreMode{clientauth.CredentialStoreFile, clientauth.CredentialStoreAuto} {
+	for _, mode := range []credentialbackend.Mode{credentialbackend.ModeFile, credentialbackend.ModeAuto} {
 		if err := runSelectedRemoteLogin(t.Context(), conn, true, mode); !errors.Is(err, stop) {
 			t.Fatal(err)
 		}
@@ -58,7 +59,7 @@ func TestHeadlessCredentialStorage_Scenario3_TruthfulNotice(t *testing.T) {
 	if string(data) != "Using file-backed credential storage (owner-only permissions).\n" {
 		t.Fatalf("unexpected notice %q", data)
 	}
-	if err := runSelectedRemoteLogin(t.Context(), conn, true, clientauth.CredentialStoreKeyring); err == nil || errors.Is(err, stop) {
+	if err := runSelectedRemoteLogin(t.Context(), conn, true, credentialbackend.ModeKeyring); err == nil || errors.Is(err, stop) {
 		t.Fatal("conflict reached OAuth")
 	}
 	if calls != 2 {
@@ -79,7 +80,7 @@ func TestHeadlessCredentialStorage_Scenario5_NegativePaths(t *testing.T) {
 	if err := os.Mkdir(root, 0755); err != nil {
 		t.Fatal(err)
 	}
-	err := runSelectedRemoteLogin(t.Context(), clientauth.Connection{}, true, clientauth.CredentialStoreFile)
+	err := runSelectedRemoteLogin(t.Context(), clientauth.Connection{}, true, credentialbackend.ModeFile)
 	if err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Fatalf("unsafe root: %v", err)
 	}
@@ -96,8 +97,8 @@ func TestHeadlessCredentialStorage_Scenario2_PinnedLifecycle(t *testing.T) {
 	old := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = old })
 	sentinel := errors.New("stop before OAuth")
-	executeRemoteLogin = func(_ context.Context, _ clientauth.Connection, _ bool, mode clientauth.CredentialStoreMode) error {
-		if mode != clientauth.CredentialStoreFile {
+	executeRemoteLogin = func(_ context.Context, _ clientauth.Connection, _ bool, mode credentialbackend.Mode) error {
+		if mode != credentialbackend.ModeFile {
 			t.Fatal("selector not forwarded")
 		}
 		return sentinel

@@ -20,3 +20,14 @@ func TestHeadlessCredentialStorage_Scenario3_PlainFileConformance(t *testing.T) 
 		return store, nil
 	}, credentialstore.Capabilities{Persistent: true, CrossProcessCAS: true})
 }
+
+func TestPlainFileInDirConformance(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "credentials")
+	conformance.Run(t, func(namespace string) (credentialstore.Store, error) {
+		store, err := credentialstore.NewPlainFileInDir(root, "chatgpt-plaintext", namespace)
+		if err != nil {
+			return nil, err
+		}
+		return store, nil
+	}, credentialstore.Capabilities{Persistent: true, CrossProcessCAS: true})
+}

@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package clientauth
+package credentialbackend
 
 import (
 	"bufio"
@@ -22,7 +22,7 @@ import (
 )
 
 // This child calls the real library path, not a fake status selector. On Linux
-// the separate early-init test also exercises the reserved executable argument.
+// TestSecretServiceEarlyPrivateInvocation also exercises MaybeRunHelper's reserved argument.
 func TestSecretServiceBusChild(_ *testing.T) {
 	if os.Getenv("MECATL_TEST_BUS_CHILD") != "1" {
 		return
@@ -221,6 +221,8 @@ func TestSecretServiceMissingAndMalformedBus(t *testing.T) {
 		want int
 	}{
 		{name: "missing", err: syscall.ENOENT, want: 81},
+		{name: "no address", err: errors.New("dbus: couldn't determine address of session bus"), want: 81},
+		{name: "refused", err: &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, want: 81},
 		{name: "malformed", err: errors.New("invalid bus address"), want: 82},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

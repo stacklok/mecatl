@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
@@ -46,10 +47,10 @@ func TestFileCredentialProductionRoutes(t *testing.T) {
 	ca := filepath.Join(xdg.ConfigHome, "issuer-ca.pem")
 	issuer.writeCA(t, ca)
 	root := filepath.Join(xdg.ConfigHome, "mecatl")
-	if _, err := clientauth.ResolveCredentialStore(t.Context(), root, clientauth.CredentialStoreFile); err != nil {
+	if _, err := clientauth.ResolveCredentialStore(t.Context(), root, credentialbackend.ModeFile); err != nil {
 		t.Fatal(err)
 	}
-	store, err := clientauth.OpenCredentialStore(t.Context(), root, clientauth.CredentialBackendFile)
+	store, err := clientauth.OpenCredentialStore(t.Context(), root, credentialbackend.BackendFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestFileCredentialProductionRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	rotated, err := creds.Load(t.Context(), conn.Identity)
-	if err != nil || backend != clientauth.CredentialBackendFile || rotated.Token.AccessToken != refreshed || rotated.Token.RefreshToken != "rotated-refresh" || rotated.Version.Equal(initial.Version) {
+	if err != nil || backend != credentialbackend.BackendFile || rotated.Token.AccessToken != refreshed || rotated.Token.RefreshToken != "rotated-refresh" || rotated.Version.Equal(initial.Version) {
 		t.Fatal("connect rotation was not persisted in file backend")
 	}
 	_ = store.Close()
@@ -142,7 +143,7 @@ func TestFileCredentialProductionRoutes(t *testing.T) {
 		t.Fatal("logout retained credential")
 	}
 	after, err := os.ReadFile(filepath.Join(root, "clientauth-credential-backend.json"))
-	if err != nil || string(after) != string(marker) || backend != clientauth.CredentialBackendFile {
+	if err != nil || string(after) != string(marker) || backend != credentialbackend.BackendFile {
 		t.Fatal("logout changed backend pin")
 	}
 }

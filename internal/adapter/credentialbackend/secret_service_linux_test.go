@@ -1,6 +1,6 @@
 //go:build linux
 
-package clientauth
+package credentialbackend
 
 import (
 	"context"
@@ -152,38 +152,172 @@ func TestHeadlessCredentialStorage_Scenario1_LinuxDialBudget(t *testing.T) {
 	}
 }
 
+// withDetectionBudget widens the production 500ms budget so race-instrumented
+// helper startup cannot turn a non-timeout case into a deadline kill.
+func withDetectionBudget(t *testing.T, budget time.Duration) {
+	t.Helper()
+	old := detectionBudget
+	detectionBudget = budget
+	t.Cleanup(func() { detectionBudget = old })
+}
+
+func closedTCPAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return "tcp:host=" + host + ",port=" + port
+}
+
 func TestHeadlessCredentialStorage_Scenario1_LinuxAutoSelectionRealBus(t *testing.T) {
+	withDetectionBudget(t, 5*time.Second)
 	for _, mode := range []string{"present", "absent", "denied", "malformed"} {
 		t.Run(mode, func(t *testing.T) {
 			address, done := fixtureBus(t, mode)
 			t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
 			t.Setenv("GORACE", "atexit_sleep_ms=0")
+			cfg := testConfig(nil)
 			root := filepath.Join(t.TempDir(), "root")
-			selection, err := ResolveCredentialStore(t.Context(), root, CredentialStoreAuto)
+			selection, err := Resolve(t.Context(), root, ModeAuto, cfg)
 			if fixtureErr := <-done; fixtureErr != nil {
 				t.Fatal(fixtureErr)
 			}
 			if mode == "denied" || mode == "malformed" {
-				if err == nil {
-					t.Fatal("detection failure selected a backend")
+				if !errors.Is(err, ErrSecretServiceDetection) {
+					t.Fatalf("detection failure selected a backend: %v", err)
 				}
-				if _, err := os.Stat(filepath.Join(root, backendMarker)); !os.IsNotExist(err) {
+				if _, err := os.Stat(filepath.Join(root, cfg.MarkerFile)); !os.IsNotExist(err) {
 					t.Fatal("failed detection wrote pin")
 				}
 				return
 			}
-			expected := CredentialBackendFile
+			expected := BackendFile
 			if mode == "present" {
-				expected = CredentialBackendKeyring
+				expected = BackendKeyring
 			}
 			if err != nil || selection.Backend != expected || !selection.NewlyPinned {
 				t.Fatalf("unexpected selection: %#v %v", selection, err)
 			}
-			pinned, err := ResolveCredentialStore(t.Context(), root, CredentialStoreAuto)
+			pinned, err := Resolve(t.Context(), root, ModeAuto, cfg)
 			if err != nil || pinned.Backend != expected || pinned.NewlyPinned {
 				t.Fatal("pin not reused without detection")
 			}
 		})
+	}
+}
+
+func TestResolveAndOpenLinuxAutoMatrix(t *testing.T) {
+	withDetectionBudget(t, 5*time.Second)
+	for _, tc := range []struct {
+		name, bus string
+		keyring   Keyring
+		want      Backend
+		wantErr   error
+	}{
+		{name: "absent", bus: "absent", want: BackendFile},
+		{name: "ENOENT", want: BackendFile},
+		{name: "ECONNREFUSED", want: BackendFile},
+		{name: "timeout", bus: "Hello", want: BackendFile},
+		{name: "denied", bus: "denied", wantErr: ErrSecretServiceDetection},
+		{name: "malformed", bus: "malformed", wantErr: ErrSecretServiceDetection},
+		{name: "present", bus: "present", keyring: newMemoryKeyring(), want: BackendKeyring},
+		{name: "present-locked", bus: "present", keyring: &failingKeyring{}, wantErr: ErrKeyUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var done <-chan error
+			switch tc.name {
+			case "ENOENT":
+				// Short and uncreatable: temp paths may exceed the sun_path limit.
+				t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/proc/mecatl-missing-session-bus")
+			case "ECONNREFUSED":
+				t.Setenv("DBUS_SESSION_BUS_ADDRESS", closedTCPAddress(t))
+			case "timeout":
+				// The production budget, so the deadline kill is what selects file.
+				withDetectionBudget(t, 500*time.Millisecond)
+				address, _ := fixtureBus(t, tc.bus)
+				t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+			default:
+				var address string
+				address, done = fixtureBus(t, tc.bus)
+				t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+			}
+			t.Setenv("GORACE", "atexit_sleep_ms=0")
+			keys := tc.keyring
+			if keys == nil {
+				keys = &failingKeyring{}
+			}
+			cfg := chatgptConfig(keys)
+			root := filepath.Join(t.TempDir(), "root")
+			store, sel, err := ResolveAndOpen(t.Context(), root, ModeAuto, cfg)
+			if done != nil {
+				if fixtureErr := <-done; fixtureErr != nil {
+					t.Fatal(fixtureErr)
+				}
+			}
+			marker := filepath.Join(root, cfg.MarkerFile)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				if _, statErr := os.Lstat(marker); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatal("failed selection wrote marker")
+				}
+				store, sel, err = ResolveAndOpen(t.Context(), root, ModeFile, cfg)
+				if err != nil || sel.Backend != BackendFile || !sel.NewlyPinned {
+					t.Fatalf("explicit file retry = %#v, %v", sel, err)
+				}
+				_ = store.Close()
+				return
+			}
+			if err != nil || sel.Backend != tc.want || !sel.NewlyPinned {
+				t.Fatalf("selection = %#v, %v", sel, err)
+			}
+			_ = store.Close()
+			if _, err := os.Lstat(marker); err != nil {
+				t.Fatal("selection not pinned")
+			}
+			if tc.want == BackendFile && keys.(*failingKeyring).count() != 0 {
+				t.Fatal("file selection contacted keyring")
+			}
+		})
+	}
+}
+
+func TestUnregisteredHelperFailsClosedWithoutSpawning(t *testing.T) {
+	withHelperUnregistered(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	host, port, _ := net.SplitHostPort(listener.Addr().String())
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "tcp:host="+host+",port="+port)
+	cfg := chatgptConfig(&failingKeyring{})
+	root := filepath.Join(t.TempDir(), "root")
+	if _, err := Resolve(t.Context(), root, ModeAuto, cfg); !errors.Is(err, ErrSecretServiceDetection) {
+		t.Fatalf("Resolve = %v", err)
+	}
+	if _, _, err := ResolveAndOpen(t.Context(), root, ModeAuto, cfg); !errors.Is(err, ErrSecretServiceDetection) {
+		t.Fatalf("ResolveAndOpen = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, cfg.MarkerFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unregistered detection wrote marker")
+	}
+	// A spawned helper would have dialed the bus.
+	if err := listener.(*net.TCPListener).SetDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := listener.Accept(); err == nil {
+		_ = conn.Close()
+		t.Fatal("unregistered binary spawned the detection helper")
 	}
 }
 

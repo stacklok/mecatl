@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -199,5 +200,80 @@ func TestPlainFileExistingDoesNotCreate(t *testing.T) {
 	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("existing opener created root")
+	}
+}
+
+func TestPlainFileInDirIsolationAndValidation(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "credentials")
+	s, err := NewPlainFileInDir(root, "chatgpt-plaintext", "mecatl/chatgpt/siwc/v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(canonicalRoot, "chatgpt-plaintext"); s.nsPath != want {
+		t.Fatalf("nsPath = %q, want %q", s.nsPath, want)
+	}
+	key := []byte("oaiapp_123")
+	written, err := s.Put(t.Context(), key, []byte("secret-bundle"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, plainDirectory)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("default plainDirectory unexpectedly created: %v", err)
+	}
+	reopened, err := OpenExistingPlainFileInDir(root, "chatgpt-plaintext", "mecatl/chatgpt/siwc/v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	got, err := reopened.Get(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Value, []byte("secret-bundle")) || !got.Version.Equal(written.Version) {
+		t.Fatalf("reopened record mismatch: got %q", got.Value)
+	}
+
+	invalidDirs := []string{
+		"",
+		"../x",
+		"a/b",
+		`a\b`,
+		".",
+		"..",
+		".hidden",
+		"-leading-dash",
+		"_leading_under",
+		"ns-v1-foo",
+		"ns-v1-",
+		"UpperCase",
+		"with space",
+		"with\tcontrol",
+		"with\x00null",
+		strings.Repeat("a", maxPlainDirBytes+1),
+	}
+	for _, dir := range invalidDirs {
+		t.Run("invalid_"+dir, func(t *testing.T) {
+			missingRoot := filepath.Join(t.TempDir(), "should-not-exist")
+			for _, open := range []func(string, string, string) (*PlainFileStore, error){
+				NewPlainFileInDir,
+				OpenExistingPlainFileInDir,
+			} {
+				store, err := open(missingRoot, dir, "plain")
+				if store != nil {
+					_ = store.Close()
+				}
+				if !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("dir %q: err = %v, want ErrUnavailable", dir, err)
+				}
+				if _, statErr := os.Lstat(missingRoot); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("dir %q: root created on invalid dirName", dir)
+				}
+			}
+		})
 	}
 }
