@@ -12,7 +12,7 @@ recipes:
     display:
       name: Coding workspace
       description: Approved development toolchain
-    image: ghcr.io/stacklok/brood-box/base:latest@sha256:d5157b0cc2ab880939a4481ab3cfd0dc9662a28031d72201dccbcaac39a89802
+    image: ghcr.io/stacklok/brood-box/base:latest@sha256:c82219e6553e5a50e84130fb6ef9f913b115178bb59eff864c01bb6eaa71517f
     storageClass: <STORAGE_CLASS>
     storageSize: 2Gi
     cpuRequest: 100m
