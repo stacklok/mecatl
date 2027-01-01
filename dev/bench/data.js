@@ -550374,6 +550374,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798773004456,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "34be2548d35b32ff56e3676f4966d828a38e3c45",
+          "message": "perf(dtogen): speed up dtogen and collapse CI shards (#3502) (#3508)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-01T13:10:52-08:00",
+          "tree_id": "5cb3ea53cec104b2386e24659ad883d7b4c73669",
+          "url": "https://github.com/stacklok/mecatl/commit/34be2548d35b32ff56e3676f4966d828a38e3c45"
+        },
+        "date": 1798838652361,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -715028,6 +715067,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798838646867,
+  "lastUpdate": 1798838653210,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
