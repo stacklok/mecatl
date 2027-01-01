@@ -15,6 +15,7 @@ import (
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
@@ -43,7 +44,7 @@ func TestRemoteLoginStoresAbsoluteCAReferencesAcrossCWDChanges(t *testing.T) {
 	}
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ clientauth.CredentialStoreMode) error {
+	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		registry, openErr := clientauth.OpenRegistry(filepath.Join(xdg.ConfigHome, "mecatl"))
 		if openErr != nil {
 			return openErr
@@ -110,7 +111,7 @@ func TestRemoteLoginAllowsSystemIssuerRoots(t *testing.T) {
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
 	marker := errors.New("stop after connection capture")
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ clientauth.CredentialStoreMode) error {
+	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		if conn.IssuerCAFile != "" {
 			t.Fatalf("issuer CA = %q, want system roots", conn.IssuerCAFile)
 		}
@@ -130,7 +131,7 @@ func TestRemoteLoginWiresExactRedirectURL(t *testing.T) {
 		original := executeRemoteLogin
 		t.Cleanup(func() { executeRemoteLogin = original })
 		marker := errors.New("stop after option capture")
-		executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ clientauth.CredentialStoreMode) error {
+		executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 			if conn.Identity.RedirectURI != oauthlogin.ExactRedirectURL {
 				t.Fatalf("redirect URI = %q, want exact callback", conn.Identity.RedirectURI)
 			}
@@ -235,9 +236,9 @@ func TestCredentialStorageUnavailableDistinguishesKeyringAndEncryptedStore(t *te
 		cause error
 		stage client.AuthStorageStage
 	}{
-		{"keyring", clientauth.ErrKeyUnavailable, client.AuthStorageKeyring},
+		{"keyring", credentialbackend.ErrKeyUnavailable, client.AuthStorageKeyring},
 		{"encrypted store", credentialstore.ErrUnavailable, client.AuthStorageCredentialStore},
-		{"wrapped encrypted store", fmt.Errorf("%w: %w", clientauth.ErrKeyUnavailable, credentialstore.ErrUnavailable), client.AuthStorageCredentialStore},
+		{"wrapped encrypted store", fmt.Errorf("%w: %w", credentialbackend.ErrKeyUnavailable, credentialstore.ErrUnavailable), client.AuthStorageCredentialStore},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var authErr *client.AuthError
@@ -304,7 +305,7 @@ func TestRemoteLoginIssuerPolicyFlags(t *testing.T) {
 	original := executeRemoteLogin
 	t.Cleanup(func() { executeRemoteLogin = original })
 	var got clientauth.Connection
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ clientauth.CredentialStoreMode) error {
+	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		got = conn
 		return nil
 	}
@@ -345,14 +346,14 @@ func TestDiscoveredLoginPropagatesServerCA(t *testing.T) {
 		}
 		return true, nil
 	}
-	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ clientauth.CredentialStoreMode) error {
+	executeRemoteLogin = func(_ context.Context, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
 		if conn.ServerCAFile != "/server-ca.pem" {
 			t.Fatalf("saved server CA = %q, want propagated CA", conn.ServerCAFile)
 		}
 		return nil
 	}
 
-	if err := runDiscoveredRemoteLogin("resource.example", "", "/server-ca.pem", false, true, time.Second, clientauth.CredentialStoreAuto); err != nil {
+	if err := runDiscoveredRemoteLogin("resource.example", "", "/server-ca.pem", false, true, time.Second, credentialbackend.ModeAuto); err != nil {
 		t.Fatal(err)
 	}
 }

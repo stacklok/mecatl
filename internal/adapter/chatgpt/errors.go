@@ -39,8 +39,6 @@ var (
 	ErrSecretServiceDetection = credentialbackend.ErrSecretServiceDetection
 )
 
-func stateErr() error { return fmt.Errorf("chatgpt: %w", ErrStateInvalid) }
-
 // WarningKind is the closed vocabulary of non-fatal conditions reported
 // through an OnWarning callback. Values carry no user or secret text.
 type WarningKind string
@@ -55,13 +53,6 @@ const (
 	WarningRefreshIDTokenSkipped WarningKind = "refresh_id_token_skipped"
 )
 
-// emitWarning calls fn when it is non-nil.
-func emitWarning(fn func(WarningKind), kind WarningKind) {
-	if fn != nil {
-		fn(kind)
-	}
-}
-
 // StatusError reports an unexpected HTTP status from an OpenAI endpoint. It
 // carries only the status code; response bodies are never retained.
 type StatusError struct {
@@ -74,3 +65,14 @@ func (e *StatusError) Error() string {
 
 // StatusCode returns the HTTP status code.
 func (e *StatusError) StatusCode() int { return e.Code }
+
+// --- Package-internal caller surface ---
+
+func stateErr() error { return fmt.Errorf("chatgpt: %w", ErrStateInvalid) }
+
+// emitWarning calls fn when it is non-nil.
+func emitWarning(fn func(WarningKind), kind WarningKind) {
+	if fn != nil {
+		fn(kind)
+	}
+}

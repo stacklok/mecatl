@@ -21,162 +21,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 )
 
-const (
-	storeLockFile     = ".chatgpt-store.lock"
-	registrationsFile = "registrations.json"
-	stateTempPrefix   = ".chatgpt-state-"
-
-	maxSubjectBytes = 255
-	maxEmailBytes   = 320
-)
-
-// backendConfig is this package's byte-exact credentialbackend identity. It
-// has no legacy keyring state to discover or migrate.
-func backendConfig(kr credentialbackend.Keyring) credentialbackend.Config {
-	return credentialbackend.Config{
-		ErrorPrefix:          "chatgpt",
-		Namespace:            "mecatl/chatgpt/siwc/v1",
-		KeyringService:       "mecatl.chatgpt.siwc",
-		KeyringAccountPrefix: "encrypted-store-key/v1",
-		KeyringAccountDomain: "mecatl/chatgpt/keyring-account/v1\x00",
-		MarkerFile:           "chatgpt-credential-backend.json",
-		LockFile:             ".chatgpt-store-key.lock",
-		TempPrefix:           ".chatgpt-backend-*",
-		PlainDir:             "chatgpt-plaintext",
-		Keyring:              kr,
-	}
-}
-
-// withStoreLock runs fn while holding <root>/.chatgpt-store.lock, the
-// outermost lock (order: see the package comment). Separate flock descriptors
-// serialize goroutines and processes alike; waiting stops when ctx ends. The
-// lock must never be held across an interactive browser wait.
-func withStoreLock(ctx context.Context, root string, create bool, fn func(canonicalRoot string, rootHandle *os.Root) error) error {
-	return credentialbackend.WithRootLock(ctx, root, create, storeLockFile, fn)
-}
-
-// readPrivateJSON strictly decodes a private file in root. A missing file
-// matches os.ErrNotExist; anything else unsafe or malformed is ErrStateInvalid.
-func readPrivateJSON(root *os.Root, name string, out any) error {
-	data, err := credentialbackend.ReadPrivateFile(root, name)
-	if errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err != nil || credentialbackend.DecodeStrictJSON(data, out) != nil {
-		return stateErr()
-	}
-	return nil
-}
-
-// validClientID reports an RFC 6749 client_id (*VSCHAR) usable as a
-// credentialstore record key, without surrounding space.
-func validClientID(s string) bool {
-	if s == "" || len(s) > credentialstore.MaxRecordKeyBytes || strings.TrimSpace(s) != s {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] > 0x7E {
-			return false
-		}
-	}
-	return true
-}
-
-// validNewClientID additionally rejects the dynamic-registration placeholder,
-// which never identifies a registered client.
-func validNewClientID(s string) bool {
-	return validClientID(s) && s != DynamicRegistrationClientID
-}
-
-func validSubject(s string) bool {
-	return len(s) <= maxSubjectBytes && validClientID(s)
-}
-
-// validEmail accepts an optional display email: valid UTF-8, trimmed, bounded,
-// and free of control characters.
-func validEmail(s string) bool {
-	if len(s) > maxEmailBytes || !utf8.ValidString(s) || strings.TrimSpace(s) != s {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
-
-// registration is non-secret metadata for one registered client.
-type registration struct {
-	ClientID         string    `json:"client_id"`
-	Issuer           string    `json:"issuer"`
-	Subject          string    `json:"subject"`
-	Email            string    `json:"email"`
-	PlanUsageEnabled bool      `json:"plan_usage_enabled"`
-	SignedOut        bool      `json:"signed_out"`
-	UpdatedAt        time.Time `json:"updated_at"`
-}
-
-// registrations is the registrations.json document.
-type registrations struct {
-	Version        int                     `json:"version"`
-	ActiveClientID string                  `json:"active_client_id"`
-	Registrations  map[string]registration `json:"registrations"`
-}
-
-func (r registrations) validate() error {
-	if r.Version != 1 || r.Registrations == nil {
-		return stateErr()
-	}
-	for key, reg := range r.Registrations {
-		if key != reg.ClientID || !validNewClientID(key) || reg.Issuer != Issuer ||
-			!validSubject(reg.Subject) || !validEmail(reg.Email) || reg.UpdatedAt.IsZero() {
-			return stateErr()
-		}
-	}
-	if r.ActiveClientID != "" {
-		if _, ok := r.Registrations[r.ActiveClientID]; !ok {
-			return stateErr()
-		}
-	}
-	return nil
-}
-
-// active returns the active registration, if any.
-func (r registrations) active() (registration, bool) {
-	if r.ActiveClientID == "" {
-		return registration{}, false
-	}
-	reg, ok := r.Registrations[r.ActiveClientID]
-	return reg, ok
-}
-
-// readRegistrations reads and validates registrations.json. A missing file
-// matches os.ErrNotExist.
-func readRegistrations(root *os.Root) (registrations, error) {
-	var regs registrations
-	if err := readPrivateJSON(root, registrationsFile, &regs); err != nil {
-		return registrations{}, err
-	}
-	if err := regs.validate(); err != nil {
-		return registrations{}, err
-	}
-	return regs, nil
-}
-
-// writeRegistrations validates and atomically replaces registrations.json.
-// The caller must hold .chatgpt-store.lock.
-func writeRegistrations(root *os.Root, regs registrations) error {
-	if err := regs.validate(); err != nil {
-		return err
-	}
-	data, err := json.Marshal(regs)
-	if err != nil {
-		return stateErr()
-	}
-	return credentialbackend.WritePrivateFile(root, registrationsFile, stateTempPrefix, data)
-}
-
 // EnrollmentState is the passive enrollment vocabulary.
 type EnrollmentState string
 
@@ -196,13 +40,6 @@ type Status struct {
 	// Backend is the pinned custody backend, or empty when none is pinned.
 	Backend   credentialbackend.Backend
 	UpdatedAt time.Time
-}
-
-// openPassiveRoot opens an existing root for read-only inspection. It never
-// creates files, takes locks, or touches the OS keyring or D-Bus.
-func openPassiveRoot(root string) (*os.Root, error) {
-	_, handle, err := credentialbackend.OpenPrivateRoot(root, false)
-	return handle, err
 }
 
 // HasRegistration reports whether root holds any saved registration, signed
@@ -320,31 +157,148 @@ func (b TokenBundle) LogValue() slog.Value {
 	)
 }
 
-// storedTokenBundle is the credentialstore record value, keyed by
-// []byte(clientID).
-type storedTokenBundle struct {
-	Version           int       `json:"version"`
-	AccessToken       string    `json:"access_token"`
-	RefreshToken      string    `json:"refresh_token"`
-	IDToken           string    `json:"id_token"`
-	TokenType         string    `json:"token_type"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	EarliestRefreshAt time.Time `json:"earliest_refresh_at,omitzero"`
-	Scopes            []string  `json:"scopes,omitempty"`
-	SavedAt           time.Time `json:"saved_at"`
+// --- Package-internal caller surface ---
+
+const (
+	storeLockFile     = ".chatgpt-store.lock"
+	registrationsFile = "registrations.json"
+	stateTempPrefix   = ".chatgpt-state-"
+
+	maxSubjectBytes = 255
+	maxEmailBytes   = 320
+)
+
+// backendConfig is this package's byte-exact credentialbackend identity. It
+// has no legacy keyring state to discover or migrate.
+func backendConfig(kr credentialbackend.Keyring) credentialbackend.Config {
+	return credentialbackend.Config{
+		ErrorPrefix:          "chatgpt",
+		Namespace:            "mecatl/chatgpt/siwc/v1",
+		KeyringService:       "mecatl.chatgpt.siwc",
+		KeyringAccountPrefix: "encrypted-store-key/v1",
+		KeyringAccountDomain: "mecatl/chatgpt/keyring-account/v1\x00",
+		MarkerFile:           "chatgpt-credential-backend.json",
+		LockFile:             ".chatgpt-store-key.lock",
+		TempPrefix:           ".chatgpt-backend-*",
+		PlainDir:             "chatgpt-plaintext",
+		Keyring:              kr,
+	}
 }
 
-func (s storedTokenBundle) valid() bool {
-	if s.Version != 1 || s.AccessToken == "" || s.RefreshToken == "" || s.IDToken == "" ||
-		!strings.EqualFold(s.TokenType, "Bearer") || s.ExpiresAt.IsZero() || s.SavedAt.IsZero() {
+// withStoreLock runs fn while holding <root>/.chatgpt-store.lock, the
+// outermost lock (order: see the package comment). Separate flock descriptors
+// serialize goroutines and processes alike; waiting stops when ctx ends. The
+// lock must never be held across an interactive browser wait.
+func withStoreLock(ctx context.Context, root string, create bool, fn func(canonicalRoot string, rootHandle *os.Root) error) error {
+	return credentialbackend.WithRootLock(ctx, root, create, storeLockFile, fn)
+}
+
+// readPrivateJSON strictly decodes a private file in root. A missing file
+// matches os.ErrNotExist; anything else unsafe or malformed is ErrStateInvalid.
+func readPrivateJSON(root *os.Root, name string, out any) error {
+	data, err := credentialbackend.ReadPrivateFile(root, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err != nil || credentialbackend.DecodeStrictJSON(data, out) != nil {
+		return stateErr()
+	}
+	return nil
+}
+
+// validNewClientID additionally rejects the dynamic-registration placeholder,
+// which never identifies a registered client.
+func validNewClientID(s string) bool {
+	return validClientID(s) && s != DynamicRegistrationClientID
+}
+
+func validSubject(s string) bool {
+	return len(s) <= maxSubjectBytes && validClientID(s)
+}
+
+// validEmail accepts an optional display email: valid UTF-8, trimmed, bounded,
+// and free of control characters.
+func validEmail(s string) bool {
+	if len(s) > maxEmailBytes || !utf8.ValidString(s) || strings.TrimSpace(s) != s {
 		return false
 	}
-	for _, scope := range s.Scopes {
-		if scope == "" || strings.ContainsFunc(scope, func(r rune) bool { return r <= ' ' || r >= 0x7F }) {
+	for _, r := range s {
+		if unicode.IsControl(r) {
 			return false
 		}
 	}
 	return true
+}
+
+// registration is non-secret metadata for one registered client.
+type registration struct {
+	ClientID         string    `json:"client_id"`
+	Issuer           string    `json:"issuer"`
+	Subject          string    `json:"subject"`
+	Email            string    `json:"email"`
+	PlanUsageEnabled bool      `json:"plan_usage_enabled"`
+	SignedOut        bool      `json:"signed_out"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// registrations is the registrations.json document.
+type registrations struct {
+	Version        int                     `json:"version"`
+	ActiveClientID string                  `json:"active_client_id"`
+	Registrations  map[string]registration `json:"registrations"`
+}
+
+func (r registrations) validate() error {
+	if r.Version != 1 || r.Registrations == nil {
+		return stateErr()
+	}
+	for key, reg := range r.Registrations {
+		if key != reg.ClientID || !validNewClientID(key) || reg.Issuer != Issuer ||
+			!validSubject(reg.Subject) || !validEmail(reg.Email) || reg.UpdatedAt.IsZero() {
+			return stateErr()
+		}
+	}
+	if r.ActiveClientID != "" {
+		if _, ok := r.Registrations[r.ActiveClientID]; !ok {
+			return stateErr()
+		}
+	}
+	return nil
+}
+
+// active returns the active registration, if any.
+func (r registrations) active() (registration, bool) {
+	if r.ActiveClientID == "" {
+		return registration{}, false
+	}
+	reg, ok := r.Registrations[r.ActiveClientID]
+	return reg, ok
+}
+
+// readRegistrations reads and validates registrations.json. A missing file
+// matches os.ErrNotExist.
+func readRegistrations(root *os.Root) (registrations, error) {
+	var regs registrations
+	if err := readPrivateJSON(root, registrationsFile, &regs); err != nil {
+		return registrations{}, err
+	}
+	if err := regs.validate(); err != nil {
+		return registrations{}, err
+	}
+	return regs, nil
+}
+
+// writeRegistrations validates and atomically replaces registrations.json.
+// The caller must hold .chatgpt-store.lock.
+func writeRegistrations(root *os.Root, regs registrations) error {
+	if err := regs.validate(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(regs)
+	if err != nil {
+		return stateErr()
+	}
+	return credentialbackend.WritePrivateFile(root, registrationsFile, stateTempPrefix, data)
 }
 
 // encodeTokenBundle serializes a complete bundle for credentialstore.
@@ -371,4 +325,54 @@ func decodeTokenBundle(data []byte) (TokenBundle, error) {
 		accessToken: s.AccessToken, refreshToken: s.RefreshToken, idToken: s.IDToken, tokenType: s.TokenType,
 		expiresAt: s.ExpiresAt, earliestRefreshAt: s.EarliestRefreshAt, scopes: s.Scopes, savedAt: s.SavedAt,
 	}, nil
+}
+
+// --- File-private state and helpers ---
+
+// validClientID reports an RFC 6749 client_id (*VSCHAR) usable as a
+// credentialstore record key, without surrounding space.
+func validClientID(s string) bool {
+	if s == "" || len(s) > credentialstore.MaxRecordKeyBytes || strings.TrimSpace(s) != s {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7E {
+			return false
+		}
+	}
+	return true
+}
+
+// openPassiveRoot opens an existing root for read-only inspection. It never
+// creates files, takes locks, or touches the OS keyring or D-Bus.
+func openPassiveRoot(root string) (*os.Root, error) {
+	_, handle, err := credentialbackend.OpenPrivateRoot(root, false)
+	return handle, err
+}
+
+// storedTokenBundle is the credentialstore record value, keyed by
+// []byte(clientID).
+type storedTokenBundle struct {
+	Version           int       `json:"version"`
+	AccessToken       string    `json:"access_token"`
+	RefreshToken      string    `json:"refresh_token"`
+	IDToken           string    `json:"id_token"`
+	TokenType         string    `json:"token_type"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	EarliestRefreshAt time.Time `json:"earliest_refresh_at,omitzero"`
+	Scopes            []string  `json:"scopes,omitempty"`
+	SavedAt           time.Time `json:"saved_at"`
+}
+
+func (s storedTokenBundle) valid() bool {
+	if s.Version != 1 || s.AccessToken == "" || s.RefreshToken == "" || s.IDToken == "" ||
+		!strings.EqualFold(s.TokenType, "Bearer") || s.ExpiresAt.IsZero() || s.SavedAt.IsZero() {
+		return false
+	}
+	for _, scope := range s.Scopes {
+		if scope == "" || strings.ContainsFunc(scope, func(r rune) bool { return r <= ' ' || r >= 0x7F }) {
+			return false
+		}
+	}
+	return true
 }

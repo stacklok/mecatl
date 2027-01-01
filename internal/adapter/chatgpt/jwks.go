@@ -26,6 +26,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// --- Package-internal caller surface ---
+
 // Outbound HTTP budgets and response caps.
 const (
 	discoveryTimeout = 15 * time.Second
@@ -47,10 +49,6 @@ const (
 	idTokenLeeway       = 60 * time.Second
 	minRSAKeyBits       = 2048
 )
-
-// validIDTokenAlgs are the only accepted id_token signing algorithms; none and
-// every symmetric algorithm are excluded.
-var validIDTokenAlgs = []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256"}
 
 var (
 	// errJWKSFetch reports that discovery or the JWKS could not be fetched or
@@ -98,46 +96,6 @@ func readBoundedBody(r io.Reader, limit int64) ([]byte, error) {
 	return body, nil
 }
 
-// getJSON GETs rawURL and decodes a 200 JSON body into out. It rejects
-// redirects, other statuses, and bodies over maxOAuthBodyBytes.
-func getJSON(ctx context.Context, transport http.RoundTripper, timeout time.Duration, rawURL string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return fmt.Errorf("chatgpt: build request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := newNoRedirectClient(transport, timeout).Do(req)
-	if err != nil {
-		return fmt.Errorf("chatgpt: request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if isRedirectStatus(resp.StatusCode) {
-		return fmt.Errorf("chatgpt: redirect rejected: %w", &StatusError{Code: resp.StatusCode})
-	}
-	if resp.StatusCode != http.StatusOK {
-		return &StatusError{Code: resp.StatusCode}
-	}
-	body, err := readBoundedBody(resp.Body, maxOAuthBodyBytes)
-	if err != nil {
-		return err
-	}
-	if json.Unmarshal(body, out) != nil {
-		return errMalformedResponse
-	}
-	return nil
-}
-
-// validateSameOriginAuthURL accepts only https://auth.openai.com URLs on the
-// default port, without userinfo, fragment, or opaque form.
-func validateSameOriginAuthURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host != issuerHost || u.User != nil ||
-		u.Fragment != "" || u.Opaque != "" || strings.ContainsRune(raw, '#') {
-		return errUnsafeEndpoint
-	}
-	return nil
-}
-
 // oidcMetadata is the subset of OpenID Provider metadata SIWC uses.
 type oidcMetadata struct {
 	Issuer             string `json:"issuer"`
@@ -164,19 +122,6 @@ func discoverOIDC(ctx context.Context, transport http.RoundTripper) (oidcMetadat
 	return meta, nil
 }
 
-// rawJWK is one JWK Set member as published.
-type rawJWK struct {
-	Kty string `json:"kty"`
-	Kid string `json:"kid"`
-	Use string `json:"use"`
-	Alg string `json:"alg"`
-	Crv string `json:"crv"`
-	N   string `json:"n"`
-	E   string `json:"e"`
-	X   string `json:"x"`
-	Y   string `json:"y"`
-}
-
 // jwkEntry is a parsed JWK. err records unusable or ambiguous key material so
 // a token naming this kid fails terminally instead of as an unknown kid.
 type jwkEntry struct {
@@ -184,84 +129,6 @@ type jwkEntry struct {
 	alg string
 	key crypto.PublicKey
 	err error
-}
-
-// parseJWKS indexes keys by kid. Keys without a kid are unreachable and
-// skipped; a duplicated kid is ambiguous and always rejected.
-func parseJWKS(keys []rawJWK) map[string]jwkEntry {
-	out := make(map[string]jwkEntry, len(keys))
-	for _, k := range keys {
-		if k.Kid == "" {
-			continue
-		}
-		if _, dup := out[k.Kid]; dup {
-			out[k.Kid] = jwkEntry{err: fmt.Errorf("%w: duplicate kid", errJWKRejected)}
-			continue
-		}
-		key, err := parseJWKKey(k)
-		out[k.Kid] = jwkEntry{use: k.Use, alg: k.Alg, key: key, err: err}
-	}
-	return out
-}
-
-func parseJWKKey(k rawJWK) (crypto.PublicKey, error) {
-	switch k.Kty {
-	case "RSA":
-		return parseRSAJWK(k)
-	case "EC":
-		return parseECJWK(k)
-	default:
-		return nil, fmt.Errorf("%w: unsupported key type", errJWKRejected)
-	}
-}
-
-func parseRSAJWK(k rawJWK) (*rsa.PublicKey, error) {
-	nb, errN := base64.RawURLEncoding.DecodeString(k.N)
-	eb, errE := base64.RawURLEncoding.DecodeString(k.E)
-	if errN != nil || errE != nil {
-		return nil, fmt.Errorf("%w: invalid RSA encoding", errJWKRejected)
-	}
-	n := new(big.Int).SetBytes(nb)
-	e := new(big.Int).SetBytes(eb)
-	if n.Sign() <= 0 || n.BitLen() < minRSAKeyBits {
-		return nil, fmt.Errorf("%w: RSA modulus too small", errJWKRejected)
-	}
-	// e must be an odd value of at least 3 that fits a positive int.
-	if e.BitLen() > strconv.IntSize-1 || e.Cmp(big.NewInt(3)) < 0 || e.Bit(0) == 0 {
-		return nil, fmt.Errorf("%w: invalid RSA exponent", errJWKRejected)
-	}
-	return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
-}
-
-func parseECJWK(k rawJWK) (*ecdsa.PublicKey, error) {
-	var curve elliptic.Curve
-	var size int
-	switch k.Crv {
-	case "P-256":
-		curve, size = elliptic.P256(), 32
-	case "P-384":
-		curve, size = elliptic.P384(), 48
-	case "P-521":
-		curve, size = elliptic.P521(), 66
-	default:
-		return nil, fmt.Errorf("%w: unsupported curve", errJWKRejected)
-	}
-	x, errX := base64.RawURLEncoding.DecodeString(k.X)
-	y, errY := base64.RawURLEncoding.DecodeString(k.Y)
-	// RFC 7518 §6.2.1.2: coordinates are fixed-length big-endian.
-	if errX != nil || errY != nil || len(x) != size || len(y) != size {
-		return nil, fmt.Errorf("%w: invalid EC coordinates", errJWKRejected)
-	}
-	point := make([]byte, 0, 1+2*size)
-	point = append(point, 0x04)
-	point = append(point, x...)
-	point = append(point, y...)
-	// Rejects points off the curve and the point at infinity.
-	pub, err := ecdsa.ParseUncompressedPublicKey(curve, point)
-	if err != nil {
-		return nil, fmt.Errorf("%w: invalid EC point", errJWKRejected)
-	}
-	return pub, nil
 }
 
 // verificationKey returns the key for a token signed with alg, rejecting a
@@ -313,23 +180,6 @@ type verifiedIDToken struct {
 	// Email is empty when absent or not a valid display email.
 	Email string
 }
-
-type idTokenClaims struct {
-	jwt.RegisteredClaims
-	AuthorizedParty string `json:"azp"`
-	Nonce           string `json:"nonce"`
-	Email           string `json:"email"`
-}
-
-// idTokenError keeps a fixed message (token headers and claims are
-// server-supplied) while preserving the cause chain for errors.Is.
-type idTokenError struct {
-	kind  error
-	cause error
-}
-
-func (e *idTokenError) Error() string   { return e.kind.Error() }
-func (e *idTokenError) Unwrap() []error { return []error{e.kind, e.cause} }
 
 // isTransientIDTokenError reports an inconclusive verification: the signing
 // keys could not be fetched or did not contain the token's kid.
@@ -451,6 +301,161 @@ func (v *idTokenVerifier) verifyIDToken(ctx context.Context, rawToken string, wa
 	}
 	return verifiedIDToken{Subject: claims.Subject, Email: email}, nil
 }
+
+// --- File-private state and helpers ---
+
+// validIDTokenAlgs are the only accepted id_token signing algorithms; none and
+// every symmetric algorithm are excluded.
+var validIDTokenAlgs = []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256"}
+
+// getJSON GETs rawURL and decodes a 200 JSON body into out. It rejects
+// redirects, other statuses, and bodies over maxOAuthBodyBytes.
+func getJSON(ctx context.Context, transport http.RoundTripper, timeout time.Duration, rawURL string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return fmt.Errorf("chatgpt: build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := newNoRedirectClient(transport, timeout).Do(req)
+	if err != nil {
+		return fmt.Errorf("chatgpt: request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if isRedirectStatus(resp.StatusCode) {
+		return fmt.Errorf("chatgpt: redirect rejected: %w", &StatusError{Code: resp.StatusCode})
+	}
+	if resp.StatusCode != http.StatusOK {
+		return &StatusError{Code: resp.StatusCode}
+	}
+	body, err := readBoundedBody(resp.Body, maxOAuthBodyBytes)
+	if err != nil {
+		return err
+	}
+	if json.Unmarshal(body, out) != nil {
+		return errMalformedResponse
+	}
+	return nil
+}
+
+// validateSameOriginAuthURL accepts only https://auth.openai.com URLs on the
+// default port, without userinfo, fragment, or opaque form.
+func validateSameOriginAuthURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host != issuerHost || u.User != nil ||
+		u.Fragment != "" || u.Opaque != "" || strings.ContainsRune(raw, '#') {
+		return errUnsafeEndpoint
+	}
+	return nil
+}
+
+// rawJWK is one JWK Set member as published.
+type rawJWK struct {
+	Kty string `json:"kty"`
+	Kid string `json:"kid"`
+	Use string `json:"use"`
+	Alg string `json:"alg"`
+	Crv string `json:"crv"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
+}
+
+// parseJWKS indexes keys by kid. Keys without a kid are unreachable and
+// skipped; a duplicated kid is ambiguous and always rejected.
+func parseJWKS(keys []rawJWK) map[string]jwkEntry {
+	out := make(map[string]jwkEntry, len(keys))
+	for _, k := range keys {
+		if k.Kid == "" {
+			continue
+		}
+		if _, dup := out[k.Kid]; dup {
+			out[k.Kid] = jwkEntry{err: fmt.Errorf("%w: duplicate kid", errJWKRejected)}
+			continue
+		}
+		key, err := parseJWKKey(k)
+		out[k.Kid] = jwkEntry{use: k.Use, alg: k.Alg, key: key, err: err}
+	}
+	return out
+}
+
+func parseJWKKey(k rawJWK) (crypto.PublicKey, error) {
+	switch k.Kty {
+	case "RSA":
+		return parseRSAJWK(k)
+	case "EC":
+		return parseECJWK(k)
+	default:
+		return nil, fmt.Errorf("%w: unsupported key type", errJWKRejected)
+	}
+}
+
+func parseRSAJWK(k rawJWK) (*rsa.PublicKey, error) {
+	nb, errN := base64.RawURLEncoding.DecodeString(k.N)
+	eb, errE := base64.RawURLEncoding.DecodeString(k.E)
+	if errN != nil || errE != nil {
+		return nil, fmt.Errorf("%w: invalid RSA encoding", errJWKRejected)
+	}
+	n := new(big.Int).SetBytes(nb)
+	e := new(big.Int).SetBytes(eb)
+	if n.Sign() <= 0 || n.BitLen() < minRSAKeyBits {
+		return nil, fmt.Errorf("%w: RSA modulus too small", errJWKRejected)
+	}
+	// e must be an odd value of at least 3 that fits a positive int.
+	if e.BitLen() > strconv.IntSize-1 || e.Cmp(big.NewInt(3)) < 0 || e.Bit(0) == 0 {
+		return nil, fmt.Errorf("%w: invalid RSA exponent", errJWKRejected)
+	}
+	return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
+}
+
+func parseECJWK(k rawJWK) (*ecdsa.PublicKey, error) {
+	var curve elliptic.Curve
+	var size int
+	switch k.Crv {
+	case "P-256":
+		curve, size = elliptic.P256(), 32
+	case "P-384":
+		curve, size = elliptic.P384(), 48
+	case "P-521":
+		curve, size = elliptic.P521(), 66
+	default:
+		return nil, fmt.Errorf("%w: unsupported curve", errJWKRejected)
+	}
+	x, errX := base64.RawURLEncoding.DecodeString(k.X)
+	y, errY := base64.RawURLEncoding.DecodeString(k.Y)
+	// RFC 7518 §6.2.1.2: coordinates are fixed-length big-endian.
+	if errX != nil || errY != nil || len(x) != size || len(y) != size {
+		return nil, fmt.Errorf("%w: invalid EC coordinates", errJWKRejected)
+	}
+	point := make([]byte, 0, 1+2*size)
+	point = append(point, 0x04)
+	point = append(point, x...)
+	point = append(point, y...)
+	// Rejects points off the curve and the point at infinity.
+	pub, err := ecdsa.ParseUncompressedPublicKey(curve, point)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid EC point", errJWKRejected)
+	}
+	return pub, nil
+}
+
+type idTokenClaims struct {
+	jwt.RegisteredClaims
+	AuthorizedParty string `json:"azp"`
+	Nonce           string `json:"nonce"`
+	Email           string `json:"email"`
+}
+
+// idTokenError keeps a fixed message (token headers and claims are
+// server-supplied) while preserving the cause chain for errors.Is.
+type idTokenError struct {
+	kind  error
+	cause error
+}
+
+func (e *idTokenError) Error() string { return e.kind.Error() }
+
+func (e *idTokenError) Unwrap() []error { return []error{e.kind, e.cause} }
 
 // checkIDTokenClaims applies the OIDC Core §3.1.3.7 checks that remain after
 // signature and registered-claim validation.

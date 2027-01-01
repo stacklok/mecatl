@@ -7,9 +7,42 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 )
+
+// PlainFileStore is an owner-only plaintext local-file credential store.
+type PlainFileStore struct{ *localFileStore }
+
+// NewPlainFile constructs an owner-only plaintext store below the dedicated
+// clientauth-plaintext directory. It shares the encrypted store's local CAS and
+// filesystem-safety substrate but performs no encryption.
+func NewPlainFile(root, namespace string) (*PlainFileStore, error) {
+	return openPlainFile(root, plainDirectory, namespace, false)
+}
+
+// OpenExistingPlainFile opens an existing plaintext store without creating or
+// changing the root or namespace.
+func OpenExistingPlainFile(root, namespace string) (*PlainFileStore, error) {
+	return openPlainFile(root, plainDirectory, namespace, true)
+}
+
+// NewPlainFileInDir constructs an owner-only plaintext store below root/dirName.
+// dirName is one segment of at most 64 bytes: lowercase letters, digits, '.',
+// '-', or '_', starting with a letter or digit and not prefixed "ns-v1-" (the
+// encrypted namespace directories).
+func NewPlainFileInDir(root, dirName, namespace string) (*PlainFileStore, error) {
+	return openPlainFile(root, dirName, namespace, false)
+}
+
+// OpenExistingPlainFileInDir opens an existing plaintext store below
+// root/dirName without creating or changing the root or directory.
+func OpenExistingPlainFileInDir(root, dirName, namespace string) (*PlainFileStore, error) {
+	return openPlainFile(root, dirName, namespace, true)
+}
 
 const (
 	plainDirectory       = "clientauth-plaintext"
@@ -19,6 +52,52 @@ const (
 	plainVersion         = byte(1)
 	plainRecordDomain    = "mecatl/credentialstore/plain-record/v1"
 )
+
+func openPlainFile(root, dirName, namespace string, existing bool) (*PlainFileStore, error) {
+	if err := validatePlainDirectory(dirName); err != nil {
+		return nil, fmt.Errorf("open plaintext credential store: %w", err)
+	}
+	if err := validateNamespace(namespace); err != nil {
+		return nil, fmt.Errorf("open plaintext credential store: %w", err)
+	}
+	if root == "" || !filepath.IsAbs(root) {
+		return nil, fmt.Errorf("open plaintext credential store: %w", ErrUnavailable)
+	}
+	root = filepath.Clean(root)
+	canonicalRoot, err := canonicalPrivateRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("open plaintext credential store: %w", err)
+	}
+	root = canonicalRoot
+	if existing {
+		err = validateExistingPrivateRoot(root)
+	} else {
+		err = ensurePrivateRoot(root, syncDirectory)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open plaintext credential store: %w", err)
+	}
+	rootHandle, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, unavailable("open credential root", err)
+	}
+	defer func() { _ = rootHandle.Close() }()
+	if existing {
+		err = validateExistingPrivateDir(rootHandle, dirName)
+	} else {
+		err = ensurePrivateDir(rootHandle, dirName, syncDirectory)
+	}
+	if err != nil {
+		return nil, err
+	}
+	nsRoot, err := rootHandle.OpenRoot(dirName)
+	if err != nil {
+		return nil, unavailable("open plaintext credential namespace", err)
+	}
+	return &PlainFileStore{localFileStore: &localFileStore{
+		plain: true, namespace: []byte(namespace), nsPath: filepath.Join(root, dirName), nsRoot: nsRoot, ops: defaultFileOps(),
+	}}, nil
+}
 
 func validatePlainDirectory(dirName string) error {
 	if len(dirName) == 0 || len(dirName) > maxPlainDirBytes || strings.HasPrefix(dirName, "ns-v1-") {

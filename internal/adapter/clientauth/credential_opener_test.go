@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 )
 
 type failingCredentialKeyring struct{ calls int }
@@ -25,7 +27,7 @@ func TestCredentialOpenersNeverFallback(t *testing.T) {
 	spy := &failingCredentialKeyring{}
 	credentialKeyringBackend = spy
 	t.Cleanup(func() { credentialKeyringBackend = old })
-	for _, mode := range []CredentialStoreMode{CredentialStoreFile, CredentialStoreKeyring} {
+	for _, mode := range []credentialbackend.Mode{credentialbackend.ModeFile, credentialbackend.ModeKeyring} {
 		t.Run(string(mode), func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "root")
 			selection, err := ResolveCredentialStore(t.Context(), root, mode)
@@ -34,7 +36,7 @@ func TestCredentialOpenersNeverFallback(t *testing.T) {
 			}
 			before := spy.calls
 			store, err := OpenCredentialStore(t.Context(), root, selection.Backend)
-			if mode == CredentialStoreFile {
+			if mode == credentialbackend.ModeFile {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -44,7 +46,7 @@ func TestCredentialOpenersNeverFallback(t *testing.T) {
 					t.Fatal(err)
 				}
 				_ = store.Close()
-				if backend != CredentialBackendFile || spy.calls != before {
+				if backend != credentialbackend.BackendFile || spy.calls != before {
 					t.Fatal("file opener contacted keyring")
 				}
 			} else {
@@ -61,7 +63,7 @@ func TestCredentialOpenersNeverFallback(t *testing.T) {
 					_ = store.Close()
 					t.Fatal("pinned keyring failure was hidden")
 				}
-				if backend != CredentialBackendKeyring || spy.calls == before {
+				if backend != credentialbackend.BackendKeyring || spy.calls == before {
 					t.Fatal("pinned opener did not reach keyring")
 				}
 				if _, err := os.Lstat(filepath.Join(root, "clientauth-plaintext")); !os.IsNotExist(err) {

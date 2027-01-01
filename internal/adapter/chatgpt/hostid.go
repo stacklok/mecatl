@@ -16,6 +16,37 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 )
 
+// --- Package-internal caller surface ---
+
+// ensureHostID returns the durable host ID, creating host.json from an
+// ephemeral P-256 key when absent. The caller must hold .chatgpt-store.lock
+// (see withStoreLock).
+func ensureHostID(root *os.Root) (string, error) {
+	id, err := readHostID(root)
+	if !errors.Is(err, os.ErrNotExist) {
+		return id, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	// Only the public half is used; the private key is dropped here.
+	id, err = computeP256JWKThumbprint(&key.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(hostRecord{Version: 1, ExtAgentHostID: id})
+	if err != nil {
+		return "", err
+	}
+	if err := credentialbackend.WritePrivateFile(root, hostFile, stateTempPrefix, data); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// --- File-private state and helpers ---
+
 const (
 	hostFile     = "host.json"
 	hostIDPrefix = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:"
@@ -66,31 +97,4 @@ func readHostID(root *os.Root) (string, error) {
 		return "", stateErr()
 	}
 	return rec.ExtAgentHostID, nil
-}
-
-// ensureHostID returns the durable host ID, creating host.json from an
-// ephemeral P-256 key when absent. The caller must hold .chatgpt-store.lock
-// (see withStoreLock).
-func ensureHostID(root *os.Root) (string, error) {
-	id, err := readHostID(root)
-	if !errors.Is(err, os.ErrNotExist) {
-		return id, err
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return "", err
-	}
-	// Only the public half is used; the private key is dropped here.
-	id, err = computeP256JWKThumbprint(&key.PublicKey)
-	if err != nil {
-		return "", err
-	}
-	data, err := json.Marshal(hostRecord{Version: 1, ExtAgentHostID: id})
-	if err != nil {
-		return "", err
-	}
-	if err := credentialbackend.WritePrivateFile(root, hostFile, stateTempPrefix, data); err != nil {
-		return "", err
-	}
-	return id, nil
 }

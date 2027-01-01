@@ -20,6 +20,7 @@ import (
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 	"github.com/stacklok/mecatl/internal/flaghelp"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
@@ -99,7 +100,7 @@ func runRemoteLogin(address string, args []string) error {
 	if err := validateRemoteLoginOptions(fs.NArg(), timeout, credentialStore); err != nil {
 		return err
 	}
-	storeMode := clientauth.CredentialStoreMode(credentialStore)
+	storeMode := credentialbackend.Mode(credentialStore)
 	serverCAFile, err := resolveCAFlag(serverTLSCA, serverCAFlag)
 	if err != nil {
 		return err
@@ -176,7 +177,7 @@ func resolveCAFlag(path string, name caFlagName) (string, error) {
 	return filepath.Clean(absolute), nil
 }
 
-func runDiscoveredRemoteLogin(address, grpcTarget, serverCAFile string, scopesExplicit, noBrowser bool, timeout time.Duration, storeMode clientauth.CredentialStoreMode) error {
+func runDiscoveredRemoteLogin(address, grpcTarget, serverCAFile string, scopesExplicit, noBrowser bool, timeout time.Duration, storeMode credentialbackend.Mode) error {
 	if scopesExplicit {
 		return errors.New("login: --scopes is only valid with explicit --issuer, --client-id, and --audience")
 	}
@@ -352,23 +353,23 @@ func storageUnavailable(stage client.AuthStorageStage) error {
 }
 
 func credentialStorageUnavailable(err error) error {
-	if errors.Is(err, clientauth.ErrKeyUnavailable) && !errors.Is(err, credentialstore.ErrUnavailable) {
+	if errors.Is(err, credentialbackend.ErrKeyUnavailable) && !errors.Is(err, credentialstore.ErrUnavailable) {
 		return storageUnavailable(client.AuthStorageKeyring)
 	}
 	return storageUnavailable(client.AuthStorageCredentialStore)
 }
 
 func prepareSavedRemoteLogin(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
-	return prepareSelectedRemoteLogin(ctx, conn, clientauth.CredentialStoreAuto)
+	return prepareSelectedRemoteLogin(ctx, conn, credentialbackend.ModeAuto)
 }
 
-func prepareSelectedRemoteLogin(ctx context.Context, conn clientauth.Connection, mode clientauth.CredentialStoreMode) (preparedSavedLogin, error) {
+func prepareSelectedRemoteLogin(ctx context.Context, conn clientauth.Connection, mode credentialbackend.Mode) (preparedSavedLogin, error) {
 	root := filepath.Join(xdg.ConfigHome, "mecatl")
 	selection, err := clientauth.ResolveCredentialStore(ctx, root, mode)
 	if err != nil {
 		return preparedSavedLogin{}, err
 	}
-	if selection.NewlyPinned && selection.Backend == clientauth.CredentialBackendFile {
+	if selection.NewlyPinned && selection.Backend == credentialbackend.BackendFile {
 		fmt.Fprintln(os.Stderr, "Using file-backed credential storage (owner-only permissions).")
 	}
 	registry, err := clientauth.OpenRegistry(root)
@@ -472,7 +473,7 @@ func prepareExistingSavedRemoteLogin(ctx context.Context, conn clientauth.Connec
 // runSavedRemoteLogin performs the ordinary OIDC flow for an already-saved public
 // target. It runs only after Bubble Tea has exited; neither the UI nor its restart
 // intent receives OAuth material.
-func runSelectedRemoteLogin(ctx context.Context, conn clientauth.Connection, noBrowser bool, mode clientauth.CredentialStoreMode) error {
+func runSelectedRemoteLogin(ctx context.Context, conn clientauth.Connection, noBrowser bool, mode credentialbackend.Mode) error {
 	return runSavedRemoteLoginWith(ctx, conn, noBrowser, func(ctx context.Context, conn clientauth.Connection) (preparedSavedLogin, error) {
 		return prepareSelectedRemoteLogin(ctx, conn, mode)
 	})

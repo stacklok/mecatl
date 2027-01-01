@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 )
 
 // TestMain registers the Secret Service helper, so clientauth's Linux auto
@@ -26,8 +28,8 @@ func TestLinuxAutoSelectionUsesRegisteredHelper(t *testing.T) {
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "tcp:host="+host+",port="+port)
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	root := filepath.Join(t.TempDir(), "root")
-	sel, err := ResolveCredentialStore(t.Context(), root, CredentialStoreAuto)
-	if err != nil || sel.Backend != CredentialBackendFile || !sel.NewlyPinned {
+	sel, err := ResolveCredentialStore(t.Context(), root, credentialbackend.ModeAuto)
+	if err != nil || sel.Backend != credentialbackend.BackendFile || !sel.NewlyPinned {
 		t.Fatalf("auto selection = %#v, %v", sel, err)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "clientauth-credential-backend.json"))

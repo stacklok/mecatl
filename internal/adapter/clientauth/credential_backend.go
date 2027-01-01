@@ -13,28 +13,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 )
 
-// CredentialStoreMode is the login-only backend selector.
-type CredentialStoreMode = credentialbackend.Mode
-
-// Supported login-only selectors.
-const (
-	CredentialStoreAuto    = credentialbackend.ModeAuto
-	CredentialStoreKeyring = credentialbackend.ModeKeyring
-	CredentialStoreFile    = credentialbackend.ModeFile
-)
-
-// CredentialBackend is the durable, closed backend vocabulary.
-type CredentialBackend = credentialbackend.Backend
-
-// Supported durable backends.
-const (
-	CredentialBackendKeyring = credentialbackend.BackendKeyring
-	CredentialBackendFile    = credentialbackend.BackendFile
-)
-
-// CredentialStoreSelection reports the root's authoritative backend.
-type CredentialStoreSelection = credentialbackend.Selection
-
 var errBackendState = fmt.Errorf("clientauth: %w", credentialbackend.ErrBackendState)
 
 // resolveConfig adds clientauth's pre-marker registry evidence to credentialConfig.
@@ -45,17 +23,17 @@ func resolveConfig() credentialbackend.Config {
 }
 
 // ResolveCredentialStore selects and pins a backend before interactive OAuth.
-func ResolveCredentialStore(ctx context.Context, root string, requested CredentialStoreMode) (CredentialStoreSelection, error) {
+func ResolveCredentialStore(ctx context.Context, root string, requested credentialbackend.Mode) (credentialbackend.Selection, error) {
 	return credentialbackend.Resolve(ctx, root, requested, resolveConfig())
 }
 
 // OpenCredentialStore opens the selected creating store, never choosing a backend.
-func OpenCredentialStore(ctx context.Context, root string, backend CredentialBackend) (credentialstore.Store, error) {
+func OpenCredentialStore(ctx context.Context, root string, backend credentialbackend.Backend) (credentialstore.Store, error) {
 	return credentialbackend.Open(ctx, root, backend, resolveConfig())
 }
 
 // OpenExistingCredentialStore uses the existing pin, or pins valid legacy evidence.
-func OpenExistingCredentialStore(ctx context.Context, root string) (credentialstore.Store, CredentialBackend, error) {
+func OpenExistingCredentialStore(ctx context.Context, root string) (credentialstore.Store, credentialbackend.Backend, error) {
 	return credentialbackend.OpenExisting(ctx, root, resolveConfig())
 }
 

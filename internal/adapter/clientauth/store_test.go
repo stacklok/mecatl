@@ -145,7 +145,7 @@ func TestEmptyRootLogoutWithLegacyGlobalKeyCreatesNoRootAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenExistingStore(t.Context(), root, provider); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err := OpenExistingStore(t.Context(), root, provider); !errors.Is(err, credentialbackend.ErrKeyUnavailable) {
 		t.Fatalf("empty-root existing open = %v", err)
 	}
 	registry, err := OpenRegistry(root)
@@ -162,7 +162,7 @@ func TestEmptyRootLogoutWithLegacyGlobalKeyCreatesNoRootAccount(t *testing.T) {
 	}
 }
 
-func newKeyringProvider(root string, k credentialbackend.Keyring) (*KeyringProvider, error) {
+func newKeyringProvider(root string, k credentialbackend.Keyring) (*credentialbackend.KeyringProvider, error) {
 	cfg := credentialConfig()
 	cfg.Keyring = k
 	return credentialbackend.NewKeyringProvider(root, cfg)
@@ -348,20 +348,20 @@ func TestRegistryContainsNoTokens(t *testing.T) {
 }
 func TestOpenStoreMissingKeyFailsClosed(t *testing.T) {
 	_, err := OpenStore(t.Context(), t.TempDir(), fakeKeys{err: errors.New("no keyring")})
-	if !errors.Is(err, ErrKeyUnavailable) {
+	if !errors.Is(err, credentialbackend.ErrKeyUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 }
 func TestOpenExistingStoreDoesNotFallBackToKeyCreation(t *testing.T) {
 	_, err := OpenExistingStore(t.Context(), t.TempDir(), fakeKeys{err: errors.New("absent")})
-	if !errors.Is(err, ErrKeyUnavailable) {
+	if !errors.Is(err, credentialbackend.ErrKeyUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenExistingStore(t.Context(), root, fakeKeys{key: make([]byte, 32)}); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err := OpenExistingStore(t.Context(), root, fakeKeys{key: make([]byte, 32)}); !errors.Is(err, credentialbackend.ErrKeyUnavailable) {
 		t.Fatalf("missing existing namespace error = %v", err)
 	}
 	entries, err := os.ReadDir(root)
@@ -1253,7 +1253,7 @@ func TestOpenExistingStoreDoesNotRepairExistingDirectoryModes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
 
-	if _, err := OpenExistingStore(t.Context(), root, fakeKeys{key: key}); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err := OpenExistingStore(t.Context(), root, fakeKeys{key: key}); !errors.Is(err, credentialbackend.ErrKeyUnavailable) {
 		t.Fatalf("unsafe existing root error = %v", err)
 	}
 	info, err := os.Stat(root)
@@ -1296,7 +1296,7 @@ func TestOpenExistingStoreMissingKeyLeavesCiphertextUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := OpenExistingStore(t.Context(), root, fakeKeys{err: errors.New("missing key")}); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err := OpenExistingStore(t.Context(), root, fakeKeys{err: errors.New("missing key")}); !errors.Is(err, credentialbackend.ErrKeyUnavailable) {
 		t.Fatalf("missing key error = %v", err)
 	}
 	after, err := os.ReadDir(namespace)

@@ -10,13 +10,6 @@ import (
 // UserAgent identifies mecatl honestly on OpenAI API requests.
 const UserAgent = "mecatl"
 
-var (
-	errInvalidRequestPolicy = errors.New("chatgpt: invalid request policy")
-	errRefusedRequest       = errors.New("chatgpt: refused endpoint override")
-	errRedirectRefused      = errors.New("chatgpt: redirect refused")
-	errEmptyResponse        = errors.New("chatgpt: empty transport response")
-)
-
 // BearerSource supplies SIWC access tokens to RequestPolicy.
 type BearerSource interface {
 	// AccessToken returns a current access token.
@@ -96,6 +89,15 @@ func (p RequestPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return p.send(req, refreshed, true)
 }
+
+// --- File-private state and helpers ---
+
+var (
+	errInvalidRequestPolicy = errors.New("chatgpt: invalid request policy")
+	errRefusedRequest       = errors.New("chatgpt: refused endpoint override")
+	errRedirectRefused      = errors.New("chatgpt: redirect refused")
+	errEmptyResponse        = errors.New("chatgpt: empty transport response")
+)
 
 // send performs one attempt with rebuilt headers, refusing redirects.
 func (p RequestPolicy) send(req *http.Request, token string, replay bool) (*http.Response, error) {

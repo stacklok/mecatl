@@ -39,8 +39,6 @@ const httpsScheme = "https"
 var (
 	// ErrInvalidIdentity indicates invalid target identity data.
 	ErrInvalidIdentity = errors.New("clientauth: invalid target identity")
-	// ErrKeyUnavailable indicates that the credential encryption key is unavailable.
-	ErrKeyUnavailable = credentialbackend.ErrKeyUnavailable
 	// ErrCorrupt indicates malformed or invalid stored credentials.
 	ErrCorrupt = errors.New("clientauth: corrupt credential")
 )
@@ -150,16 +148,6 @@ func (i Identity) recordKey() ([]byte, error) {
 	return sum[:], nil
 }
 
-// KeyProvider supplies exactly 32 bytes of encryption material. It must never persist keys beside credentials.
-type KeyProvider = credentialbackend.KeyProvider
-
-// ExistingKeyProvider supplies an already-created store key without creating
-// one; see credentialbackend.ExistingKeyProvider.
-type ExistingKeyProvider = credentialbackend.ExistingKeyProvider
-
-// KeyringProvider stores one root-scoped encryption key in the OS credential manager.
-type KeyringProvider = credentialbackend.KeyringProvider
-
 // credentialKeyringBackend overrides the OS keyring in tests; nil uses the OS keyring.
 var credentialKeyringBackend credentialbackend.Keyring
 
@@ -181,23 +169,23 @@ func credentialConfig() credentialbackend.Config {
 }
 
 // NewKeyringProvider binds an OS-keyring provider to one absolute, clean store root.
-func NewKeyringProvider(root string) (*KeyringProvider, error) {
+func NewKeyringProvider(root string) (*credentialbackend.KeyringProvider, error) {
 	return credentialbackend.NewKeyringProvider(root, credentialConfig())
 }
 
 // NewExistingKeyringProvider binds to keyring state that is already present;
 // see credentialbackend.NewExistingKeyringProvider.
-func NewExistingKeyringProvider(root string) (*KeyringProvider, error) {
+func NewExistingKeyringProvider(root string) (*credentialbackend.KeyringProvider, error) {
 	return credentialbackend.NewExistingKeyringProvider(root, credentialConfig())
 }
 
 // OpenStore opens this adapter's isolated encrypted credential namespace.
-func OpenStore(ctx context.Context, root string, keys KeyProvider) (*credentialstore.EncryptedFileStore, error) {
+func OpenStore(ctx context.Context, root string, keys credentialbackend.KeyProvider) (*credentialstore.EncryptedFileStore, error) {
 	return credentialbackend.OpenStore(ctx, root, keys, credentialConfig())
 }
 
 // OpenExistingStore opens the encrypted namespace without generating keyring state.
-func OpenExistingStore(ctx context.Context, root string, keys ExistingKeyProvider) (*credentialstore.EncryptedFileStore, error) {
+func OpenExistingStore(ctx context.Context, root string, keys credentialbackend.ExistingKeyProvider) (*credentialstore.EncryptedFileStore, error) {
 	return credentialbackend.OpenExistingStore(ctx, root, keys, credentialConfig())
 }
 

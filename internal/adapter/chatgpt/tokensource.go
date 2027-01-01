@@ -19,10 +19,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 )
 
-// refreshSkew is how long before expiry an access token is proactively
-// refreshed.
-const refreshSkew = 5 * time.Minute
-
 // TokenSourceOptions configures NewTokenSource.
 type TokenSourceOptions struct {
 	// Root is the absolute, clean store root.
@@ -87,39 +83,6 @@ func NewTokenSource(opts TokenSourceOptions) (*TokenSource, error) {
 	}, nil
 }
 
-// refreshAt is when bundle should be refreshed: refreshSkew before expiry,
-// or a server-advised earliest refresh time that falls between then and
-// expiry.
-func refreshAt(b TokenBundle) time.Time {
-	at := b.expiresAt.Add(-refreshSkew)
-	if e := b.earliestRefreshAt; !e.IsZero() && e.After(at) && e.Before(b.expiresAt) {
-		at = e
-	}
-	return at
-}
-
-// usableRegistration reads the active registration, mapping missing state to
-// ErrNotEnrolled and unusable registrations to their sentinels.
-func usableRegistration(root *os.Root) (registrations, registration, error) {
-	regs, err := readRegistrations(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return registrations{}, registration{}, ErrNotEnrolled
-	}
-	if err != nil {
-		return registrations{}, registration{}, err
-	}
-	active, ok := regs.active()
-	switch {
-	case !ok:
-		return registrations{}, registration{}, ErrNotEnrolled
-	case active.SignedOut:
-		return registrations{}, registration{}, ErrSignedOut
-	case !active.PlanUsageEnabled:
-		return registrations{}, registration{}, ErrPlanUsageNotEnabled
-	}
-	return regs, active, nil
-}
-
 // AccessToken returns a current access token, refreshing it under
 // .chatgpt-store.lock once it is within refreshSkew of expiry (or past a
 // later server-advised earliest refresh time).
@@ -161,53 +124,6 @@ func (s *TokenSource) AccessToken(ctx context.Context) (string, error) {
 	return s.refresh(ctx, "", false)
 }
 
-// get reads key through the cached store, opening it on first use. A cached
-// handle that reports a corrupt, missing, unavailable, or closed record may
-// predate a keyring rotation or backend recreation, so it is reopened once.
-func (s *TokenSource) get(ctx context.Context, canonical string, key []byte) (credentialstore.Record, error) {
-	rec, cached, err := s.getOnce(ctx, canonical, key)
-	if cached && (errors.Is(err, credentialstore.ErrCorrupt) || errors.Is(err, credentialstore.ErrNotFound) ||
-		errors.Is(err, credentialstore.ErrUnavailable) || errors.Is(err, credentialstore.ErrClosed)) {
-		s.resetStore()
-		rec, _, err = s.getOnce(ctx, canonical, key)
-	}
-	return rec, err
-}
-
-// getOnce reads key through the cached store for canonical, or opens, reads,
-// and caches a new one; cached reports which.
-func (s *TokenSource) getOnce(ctx context.Context, canonical string, key []byte) (rec credentialstore.Record, cached bool, err error) {
-	s.storeMu.RLock()
-	if s.store != nil && s.storeRoot == canonical {
-		defer s.storeMu.RUnlock()
-		rec, err := s.store.Get(ctx, key)
-		return rec, true, err
-	}
-	gen := s.closeGen
-	s.storeMu.RUnlock()
-	store, _, err := credentialbackend.OpenExisting(ctx, canonical, backendConfig(s.keyring))
-	if err != nil {
-		return credentialstore.Record{}, false, err
-	}
-	// The new handle is unshared until installed below.
-	rec, err = store.Get(ctx, key)
-	s.storeMu.Lock()
-	defer s.storeMu.Unlock()
-	if s.closeGen != gen {
-		// Close ran while OpenExisting/Get was in flight; do not reinstall.
-		_ = store.Close()
-		return rec, false, err
-	}
-	if s.store != nil {
-		_ = s.store.Close()
-	}
-	s.store, s.storeRoot = store, canonical
-	return rec, false, err
-}
-
-// resetStore drops the cached store handle.
-func (s *TokenSource) resetStore() { _ = s.Close() }
-
 // Close releases the cached credential store handle. It is idempotent and
 // safe for concurrent use; a later call reopens the store.
 func (s *TokenSource) Close() error {
@@ -231,71 +147,11 @@ func (s *TokenSource) RefreshRejected(ctx context.Context, rejectedToken string)
 	return s.refresh(ctx, rejectedToken, true)
 }
 
-// refresh reloads state under .chatgpt-store.lock and refreshes unless a
-// sibling already did.
-func (s *TokenSource) refresh(ctx context.Context, rejected string, reactive bool) (string, error) {
-	var token string
-	err := withStoreLock(ctx, s.root, false, func(canonical string, root *os.Root) error {
-		regs, active, err := usableRegistration(root)
-		if err != nil {
-			return err
-		}
-		key := []byte(active.ClientID)
-		store, rec, err := loadRecord(ctx, canonical, key, s.keyring)
-		if errors.Is(err, credentialstore.ErrCorrupt) || errors.Is(err, credentialbackend.ErrKeyNotFound) {
-			// A freshly opened store still cannot authenticate the record (or
-			// the keyring entry was deleted). Sign out so the operator is
-			// prompted to sign in, which replaces the record.
-			if markErr := markSignedOut(root, regs, active, s.now()); markErr != nil {
-				return markErr
-			}
-			return fmt.Errorf("chatgpt: %w: %w", ErrSignedOut, err)
-		}
-		if err != nil {
-			return err
-		}
-		if store != nil {
-			defer func() { _ = store.Close() }()
-		}
-		if rec == nil {
-			// Crash window: tokens were removed but the registration was
-			// not yet marked signed out. Finish that now.
-			if err := markSignedOut(root, regs, active, s.now()); err != nil {
-				return err
-			}
-			return ErrSignedOut
-		}
-		bundle, err := decodeTokenBundle(rec.Value)
-		if err != nil {
-			return err
-		}
-		if s.now().Before(refreshAt(bundle)) && (!reactive || bundle.accessToken != rejected) {
-			token = bundle.accessToken
-			return nil
-		}
-		st := &refreshState{root: root, regs: regs, active: active, store: store, key: key}
-		token, err = s.exchange(ctx, st, *rec, bundle, reactive)
-		return err
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		err = ErrNotEnrolled
-	}
-	if errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrSignedOut) {
-		s.resetStore()
-	}
-	if err != nil {
-		return "", err
-	}
-	return token, nil
-}
+// --- File-private state and helpers ---
 
-// markSignedOut records active as signed out. The caller holds the store lock.
-func markSignedOut(root *os.Root, regs registrations, active registration, now time.Time) error {
-	active.SignedOut = true
-	active.UpdatedAt = now.UTC()
-	regs.Registrations[active.ClientID] = active
-	return writeRegistrations(root, regs)
-}
+// refreshSkew is how long before expiry an access token is proactively
+// refreshed.
+const refreshSkew = 5 * time.Minute
 
 // refreshState is what one locked refresh reads and writes.
 type refreshState struct {
@@ -375,6 +231,152 @@ func (s *TokenSource) exchange(ctx context.Context, st *refreshState, loaded cre
 		return "", ErrPlanUsageNotEnabled
 	}
 	return rotated.accessToken, nil
+}
+
+// refreshAt is when bundle should be refreshed: refreshSkew before expiry,
+// or a server-advised earliest refresh time that falls between then and
+// expiry.
+func refreshAt(b TokenBundle) time.Time {
+	at := b.expiresAt.Add(-refreshSkew)
+	if e := b.earliestRefreshAt; !e.IsZero() && e.After(at) && e.Before(b.expiresAt) {
+		at = e
+	}
+	return at
+}
+
+// usableRegistration reads the active registration, mapping missing state to
+// ErrNotEnrolled and unusable registrations to their sentinels.
+func usableRegistration(root *os.Root) (registrations, registration, error) {
+	regs, err := readRegistrations(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return registrations{}, registration{}, ErrNotEnrolled
+	}
+	if err != nil {
+		return registrations{}, registration{}, err
+	}
+	active, ok := regs.active()
+	switch {
+	case !ok:
+		return registrations{}, registration{}, ErrNotEnrolled
+	case active.SignedOut:
+		return registrations{}, registration{}, ErrSignedOut
+	case !active.PlanUsageEnabled:
+		return registrations{}, registration{}, ErrPlanUsageNotEnabled
+	}
+	return regs, active, nil
+}
+
+// get reads key through the cached store, opening it on first use. A cached
+// handle that reports a corrupt, missing, unavailable, or closed record may
+// predate a keyring rotation or backend recreation, so it is reopened once.
+func (s *TokenSource) get(ctx context.Context, canonical string, key []byte) (credentialstore.Record, error) {
+	rec, cached, err := s.getOnce(ctx, canonical, key)
+	if cached && (errors.Is(err, credentialstore.ErrCorrupt) || errors.Is(err, credentialstore.ErrNotFound) ||
+		errors.Is(err, credentialstore.ErrUnavailable) || errors.Is(err, credentialstore.ErrClosed)) {
+		s.resetStore()
+		rec, _, err = s.getOnce(ctx, canonical, key)
+	}
+	return rec, err
+}
+
+// getOnce reads key through the cached store for canonical, or opens, reads,
+// and caches a new one; cached reports which.
+func (s *TokenSource) getOnce(ctx context.Context, canonical string, key []byte) (rec credentialstore.Record, cached bool, err error) {
+	s.storeMu.RLock()
+	if s.store != nil && s.storeRoot == canonical {
+		defer s.storeMu.RUnlock()
+		rec, err := s.store.Get(ctx, key)
+		return rec, true, err
+	}
+	gen := s.closeGen
+	s.storeMu.RUnlock()
+	store, _, err := credentialbackend.OpenExisting(ctx, canonical, backendConfig(s.keyring))
+	if err != nil {
+		return credentialstore.Record{}, false, err
+	}
+	// The new handle is unshared until installed below.
+	rec, err = store.Get(ctx, key)
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if s.closeGen != gen {
+		// Close ran while OpenExisting/Get was in flight; do not reinstall.
+		_ = store.Close()
+		return rec, false, err
+	}
+	if s.store != nil {
+		_ = s.store.Close()
+	}
+	s.store, s.storeRoot = store, canonical
+	return rec, false, err
+}
+
+// resetStore drops the cached store handle.
+func (s *TokenSource) resetStore() { _ = s.Close() }
+
+// refresh reloads state under .chatgpt-store.lock and refreshes unless a
+// sibling already did.
+func (s *TokenSource) refresh(ctx context.Context, rejected string, reactive bool) (string, error) {
+	var token string
+	err := withStoreLock(ctx, s.root, false, func(canonical string, root *os.Root) error {
+		regs, active, err := usableRegistration(root)
+		if err != nil {
+			return err
+		}
+		key := []byte(active.ClientID)
+		store, rec, err := loadRecord(ctx, canonical, key, s.keyring)
+		if errors.Is(err, credentialstore.ErrCorrupt) || errors.Is(err, credentialbackend.ErrKeyNotFound) {
+			// A freshly opened store still cannot authenticate the record (or
+			// the keyring entry was deleted). Sign out so the operator is
+			// prompted to sign in, which replaces the record.
+			if markErr := markSignedOut(root, regs, active, s.now()); markErr != nil {
+				return markErr
+			}
+			return fmt.Errorf("chatgpt: %w: %w", ErrSignedOut, err)
+		}
+		if err != nil {
+			return err
+		}
+		if store != nil {
+			defer func() { _ = store.Close() }()
+		}
+		if rec == nil {
+			// Crash window: tokens were removed but the registration was
+			// not yet marked signed out. Finish that now.
+			if err := markSignedOut(root, regs, active, s.now()); err != nil {
+				return err
+			}
+			return ErrSignedOut
+		}
+		bundle, err := decodeTokenBundle(rec.Value)
+		if err != nil {
+			return err
+		}
+		if s.now().Before(refreshAt(bundle)) && (!reactive || bundle.accessToken != rejected) {
+			token = bundle.accessToken
+			return nil
+		}
+		st := &refreshState{root: root, regs: regs, active: active, store: store, key: key}
+		token, err = s.exchange(ctx, st, *rec, bundle, reactive)
+		return err
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		err = ErrNotEnrolled
+	}
+	if errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrSignedOut) {
+		s.resetStore()
+	}
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// markSignedOut records active as signed out. The caller holds the store lock.
+func markSignedOut(root *os.Root, regs registrations, active registration, now time.Time) error {
+	active.SignedOut = true
+	active.UpdatedAt = now.UTC()
+	regs.Registrations[active.ClientID] = active
+	return writeRegistrations(root, regs)
 }
 
 // refreshFailed classifies a failed refresh grant. invalid_client is

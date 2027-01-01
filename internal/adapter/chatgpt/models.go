@@ -14,11 +14,6 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/modeltext"
 )
 
-const (
-	maxModelIDRunes   = 256
-	maxModelNameRunes = 512
-)
-
 // Model is the package-owned projection of one picker-visible model granted
 // to the signed-in ChatGPT account. It carries no credential or endpoint data.
 type Model struct {
@@ -48,21 +43,6 @@ func NewLister(policy RequestPolicy) *Lister {
 		CheckRedirect: policy.HTTPClient().CheckRedirect,
 		Transport:     policy,
 	}}
-}
-
-type modelsEnvelope struct {
-	Models []modelsWireModel `json:"models"`
-}
-
-// modelsWireModel is the accepted field subset; unknown fields are ignored.
-type modelsWireModel struct {
-	Slug                     string             `json:"slug"`
-	DisplayName              string             `json:"display_name"`
-	Visibility               string             `json:"visibility"`
-	ContextWindow            int                `json:"context_window"`
-	MaxContextWindow         int                `json:"max_context_window"`
-	InputModalities          *[]string          `json:"input_modalities"`
-	SupportedReasoningLevels *[]json.RawMessage `json:"supported_reasoning_levels"`
 }
 
 // ListModels returns picker-visible models in server order. A non-2xx
@@ -114,6 +94,28 @@ func (l *Lister) ListModels(ctx context.Context) ([]Model, error) {
 		})
 	}
 	return models, nil
+}
+
+// --- File-private state and helpers ---
+
+const (
+	maxModelIDRunes   = 256
+	maxModelNameRunes = 512
+)
+
+type modelsEnvelope struct {
+	Models []modelsWireModel `json:"models"`
+}
+
+// modelsWireModel is the accepted field subset; unknown fields are ignored.
+type modelsWireModel struct {
+	Slug                     string             `json:"slug"`
+	DisplayName              string             `json:"display_name"`
+	Visibility               string             `json:"visibility"`
+	ContextWindow            int                `json:"context_window"`
+	MaxContextWindow         int                `json:"max_context_window"`
+	InputModalities          *[]string          `json:"input_modalities"`
+	SupportedReasoningLevels *[]json.RawMessage `json:"supported_reasoning_levels"`
 }
 
 // reasoningEfforts reads the effort token from each supported_reasoning_levels

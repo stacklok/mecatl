@@ -26,6 +26,186 @@ import (
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
 
+// LoginOptions configures Login.
+type LoginOptions struct {
+	// Root is the absolute, clean store root.
+	Root string
+	// CredentialStoreMode selects token custody; empty means
+	// credentialbackend.ModeAuto (see credentialbackend.MaybeRunHelper for the
+	// Linux host requirement).
+	CredentialStoreMode credentialbackend.Mode
+	// NoBrowser writes the authorization URL to URLWriter instead of
+	// launching a browser. URLWriter is then required.
+	NoBrowser bool
+	URLWriter io.Writer
+	// Launcher overrides the system browser launcher.
+	Launcher oauthlogin.BrowserLauncher
+	// CallbackPort binds the loopback callback to a fixed port; 0 is ephemeral.
+	CallbackPort int
+	// Transport carries OpenAI requests; nil uses http.DefaultTransport.
+	Transport http.RoundTripper
+	// Keyring overrides the OS keyring; nil uses it.
+	Keyring credentialbackend.Keyring
+	// Now overrides the clock; nil uses time.Now.
+	Now func() time.Time
+}
+
+// LoginResult is the secret-free outcome of Login.
+type LoginResult struct {
+	ClientID         string
+	Email            string
+	Backend          credentialbackend.Backend
+	NewlyPinned      bool
+	PlanUsageEnabled bool
+}
+
+// Login runs Sign in with ChatGPT: dynamic registration on first use, or
+// re-authorization of the saved client. .chatgpt-store.lock is held only
+// before and after the browser interaction, never across it. A grant without
+// RequiredPlanUsageScope is persisted and reported as ErrPlanUsageNotEnabled
+// with a populated result; the next Login then requests consent.
+func Login(ctx context.Context, opts LoginOptions) (LoginResult, error) {
+	if opts.CredentialStoreMode == "" {
+		opts.CredentialStoreMode = credentialbackend.ModeAuto
+	}
+	a := &loginAttempt{opts: opts, now: opts.Now}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	runtime, err := oauthlogin.New(oauthlogin.Options{
+		NoBrowser:    opts.NoBrowser,
+		URLWriter:    opts.URLWriter,
+		Launcher:     opts.Launcher,
+		CallbackPath: loginCallbackPath,
+		CallbackPort: opts.CallbackPort,
+	})
+	if err != nil {
+		return LoginResult{}, fmt.Errorf("chatgpt: %w", err)
+	}
+	if err := withStoreLock(ctx, opts.Root, true, func(canonical string, root *os.Root) error {
+		return a.prepare(ctx, canonical, root)
+	}); err != nil {
+		return LoginResult{}, err
+	}
+	if err := a.authorize(ctx, runtime); err != nil {
+		return LoginResult{}, err
+	}
+	if err := a.exchange(ctx); err != nil {
+		return LoginResult{}, err
+	}
+	if err := withStoreLock(ctx, opts.Root, false, func(canonical string, root *os.Root) error {
+		return a.commit(ctx, canonical, root)
+	}); err != nil {
+		return LoginResult{}, err
+	}
+	planUsage := planUsageEnabled(a.bundle.scopes)
+	result := LoginResult{
+		ClientID:         a.clientID,
+		Email:            a.email(),
+		Backend:          a.selection.Backend,
+		NewlyPinned:      a.selection.NewlyPinned,
+		PlanUsageEnabled: planUsage,
+	}
+	if !planUsage {
+		return result, ErrPlanUsageNotEnabled
+	}
+	return result, nil
+}
+
+// LogoutOptions configures Logout.
+type LogoutOptions struct {
+	// Root is the absolute, clean store root.
+	Root string
+	// Transport carries OpenAI requests; nil uses http.DefaultTransport.
+	Transport http.RoundTripper
+	// Keyring overrides the OS keyring; nil uses it.
+	Keyring credentialbackend.Keyring
+	// Now overrides the clock; nil uses time.Now.
+	Now func() time.Time
+
+	// revocationBackoff overrides the wait before retry attempt n (1-based).
+	revocationBackoff func(attempt int) time.Duration
+}
+
+// LogoutResult is the secret-free outcome of Logout.
+type LogoutResult struct {
+	// RevocationConfirmed reports an HTTP 200 from the revocation endpoint.
+	RevocationConfirmed bool
+	// HadTokens reports that a stored refresh token was found.
+	HadTokens bool
+	ClientID  string
+}
+
+// Logout revokes the active refresh token (best effort, RFC 7009) and always
+// removes local tokens, marking the registration signed out while retaining
+// it and host.json. Local cleanup survives caller cancellation. Logout of a
+// missing root or registration is a no-op.
+func Logout(ctx context.Context, opts LogoutOptions) (LogoutResult, error) {
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	backoff := opts.revocationBackoff
+	if backoff == nil {
+		backoff = defaultRevocationBackoff
+	}
+	var result LogoutResult
+	locked := false
+	err := withStoreLock(ctx, opts.Root, false, func(canonical string, root *os.Root) error {
+		locked = true
+		regs, err := readRegistrations(root)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		active, ok := regs.active()
+		if !ok {
+			return nil
+		}
+		result.ClientID = active.ClientID
+		key := []byte(active.ClientID)
+
+		store, loaded, corrupt, err := openLogoutRecord(ctx, canonical, key, opts.Keyring)
+		if err != nil {
+			return err
+		}
+		if store != nil {
+			defer func() { _ = store.Close() }()
+		}
+		if loaded == nil && !corrupt && active.SignedOut {
+			return nil
+		}
+		if loaded != nil {
+			if bundle, err := decodeTokenBundle(loaded.Value); err == nil {
+				result.HadTokens = true
+				result.RevocationConfirmed = revokeRefreshToken(ctx, opts.Transport, active.ClientID, bundle.refreshToken, backoff)
+			}
+		}
+
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logoutCleanupTimeout)
+		defer cancel()
+		if err := deleteLogoutRecord(cleanCtx, store, key, loaded, corrupt); err != nil {
+			return err
+		}
+		active.SignedOut = true
+		active.UpdatedAt = now().UTC()
+		regs.Registrations[active.ClientID] = active
+		return writeRegistrations(root, regs)
+	})
+	if !locked && errors.Is(err, os.ErrNotExist) {
+		// No root: nothing was ever enrolled.
+		return LogoutResult{}, nil
+	}
+	if err != nil {
+		return LogoutResult{}, err
+	}
+	return result, nil
+}
+
+// --- Package-internal caller surface ---
+
 const (
 	// loginCallbackPath is the loopback redirect path registered for SIWC.
 	loginCallbackPath = "/auth/callback"
@@ -37,21 +217,6 @@ const (
 	// maxExpiresIn keeps expires_in within time.Duration.
 	maxExpiresIn = math.MaxInt64 / int64(time.Second)
 )
-
-// errCallbackClientID reports a missing or unusable client_id on the initial
-// registration callback.
-var errCallbackClientID = errors.New("chatgpt: authorization callback client_id is missing or invalid")
-
-// knownOAuthErrors are the RFC 6749 §5.2 and RFC 7009 codes, plus the SIWC
-// terminal refresh codes, that oauthError keeps; any other server-supplied
-// code is dropped so error strings never echo server text.
-var knownOAuthErrors = []string{
-	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
-	"unsupported_grant_type", "invalid_scope", "access_denied", "server_error",
-	"temporarily_unavailable", "unsupported_token_type",
-	"invalid_refresh_token", "token_expired", "refresh_token_expired",
-	"refresh_token_invalidated", "refresh_token_reused",
-}
 
 // terminalRefreshErrors are the refresh-grant codes proving the stored refresh
 // token can never succeed again.
@@ -78,12 +243,6 @@ func (e *oauthError) Error() string {
 // Is maps invalid_client to ErrInvalidClient.
 func (e *oauthError) Is(target error) bool {
 	return target == ErrInvalidClient && e.Code == "invalid_client"
-}
-
-// oauthErrorResponse is the RFC 6749 §5.2 error body.
-type oauthErrorResponse struct {
-	Error            string `json:"error"`
-	ErrorDescription string `json:"error_description"`
 }
 
 // flexTime decodes an RFC 3339 string or a Unix epoch number; null or absent
@@ -188,6 +347,50 @@ func parseScopes(raw string) []string {
 // planUsageEnabled reports whether scopes grant RequiredPlanUsageScope.
 func planUsageEnabled(scopes []string) bool { return slices.Contains(scopes, RequiredPlanUsageScope) }
 
+// loadRecord opens the pinned store and reads key. With no pin it returns a
+// nil store; with no record a nil record. The caller closes a non-nil store.
+func loadRecord(ctx context.Context, canonical string, key []byte, kr credentialbackend.Keyring) (credentialstore.Store, *credentialstore.Record, error) {
+	store, _, err := credentialbackend.OpenExisting(ctx, canonical, backendConfig(kr))
+	if errors.Is(err, credentialstore.ErrNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	rec, err := store.Get(ctx, key)
+	switch {
+	case errors.Is(err, credentialstore.ErrNotFound):
+		return store, nil, nil
+	case err != nil:
+		_ = store.Close()
+		return nil, nil, err
+	}
+	return store, &rec, nil
+}
+
+// --- File-private state and helpers ---
+
+// errCallbackClientID reports a missing or unusable client_id on the initial
+// registration callback.
+var errCallbackClientID = errors.New("chatgpt: authorization callback client_id is missing or invalid")
+
+// knownOAuthErrors are the RFC 6749 §5.2 and RFC 7009 codes, plus the SIWC
+// terminal refresh codes, that oauthError keeps; any other server-supplied
+// code is dropped so error strings never echo server text.
+var knownOAuthErrors = []string{
+	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+	"unsupported_grant_type", "invalid_scope", "access_denied", "server_error",
+	"temporarily_unavailable", "unsupported_token_type",
+	"invalid_refresh_token", "token_expired", "refresh_token_expired",
+	"refresh_token_invalidated", "refresh_token_reused",
+}
+
+// oauthErrorResponse is the RFC 6749 §5.2 error body.
+type oauthErrorResponse struct {
+	Error            string `json:"error"`
+	ErrorDescription string `json:"error_description"`
+}
+
 // randomToken returns 32 random bytes, base64url without padding.
 func randomToken() string {
 	var b [32]byte
@@ -200,39 +403,6 @@ func randomToken() string {
 func pkceChallenge(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-// LoginOptions configures Login.
-type LoginOptions struct {
-	// Root is the absolute, clean store root.
-	Root string
-	// CredentialStoreMode selects token custody; empty means
-	// credentialbackend.ModeAuto (see credentialbackend.MaybeRunHelper for the
-	// Linux host requirement).
-	CredentialStoreMode credentialbackend.Mode
-	// NoBrowser writes the authorization URL to URLWriter instead of
-	// launching a browser. URLWriter is then required.
-	NoBrowser bool
-	URLWriter io.Writer
-	// Launcher overrides the system browser launcher.
-	Launcher oauthlogin.BrowserLauncher
-	// CallbackPort binds the loopback callback to a fixed port; 0 is ephemeral.
-	CallbackPort int
-	// Transport carries OpenAI requests; nil uses http.DefaultTransport.
-	Transport http.RoundTripper
-	// Keyring overrides the OS keyring; nil uses it.
-	Keyring credentialbackend.Keyring
-	// Now overrides the clock; nil uses time.Now.
-	Now func() time.Time
-}
-
-// LoginResult is the secret-free outcome of Login.
-type LoginResult struct {
-	ClientID         string
-	Email            string
-	Backend          credentialbackend.Backend
-	NewlyPinned      bool
-	PlanUsageEnabled bool
 }
 
 // loginAttempt carries one Login's state across its unlocked and locked stages.
@@ -251,59 +421,6 @@ type loginAttempt struct {
 	clientID string
 	verified verifiedIDToken
 	bundle   TokenBundle
-}
-
-// Login runs Sign in with ChatGPT: dynamic registration on first use, or
-// re-authorization of the saved client. .chatgpt-store.lock is held only
-// before and after the browser interaction, never across it. A grant without
-// RequiredPlanUsageScope is persisted and reported as ErrPlanUsageNotEnabled
-// with a populated result; the next Login then requests consent.
-func Login(ctx context.Context, opts LoginOptions) (LoginResult, error) {
-	if opts.CredentialStoreMode == "" {
-		opts.CredentialStoreMode = credentialbackend.ModeAuto
-	}
-	a := &loginAttempt{opts: opts, now: opts.Now}
-	if a.now == nil {
-		a.now = time.Now
-	}
-	runtime, err := oauthlogin.New(oauthlogin.Options{
-		NoBrowser:    opts.NoBrowser,
-		URLWriter:    opts.URLWriter,
-		Launcher:     opts.Launcher,
-		CallbackPath: loginCallbackPath,
-		CallbackPort: opts.CallbackPort,
-	})
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("chatgpt: %w", err)
-	}
-	if err := withStoreLock(ctx, opts.Root, true, func(canonical string, root *os.Root) error {
-		return a.prepare(ctx, canonical, root)
-	}); err != nil {
-		return LoginResult{}, err
-	}
-	if err := a.authorize(ctx, runtime); err != nil {
-		return LoginResult{}, err
-	}
-	if err := a.exchange(ctx); err != nil {
-		return LoginResult{}, err
-	}
-	if err := withStoreLock(ctx, opts.Root, false, func(canonical string, root *os.Root) error {
-		return a.commit(ctx, canonical, root)
-	}); err != nil {
-		return LoginResult{}, err
-	}
-	planUsage := planUsageEnabled(a.bundle.scopes)
-	result := LoginResult{
-		ClientID:         a.clientID,
-		Email:            a.email(),
-		Backend:          a.selection.Backend,
-		NewlyPinned:      a.selection.NewlyPinned,
-		PlanUsageEnabled: planUsage,
-	}
-	if !planUsage {
-		return result, ErrPlanUsageNotEnabled
-	}
-	return result, nil
 }
 
 // prepare runs under .chatgpt-store.lock before the browser: it ensures the
@@ -509,100 +626,8 @@ func putBundle(ctx context.Context, store credentialstore.Store, key, encoded []
 	return err
 }
 
-// LogoutOptions configures Logout.
-type LogoutOptions struct {
-	// Root is the absolute, clean store root.
-	Root string
-	// Transport carries OpenAI requests; nil uses http.DefaultTransport.
-	Transport http.RoundTripper
-	// Keyring overrides the OS keyring; nil uses it.
-	Keyring credentialbackend.Keyring
-	// Now overrides the clock; nil uses time.Now.
-	Now func() time.Time
-
-	// revocationBackoff overrides the wait before retry attempt n (1-based).
-	revocationBackoff func(attempt int) time.Duration
-}
-
-// LogoutResult is the secret-free outcome of Logout.
-type LogoutResult struct {
-	// RevocationConfirmed reports an HTTP 200 from the revocation endpoint.
-	RevocationConfirmed bool
-	// HadTokens reports that a stored refresh token was found.
-	HadTokens bool
-	ClientID  string
-}
-
 func defaultRevocationBackoff(attempt int) time.Duration {
 	return time.Duration(attempt) * 500 * time.Millisecond
-}
-
-// Logout revokes the active refresh token (best effort, RFC 7009) and always
-// removes local tokens, marking the registration signed out while retaining
-// it and host.json. Local cleanup survives caller cancellation. Logout of a
-// missing root or registration is a no-op.
-func Logout(ctx context.Context, opts LogoutOptions) (LogoutResult, error) {
-	now := opts.Now
-	if now == nil {
-		now = time.Now
-	}
-	backoff := opts.revocationBackoff
-	if backoff == nil {
-		backoff = defaultRevocationBackoff
-	}
-	var result LogoutResult
-	locked := false
-	err := withStoreLock(ctx, opts.Root, false, func(canonical string, root *os.Root) error {
-		locked = true
-		regs, err := readRegistrations(root)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		active, ok := regs.active()
-		if !ok {
-			return nil
-		}
-		result.ClientID = active.ClientID
-		key := []byte(active.ClientID)
-
-		store, loaded, corrupt, err := openLogoutRecord(ctx, canonical, key, opts.Keyring)
-		if err != nil {
-			return err
-		}
-		if store != nil {
-			defer func() { _ = store.Close() }()
-		}
-		if loaded == nil && !corrupt && active.SignedOut {
-			return nil
-		}
-		if loaded != nil {
-			if bundle, err := decodeTokenBundle(loaded.Value); err == nil {
-				result.HadTokens = true
-				result.RevocationConfirmed = revokeRefreshToken(ctx, opts.Transport, active.ClientID, bundle.refreshToken, backoff)
-			}
-		}
-
-		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logoutCleanupTimeout)
-		defer cancel()
-		if err := deleteLogoutRecord(cleanCtx, store, key, loaded, corrupt); err != nil {
-			return err
-		}
-		active.SignedOut = true
-		active.UpdatedAt = now().UTC()
-		regs.Registrations[active.ClientID] = active
-		return writeRegistrations(root, regs)
-	})
-	if !locked && errors.Is(err, os.ErrNotExist) {
-		// No root: nothing was ever enrolled.
-		return LogoutResult{}, nil
-	}
-	if err != nil {
-		return LogoutResult{}, err
-	}
-	return result, nil
 }
 
 // openLogoutRecord opens the pinned store and reads key for Logout, retaining
@@ -647,27 +672,6 @@ func deleteLogoutRecord(ctx context.Context, store credentialstore.Store, key []
 		}
 	}
 	return nil
-}
-
-// loadRecord opens the pinned store and reads key. With no pin it returns a
-// nil store; with no record a nil record. The caller closes a non-nil store.
-func loadRecord(ctx context.Context, canonical string, key []byte, kr credentialbackend.Keyring) (credentialstore.Store, *credentialstore.Record, error) {
-	store, _, err := credentialbackend.OpenExisting(ctx, canonical, backendConfig(kr))
-	if errors.Is(err, credentialstore.ErrNotFound) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	rec, err := store.Get(ctx, key)
-	switch {
-	case errors.Is(err, credentialstore.ErrNotFound):
-		return store, nil, nil
-	case err != nil:
-		_ = store.Close()
-		return nil, nil, err
-	}
-	return store, &rec, nil
 }
 
 // revokeRefreshToken discovers the revocation endpoint and revokes token,
