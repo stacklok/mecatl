@@ -1855,7 +1855,7 @@ jobs:
       # needs; the App installation itself is restricted to homebrew-tap.
       - name: Mint the Homebrew tap token
         id: homebrew-tap-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
           private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
@@ -1933,7 +1933,7 @@ jobs:
       # and the ci.yml validation step.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "v2.20.6"
+          version: "v2.20.7"
           # Capped for memory, not disk: at the default of 4 concurrent builds,
           # the darwin mecatui links exhausted the 16 GB runner and it was shut
           # down mid-build (v0.0.53). Expect ~30 min of builds at this cap.
