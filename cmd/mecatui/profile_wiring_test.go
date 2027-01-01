@@ -22,6 +22,7 @@ import (
 	"github.com/stacklok/mecatl/cmd/mecatui/ui"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/app"
 	"github.com/stacklok/mecatl/mcp/oauthlogin"
 )
@@ -522,6 +523,53 @@ func TestProfileWiringClientAuth(t *testing.T) {
 		}
 		if got := savedTargetNames(t, defaultRoot); !slices.Equal(got, []string{defaultTarget}) {
 			t.Fatalf("logout under --profile work changed the default registry: %v", got)
+		}
+		e.assertPoisonUntouched(t)
+	})
+
+	t.Run("trailing profile selectors on login and logout", func(t *testing.T) {
+		trailing := mustProfilePaths(t, profileSelection{Profile: "trailing", ProfileSet: true})
+		const target = "trailing.example:443"
+		sel, err := clientauth.ResolveCredentialStore(t.Context(), trailing.ClientAuthDir(), credentialbackend.ModeFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := clientauth.OpenCredentialStore(t.Context(), trailing.ClientAuthDir(), sel.Backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = store.Close()
+		plantSavedTarget(t, trailing.ClientAuthDir(), target)
+
+		// Trailing --profile on login routes to the profile root, and a value-taking
+		// flag (--client-id --profile) is parsed as the flag's value, not a selector.
+		oldExec := executeRemoteLogin
+		t.Cleanup(func() { executeRemoteLogin = oldExec })
+		stop := errors.New("stop before OAuth")
+		var gotRoot, gotClientID string
+		executeRemoteLogin = func(_ context.Context, root string, conn clientauth.Connection, _ bool, _ credentialbackend.Mode) error {
+			gotRoot, gotClientID = root, conn.Identity.ClientID
+			return stop
+		}
+		err = runRemoteLogin(profileSelection{}, target, []string{"--credential-store=file", "--issuer=https://issuer.test", "--client-id", "--profile", "--audience=api", "--no-browser", "--profile", "trailing"})
+		if !errors.Is(err, stop) || gotRoot != trailing.ClientAuthDir() || gotClientID != "--profile" {
+			t.Fatalf("login trailing = %v, root = %q (want %q), clientID = %q", err, gotRoot, trailing.ClientAuthDir(), gotClientID)
+		}
+
+		// Leading + trailing duplicate --profile fails cleanly on both login and logout.
+		if err := runRemoteLogin(workSelection(), target, []string{"--profile", "trailing"}); err == nil || !strings.Contains(err.Error(), "--profile") {
+			t.Fatalf("login duplicate = %v", err)
+		}
+		if err := runRemoteLogout(workSelection(), target, []string{"--profile", "trailing"}); err == nil || !strings.Contains(err.Error(), "--profile") {
+			t.Fatalf("logout duplicate = %v", err)
+		}
+
+		// Trailing --profile on logout removes only the trailing profile's target.
+		if err := runRemoteLogout(profileSelection{}, target, []string{"--profile", "trailing"}); err != nil {
+			t.Fatalf("logout trailing = %v", err)
+		}
+		if got := savedTargetNames(t, trailing.ClientAuthDir()); len(got) != 0 {
+			t.Fatalf("trailing targets after logout = %v", got)
 		}
 		e.assertPoisonUntouched(t)
 	})

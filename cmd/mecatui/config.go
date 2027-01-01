@@ -408,6 +408,16 @@ func resolveOSProfilePaths(sel profileSelection) (profilePaths, error) {
 	return resolveProfilePaths(sel, xdgconfig.OSEnv, xdg.ConfigHome, xdg.DataHome)
 }
 
+// resolveMergedProfilePaths merges leading and trailing selector flags and
+// resolves the result against the process environment.
+func resolveMergedProfilePaths(leading, trailing profileSelection) (profilePaths, error) {
+	merged, err := mergeProfileSelection(leading, trailing)
+	if err != nil {
+		return profilePaths{}, err
+	}
+	return resolveOSProfilePaths(merged)
+}
+
 // defaultOSProfilePaths is the default profile against the process environment.
 func defaultOSProfilePaths() profilePaths {
 	return defaultProfilePaths(xdgconfig.OSEnv, xdg.ConfigHome, xdg.DataHome)

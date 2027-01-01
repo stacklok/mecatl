@@ -12,14 +12,18 @@ import (
 	"syscall"
 
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
+	"github.com/stacklok/mecatl/internal/flaghelp"
 )
 
 func runRemoteLogout(sel profileSelection, address string, args []string) error {
 	fs := flag.NewFlagSet("mecatui logout", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	var trailing profileSelection
+	registerProfileFlags(fs, &trailing)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: mecatui logout ADDRESS")
 		fmt.Fprintln(os.Stderr, "Remove the saved target and credential. Provider revocation is bounded best effort; local removal still proceeds if the issuer is unavailable.")
+		flaghelp.PrintDefaults(fs.Output(), fs)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -27,7 +31,7 @@ func runRemoteLogout(sel profileSelection, address string, args []string) error 
 	if fs.NArg() != 0 {
 		return errors.New("logout: unexpected arguments after ADDRESS; usage: mecatui logout ADDRESS")
 	}
-	paths, err := resolveOSProfilePaths(sel)
+	paths, err := resolveMergedProfilePaths(sel, trailing)
 	if err != nil {
 		return err
 	}

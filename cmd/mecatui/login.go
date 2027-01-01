@@ -77,6 +77,8 @@ func runRemoteLogin(sel profileSelection, address string, args []string) error {
 	var noBrowser bool
 	var scopes, credentialStore string
 	var timeout time.Duration
+	var trailing profileSelection
+	registerProfileFlags(fs, &trailing)
 	fs.StringVar(&credentialStore, "credential-store", "auto", "credential backend: auto, keyring, or file (pinned per local store root)")
 	fs.StringVar(&issuer, "issuer", "", "HTTPS OIDC issuer")
 	fs.StringVar(&clientID, "client-id", "", "public OIDC client ID")
@@ -98,7 +100,7 @@ func runRemoteLogin(sel profileSelection, address string, args []string) error {
 	if err := validateRemoteLoginOptions(fs.NArg(), timeout, credentialStore); err != nil {
 		return err
 	}
-	paths, err := resolveOSProfilePaths(sel)
+	paths, err := resolveMergedProfilePaths(sel, trailing)
 	if err != nil {
 		return err
 	}

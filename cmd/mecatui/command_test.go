@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1542,14 +1543,18 @@ func TestResolveInvocationLeadingProfileErrors(t *testing.T) {
 		{"unknown command after selector", []string{"mecatui", "--profile", "a", "loal"}, "unknown command"},
 		{"login still needs address", []string{"mecatui", "--profile", "a", "login"}, "missing ADDRESS"},
 		{"connect still needs address", []string{"mecatui", "--profile", "a", "connect"}, "missing ADDRESS"},
-		{"providers keeps strict arity", []string{"mecatui", "--profile", "a", "providers", "status", "--profile", "b"}, "providers: usage"},
-		{"providers rejects trailing selector", []string{"mecatui", "providers", "setup", "--profile", "b"}, "providers: usage"},
+		{"login middle selector still needs address", []string{"mecatui", "login", "--profile", "a"}, "missing ADDRESS"},
+		{"logout middle selector still needs address", []string{"mecatui", "logout", "--profile", "a"}, "missing ADDRESS"},
+		{"connect middle selector still needs address", []string{"mecatui", "connect", "--profile", "a"}, "missing ADDRESS"},
+		{"debug middle selector still needs target", []string{"mecatui", "debug", "--profile", "a"}, "debug requires TARGET"},
+		{"providers duplicate leading and trailing selector", []string{"mecatui", "--profile", "a", "providers", "status", "--profile", "b"}, "--profile"},
+		{"providers duplicate trailing selectors", []string{"mecatui", "providers", "status", "--profile", "a", "--profile=b"}, "--profile"},
+		{"providers mixed trailing profile and dir", []string{"mecatui", "providers", "setup", "--profile", "a", "--config-dir", "/c"}, "--profile"},
+		{"providers trailing selector missing value", []string{"mecatui", "providers", "setup", "--profile"}, "--profile requires a value"},
 		{"providers set-default rejects flag-like model", []string{"mecatui", "providers", "set-default", "openai", "-x"}, "providers: usage"},
-		{"providers set-default rejects trailing profile equals", []string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, "place --profile before 'providers'"},
-		{"providers set-default rejects trailing profile split", []string{"mecatui", "providers", "set-default", "openai", "--profile", "work"}, "place --profile before 'providers'"},
-		{"providers set-default rejects trailing config-dir", []string{"mecatui", "providers", "set-default", "openai", "--config-dir", "/c"}, "place --config-dir before 'providers'"},
-		{"login rejects selector before address", []string{"mecatui", "login", "--profile", "work", "gw:443"}, "place --profile before 'login'"},
-		{"logout rejects selector before address", []string{"mecatui", "logout", "--config-dir=/c", "gw:443"}, "place --config-dir before 'logout'"},
+		{"providers stops extracting after --", []string{"mecatui", "providers", "set-default", "openai", "--", "--profile", "work"}, "providers: usage"},
+		{"login duplicate leading and middle selector", []string{"mecatui", "--profile", "a", "login", "--profile", "b", "gw:443"}, "--profile"},
+		{"connect duplicate middle and debug selector", []string{"mecatui", "connect", "--profile", "a", "gw:443", "debug", "--profile", "b", "sess-1"}, "--profile"},
 		{"help rejects extra operands", []string{"mecatui", "--profile", "a", "--help", "x"}, "help does not accept additional operands"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1562,38 +1567,56 @@ func TestResolveInvocationLeadingProfileErrors(t *testing.T) {
 			}
 		})
 	}
-	// Non-selector flag-like MODEL is rejected without a profile placement hint.
-	if res := resolveInvocation([]string{"mecatui", "providers", "set-default", "openai", "-x"}); res.err == nil || strings.Contains(res.err.Error(), "before 'providers'") {
-		t.Fatalf("non-selector flag-like model err = %v", res.err)
-	}
 }
 
-// Trailing selectors on strict-arity commands are rejected with a targeted
-// leading-flag hint: the selector must precede the command word.
-func TestResolveInvocationTrailingSelectorNotAcceptedByStrictCommands(t *testing.T) {
+// Profile selectors placed after subcommands are accepted uniformly: providers
+// extracts them directly (it has no value-taking flags), middle selectors before
+// ADDRESS/TARGET are peeled, and login/logout forward trailing flags to their FlagSet.
+func TestResolveInvocationTrailingAndMiddleProfileSelectors(t *testing.T) {
 	for _, tc := range []struct {
-		argv []string
-		want string
+		name     string
+		argv     []string
+		wantMode transportMode
+		wantProf string
+		wantAddr string
+		wantProv string
+		wantRem  []string
 	}{
-		{[]string{"mecatui", "login", "gw:443", "--profile", "work"}, "place --profile before 'login'"},
-		{[]string{"mecatui", "login", "gw:443", "--no-browser", "--profile=work"}, "place --profile before 'login'"},
-		{[]string{"mecatui", "login", "gw:443", "--state-dir", "/s"}, "place --state-dir before 'login'"},
-		{[]string{"mecatui", "logout", "gw:443", "--profile", "work"}, "place --profile before 'logout'"},
-		{[]string{"mecatui", "logout", "gw:443", "--data-dir=/d"}, "place --data-dir before 'logout'"},
-		{[]string{"mecatui", "providers", "setup", "--profile", "work"}, "place --profile before 'providers'"},
-		{[]string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, "place --profile before 'providers'"},
+		{"providers bare trailing", []string{"mecatui", "providers", "--profile", "work"}, modeProviderStatus, "work", "", "", nil},
+		{"providers setup trailing", []string{"mecatui", "providers", "setup", "--profile", "work"}, modeProviderSetup, "work", "", "", nil},
+		{"providers middle before action", []string{"mecatui", "providers", "--profile", "work", "setup", "openai"}, modeProviderSetup, "work", "", "openai", nil},
+		{"providers set-default trailing equals", []string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, modeProviderSetDefault, "work", "", "openai", []string{}},
+		{"providers set-default model then trailing", []string{"mecatui", "providers", "set-default", "openai", "gpt-5", "--profile", "work"}, modeProviderSetDefault, "work", "", "openai", []string{"gpt-5"}},
+		{"providers add with bool and trailing", []string{"mecatui", "providers", "add", "corp", "--no-login", "--profile", "work"}, modeProviderAdd, "work", "", "corp", []string{"--no-login"}},
+		{"providers login with middle and bool", []string{"mecatui", "providers", "login", "corp", "--profile", "work", "--no-browser"}, modeProviderCredential, "work", "", "corp", []string{"--no-browser"}},
+		{"login middle before address", []string{"mecatui", "login", "--profile", "work", "gw:443"}, modeRemoteLogin, "work", "gw:443", "", []string{}},
+		{"login trailing forwarded to FlagSet", []string{"mecatui", "login", "gw:443", "--no-browser", "--profile=work"}, modeRemoteLogin, "", "gw:443", "", []string{"--no-browser", "--profile=work"}},
+		{"logout middle before address", []string{"mecatui", "logout", "--profile", "work", "gw:443"}, modeRemoteLogout, "work", "gw:443", "", []string{}},
+		{"logout trailing forwarded to FlagSet", []string{"mecatui", "logout", "gw:443", "--profile", "work"}, modeRemoteLogout, "", "gw:443", "", []string{"--profile", "work"}},
+		{"connect middle before address", []string{"mecatui", "connect", "--profile", "work", "gw:443"}, modeConnect, "work", "gw:443", "", []string{}},
+		{"debug middle before target", []string{"mecatui", "debug", "--profile", "work", "sess-1"}, modeLocal, "work", "", "", []string{}},
 	} {
-		res := resolveInvocation(tc.argv)
-		if res.err == nil || res.profile.any() {
-			t.Fatalf("%v: resolution = %+v, want error without profile", tc.argv, res)
-		}
-		if !strings.Contains(res.err.Error(), tc.want) {
-			t.Errorf("%v: err = %q, want %q", tc.argv, res.err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			res := resolveInvocation(tc.argv)
+			if res.err != nil {
+				t.Fatalf("unexpected error: %v", res.err)
+			}
+			if res.mode != tc.wantMode || res.profile.Profile != tc.wantProf || res.address != tc.wantAddr || res.providerName != tc.wantProv {
+				t.Fatalf("got %+v, want mode=%q prof=%q addr=%q prov=%q", res, tc.wantMode, tc.wantProf, tc.wantAddr, tc.wantProv)
+			}
+			if tc.wantRem != nil && !slices.Equal(res.remaining, tc.wantRem) {
+				t.Errorf("remaining = %q, want %q", res.remaining, tc.wantRem)
+			}
+		})
 	}
-	// Tokens after `--` are not treated as trailing profile flags by command resolution.
+	// Tokens after `--` remain untouched for login's FlagSet.
 	if res := resolveInvocation([]string{"mecatui", "login", "gw:443", "--", "--profile", "work"}); res.err != nil || res.profile.any() {
 		t.Fatalf("after `--`: resolution = %+v", res)
+	}
+	// Custom directory triple works as trailing flags on providers.
+	res := resolveInvocation([]string{"mecatui", "providers", "status", "--config-dir", "/c", "--state-dir", "/s", "--data-dir", "/d"})
+	if res.err != nil || res.profile.ConfigDir != "/c" || res.profile.StateDir != "/s" || res.profile.DataDir != "/d" {
+		t.Fatalf("providers trailing dir triple = %+v", res)
 	}
 }
 

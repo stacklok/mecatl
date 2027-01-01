@@ -39,20 +39,8 @@ If you start `mecatui --profile <NAME>` before configuring a provider for that
 profile, `mecatui` exits immediately with the profile-scoped `providers setup`
 command and leaves the profile directory untouched.
 
-### Place profile flags before subcommands
-
-For `providers`, `login`, and `logout`, place `--profile` (or custom directory
-flags) before the command word:
-
-```sh
-mecatui --profile work providers status
-mecatui --profile work login <ADDRESS>
-mecatui --profile work logout <ADDRESS>
-```
-
-For bare `mecatui`, `sessions`, `debug`, and `connect`, you can place profile
-flags either before or after the command word, as long as each selector appears
-once.
+You can place `--profile` (or custom directory flags) before or after any
+subcommand, as long as each selector appears once.
 
 ## Use custom profile directories
 
@@ -137,15 +125,6 @@ A few host-wide client items stay shared across all profiles:
   `settings.yaml` schema.
 
 ## Troubleshooting
-
-<details>
-<summary>`providers`, `login`, or `logout` rejects `--profile` or `--*-dir`</summary>
-
-Move the profile selector flags before the command word. For example, run
-`mecatui --profile work providers set-default <PROVIDER> <MODEL>` instead of
-`mecatui providers set-default <PROVIDER> <MODEL> --profile work`.
-
-</details>
 
 <details>
 <summary>Writing settings or credentials to a custom `--config-dir` fails</summary>
