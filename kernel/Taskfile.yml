@@ -15,8 +15,6 @@ vars:
   KERNEL_REPO_ROOT: '{{.TASKFILE_DIR}}/..'
   # -race needs cgo on Linux.
   KERNEL_RACE_CGO: 'CGO_ENABLED={{if eq OS "linux"}}1{{else}}0{{end}}'
-  # One long test binary under -race; CI runs it as the dtogen1-3 shards.
-  KERNEL_DTOGEN_PKG: ./internal/dtogen
 
 tasks:
   build:
@@ -36,84 +34,30 @@ tasks:
 
   test:standalone:
     desc: |
-      Prove the kernel module builds, vets, compiles ./internal/dtogen tests,
-      and runs all other kernel tests with NO workspace (GOWORK=off). Module-
-      graph isolation is enforced by internal/apicheck. CI's Kernel job runs it.
+      Prove the kernel module builds, vets, and passes all tests with NO
+      workspace (GOWORK=off). Module-graph isolation is enforced by
+      internal/apicheck. CI's Kernel job runs it.
     cmds:
+      # build and vet also populate the GOWORK=off module cache required by
+      # ./internal/dtogen's offline (GOPROXY=off) child go commands.
       - GOWORK=off go build ./...
       - GOWORK=off go vet ./...
-      # Compile ./internal/dtogen tests standalone without running its ~150s
-      # subprocess suite inside CI's Kernel job (covered by dtogen1-3 shards).
-      - |
-        set -eu -o pipefail
-        GOWORK=off go test -run='^$' {{.KERNEL_DTOGEN_PKG}}
-        isolated="$(GOWORK=off go list {{.KERNEL_DTOGEN_PKG}})"
-        packages="$(GOWORK=off go list ./... | grep -vxF "$isolated")"
-        test -n "$packages"
-        GOWORK=off go test -count=1 $packages
+      - GOWORK=off go test -count=1 ./...
 
-  # CI runs the kernel race suite as these shards; together they run exactly
-  # test:race. dtogen1-3 split ./internal/dtogen's top-level tests, with
-  # TestGenerationAndFreshness (about a third of it under -race) alone in part 1;
-  # `kernel` runs every other kernel package.
+  # CI runs the kernel race suite as the `kernel` shard, covering test:race.
   test:race:shard:
-    desc: Run one CI shard of the kernel race suite (SHARD=dtogen1-3 or kernel)
+    desc: Run the CI shard of the kernel race suite (SHARD=kernel)
     requires:
       vars:
         - name: SHARD
-          enum: [dtogen1, dtogen2, dtogen3, kernel]
+          enum: [kernel]
     cmds:
       - task: '_race-shard-{{.SHARD}}'
-
-  _race-shard-dtogen1:
-    internal: true
-    cmds:
-      - task: _race-split-dtogen
-        vars: {PART: '1'}
-
-  _race-shard-dtogen2:
-    internal: true
-    cmds:
-      - task: _race-split-dtogen
-        vars: {PART: '2'}
-
-  _race-shard-dtogen3:
-    internal: true
-    cmds:
-      - task: _race-split-dtogen
-        vars: {PART: '3'}
 
   _race-shard-kernel:
     internal: true
     cmds:
-      - |
-        set -eu -o pipefail
-        isolated="$(go list -mod=readonly {{.KERNEL_DTOGEN_PKG}})"
-        packages="$(go list -mod=readonly ./... | grep -vxF "$isolated")"
-        # An empty list would make go test run only the current directory.
-        test -n "$packages"
-        {{.KERNEL_RACE_CGO}} go test -mod=readonly -timeout=20m -race $packages
-
-  # Runs part PART of 3 of dtogen's top-level tests, examples, and fuzz seed
-  # corpora: part 1 is SOLO alone and parts 2-3 share the rest. Listing with
-  # -race reuses the objects the run itself needs.
-  _race-split-dtogen:
-    internal: true
-    requires:
-      vars: [PART]
-    vars:
-      PARTS: '3'
-      SOLO: TestGenerationAndFreshness
-    cmds:
-      - |
-        set -eu -o pipefail
-        names="$({{.KERNEL_RACE_CGO}} go test -mod=readonly -race -list '.*' {{.KERNEL_DTOGEN_PKG}} | grep -E '^(Test|Example|Fuzz)' | awk -v parts={{.PARTS}} -v part={{.PART}} -v solo={{.SOLO | shellQuote}} '
-          $0 == solo { found = 1; if (part == 1) print; next }
-          part > 1 && (n++ % (parts - 1)) == part - 2 { print }
-          END { if (!found) exit 1 }')"
-        # An empty -run pattern would run every test of the package.
-        test -n "$names"
-        {{.KERNEL_RACE_CGO}} go test -mod=readonly -timeout=20m -race -run "^($(printf '%s\n' "$names" | paste -sd '|' -))$" {{.KERNEL_DTOGEN_PKG}}
+      - '{{.KERNEL_RACE_CGO}} go test -mod=readonly -timeout=20m -race ./...'
 
   cover:
     desc: Run kernel tests with coverage and write coverage/kernel.{out,html} at the repository root

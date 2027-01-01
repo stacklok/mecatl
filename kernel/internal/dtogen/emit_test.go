@@ -80,6 +80,7 @@ func assertHelperNamespace(t *testing.T, cfg LoadConfig, wantAliases bool) strin
 }
 
 func TestGenerateMultipleRootsShareImplementation(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 import "github.com/stacklok/mecatl/kernel/values"
 type v []byte
@@ -146,6 +147,7 @@ func TestBothRoots(t *testing.T) {
 }
 
 func TestGenerateUsesConcreteTypesWithoutAliases(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 type Child struct { S string `+"`cbor:\"s\"`"+` }
 type Record struct {

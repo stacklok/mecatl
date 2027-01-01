@@ -181,12 +181,14 @@ done
 grep -Fq 'run: task test:workspace-sync' <<<"$(job_block build)" \
   || fail 'Build must keep the cross-module workspace-sync check'
 
-# The Test matrix runs the kernel shards for kernel_relevant, the others for
+# The Test matrix runs the kernel shard for kernel_relevant, the others for
 # go_relevant, and one skip shard otherwise (including docs-only).
-matrix_expr="shard: \${{ fromJSON(needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' && needs.changes.outputs.kernel_relevant == 'true' && '[\"dtogen1\",\"dtogen2\",\"dtogen3\",\"kernel\",\"tui1\",\"tui2\",\"tui3\",\"app\",\"server\",\"root\",\"modules\"]' || needs.changes.outputs.go_relevant == 'true' && '[\"tui1\",\"tui2\",\"tui3\",\"app\",\"server\",\"root\",\"modules\"]' || needs.changes.outputs.kernel_relevant == 'true' && '[\"dtogen1\",\"dtogen2\",\"dtogen3\",\"kernel\"]') || '[\"skip\"]') }}"
+matrix_expr="shard: \${{ fromJSON(needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' && needs.changes.outputs.kernel_relevant == 'true' && '[\"kernel\",\"tui1\",\"tui2\",\"tui3\",\"app\",\"server\",\"root\",\"modules\"]' || needs.changes.outputs.go_relevant == 'true' && '[\"tui1\",\"tui2\",\"tui3\",\"app\",\"server\",\"root\",\"modules\"]' || needs.changes.outputs.kernel_relevant == 'true' && '[\"kernel\"]') || '[\"skip\"]') }}"
 test_block="$(job_block test)"
 grep -Fq "$matrix_expr" <<<"$test_block" \
   || fail 'the Test matrix must select shards from docs_only, go_relevant, and kernel_relevant'
+awk "/name: Download kernel modules for dtogen's offline builds/{getline; if (\$0 ~ /if: matrix\\.shard == 'kernel'/) found=1} END{exit !found}" <<<"$test_block" \
+  || fail "Test must download kernel modules on matrix.shard == 'kernel'"
 if grep -Fq 'outputs.go_relevant' <<<"$(grep -F 'if:' <<<"$test_block")"; then
   fail 'Test steps must gate on matrix.shard, not go_relevant'
 fi

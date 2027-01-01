@@ -28,39 +28,107 @@ type ownerDeclaration struct {
 	Overrides  map[string]capabilities // explicitly handwritten whole-type operations
 }
 
-// ownerTargets discovers source-local registries within the containing source tree.
-// In standalone copied modules the outermost containing module is the registry root.
-func ownerTargets(dir string, selected LoadConfig) ([]LoadConfig, error) {
+// registryRoot returns the source tree whose registry governs dir. In standalone
+// copied modules the outermost containing module is the registry root.
+func registryRoot(dir string) string {
 	root := dir
 	for p := dir; ; p = filepath.Dir(p) {
 		if _, err := os.Stat(filepath.Join(p, "go.mod")); err == nil {
 			root = p
 		}
 		if _, err := os.Stat(filepath.Join(p, "internal/dtogen")); err == nil {
-			root = p
-			break
+			return p
 		}
 		if filepath.Dir(p) == p {
-			break
+			return root
 		}
 	}
+}
+
+// ownerTargets discovers root's source-local registry, sorted by Dir. Selected
+// targets (absolute Dir) replace discovered targets in the same Dir or extend them.
+func ownerTargets(root string, selected []LoadConfig) ([]LoadConfig, error) {
 	targets, err := discoverTargets(root)
 	if err != nil {
 		return nil, err
 	}
-	selected.Dir = dir
-	found := false
-	for i, t := range targets {
-		if t.Dir == dir {
-			targets[i] = selected
-			found = true
+	for _, s := range selected {
+		if i := slices.IndexFunc(targets, func(t LoadConfig) bool { return t.Dir == s.Dir }); i >= 0 {
+			targets[i] = s
+		} else {
+			targets = append(targets, s)
 		}
-	}
-	if !found {
-		targets = append(targets, selected)
 	}
 	slices.SortFunc(targets, func(a, b LoadConfig) int { return strings.Compare(a.Dir, b.Dir) })
 	return targets, nil
+}
+
+// ownerOverlays replaces every declared artifact with load-only signatures before
+// type checking. No owner initialization, generated body or custom hook is executed.
+// Metadata excludes the artifacts, so Go selects the active handwritten files and
+// package name using the real build context.
+func ownerOverlays(ctx context.Context, targets []LoadConfig, env []string) (map[string]*ownerDeclaration, map[string][]byte, error) {
+	excluded := map[string][]byte{}
+	dirs := make([]string, len(targets))
+	for i, target := range targets {
+		path := filepath.Join(target.Dir, target.Output)
+		if _, err := readOutput(path); err != nil {
+			return nil, nil, err
+		}
+		excluded[path] = []byte("//go:build ignore\n\npackage ignored\n")
+		dirs[i] = target.Dir
+	}
+	cfg := packages.Config{
+		Context: ctx,
+		Env:     env,
+		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedModule,
+		Overlay: excluded,
+	}
+	metadata, err := loadByModule(cfg, dirs, func(cfg *packages.Config, patterns []string) ([]*packages.Package, error) {
+		pkgs, err := packages.Load(cfg, patterns...)
+		if err != nil {
+			return nil, err
+		}
+		if err := loadDiagnostics(pkgs); err != nil {
+			return nil, err
+		}
+		for _, pkg := range pkgs {
+			if pkg.Module == nil {
+				return nil, fmt.Errorf("declaring package must belong to a Go module")
+			}
+		}
+		return pkgs, nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	owners := map[string]*ownerDeclaration{}
+	overlay := maps.Clone(excluded)
+	for i, target := range targets {
+		pkg := metadata[target.Dir]
+		declaration, stub, err := ownerOverlay(pkg, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		targets[i] = declaration.Config
+		owners[pkg.PkgPath] = declaration
+		overlay[filepath.Join(target.Dir, target.Output)] = stub
+	}
+	if err := bootstrapViewOverlays(ctx, targets, owners, overlay, env); err != nil {
+		return nil, nil, err
+	}
+	return owners, overlay, nil
+}
+
+// cloneOwners gives a load its own declarations: loadPrerequisites replaces Wire
+// and Names, which must never leak into another target's load.
+func cloneOwners(owners map[string]*ownerDeclaration) map[string]*ownerDeclaration {
+	clone := make(map[string]*ownerDeclaration, len(owners))
+	for pkgPath, owner := range owners {
+		declaration := *owner
+		clone[pkgPath] = &declaration
+	}
+	return clone
 }
 
 // visitDependencies visits each imported package once in stable dependency order.
@@ -85,94 +153,36 @@ func visitDependencies(root *packages.Package, visit func(*packages.Package)) {
 	walk(root)
 }
 
-// ownerCache shares owner overlays between loads of one render with equal targets.
-type ownerCache map[string]cachedOwners
-
-func (c ownerCache) overlays(
-	ctx context.Context,
-	targets []LoadConfig,
-	excluded map[string][]byte,
-) (map[string]*ownerDeclaration, map[string][]byte, error) {
-	key := fmt.Sprintf("%q", targets)
-	cached, ok := c[key]
-	if !ok {
-		owners, overlay, err := ownerOverlays(ctx, targets, excluded)
-		if err != nil {
-			return nil, nil, err
-		}
-		cached = cachedOwners{owners, overlay}
-		c[key] = cached
-	}
-	// loadPrerequisites replaces Wire and Names, so each load gets its own declarations.
-	owners := make(map[string]*ownerDeclaration, len(cached.owners))
-	for pkgPath, owner := range cached.owners {
-		declaration := *owner
-		owners[pkgPath] = &declaration
-	}
-	return owners, maps.Clone(cached.overlay), nil
-}
-
 // --- File-private state and helpers ---
 
 func generatedMethod(name string) bool {
 	return slices.Contains([]string{"CheckCBOR", "AppendCBOR", "ReadCBOR", methodClone, methodEqual}, name)
 }
 
-type cachedOwners struct {
-	owners  map[string]*ownerDeclaration
-	overlay map[string][]byte
-}
-
-// ownerOverlays replaces every declared artifact with load-only signatures before
-// type checking. No owner initialization, generated body or custom hook is executed.
-func ownerOverlays(ctx context.Context, targets []LoadConfig, excluded map[string][]byte) (map[string]*ownerDeclaration, map[string][]byte, error) {
-	owners := map[string]*ownerDeclaration{}
-	overlay := map[string][]byte{}
-	for path, data := range excluded {
-		overlay[path] = data
-	}
-	for i, target := range targets {
-		pkgPath, declaration, stub, err := ownerOverlay(ctx, target, excluded)
-		if err != nil {
-			return nil, nil, err
-		}
-		targets[i] = declaration.Config
-		owners[pkgPath] = declaration
-		overlay[filepath.Join(target.Dir, target.Output)] = stub
-	}
-	if err := bootstrapViewOverlays(ctx, targets, owners, overlay); err != nil {
-		return nil, nil, err
-	}
-	return owners, overlay, nil
-}
-
-func ownerOverlay(ctx context.Context, target LoadConfig, excluded map[string][]byte) (string, *ownerDeclaration, []byte, error) {
-	cfg := &packages.Config{Context: ctx, Dir: target.Dir, Env: loadEnvironment(), Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles, Overlay: excluded}
-	pkg, err := loadOne(cfg)
-	if err != nil {
-		return "", nil, nil, err
-	}
+// ownerOverlay derives target's declaration and load-only stub from its
+// artifact-excluded metadata package.
+func ownerOverlay(pkg *packages.Package, target LoadConfig) (*ownerDeclaration, []byte, error) {
 	emit, err := parseEmit(target.Emit)
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	if err := validateViewConfig(emit); err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	out := filepath.Join(target.Dir, target.Output)
 	declaration, err := sourceOwner(pkg.CompiledGoFiles, out, target.Types, emit)
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	target.Types = declaration.Config.Types
 	if err := checkDeclarations(pkg.CompiledGoFiles, out, target.Types, emit, declaration.Overrides); err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	if err := checkDeclarations(pkg.CompiledGoFiles, out, declaration.Names, emit, declaration.Overrides); err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
 	declaration.Config = target
-	return pkg.PkgPath, declaration, ownerStub(pkg.Name, declaration, emit), nil
+	return declaration, ownerStub(pkg.Name, declaration, emit), nil
 }
 
 func ownerStub(packageName string, declaration *ownerDeclaration, emit capabilities) []byte {
@@ -198,44 +208,69 @@ func (v *%[1]s) ReadCBOR(r *dtogenCodec.Reader,depth,fieldMax int) error {panic(
 	return []byte(stub.String())
 }
 
-func bootstrapViewOverlays(ctx context.Context, targets []LoadConfig, owners map[string]*ownerDeclaration, overlay map[string][]byte) error {
+func bootstrapViewOverlays(ctx context.Context, targets []LoadConfig, owners map[string]*ownerDeclaration, overlay map[string][]byte, env []string) error {
 	// Views need typed DTO fields to infer signatures. A diagnostic-tolerant pass
 	// supplies those types while handwritten callers still lack generated methods.
 	// Only this load-only bootstrap tolerates errors; Load and renderTargets perform
-	// strict checks with the complete overlay before any installation.
+	// strict checks with the complete overlay before any installation. Each module
+	// is listed once; a view importing another view sees the latter's overlay.
+	views := map[string]LoadConfig{}
+	var dirs []string
 	for _, target := range targets {
 		selected, err := parseEmit(target.Emit)
 		if err != nil {
 			return err
 		}
-		if !selected.view {
-			continue
+		if selected.view {
+			views[target.Dir] = target
+			dirs = append(dirs, target.Dir)
 		}
-		pkgs, err := packages.Load(&packages.Config{Context: ctx, Dir: target.Dir, Env: loadEnvironment(),
-			Mode:    packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedSyntax | packages.NeedImports | packages.NeedDeps | packages.NeedModule,
-			Overlay: overlay}, ".")
-		if err != nil || len(pkgs) != 1 {
-			return fmt.Errorf("load view bootstrap %s: %v", target.Dir, err)
+	}
+	modules, groups := moduleGroups(dirs)
+	for _, module := range modules {
+		var emitErr error
+		cfg := &packages.Config{Context: ctx, Dir: module, Env: env, Overlay: overlay}
+		err := bootstrapHybrid(cfg, modulePatterns(module, groups[module]), func(pkg *packages.Package) error {
+			target, ok := views[pkg.Dir]
+			if !ok {
+				return fmt.Errorf("unexpected package %s", pkg.Dir)
+			}
+			delete(views, target.Dir)
+			emitErr = bootstrapViewOverlay(pkg, target, owners, overlay)
+			return emitErr
+		})
+		if emitErr != nil {
+			return emitErr
 		}
-		loaded := &Loaded{Package: pkgs[0], Output: filepath.Join(target.Dir, target.Output), Owners: owners}
-		e := &emitter{s: &schema{loaded: loaded}, imports: map[string]string{}}
-		if err := e.emitViews(target); err != nil {
-			return err
-		}
-		if err := e.checkReserved(); err != nil {
-			return err
-		}
-		data, err := e.source()
 		if err != nil {
-			return err
+			return fmt.Errorf("load view bootstrap %s: %v", module, err)
 		}
-		// Merge the value signatures and view declarations into one valid Go file.
-		overlay[loaded.Output], err = mergeViewOverlay(overlay[loaded.Output], data)
-		if err != nil {
-			return err
+	}
+	for _, dir := range dirs {
+		if _, ok := views[dir]; ok {
+			return fmt.Errorf("load view bootstrap %s: package not loaded", dir)
 		}
 	}
 	return nil
+}
+
+// bootstrapViewOverlay merges target's inferred view signatures into its overlay.
+func bootstrapViewOverlay(pkg *packages.Package, target LoadConfig, owners map[string]*ownerDeclaration, overlay map[string][]byte) error {
+	loaded := &Loaded{Package: pkg, Output: filepath.Join(target.Dir, target.Output), Owners: owners}
+	e := &emitter{s: &schema{loaded: loaded}, imports: map[string]string{}}
+	if err := e.emitViews(target); err != nil {
+		return err
+	}
+	if err := e.checkReserved(); err != nil {
+		return err
+	}
+	data, err := e.source()
+	if err != nil {
+		return err
+	}
+	// Merge the value signatures and view declarations into one valid Go file.
+	overlay[loaded.Output], err = mergeViewOverlay(overlay[loaded.Output], data)
+	return err
 }
 
 // sourceOwner resolves sorted roots from explicit selection or active source markers

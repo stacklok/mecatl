@@ -45,10 +45,23 @@ var _ = dtogenViewChildView
 
 func viewFixture(t *testing.T, emit string) LoadConfig {
 	t.Helper()
-	cfg := executableFixture(t, viewFixtureSource)
+	return withViews(t, executableFixture(t, viewFixtureSource), emit, "bytes.go", "slice.go")
+}
+
+// viewStubFixture is viewFixture without the real codec, contentid, and atmos
+// trees: view-only generation needs just the dependency-free views runtime. Use
+// it only where generated code is never compiled or run, and assert the specific
+// expected message so a stub gap cannot pass as a rejection.
+func viewStubFixture(t *testing.T, emit string) LoadConfig {
+	t.Helper()
+	return withViews(t, moduleFixture(t, viewFixtureSource), emit, "bytes.go", "slice.go")
+}
+
+func withViews(t *testing.T, cfg LoadConfig, emit string, files ...string) LoadConfig {
+	t.Helper()
 	cfg.Emit = emit
 	cfg.Types = []string{"RecordView", "ChildView"}
-	for _, name := range []string{"bytes.go", "slice.go"} {
+	for _, name := range files {
 		data, err := os.ReadFile("../../views/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -59,6 +72,7 @@ func viewFixture(t *testing.T, emit string) LoadConfig {
 }
 
 func TestViewBootstrap(t *testing.T) {
+	t.Parallel()
 	cfg := viewFixture(t, "view")
 	// A single literal owner declaration feeds direct and repository generation.
 	writeFixture(t, filepath.Join(cfg.Dir, "registry.go"), "//go:generate go -C ../.. run "+generatorCommand+" -dir kernel/owner -types RecordView,ChildView -emit view -out "+cfg.Output+"\npackage owner\n")
@@ -67,7 +81,7 @@ func TestViewBootstrap(t *testing.T) {
 			writeFixture(t, filepath.Join(cfg.Dir, cfg.Output), prior)
 		}
 		state := repositoryState(t, filepath.Dir(cfg.Dir))
-		if err := GenerateRepository(context.Background(), filepath.Dir(filepath.Dir(cfg.Dir)), true); err == nil {
+		if err := generateRepository(context.Background(), filepath.Dir(filepath.Dir(cfg.Dir)), true, cfg.Env); err == nil {
 			t.Fatal("missing/broken/stale view output passed check")
 		}
 		if !reflect.DeepEqual(state, repositoryState(t, filepath.Dir(cfg.Dir))) {
@@ -96,7 +110,7 @@ func TestViewBootstrap(t *testing.T) {
 		}
 	}
 	root := filepath.Dir(filepath.Dir(cfg.Dir))
-	if err := GenerateRepository(context.Background(), root, true); err != nil {
+	if err := generateRepository(context.Background(), root, true, isolatedTestEnv()); err != nil {
 		t.Fatal(err)
 	}
 	writeFixture(t, filepath.Join(cfg.Dir, "owner_test.go"), viewBehaviorTest)
@@ -140,6 +154,7 @@ func TestViews(t *testing.T){
 `
 
 func TestViewOptionalContainersAndImportReuse(t *testing.T) {
+	t.Parallel()
 	cfg := viewFixture(t, "view")
 	writeFixture(t, filepath.Join(cfg.Dir, "owner.go"), `package owner
 import "github.com/stacklok/mecatl/kernel/views"
@@ -193,6 +208,7 @@ func TestOptionalContainers(t *testing.T){
 }
 
 func TestViewShapeNameability(t *testing.T) {
+	t.Parallel()
 	local := types.NewPackage("example.invalid/view", "view")
 	external := types.NewPackage("example.invalid/backing", "backing")
 	private := types.NewNamed(types.NewTypeName(token.NoPos, external, "private", nil), types.NewStruct(nil, nil), nil)
@@ -231,7 +247,8 @@ func TestViewShapeNameability(t *testing.T) {
 }
 
 func TestViewInvalidPolicyNoReplacement(t *testing.T) {
-	cfg := viewFixture(t, "view")
+	t.Parallel()
+	cfg := viewStubFixture(t, "view")
 	if err := Generate(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -293,6 +310,7 @@ type OtherView struct { value *Other }
 `
 
 func TestViewSliceListAliases(t *testing.T) {
+	t.Parallel()
 	cfg := viewFixture(t, "view")
 	cfg.Types = []string{"RecordView", "ChildView", "OtherView"}
 	writeFixture(t, filepath.Join(cfg.Dir, "owner.go"), sliceListFixtureSource)
@@ -336,6 +354,7 @@ func TestLists(t *testing.T){
 }
 
 func TestViewSliceListCollisions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, source, want string }{
 		{"handwritten declaration", sliceListFixtureSource + "type ChildList int\n", "collides with generated ChildList"},
 		{"distinct children", `package owner
@@ -348,7 +367,8 @@ type Item struct { value *B }
 `, "slice view alias ItemList collides"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := viewFixture(t, "view")
+			t.Parallel()
+			cfg := viewStubFixture(t, "view")
 			cfg.Types = []string{"RecordView", "ChildView", "OtherView"}
 			if tc.name != "handwritten declaration" {
 				cfg.Types = []string{"RecordView", "ItemView", "Item"}

@@ -16,7 +16,6 @@ import (
 // and real runtime inside an isolated copy of the kernel module tree.
 func copiedRepository(t *testing.T) string {
 	t.Helper()
-	isolateGoEnvironment(t)
 	root := t.TempDir()
 	source, err := filepath.Abs("../..")
 	if err != nil {
@@ -85,6 +84,7 @@ func repositoryState(t *testing.T, root string) map[string]fileState {
 }
 
 func TestObsoleteGeneratorDeclarationRejected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeFixture(t, filepath.Join(root, "owner/doc.go"), "//go:generate go -C .. run ./internal/cborgen/cmd/cborgen -dir owner -types Record -out zz_cbor_generated.go\npackage owner\n")
 	if _, err := discoverTargets(root); err == nil || !strings.Contains(err.Error(), "obsolete cborgen declaration") {
@@ -93,6 +93,7 @@ func TestObsoleteGeneratorDeclarationRejected(t *testing.T) {
 }
 
 func TestRepositoryDirectiveValidation(t *testing.T) {
+	t.Parallel()
 	const invocation = "//go:generate go -C .. run ./internal/dtogen/cmd/dtogen -emit cbor,clone,equal "
 	for _, tc := range []struct{ name, directive, reason string }{
 		{"variable", invocation + "-dir owner -types Record -out $GOFILE.go", "literal unquoted"},
@@ -108,11 +109,12 @@ func TestRepositoryDirectiveValidation(t *testing.T) {
 		{"multiple outputs", invocation + "-dir owner -types Record -out generated.go\n" + invocation + "-dir owner -types Other -out other.go\n", "one data output per package"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			writeFixture(t, filepath.Join(root, "owner/owner.go"), tc.directive+"\npackage owner\n")
 			before := repositoryState(t, root)
 			for _, check := range []bool{false, true} {
-				err := GenerateRepository(context.Background(), root, check)
+				err := generateRepository(context.Background(), root, check, isolatedTestEnv())
 				if err == nil || !strings.Contains(err.Error(), tc.reason) {
 					t.Fatalf("check=%v: %v; want %s", check, err, tc.reason)
 				}
@@ -124,25 +126,70 @@ func TestRepositoryDirectiveValidation(t *testing.T) {
 	}
 }
 
+// inventoryRepository is a small kernel-shaped repository (stub codec, one owner
+// with its literal directive, two //dtogen:include roots in separate files, and
+// an init trap proving the generator never executes owner code). Only checks that
+// never compile generated code use it; the shipped repository covers that.
+func inventoryRepository(t *testing.T, emit string) (root, owner string) {
+	t.Helper()
+	cfg := moduleFixture(t, "\n//dtogen:include\ntype Sample struct { Label string `cbor:\"label\"`; Tags []string `cbor:\"tags\"` }\n")
+	owner = cfg.Dir
+	// moduleFixture anchors the synthetic repository root one level above kernel/.
+	root = filepath.Dir(filepath.Dir(owner))
+	writeFixture(t, filepath.Join(owner, "doc.go"), "//go:generate go -C ../.. run "+generatorCommand+" -dir kernel/owner -emit "+emit+" -out "+cfg.Output+"\n\n// Package owner is an inventory fixture.\npackage owner\n")
+	writeFixture(t, filepath.Join(owner, "catalog.go"), "package owner\n\n//dtogen:include\ntype Catalog struct { Names []string `cbor:\"names\"` }\n")
+	writeFixture(t, filepath.Join(owner, "init_trap.go"), "package owner\nfunc init(){panic(\"generator executed owner initialization\")}\n")
+	return root, owner
+}
+
+// repoCheck runs repository generation in process. Failures and checks must
+// leave the repository untouched.
+func repoCheck(t *testing.T, root string, check bool, want string) {
+	t.Helper()
+	before := repositoryState(t, root)
+	err := generateRepository(context.Background(), root, check, isolatedTestEnv())
+	if want == "" {
+		if err != nil {
+			t.Fatalf("check=%t: %v", check, err)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("check=%t: got %v; want %s", check, err, want)
+	}
+	if (check || want != "") && !reflect.DeepEqual(before, repositoryState(t, root)) {
+		t.Fatalf("check=%t modified repository", check)
+	}
+}
+
+// runCommand runs name in dir with the isolated environment, expecting success
+// when want is empty and otherwise failing output containing want.
+func runCommand(t *testing.T, dir, want string, nonmutating bool, name string, args ...string) {
+	t.Helper()
+	before := repositoryState(t, dir)
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = isolatedTestEnv()
+	out, err := cmd.CombinedOutput()
+	if want == "" {
+		if err != nil {
+			t.Fatalf("%s %s: %s %v", name, strings.Join(args, " "), out, err)
+		}
+	} else if err == nil || !strings.Contains(string(out), want) {
+		t.Fatalf("%s %s: got %s, %v; want %s", name, strings.Join(args, " "), out, err, want)
+	}
+	if nonmutating && !reflect.DeepEqual(before, repositoryState(t, dir)) {
+		t.Fatalf("%s %s modified repository", name, strings.Join(args, " "))
+	}
+}
+
 func TestGenerationAndFreshness(t *testing.T) {
-	root := copiedRepository(t)
-	owner := filepath.Join(root, "codec/internal/fixture")
-	output := filepath.Join(owner, "zz_cbor_generated.go")
-	inventory := filepath.Join(owner, "doc.go")
-	initialInventory, err := os.ReadFile(inventory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog := filepath.Join(owner, "catalog.go")
-	initialCatalog, err := os.ReadFile(catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(initialCatalog), "//dtogen:include\n") != 1 {
-		t.Fatal("expected one Catalog root marker")
-	}
-	// Wrappers exercise all public generated APIs in the regeneration overlay.
-	writeFixture(t, filepath.Join(owner, "wrapper.go"), `package fixture
+	t.Parallel()
+	t.Run("shipped repository", func(t *testing.T) {
+		t.Parallel()
+		root := copiedRepository(t)
+		owner := filepath.Join(root, "codec/internal/fixture")
+		output := filepath.Join(owner, "zz_cbor_generated.go")
+		// Wrappers exercise all public generated APIs in the regeneration overlay.
+		writeFixture(t, filepath.Join(owner, "wrapper.go"), `package fixture
 import "github.com/stacklok/mecatl/kernel/codec"
 func roundtrip(v Sample, l codec.Limits) (Sample,error) {
  if err:=codec.Check(v,l);err!=nil{return Sample{},err}
@@ -150,173 +197,80 @@ func roundtrip(v Sample, l codec.Limits) (Sample,error) {
  w,err:=codec.Decode[Sample](b,l);if err==nil&&!v.Equal(w){panic("unequal")};return w,err
 }
 `)
-	trap := filepath.Join(owner, "init_trap.go")
-	writeFixture(t, trap, "package fixture\nfunc init(){panic(\"generator executed owner initialization\")}\n")
-	sibling := filepath.Join(owner, "authored.go")
-	writeFixture(t, sibling, "package fixture\n// "+GeneratedMarker+"\nconst Authored = true\n")
-	run := func(t *testing.T, want string, nonmutating bool, args ...string) {
-		t.Helper()
-		before := repositoryState(t, root)
-		cmd := exec.Command("go", args...)
-		cmd.Dir = root
-		cmd.Env = loadEnvironment()
-		out, err := cmd.CombinedOutput()
-		if want == "" {
-			if err != nil {
-				t.Fatalf("go %s: %s %v", strings.Join(args, " "), out, err)
-			}
-		} else if err == nil || !strings.Contains(string(out), want) {
-			t.Fatalf("go %s: got %s, %v; want %s", strings.Join(args, " "), out, err, want)
-		}
-		if nonmutating && !reflect.DeepEqual(before, repositoryState(t, root)) {
-			t.Fatalf("go %s modified copied repository", strings.Join(args, " "))
-		}
-	}
-	// Inventory semantics run in process; CLI and go generate runs cover wiring.
-	repo := func(t *testing.T, check bool, want string) {
-		t.Helper()
-		before := repositoryState(t, root)
-		err := GenerateRepository(context.Background(), root, check)
-		if want == "" {
-			if err != nil {
-				t.Fatalf("check=%t: %v", check, err)
-			}
-		} else if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("check=%t: got %v; want %s", check, err, want)
-		}
-		if (check || want != "") && !reflect.DeepEqual(before, repositoryState(t, root)) {
-			t.Fatalf("check=%t modified copied repository", check)
-		}
-	}
-	run(t, "", false, "run", "./internal/dtogen/cmd/dtogen", "-repo", ".")
-	first, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run(t, "", false, "run", "./internal/dtogen/cmd/dtogen", "-repo", ".")
-	second, err := os.ReadFile(output)
-	if err != nil || string(first) != string(second) {
-		t.Fatal("CLI regeneration is not deterministic", err)
-	}
-	run(t, "", true, "run", "./internal/dtogen/cmd/dtogen", "-repo", ".", "-check")
-
-	// Bootstrap the complete shipped owner graph, not just a synthetic family or
-	// one leaf artifact. Every declared output is absent or corrupt together.
-	targets, err := discoverTargets(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	artifacts := make(map[string]string, len(targets))
-	for _, target := range targets {
-		path := filepath.Join(target.Dir, target.Output)
-		data, err := os.ReadFile(path)
+		trap := filepath.Join(owner, "init_trap.go")
+		writeFixture(t, trap, "package fixture\nfunc init(){panic(\"generator executed owner initialization\")}\n")
+		writeFixture(t, filepath.Join(owner, "authored.go"), "package fixture\n// "+GeneratedMarker+"\nconst Authored = true\n")
+		// Inventory semantics run in process; CLI and go generate runs cover wiring.
+		binary := buildCLI(t)
+		runCommand(t, root, "", false, binary, "-repo", ".")
+		first, err := os.ReadFile(output)
 		if err != nil {
 			t.Fatal(err)
 		}
-		artifacts[path] = string(data)
-	}
-	for _, corrupt := range []bool{false, true} {
-		for path := range artifacts {
-			if corrupt {
-				writeFixture(t, path, GeneratedMarker+"\nnot valid Go")
-			} else if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
+		runCommand(t, root, "", false, binary, "-repo", ".")
+		second, err := os.ReadFile(output)
+		if err != nil || string(first) != string(second) {
+			t.Fatal("CLI regeneration is not deterministic", err)
 		}
-		want := "missing data output"
-		if corrupt {
-			want = "stale data output"
-		}
-		repo(t, true, want)
-		repo(t, false, "")
-		for path, want := range artifacts {
-			got, err := os.ReadFile(path)
-			if err != nil || string(got) != want {
-				t.Fatalf("whole-owner bootstrap changed %s: %v", path, err)
-			}
-		}
-	}
+		runCommand(t, root, "", true, binary, "-repo", ".", "-check")
 
-	writeFixture(t, output, "// Code generated by cborgen. DO NOT EDIT.\nnot Go syntax")
-	repo(t, true, "refusing unmarked output")
-	repo(t, false, "refusing unmarked output")
-	writeFixture(t, output, string(first))
-
-	for _, tc := range []struct{ name, content string }{
-		{"modified", string(first) + "\n// drift\n"},
-		{"broken", GeneratedMarker + "\nnot Go syntax"},
-		{"stale", GeneratedMarker + "\npackage fixture\nvar Old Undefined\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			writeFixture(t, output, tc.content)
-			repo(t, true, "stale data output")
-			repo(t, false, "")
-			got, err := os.ReadFile(output)
-			if err != nil || string(got) != string(first) {
-				t.Fatal("generator failed to recover owned output", err)
-			}
-		})
-	}
-	if err := os.Remove(output); err != nil {
-		t.Fatal(err)
-	}
-	run(t, "missing data output", true, "run", "./internal/dtogen/cmd/dtogen", "-repo", ".", "-check")
-	run(t, "", false, "run", "./internal/dtogen/cmd/dtogen", "-repo", ".")
-
-	for _, path := range []string{filepath.Join(owner, "extra.go"), filepath.Join(root, "removed/obsolete.go")} {
-		writeFixture(t, path, GeneratedMarker+"\npackage obsolete\n")
-		repo(t, true, "extra data output")
-		if strings.Contains(path, "removed") {
-			// Orphan enforcement belongs to check, never local generation.
-			repo(t, false, "")
-		}
-		if err := os.Remove(path); err != nil {
+		// Bootstrap the complete shipped owner graph, not just a synthetic family or
+		// one leaf artifact. Every declared output is absent or corrupt together.
+		targets, err := discoverTargets(root)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Removing a root changes bytes; removing the whole target changes inventory.
-	writeFixture(t, catalog, strings.Replace(string(initialCatalog), "//dtogen:include\n", "", 1))
-	repo(t, true, "stale data output")
-	writeFixture(t, catalog, string(initialCatalog))
-	writeFixture(t, inventory, "package fixture\n")
-	repo(t, true, "extra data output")
-	writeFixture(t, inventory, string(initialInventory))
+		artifacts := make(map[string]string, len(targets))
+		for _, target := range targets {
+			path := filepath.Join(target.Dir, target.Output)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			artifacts[path] = string(data)
+		}
+		for _, corrupt := range []bool{false, true} {
+			for path := range artifacts {
+				if corrupt {
+					writeFixture(t, path, GeneratedMarker+"\nnot valid Go")
+				} else if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := "missing data output"
+			if corrupt {
+				want = "stale data output"
+			}
+			repoCheck(t, root, true, want)
+			repoCheck(t, root, false, "")
+			for path, want := range artifacts {
+				got, err := os.ReadFile(path)
+				if err != nil || string(got) != want {
+					t.Fatalf("whole-owner bootstrap changed %s: %v", path, err)
+				}
+			}
+		}
 
-	bad := filepath.Join(owner, "bad.go")
-	writeFixture(t, bad, "package fixture\nvar Handwritten UndefinedHandwritten\n")
-	repo(t, false, "UndefinedHandwritten")
-	if err := os.Remove(bad); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, bad, "package fixture\n//dtogen:include\ntype Unsupported struct { V int `cbor:\"v\"` }\n")
-	repo(t, false, "fixed-width")
-	if err := os.Remove(bad); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, inventory, string(initialInventory))
-	for _, declaration := range []string{
-		"func (*Sample) Clone() Sample { return Sample{} }",
-		"func (Sample) AppendCBOR() {}",
-	} {
-		writeFixture(t, bad, "package fixture\n"+declaration+"\n")
-		repo(t, false, "collides with generated")
-	}
-	if err := os.Remove(bad); err != nil {
-		t.Fatal(err)
-	}
-	repo(t, true, "")
+		if err := os.Remove(output); err != nil {
+			t.Fatal(err)
+		}
+		runCommand(t, root, "missing data output", true, binary, "-repo", ".", "-check")
+		runCommand(t, root, "", false, binary, "-repo", ".")
+		if got, err := os.ReadFile(output); err != nil || string(got) != string(first) {
+			t.Fatal("CLI failed to recover missing output", err)
+		}
 
-	// The literal directive must work with Go itself, not just discovery.
-	if err := os.Remove(output); err != nil {
-		t.Fatal(err)
-	}
-	run(t, "", false, "generate", "./codec/internal/fixture")
-	repo(t, true, "")
+		// The literal directive must work with Go itself, not just discovery.
+		if err := os.Remove(output); err != nil {
+			t.Fatal(err)
+		}
+		runCommand(t, root, "", false, "go", "generate", "./codec/internal/fixture")
+		repoCheck(t, root, true, "")
 
-	if err := os.Remove(trap); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, filepath.Join(owner, "generated_test.go"), `package fixture
+		if err := os.Remove(trap); err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, filepath.Join(owner, "generated_test.go"), `package fixture
 import("testing";"github.com/stacklok/mecatl/kernel/codec";"github.com/stacklok/mecatl/kernel/contentid")
 func TestGeneratedOutput(t *testing.T){
  l:=codec.Limits{MaxBytes:10000,MaxStringBytes:100,MaxByteStringBytes:100,MaxArrayElements:100,MaxMapPairs:100,MaxDepth:20,MaxNodes:1000,MaxCollectionElements:1000}
@@ -327,10 +281,111 @@ func TestGeneratedOutput(t *testing.T){
  if !Authored{t.Fatal("authored sibling lost")}
 }
 `)
-	cmd := exec.Command("go", "test", "-mod=readonly", "./codec/internal/fixture")
-	cmd.Dir = root
-	cmd.Env = loadEnvironment()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("execute generated output: %s %v", out, err)
+		runCommand(t, root, "", false, "go", "test", "-mod=readonly", "./codec/internal/fixture")
+	})
+
+	// Drift and inventory checks share no state, so each gets a small repository
+	// that is generated fresh before the mutation under test.
+	fresh := func(t *testing.T) (root, owner, output, first string) {
+		t.Helper()
+		root, owner = inventoryRepository(t, "clone,equal")
+		output = filepath.Join(owner, "zz_cbor_generated.go")
+		repoCheck(t, root, false, "")
+		first = readFixture(t, output)
+		repoCheck(t, root, true, "")
+		return root, owner, output, first
+	}
+	t.Run("unmarked output", func(t *testing.T) {
+		t.Parallel()
+		root, _, output, first := fresh(t)
+		writeFixture(t, output, "// Code generated by cborgen. DO NOT EDIT.\nnot Go syntax")
+		repoCheck(t, root, true, "refusing unmarked output")
+		repoCheck(t, root, false, "refusing unmarked output")
+		writeFixture(t, output, first)
+		repoCheck(t, root, true, "")
+	})
+	for _, tc := range []struct{ name, content string }{
+		{"modified", "\n// drift\n"},
+		{"broken", GeneratedMarker + "\nnot Go syntax"},
+		{"stale", GeneratedMarker + "\npackage owner\nvar Old Undefined\n"},
+	} {
+		t.Run("drift "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			root, _, output, first := fresh(t)
+			content := tc.content
+			if tc.name == "modified" {
+				content = first + content
+			}
+			writeFixture(t, output, content)
+			repoCheck(t, root, true, "stale data output")
+			repoCheck(t, root, false, "")
+			if got := readFixture(t, output); got != first {
+				t.Fatal("generator failed to recover owned output")
+			}
+		})
+	}
+	t.Run("extra output in owner directory", func(t *testing.T) {
+		t.Parallel()
+		root, owner, _, _ := fresh(t)
+		writeFixture(t, filepath.Join(owner, "extra.go"), GeneratedMarker+"\npackage obsolete\n")
+		repoCheck(t, root, true, "extra data output")
+	})
+	t.Run("obsolete output outside owner", func(t *testing.T) {
+		t.Parallel()
+		root, _, _, _ := fresh(t)
+		orphan := filepath.Join(root, "removed/obsolete.go")
+		writeFixture(t, orphan, GeneratedMarker+"\npackage obsolete\n")
+		repoCheck(t, root, true, "extra data output")
+		// Orphan enforcement belongs to check, never local generation.
+		repoCheck(t, root, false, "")
+		if got := readFixture(t, orphan); got != GeneratedMarker+"\npackage obsolete\n" {
+			t.Fatal("generation touched orphan output")
+		}
+	})
+	// Removing a root changes bytes; removing the whole target changes inventory.
+	t.Run("removed include marker", func(t *testing.T) {
+		t.Parallel()
+		root, owner, _, _ := fresh(t)
+		catalog := filepath.Join(owner, "catalog.go")
+		marked := readFixture(t, catalog)
+		if strings.Count(marked, "//dtogen:include\n") != 1 {
+			t.Fatal("expected one Catalog root marker")
+		}
+		writeFixture(t, catalog, strings.Replace(marked, "//dtogen:include\n", "", 1))
+		repoCheck(t, root, true, "stale data output")
+	})
+	t.Run("removed directive", func(t *testing.T) {
+		t.Parallel()
+		root, owner, _, _ := fresh(t)
+		writeFixture(t, filepath.Join(owner, "doc.go"), "package owner\n")
+		repoCheck(t, root, true, "extra data output")
+	})
+	t.Run("handwritten type error", func(t *testing.T) {
+		t.Parallel()
+		root, owner, _, _ := fresh(t)
+		writeFixture(t, filepath.Join(owner, "bad.go"), "package owner\nvar Handwritten UndefinedHandwritten\n")
+		repoCheck(t, root, false, "UndefinedHandwritten")
+	})
+	// These rejections are CBOR-specific and occur before artifact type-checking,
+	// so a stub codec suffices; a prior marked output proves nothing is replaced.
+	rejected := func(t *testing.T, bad, want string) {
+		t.Helper()
+		root, owner := inventoryRepository(t, "cbor,clone,equal")
+		writeFixture(t, filepath.Join(owner, "zz_cbor_generated.go"), GeneratedMarker+"\npackage owner\n")
+		writeFixture(t, filepath.Join(owner, "bad.go"), "package owner\n"+bad+"\n")
+		repoCheck(t, root, false, want)
+	}
+	t.Run("unsupported schema", func(t *testing.T) {
+		t.Parallel()
+		rejected(t, "//dtogen:include\ntype Unsupported struct { V int `cbor:\"v\"` }", "fixed-width")
+	})
+	for _, declaration := range []string{
+		"func (*Sample) Clone() Sample { return Sample{} }",
+		"func (Sample) AppendCBOR() {}",
+	} {
+		t.Run("collision "+declaration, func(t *testing.T) {
+			t.Parallel()
+			rejected(t, declaration, "collides with generated")
+		})
 	}
 }

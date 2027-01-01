@@ -834,9 +834,6 @@ elif name == "cosign":
             ("generate", (), ("[kernel:generate]",)),
             ("check:pr", (), ("[kernel:generate:check]",)),
             ("lint:cgo", (), ("kernel:lint:cgo",)),
-            ("test:race:shard", ("SHARD=dtogen1",), ("[kernel:_race-split-dtogen]", "part=1")),
-            ("test:race:shard", ("SHARD=dtogen2",), ("[kernel:_race-split-dtogen]", "part=2")),
-            ("test:race:shard", ("SHARD=dtogen3",), ("[kernel:_race-split-dtogen]", "part=3")),
             ("test:race:shard", ("SHARD=kernel",), ("[kernel:_race-shard-kernel]",)),
         ):
             with self.subTest(root_task=root_task, extra_args=extra_args):

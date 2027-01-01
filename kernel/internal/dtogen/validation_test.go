@@ -7,6 +7,7 @@ import (
 )
 
 func TestRecursivePublicValidationUsesImmediateCodecHooks(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 import "errors"
 var visits []string

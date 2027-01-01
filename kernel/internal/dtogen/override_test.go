@@ -19,8 +19,10 @@ func (v Leaf) Equal(w Leaf) bool { Equals++;return len(v.Data)==len(w.Data) }
 `
 
 func TestWholeTypeOverrides(t *testing.T) {
+	t.Parallel()
 	for _, selection := range []string{"clone", "equal", "clone,equal", "cbor,clone,equal"} {
 		t.Run(selection, func(t *testing.T) {
+			t.Parallel()
 			source := overrideLeaf
 			switch selection {
 			case "clone":
@@ -79,6 +81,7 @@ func TestDispatch(t *testing.T) {
 }
 
 func TestOverrideErrorsPreserveArtifacts(t *testing.T) {
+	t.Parallel()
 	// Only the invalid source and selection vary; reuse the valid baseline.
 	baseline := moduleFixture(t, "type Record struct{}")
 	baseline.Emit = "clone,equal"
@@ -131,6 +134,7 @@ func TestOverrideErrorsPreserveArtifacts(t *testing.T) {
 }
 
 func TestOverrideScalarContainers(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, `
 //dtogen:override Clone
 //dtogen:override Equal
@@ -158,6 +162,7 @@ func TestContainers(t *testing.T){
 }
 
 func TestImportedNestedOverrides(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, `import "example.invalid/payloads/middle"
 type Record struct { Value middle.Value; Pointer *middle.Value; Slice []middle.Value }
 var _=Record{}.Clone().Equal(Record{})

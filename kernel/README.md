@@ -136,7 +136,7 @@ repository root:
 ```sh
 go -C kernel test ./session ./modelrequest -run 'Usage|Example'
 go -C kernel test -race ./modelresilience ./sessionruntime
-cd kernel && go test -timeout=20m -race ./... # ./internal/dtogen is slow under -race
+cd kernel && go test -timeout=20m -race ./...
 task kernel:test:standalone
 ```
 

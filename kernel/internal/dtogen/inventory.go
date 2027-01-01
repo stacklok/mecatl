@@ -12,10 +12,20 @@ import (
 	"strings"
 )
 
-// GenerateRepository derives targets solely from source-local go:generate lines.
+// GenerateRepository derives targets solely from source-local go:generate lines
+// using the ambient process environment (with GOWORK=off).
 // Check compares both inventory and bytes without writing. Generation does not
 // scan for orphan artifacts; removing obsolete outputs is an explicit action.
 func GenerateRepository(ctx context.Context, root string, check bool) error {
+	return generateRepository(ctx, root, check, nil)
+}
+
+// --- Package-internal caller surface ---
+
+// generateRepository is the package-internal test seam for GenerateRepository,
+// accepting a LoadConfig.Env-style base environment shared by every pass.
+func generateRepository(ctx context.Context, root string, check bool, env []string) error {
+	env = loadEnvironment(env)
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -33,7 +43,7 @@ func GenerateRepository(ctx context.Context, root string, check bool) error {
 			return err
 		}
 	}
-	artifacts, err := renderTargets(ctx, targets)
+	artifacts, err := renderTargets(ctx, targets, env)
 	if err != nil {
 		return err
 	}
@@ -57,8 +67,6 @@ func GenerateRepository(ctx context.Context, root string, check bool) error {
 	}
 	return nil
 }
-
-// --- Package-internal caller surface ---
 
 // discoverTargets is the shared source registry for repository inventory and
 // single-owner bootstrap. Traversal order is stable; dependencies precede owners

@@ -1267,17 +1267,17 @@ jobs:
     # (superseded) run stops here instead of holding the concurrency group.
     if: ${{ !cancelled() }}
     # One runner ran the whole race suite in 23-31 minutes, because single test
-    # binaries (dtogen, the TUI, app) took up to 17 minutes each while competing for
-    # 4 vCPUs. Each shard is `task test:race:shard`, which also splits the dtogen and
-    # TUI binaries by test name; the shards together run exactly `task test:race`
+    # binaries (the TUI, app) took up to 17 minutes each while competing for
+    # 4 vCPUs. Each shard is `task test:race:shard`, which also splits the TUI
+    # binary by test name; the shards together run exactly `task test:race`
     # (pinned by workspace-tests_test.py).
     strategy:
       fail-fast: false
-      # The kernel shards (dtogen1-3, kernel) run when kernel_relevant is set and
-      # the others when go_relevant is; docs-only changes and changes relevant to
-      # neither run one `skip` shard that only reports the change classification.
+      # The kernel shard runs when kernel_relevant is set and the others when
+      # go_relevant is; docs-only changes and changes relevant to neither run
+      # one `skip` shard that only reports the change classification.
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' && needs.changes.outputs.kernel_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","kernel","tui1","tui2","tui3","app","server","root","modules"]' || needs.changes.outputs.go_relevant == 'true' && '["tui1","tui2","tui3","app","server","root","modules"]' || needs.changes.outputs.kernel_relevant == 'true' && '["dtogen1","dtogen2","dtogen3","kernel"]') || '["skip"]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.go_relevant == 'true' && needs.changes.outputs.kernel_relevant == 'true' && '["kernel","tui1","tui2","tui3","app","server","root","modules"]' || needs.changes.outputs.go_relevant == 'true' && '["tui1","tui2","tui3","app","server","root","modules"]' || needs.changes.outputs.kernel_relevant == 'true' && '["kernel"]') || '["skip"]') }}
     # Measured against ubuntu-24.04-arm: equal test times, and the microvm_dev gates
     # support only linux/amd64 and darwin/arm64.
     runs-on: ubuntu-24.04
@@ -1325,7 +1325,7 @@ jobs:
       # packages, so kernel's modules must be in the module cache even when the
       # restored cache missed them.
       - name: Download kernel modules for dtogen's offline builds
-        if: startsWith(matrix.shard, 'dtogen')
+        if: matrix.shard == 'kernel'
         working-directory: kernel
         run: GOWORK=off go list -mod=readonly -deps -test ./... > /dev/null
       # The infrastructure tests run on the `modules` shard, the one with the most slack.
@@ -1548,7 +1548,7 @@ jobs:
   # The isolated kernel module's own gate: lint (kernel/.golangci.yml), the
   # GOWORK=off standalone build and tests, DTO freshness, cgo, the kernel guards
   # in internal/apicheck, and a strict govulncheck. Its race tests run in the
-  # Test job's dtogen1-3 and kernel shards. workspace-sync also runs in Build,
+  # Test job's kernel shard. workspace-sync also runs in Build,
   # because a non-kernel change can break cross-module synchronization too.
   kernel:
     name: Kernel

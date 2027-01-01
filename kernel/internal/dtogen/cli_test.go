@@ -1,31 +1,62 @@
 package dtogen
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
+var (
+	cliOnce   sync.Once
+	cliDir    string
+	cliBinary string
+	cliErr    error
+)
+
+// TestMain removes the shared CLI build directory, which t.TempDir cannot own
+// because the binary outlives the test that first requests it.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cliDir != "" {
+		_ = os.RemoveAll(cliDir)
+	}
+	os.Exit(code)
+}
+
+// buildCLI returns the shared dtogen binary, built once per test binary.
 func buildCLI(t *testing.T) string {
 	t.Helper()
-	isolateGoEnvironment(t)
-	binary := filepath.Join(t.TempDir(), "dtogen")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/dtogen")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %s %v", out, err)
+	cliOnce.Do(func() {
+		cliDir, cliErr = os.MkdirTemp("", "dtogen-cli-*")
+		if cliErr != nil {
+			return
+		}
+		binary := filepath.Join(cliDir, "dtogen")
+		build := exec.Command("go", "build", "-o", binary, "./cmd/dtogen")
+		build.Env = isolatedTestEnv()
+		if out, err := build.CombinedOutput(); err != nil {
+			cliErr = fmt.Errorf("%s %w", out, err)
+			return
+		}
+		cliBinary = binary
+	})
+	if cliErr != nil {
+		t.Fatalf("build CLI: %v", cliErr)
 	}
-	return binary
+	return cliBinary
 }
 
 func TestCLIGenericAliasChainReason(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
-	cfg := executableFixture(t, "type Generic[T any] = []T;type Plain = Generic[bool];type Record struct { V Plain `cbor:\"v\"` }")
+	cfg := moduleFixture(t, "type Generic[T any] = []T;type Plain = Generic[bool];type Record struct { V Plain `cbor:\"v\"` }")
 	cmd := exec.Command(binary, "-emit", "cbor,clone,equal", "-dir", cfg.Dir, "-types", "Record", "-out", cfg.Output)
 	cmd.Dir = t.TempDir()
-	cmd.Env = os.Environ()
+	cmd.Env = isolatedTestEnv()
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "generic types unsupported") {
 		t.Fatalf("CLI got %q, %v; want generic types unsupported", out, err)
@@ -33,6 +64,7 @@ func TestCLIGenericAliasChainReason(t *testing.T) {
 }
 
 func TestCLINonCBORSelection(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	cfg := moduleFixture(t, "type Record struct { private []byte }")
 	for _, selection := range []string{"", "unknown", "clone,equal"} {
@@ -42,7 +74,7 @@ func TestCLINonCBORSelection(t *testing.T) {
 		}
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = t.TempDir()
-		cmd.Env = os.Environ()
+		cmd.Env = isolatedTestEnv()
 		out, err := cmd.CombinedOutput()
 		if selection == "clone,equal" {
 			if err != nil {
@@ -56,6 +88,7 @@ func TestCLINonCBORSelection(t *testing.T) {
 }
 
 func TestCLIRegenerationAndProtection(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	cfg := executableFixture(t, callers)
 	path := filepath.Join(cfg.Dir, cfg.Output)
@@ -63,7 +96,7 @@ func TestCLIRegenerationAndProtection(t *testing.T) {
 		t.Helper()
 		cmd := exec.Command(binary, "-emit", "cbor,clone,equal", "-dir", cfg.Dir, "-types", "Record", "-out", cfg.Output)
 		cmd.Dir = t.TempDir()
-		cmd.Env = os.Environ()
+		cmd.Env = isolatedTestEnv()
 		out, err := cmd.CombinedOutput()
 		if want == "" {
 			if err != nil {

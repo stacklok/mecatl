@@ -2,7 +2,6 @@ package dtogen
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -12,6 +11,7 @@ import (
 )
 
 func TestIncludeSelection(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, source, reason string
 		types                []string
@@ -30,6 +30,7 @@ func TestIncludeSelection(t *testing.T) {
 		{"invalid explicit", "type Record struct{}", "must name a local type", []string{""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			path := filepath.Join(dir, "owner.go")
 			writeFixture(t, path, "package owner\n"+tc.source)
@@ -63,6 +64,7 @@ type (
 }
 
 func TestIncludeValueRoots(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `
 //dtogen:include
 //dtogen:validate valid
@@ -115,10 +117,10 @@ type Poison struct{}
 	if !strings.Contains(first, "func (v Child) Clone() Child") || !strings.Contains(first, "func (v Generated) Clone() Generated") || strings.Contains(first, "func (v Unused)") {
 		t.Fatal("wrong selected closure")
 	}
-	if err := GenerateRepository(ctx, root, true); err != nil {
+	if err := generateRepository(ctx, root, true, isolatedTestEnv()); err != nil {
 		t.Fatal(err)
 	}
-	if err := GenerateRepository(ctx, root, false); err != nil {
+	if err := generateRepository(ctx, root, false, isolatedTestEnv()); err != nil {
 		t.Fatal(err)
 	}
 	if first != readFixture(t, out) {
@@ -148,7 +150,7 @@ type Poison struct{}
 	before = repositoryState(t, root)
 	for _, generate := range []func() error{
 		func() error { return Generate(ctx, cfg) },
-		func() error { return GenerateRepository(ctx, root, false) },
+		func() error { return generateRepository(ctx, root, false, isolatedTestEnv()) },
 	} {
 		if err := generate(); err == nil || !strings.Contains(err.Error(), "invalid or unknown") {
 			t.Fatal("malformed active marker accepted", err)
@@ -171,6 +173,7 @@ type Poison struct{}
 }
 
 func TestIncludeViewBootstrap(t *testing.T) {
+	t.Parallel()
 	cfg := viewFixture(t, "view")
 	cfg.Types = nil
 	root := filepath.Dir(filepath.Dir(cfg.Dir))
@@ -203,7 +206,7 @@ var _ = RecordView{}.Child().Label()
 			}
 		}
 		before := repositoryState(t, root)
-		if err := GenerateRepository(ctx, root, true); err == nil {
+		if err := generateRepository(ctx, root, true, isolatedTestEnv()); err == nil {
 			t.Fatal("missing/corrupt artifacts accepted")
 		}
 		if !reflect.DeepEqual(before, repositoryState(t, root)) {
@@ -222,7 +225,7 @@ var _ = RecordView{}.Child().Label()
 		if err := Generate(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
-		if err := GenerateRepository(ctx, root, true); err != nil {
+		if err := generateRepository(ctx, root, true, isolatedTestEnv()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -238,6 +241,7 @@ var _ = RecordView{}.Child().Label()
 }
 
 func TestIncludeCLIAndDirectiveSelection(t *testing.T) {
+	t.Parallel()
 	binary := buildCLI(t)
 	cfg := moduleFixture(t, "//dtogen:include\ntype Record struct{ Value string }")
 	cfg.Types = nil
@@ -263,7 +267,7 @@ func TestIncludeCLIAndDirectiveSelection(t *testing.T) {
 			before := repositoryState(t, root)
 			cmd := exec.Command(binary, args...)
 			cmd.Dir = t.TempDir()
-			cmd.Env = loadEnvironment()
+			cmd.Env = isolatedTestEnv()
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.want {
 				t.Fatalf("got %s, %v; success=%v", out, err, tc.want)
@@ -288,7 +292,7 @@ func TestIncludeCLIAndDirectiveSelection(t *testing.T) {
 	writeFixture(t, filepath.Join(cfg.Dir, "owner.go"), "package owner\ntype Record struct{}\n")
 	for _, args := range [][]string{base, append(slices.Clone(base), "-types=")} {
 		cmd := exec.Command(binary, args...)
-		cmd.Env = os.Environ()
+		cmd.Env = isolatedTestEnv()
 		if out, err := cmd.CombinedOutput(); err == nil {
 			t.Fatalf("missing/empty selection accepted without markers: %s", out)
 		}

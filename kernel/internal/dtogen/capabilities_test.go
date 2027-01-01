@@ -13,15 +13,17 @@ import (
 )
 
 func TestCapabilitySelection(t *testing.T) {
+	t.Parallel()
 	for _, selection := range []string{"cbor", "clone", "equal", "cbor,clone", "cbor,equal", "clone,equal", "equal,cbor,clone"} {
 		t.Run(selection, func(t *testing.T) {
+			t.Parallel()
 			cfg := executableFixture(t, "type Record struct { Data []byte `cbor:\"d\"`; Cache []byte `cbor:\"-\"` }")
 			cfg.Emit = selection
 			if err := Generate(context.Background(), cfg); err != nil {
 				t.Fatal(err)
 			}
 			pkg, err := loadOne(&packages.Config{
-				Dir: cfg.Dir, Env: loadEnvironment(),
+				Dir: cfg.Dir, Env: loadEnvironment(cfg.Env),
 				Mode: packages.NeedName | packages.NeedTypes | packages.NeedImports | packages.NeedDeps,
 			})
 			if err != nil {
@@ -52,6 +54,7 @@ func TestCapabilitySelection(t *testing.T) {
 }
 
 func TestNonCBORWholeState(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, `
 // No mapping tags, fixed-width integer policy, serialization policy or codec dependency.
 type Child struct { data []byte }
@@ -107,8 +110,10 @@ func TestWholeState(t *testing.T) {
 }
 
 func TestCapabilityErrors(t *testing.T) {
+	t.Parallel()
 	for _, selection := range []string{"", "view", "clone,clone", "clone,", "cbor, equal"} {
 		t.Run(selection, func(t *testing.T) {
+			t.Parallel()
 			cfg := moduleFixture(t, "type Record struct{}")
 			cfg.Emit = selection
 			before := repositoryState(t, filepath.Dir(cfg.Dir))
@@ -123,6 +128,7 @@ func TestCapabilityErrors(t *testing.T) {
 }
 
 func TestCBOROnlyExcludedNonCBOROwner(t *testing.T) {
+	t.Parallel()
 	cfg := executableFixture(t, `import "github.com/stacklok/mecatl/kernel/cache"
 type Record struct { Data []byte `+"`cbor:\"d\"`"+`; Cache cache.State `+"`cbor:\"-\"`"+` }
 `)
@@ -138,10 +144,12 @@ type State struct { private []byte }
 }
 
 func TestImportedOwnerCapabilityRequirements(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ consumer, owner, missing string }{
 		{"clone", "equal", "Clone"}, {"equal", "clone", "Equal"},
 	} {
 		t.Run(tc.consumer, func(t *testing.T) {
+			t.Parallel()
 			cfg := moduleFixture(t, `import "github.com/stacklok/mecatl/kernel/values";type Record struct { Value values.Value }`)
 			cfg.Emit = tc.consumer
 			module := filepath.Dir(cfg.Dir)
@@ -158,6 +166,7 @@ func TestImportedOwnerCapabilityRequirements(t *testing.T) {
 }
 
 func TestNonCBORExternalOwnerBootstrap(t *testing.T) {
+	t.Parallel()
 	cfg := moduleFixture(t, `import "example.invalid/payloads/data"
 type Record struct { Value data.Value; Pointer *data.Value; Slice []data.Value }
 var _ = Record{}.Clone().Equal(Record{})
