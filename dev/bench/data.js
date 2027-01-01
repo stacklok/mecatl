@@ -497264,6 +497264,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798841050106,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e77f664bb4ec3a85cffbd8b1c66edba36f8753c1",
+          "message": "fix(docs): isolate server-cli-reference in tempdir instead of .scratch (#3512)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-01T22:25:05Z",
+          "tree_id": "c030c32e5d302165ef9463e1aa506be5fafbd325",
+          "url": "https://github.com/stacklok/mecatl/commit/e77f664bb4ec3a85cffbd8b1c66edba36f8753c1"
+        },
+        "date": 1798843054827,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -716016,6 +716050,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798843049707,
+  "lastUpdate": 1798843055809,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
