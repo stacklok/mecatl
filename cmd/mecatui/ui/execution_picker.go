@@ -150,6 +150,7 @@ func (m Model) updateExecutionMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		m.executionPicker.open = false
+		m.liveSessionKeepsClearedEffort = false
 		m = m.resetSession()
 		mm, cmd, _ := m.applySessionReady(result.ready)
 		m = mm.(Model)

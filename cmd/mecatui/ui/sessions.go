@@ -99,6 +99,7 @@ func (m Model) bindSessionID(id string) Model {
 		m.conv.guardrailReviews = nil
 		m.admissionSubmission = nil
 		m.freshSessionBinding = false
+		m.agentBoundSessionID = ""
 		m.compactPending = false
 		m.compactRequestToken++
 		if m.clearPending != nil && m.clearPending.sourceID != id {
@@ -313,6 +314,7 @@ func (m Model) adoptAuthoritativeTranscript(row client.SessionListItem, loaded c
 	m = m.bindSessionID(row.ID)
 	m.freshSessionBinding = false
 	m.sessionSelectionAdopted = true
+	m.liveSessionKeepsClearedEffort = false
 	m.caps = snapshot.Capabilities
 	(&m).setResolvedSessionModel(snapshot.ResolvedModel)
 	m.activeMode = client.ModeString(client.ModeFromString(snapshot.Mode))

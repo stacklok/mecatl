@@ -748,6 +748,18 @@ type Model struct {
 	// session runs the server default. Cleared when a session is (re)started with
 	// an explicit selector.
 	liveSessionKeepsClearedPick bool
+	// liveSessionKeepsClearedEffort is true when an older server without
+	// session_model_reset could not clear the bound session's active effort
+	// (saved-only effort clear) or when an effort fork failed after mutating
+	// createModelSelection. Until a confirmed switch succeeds, createModelSelection
+	// cannot be trusted to reflect the live session's effort override.
+	liveSessionKeepsClearedEffort bool
+	// agentBoundSessionID records the session ID after the server has refused
+	// SetModel as agent-bound (IsAgentBoundRefusal). On agent-bound sessions the
+	// server intentionally leaves Override* fields empty, so remembering the
+	// refusal prevents empty overrides from being misread as "no override" and
+	// avoids repeat doomed SetModel probes on the same session (and its forks).
+	agentBoundSessionID string
 	// resolvedSessionModel is the server-resolved model for the bound session.
 	resolvedSessionModel client.ResolvedModel
 	// providerRoute is the DOWNSTREAM provider the serving provider routed the LATEST

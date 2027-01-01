@@ -29,9 +29,6 @@ func TestEffortMouseApplyMatchesKeyboardAndKeepsOffscreenSelection(t *testing.T)
 				m := newModelsModel(t, sampleModels(), &fakeStore{}, modelsCaps(), client.ModelSelection{})
 				m.deps.NoAltScreen = false
 				m.resolvedSessionModel.ReasoningEffort = echoedEffort(tier)
-				if tier == effortAuto {
-					m.createModelSelection.ReasoningEffort = effortAuto
-				}
 				choose := tea.KeyPressMsg{Code: tea.KeyEnter}
 				if remap {
 					m.keys = applyKeyOverrides(m.keys, map[string][]string{"Choose": {"a"}, "Close": {"c"}})
@@ -40,6 +37,10 @@ func TestEffortMouseApplyMatchesKeyboardAndKeepsOffscreenSelection(t *testing.T)
 				updated, _ := m.runEffort()
 				m = offerCardBody(updated.(Model), 100, 5)
 				s := m.modal.(*effortState)
+				if tier == effortAuto {
+					// Move to "auto" (distinct from current "default") so Apply exercises the fork path.
+					m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+				}
 				view := stripANSIstr(m.View().Content)
 				if remap && (!strings.Contains(view, "[a Apply]") || !strings.Contains(view, "[c Close]")) {
 					t.Fatal("footer lost configured shortcuts")
@@ -240,6 +241,8 @@ func TestEffortMouseDisabledClose(t *testing.T) {
 	if cmd != nil || m.modal != s {
 		t.Fatal("disabled Close responded to its shortcut")
 	}
+	_ = m.View()
+	m = pressEffortKey(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // move off current "default" to "auto"
 	_ = m.View()
 	m, cmd = clickFrameHit(m, effortMouseHit(t, m, true, false, ""), false)
 	if m.modal != nil || m.phase != phaseConnecting || cmd == nil {
