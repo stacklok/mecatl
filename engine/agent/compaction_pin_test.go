@@ -33,10 +33,15 @@ func renderTurn0Fragments(t *testing.T) []session.Message {
 			Key: "pref/runner", Value: "gotestsum", Description: "preferred test runner",
 		}}}},
 	)
-	msgs, _, err := asm.Assemble(context.Background(), nil, 65536)
+	rendered, err := prompt.AssembleInitial(context.Background(), asm, nil, 65536)
 	if err != nil {
 		t.Fatalf("assemble turn-0 fragments: %v", err)
 	}
+	var ic session.InitialContext
+	for _, ri := range rendered {
+		ic.Fragments = append(ic.Fragments, ri.InitialContextFragment())
+	}
+	msgs := ic.Messages()
 	if len(msgs) != 2 {
 		t.Fatalf("expected 2 injected fragments (soul + memory), got %d", len(msgs))
 	}
@@ -189,8 +194,9 @@ func TestTurn0FragmentsEphemeralAcrossReopen(t *testing.T) {
 		t.Fatalf("fresh run: %d injected fragments PERSISTED in history, want 0 (fragments are ephemeral)", got)
 	}
 
-	// Resume: a completed session is Reopened and re-driven. Fragments are RE-assembled
-	// (a new run → new cache) and prepended again; still none persist.
+	// Resume: a completed session is Reopened and re-driven. The frozen
+	// InitialContext is reused verbatim (no re-assembly) and prepended again;
+	// still none persist into the conversation.
 	mu.Lock()
 	seenRun = false
 	mu.Unlock()
@@ -198,8 +204,8 @@ func TestTurn0FragmentsEphemeralAcrossReopen(t *testing.T) {
 		t.Fatalf("Reopen: %v", err)
 	}
 	drain(e.Run(ctx, sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: "second prompt"}))
-	if asm.called != 2 {
-		t.Fatalf("after Reopen: assembler called %d times, want 2 (once per run, re-assembled on resume)", asm.called)
+	if asm.called != 1 {
+		t.Fatalf("after Reopen: assembler called %d times, want 1 (frozen InitialContext reused on resume)", asm.called)
 	}
 	if got := countInjected(sess); got != 0 {
 		t.Fatalf("after Reopen: %d injected fragments PERSISTED in history, want 0 (no growth across resume)", got)
@@ -228,9 +234,9 @@ type countingAssembler struct {
 	msg    string
 }
 
-func (a *countingAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a *countingAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	a.called++
-	return []session.Message{session.NewUserMessage(a.msg)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: a.msg}}, nil
 }
 
 func countInjected(sess *session.Session) int {
@@ -247,8 +253,8 @@ func countInjected(sess *session.Session) int {
 // buildRequest's once-per-run fragment assembly.
 type erroringAssembler struct{ err error }
 
-func (a erroringAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return nil, nil, a.err
+func (a erroringAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return nil, a.err
 }
 
 // TestTurn0FragmentAssembleErrorIsFailSoft proves the ephemeral fragment assembly
@@ -346,9 +352,13 @@ func TestNestedInstructionSurvivesAutoCompaction(t *testing.T) {
 				if sess, err = snap.Restore(); err != nil {
 					t.Fatal(err)
 				}
-				if len(sess.InstructionSnapshot().Entries) != 0 {
-					t.Fatal("discovery snapshot unexpectedly persisted")
+				if len(sess.InstructionSnapshot().Entries) == 0 || !sess.InitialContext().Assembled {
+					t.Fatal("instruction state not persisted")
 				}
+				// Emulate a legacy snapshot that carried no instruction state, so
+				// nested scopes must be re-seeded from the conversation.
+				sess.ReplaceInstructionSnapshot(session.InstructionSnapshot{})
+				sess.RestoreInitialContext(session.InitialContext{})
 			}
 			if err := sess.Reopen(); err != nil {
 				t.Fatal(err)

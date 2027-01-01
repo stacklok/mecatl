@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
 )
 
 // assertAppendOnly is the strict prefix-stability contract: the system prompt
@@ -105,10 +107,21 @@ func coldRestart(t *testing.T, sess *session.Session) *session.Session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.InstructionSnapshot().Entries) != 0 {
-		t.Fatal("discovery snapshot unexpectedly persisted")
+	if got, want := restored.InitialContext(), sess.InitialContext(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("InitialContext not preserved by sessnap:\n got %+v\nwant %+v", got, want)
+	}
+	if got, want := restored.InstructionSnapshot(), sess.InstructionSnapshot(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("discovery snapshot not preserved by sessnap:\n got %+v\nwant %+v", got, want)
 	}
 	return restored
+}
+
+// mutableRules is a prompt.RulesSource whose single rule body a test edits
+// between runs.
+type mutableRules struct{ body string }
+
+func (r *mutableRules) ListRules(context.Context) ([]prompt.Rule, error) {
+	return []prompt.Rule{{Name: "style", Body: r.body, Origin: prompt.RuleOriginProject}}, nil
 }
 
 func reopen(t *testing.T, sess *session.Session) {
@@ -283,6 +296,54 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 			t.Fatalf("persisted nested instructions = %v, want %v", files, want)
 		}
 		assertNoOrphanedToolCalls(t, cold.Conversation.Messages)
+	})
+
+	t.Run("turn-0 frozen across root, rules, soul, and memory edits", func(t *testing.T) {
+		ws := prefixWorkspace(t, map[string]string{"AGENTS.md": "ROOT-V1"})
+		rules := &mutableRules{body: "RULE-V1"}
+		soul := &fakeSoulSrc{body: "SOUL-V1"}
+		memory := &fakeIndexSrc{entries: []tool.MemoryEntry{{Key: "pref/v1", Description: "MEMORY-V1"}}}
+		asm := prompt.NewMultiAssembler(
+			instructions(ws),
+			prompt.RulesAssembler{Src: rules, TrustTier: session.InstructionTrustTierProject},
+			prompt.SoulAssembler{Src: soul, TrustTier: session.InstructionTrustTierUser},
+			prompt.MemoryIndexAssembler{Src: memory},
+		)
+		rec := &prefixRecorder{}
+		run := func(sess *session.Session, label string) []port.LLMRequest {
+			t.Helper()
+			from := len(rec.requests)
+			eng := newEngine(agent.Deps{LLM: rec.llm(mockllm.TextTurn("done")), Catalog: catalogWith(t, fstools.ReadTool{}), Instructions: asm})
+			requireEndTurn(t, label, drain(eng.Run(t.Context(), sess, agent.EnvForWS(ws, nil), agent.RunRequest{Text: label})))
+			return rec.since(from)
+		}
+		sess := newSession(t, session.Limits{})
+		r1 := run(sess, "one")
+		turn0 := r1[0].Messages[:4]
+		for i, want := range []string{"ROOT-V1", "RULE-V1", "SOUL-V1", "MEMORY-V1"} {
+			if !strings.Contains(turn0[i].Text, want) {
+				t.Fatalf("run 1 turn-0 fragment %d = %q, want %q", i, turn0[i].Text, want)
+			}
+		}
+
+		if err := ws.Write(t.Context(), "AGENTS.md", []byte("ROOT-V2")); err != nil {
+			t.Fatal(err)
+		}
+		rules.body, soul.body = "RULE-V2", "SOUL-V2"
+		memory.entries = []tool.MemoryEntry{{Key: "pref/v2", Description: "MEMORY-V2"}}
+
+		reopen(t, sess)
+		r2 := run(sess, "two")
+		assertAppendOnly(t, "run 1 -> reopened run 2", r1[len(r1)-1], r2[0])
+		cold := coldRestart(t, sess)
+		reopen(t, cold)
+		r3 := run(cold, "three")
+		assertAppendOnly(t, "run 2 -> cold run 3", r2[len(r2)-1], r3[0])
+		for label, req := range map[string]port.LLMRequest{"reopen": r2[0], "cold": r3[0]} {
+			if !reflect.DeepEqual(req.Messages[:4], turn0) || countRequestText(req, "-V2") != 0 {
+				t.Fatalf("%s: turn-0 fragments changed after on-disk/source edits:\n got %+v\nwant %+v", label, req.Messages[:4], turn0)
+			}
+		}
 	})
 
 	t.Run("large persisted nested scope cannot starve root on cold restart", func(t *testing.T) {

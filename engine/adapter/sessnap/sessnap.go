@@ -21,14 +21,24 @@
 //     Complete/Stop/Cancel/Fail. Capturing the recorded value directly means the
 //     snapshot does not have to infer the reason from the conflated
 //     Session.StopReason(), so terminal round-trips are exact.
+//
+// The turn-0 InitialContext and the InstructionSnapshot discovery state are
+// read through their detached accessors and restored through
+// Session.RestoreInitialContext and Session.ReplaceInstructionSnapshot after
+// fail-closed validation.
 package sessnap
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -172,6 +182,177 @@ type Snapshot struct {
 	EnvironmentRef session.EnvironmentRef `json:"environment_ref"`
 	// Placement is safe display-only metadata and is never used for reattachment.
 	Placement session.PlacementMetadata `json:"placement,omitempty"`
+	// InitialContext is the session's assembled turn-0 instruction prefix.
+	// Absent in legacy snapshots, which restore unassembled and re-assemble on their next
+	// run. Additive, no format-tag bump.
+	InitialContext *initialContextDTO `json:"initial_context,omitempty"`
+	// InstructionState is the bounded instruction-discovery state, encoded
+	// deterministically and without transient Unavailable entries. It is
+	// validated fail-closed on restore. Additive, no format-tag bump.
+	InstructionState *instructionStateDTO `json:"instruction_state,omitempty"`
+}
+
+// initialContextDTO mirrors session.InitialContext.
+type initialContextDTO struct {
+	Fragments       []session.InitialContextFragment `json:"fragments,omitempty"`
+	ProjectAdmitted bool                             `json:"project_admitted,omitempty"`
+	Assembled       bool                             `json:"assembled,omitempty"`
+	ReloadPending   bool                             `json:"reload_pending,omitempty"`
+}
+
+// instructionStateDTO mirrors session.InstructionSnapshot with its maps as
+// sorted slices.
+type instructionStateDTO struct {
+	VisitedScopes      []session.ExecPath    `json:"visited_scopes,omitempty"`
+	Entries            []instructionEntryDTO `json:"entries,omitempty"`
+	DiscoveryExhausted bool                  `json:"discovery_exhausted,omitempty"`
+	ReplaceWinner      string                `json:"replace_winner,omitempty"`
+}
+
+// instructionEntryDTO mirrors one session.InstructionEntry with its key.
+// Unavailable is never written; it is decoded only so a tampered entry
+// carrying it can be dropped.
+type instructionEntryDTO struct {
+	session.InstructionKey
+	File        session.SourcePath `json:"file,omitempty"`
+	Bytes       int                `json:"bytes,omitempty"`
+	Partial     bool               `json:"partial,omitempty"`
+	Omitted     bool               `json:"omitted,omitempty"`
+	Examined    bool               `json:"examined,omitempty"`
+	Unavailable bool               `json:"unavailable,omitempty"`
+}
+
+// maxPersistedInstructionBytes bounds the restored content-budget total. It is
+// far above any legitimate instruction budget and only rejects corrupt or
+// tampered sizes before they can overflow budget arithmetic.
+const maxPersistedInstructionBytes = 16 << 20
+
+func toInitialContextDTO(ic session.InitialContext) *initialContextDTO {
+	if !ic.Assembled && !ic.ProjectAdmitted && len(ic.Fragments) == 0 {
+		return nil
+	}
+	return &initialContextDTO{
+		Fragments:       ic.Fragments,
+		ProjectAdmitted: ic.ProjectAdmitted,
+		Assembled:       ic.Assembled,
+		ReloadPending:   ic.Assembled && ic.ReloadPending,
+	}
+}
+
+// fromInitialContextDTO restores an initial context, normalizing unrecognized
+// provenance and trust tiers to their fail-closed unknown values and clearing
+// ReloadPending when Assembled is false.
+func fromInitialContextDTO(dto *initialContextDTO) session.InitialContext {
+	if dto == nil {
+		return session.InitialContext{}
+	}
+	ic := session.InitialContext{
+		ProjectAdmitted: dto.ProjectAdmitted,
+		Assembled:       dto.Assembled,
+		ReloadPending:   dto.Assembled && dto.ReloadPending,
+	}
+	if len(dto.Fragments) > 0 {
+		ic.Fragments = make([]session.InitialContextFragment, len(dto.Fragments))
+	}
+	for i, f := range dto.Fragments {
+		f.Meta.Provenance = session.NormalizeInstructionProvenance(f.Meta.Provenance)
+		f.Meta.TrustTier = session.NormalizeInstructionTrustTier(f.Meta.TrustTier)
+		ic.Fragments[i] = f
+	}
+	return ic
+}
+
+func toInstructionStateDTO(snap session.InstructionSnapshot) *instructionStateDTO {
+	if len(snap.VisitedScopes) == 0 && len(snap.Entries) == 0 && !snap.DiscoveryExhausted && snap.ReplaceWinner == "" {
+		return nil
+	}
+	dto := &instructionStateDTO{DiscoveryExhausted: snap.DiscoveryExhausted, ReplaceWinner: snap.ReplaceWinner}
+	if len(snap.VisitedScopes) > 0 {
+		dto.VisitedScopes = slices.Sorted(maps.Keys(snap.VisitedScopes))
+	}
+	for key, entry := range snap.Entries {
+		if entry.Unavailable {
+			continue
+		}
+		dto.Entries = append(dto.Entries, instructionEntryDTO{
+			InstructionKey: key,
+			File:           entry.File,
+			Bytes:          entry.Bytes,
+			Partial:        entry.Partial,
+			Omitted:        entry.Omitted,
+			Examined:       entry.Examined,
+		})
+	}
+	if len(dto.Entries) > 1 {
+		slices.SortFunc(dto.Entries, func(a, b instructionEntryDTO) int {
+			return cmp.Or(
+				strings.Compare(a.SourceID, b.SourceID),
+				strings.Compare(string(a.Directory), string(b.Directory)),
+				strings.Compare(string(a.Scope), string(b.Scope)),
+			)
+		})
+	}
+	if len(dto.VisitedScopes) == 0 && len(dto.Entries) == 0 && !dto.DiscoveryExhausted && dto.ReplaceWinner == "" {
+		return nil
+	}
+	return dto
+}
+
+// fromInstructionStateDTO restores discovery state fail-closed. It drops
+// visited scopes and entries with invalid paths, Unavailable entries, and
+// root-scope entries when the initial context is not assembled (so the root is
+// re-read alongside it). An entry with negative Bytes, or whose Bytes would
+// push the running total past maxPersistedInstructionBytes, is dropped and
+// marks discovery exhausted.
+func fromInstructionStateDTO(dto *instructionStateDTO, initialAssembled bool) session.InstructionSnapshot {
+	if dto == nil {
+		return session.InstructionSnapshot{}
+	}
+	snap := session.InstructionSnapshot{DiscoveryExhausted: dto.DiscoveryExhausted, ReplaceWinner: dto.ReplaceWinner}
+	for _, scope := range dto.VisitedScopes {
+		if !validInstructionPath(string(scope)) {
+			continue
+		}
+		if snap.VisitedScopes == nil {
+			snap.VisitedScopes = make(map[session.ExecPath]struct{})
+		}
+		snap.VisitedScopes[scope] = struct{}{}
+	}
+	total := 0
+	for _, e := range dto.Entries {
+		if e.Bytes < 0 {
+			snap.DiscoveryExhausted = true
+			continue
+		}
+		if e.Unavailable ||
+			!validInstructionPath(string(e.Directory)) || !validInstructionPath(string(e.Scope)) ||
+			(e.File != "" && !validInstructionPath(string(e.File))) ||
+			(e.Scope == "." && !initialAssembled) {
+			continue
+		}
+		if e.Bytes > maxPersistedInstructionBytes-total {
+			snap.DiscoveryExhausted = true
+			continue
+		}
+		total += e.Bytes
+		if snap.Entries == nil {
+			snap.Entries = make(map[session.InstructionKey]session.InstructionEntry)
+		}
+		snap.Entries[e.InstructionKey] = session.InstructionEntry{
+			File:     e.File,
+			Bytes:    e.Bytes,
+			Partial:  e.Partial,
+			Omitted:  e.Omitted,
+			Examined: e.Examined,
+		}
+	}
+	return snap
+}
+
+// validInstructionPath reports whether p is a non-empty, clean, relative,
+// slash-separated path that does not escape its root.
+func validInstructionPath(p string) bool {
+	return fs.ValidPath(p) && !strings.ContainsRune(p, 0)
 }
 
 // messageDTO mirrors session.Message with JSON tags. session.Message is
@@ -385,6 +566,8 @@ func Of(s *session.Session) (Snapshot, error) {
 	snap.LastError = s.LastError()
 	snap.RunID = s.RunID()
 	snap.RunOwner = s.RunOwner()
+	snap.InitialContext = toInitialContextDTO(s.InitialContext())
+	snap.InstructionState = toInstructionStateDTO(s.InstructionSnapshot())
 	return snap, nil
 }
 
@@ -419,6 +602,9 @@ func (s Snapshot) Restore() (*session.Session, error) {
 	for _, dto := range s.Messages {
 		restored.Conversation.Append(fromDTO(dto))
 	}
+	initial := fromInitialContextDTO(s.InitialContext)
+	restored.RestoreInitialContext(initial)
+	restored.ReplaceInstructionSnapshot(fromInstructionStateDTO(s.InstructionState, initial.Assembled))
 	// Restore opaque creation labels by direct assignment. Title-specific metadata
 	// restores atomically through RestoreTitleMetadata below.
 	restored.Profile = s.Profile
@@ -768,6 +954,11 @@ func toDTO(m session.Message) messageDTO {
 }
 
 func fromDTO(dto messageDTO) session.Message {
+	instruction := dto.Instruction.Clone()
+	if instruction != nil {
+		instruction.Provenance = session.NormalizeInstructionProvenance(instruction.Provenance)
+		instruction.TrustTier = session.NormalizeInstructionTrustTier(instruction.TrustTier)
+	}
 	return session.Message{
 		Role:                 dto.Role,
 		Text:                 dto.Text,
@@ -778,7 +969,7 @@ func fromDTO(dto messageDTO) session.Message {
 		ReasoningItemID:      dto.ReasoningItemID,
 		Parts:                contentFromDTO(dto.Parts),
 		UserPromptProvenance: dto.UserPromptProvenance,
-		Instruction:          dto.Instruction.Clone(),
+		Instruction:          instruction,
 	}
 }
 

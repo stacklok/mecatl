@@ -23,8 +23,8 @@ import (
 
 type hcAssembler string
 
-func (a hcAssembler) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return []session.Message{session.NewUserMessage(string(a))}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom, HasGuidance: true}}, nil
+func (a hcAssembler) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom, TrustTier: session.InstructionTrustTierUser}, Text: string(a)}}, nil
 }
 
 type hcCommands struct {

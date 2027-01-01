@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func seedSourceWithPersistedInstructions(t *testing.T, store *memstore.Store, id
 	if err := sess.RecordHarnessInstruction(
 		`<project-instructions path="engine/AGENTS.md" scope="engine">WS-A-ENGINE-RULES</project-instructions>`,
 		session.InstructionMeta{
-			InstructionKey: session.InstructionKey{SourceID: "binding:shared", Directory: "engine", Scope: "engine"},
+			InstructionKey: session.InstructionKey{SourceID: "root:shared", Directory: "engine", Scope: "engine"},
 			File:           "engine/AGENTS.md",
 			Bytes:          17,
 		},
@@ -107,8 +108,35 @@ func seedSourceWithPersistedInstructions(t *testing.T, store *memstore.Store, id
 	if err := sess.Complete(); err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
+	sess.RestoreInitialContext(sourceInitialContext())
+	sess.ReplaceInstructionSnapshot(sourceInstructionSnapshot())
 	if err := store.Save(t.Context(), sess); err != nil {
 		t.Fatalf("Save source: %v", err)
+	}
+}
+
+func sourceInitialContext() session.InitialContext {
+	return session.InitialContext{
+		Assembled:       true,
+		ProjectAdmitted: true,
+		Fragments: []session.InitialContextFragment{
+			{Text: "WS-A-ROOT-PROJECT", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierProject}},
+			{Text: "WS-A-RULES", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceRules, TrustTier: session.InstructionTrustTierProject}},
+			{Text: "WS-A-MEMORY-INDEX", Meta: session.InstructionMeta{Provenance: session.InstructionProvenanceMemory, TrustTier: session.InstructionTrustTierUser}},
+		},
+	}
+}
+
+func sourceInstructionSnapshot() session.InstructionSnapshot {
+	return session.InstructionSnapshot{
+		VisitedScopes: map[session.ExecPath]struct{}{"engine": {}, "docs": {}},
+		Entries: map[session.InstructionKey]session.InstructionEntry{
+			{SourceID: "root:shared", Directory: ".", Scope: "."}:           {File: "AGENTS.md", Examined: true, Bytes: 17},
+			{SourceID: "root:shared", Directory: "engine", Scope: "engine"}: {File: "engine/AGENTS.md", Examined: true, Bytes: 17},
+			{SourceID: "root:shared", Directory: "docs", Scope: "docs"}:     {Examined: true},
+		},
+		DiscoveryExhausted: true,
+		ReplaceWinner:      "root:shared",
 	}
 }
 
@@ -122,24 +150,36 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		defaultRef: envA,
 		bySelector: map[string]session.EnvironmentRef{"ws-a": envA, "ws-b": envB},
 	}
-	svc, err := NewService(Config{
-		Engine:               repairEngine(),
-		Store:                store,
-		PlacementProvider:    provider,
-		PlacementScope:       "test",
-		SharedEngineRoot:     "/owned",
-		DefaultResolvedModel: ResolvedModel{ProviderID: "openai", ModelID: "gpt-4o"},
-		Now:                  func() time.Time { return time.Unix(0, 0) },
-	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
+	newService := func(t *testing.T) *Service {
+		t.Helper()
+		svc, err := NewService(Config{
+			Engine:               repairEngine(),
+			Store:                store,
+			PlacementProvider:    provider,
+			PlacementScope:       "test",
+			SharedEngineRoot:     "/owned",
+			DefaultResolvedModel: ResolvedModel{ProviderID: "openai", ModelID: "gpt-4o"},
+			Now:                  func() time.Time { return time.Unix(0, 0) },
+		})
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		t.Cleanup(svc.Close)
+		return svc
 	}
-	t.Cleanup(svc.Close)
+	svc := newService(t)
 
 	seedSourceWithPersistedInstructions(t, store, "src", envA)
 
-	assertPreserved := func(t *testing.T, msgs []session.Message) {
+	assertPreserved := func(t *testing.T, got *session.Session) {
 		t.Helper()
+		if ic := got.InitialContext(); !reflect.DeepEqual(ic, sourceInitialContext()) {
+			t.Fatalf("same-env copy InitialContext = %+v, want the source's", ic)
+		}
+		if snap := got.InstructionSnapshot(); !reflect.DeepEqual(snap, sourceInstructionSnapshot()) {
+			t.Fatalf("same-env copy InstructionSnapshot = %+v, want the source's", snap)
+		}
+		msgs := got.Conversation.Messages
 		var sawScope, sawNotice, sawEarly, sawLate bool
 		for _, m := range msgs {
 			if strings.Contains(m.Text, "WS-A-ENGINE-RULES") && m.Instruction != nil && !m.Instruction.IsNotice() {
@@ -160,8 +200,17 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		}
 	}
 
-	assertStripped := func(t *testing.T, msgs []session.Message) {
+	assertStripped := func(t *testing.T, got *session.Session) {
 		t.Helper()
+		// The target workspace must assemble its own turn-0 context (project,
+		// rules, memory-index) and discovery state: nothing from ws-a leaks.
+		if ic := got.InitialContext(); ic.Assembled || len(ic.Fragments) != 0 || ic.ProjectAdmitted {
+			t.Fatalf("cross-env copy kept InitialContext: %+v", ic)
+		}
+		if snap := got.InstructionSnapshot(); len(snap.Entries) != 0 || len(snap.VisitedScopes) != 0 || snap.DiscoveryExhausted || snap.ReplaceWinner != "" {
+			t.Fatalf("cross-env copy kept InstructionSnapshot: %+v", snap)
+		}
+		msgs := got.Conversation.Messages
 		if err := session.ValidateToolPairing(msgs); err != nil {
 			t.Fatalf("ValidateToolPairing: %v", err)
 		}
@@ -200,7 +249,14 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		assertPreserved(t, got.Conversation.Messages)
+		assertPreserved(t, got)
+		// A cold Service over the same store sees the same state: it lives in
+		// the stored session, not a process-local cache.
+		restarted, err := newService(t).LoadSession(ctx, forkID)
+		if err != nil {
+			t.Fatalf("LoadSession after restart: %v", err)
+		}
+		assertPreserved(t, restarted)
 	})
 
 	t.Run("ForkSessionSuccessor new environment strips instructions", func(t *testing.T) {
@@ -218,7 +274,7 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		if got.EnvironmentRef != envB {
 			t.Fatalf("fork EnvironmentRef = %+v, want %+v", got.EnvironmentRef, envB)
 		}
-		assertStripped(t, got.Conversation.Messages)
+		assertStripped(t, got)
 	})
 
 	t.Run("CreateSession carryover same environment preserves instructions", func(t *testing.T) {
@@ -233,7 +289,7 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		assertPreserved(t, got.Conversation.Messages)
+		assertPreserved(t, got)
 	})
 
 	t.Run("CreateSession carryover new environment strips instructions", func(t *testing.T) {
@@ -251,6 +307,6 @@ func TestCarryoverAndForkStripProjectInstructionsAcrossEnvironments(t *testing.T
 		if got.EnvironmentRef != envB {
 			t.Fatalf("created EnvironmentRef = %+v, want %+v", got.EnvironmentRef, envB)
 		}
-		assertStripped(t, got.Conversation.Messages)
+		assertStripped(t, got)
 	})
 }

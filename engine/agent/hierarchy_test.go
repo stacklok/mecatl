@@ -86,7 +86,7 @@ func TestHierarchySameDiscoveryKeepsGoodScopesOnLaterFault(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	global := projectInstructionFixture{text: "GLOBAL-GUIDANCE", provenance: prompt.InstructionProvenanceSoul}
+	global := projectInstructionFixture{text: "GLOBAL-GUIDANCE", provenance: prompt.InstructionProvenanceCustom}
 	var requests []port.LLMRequest
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) { requests = append(requests, req) })},
 		mockllm.ChunksTurn(mockllm.ToolCallChunk(toolCall("g", "Read", `{"path":"good/file.txt"}`)), mockllm.ToolCallChunk(toolCall("b", "Read", `{"path":"bad/file.txt"}`)), mockllm.DoneChunk(session.StopEndTurn)),
@@ -445,7 +445,7 @@ func TestHierarchyProjectBoundPreservesOtherContext(t *testing.T) {
 	}
 	assembler := prompt.NewMultiAssembler(
 		prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
-		projectInstructionFixture{text: "global context", provenance: prompt.InstructionProvenanceSoul},
+		projectInstructionFixture{text: "global context", provenance: prompt.InstructionProvenanceCustom},
 	)
 	var request port.LLMRequest
 	llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(r port.LLMRequest) { request = r })}, mockllm.TextTurn("done"))
@@ -464,12 +464,12 @@ type projectInstructionFixture struct {
 	text, provenance string
 }
 
-func (p projectInstructionFixture) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (p projectInstructionFixture) AssembleInitial(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.RenderedInstruction, error) {
 	provenance := p.provenance
 	if provenance == "" {
 		provenance = prompt.InstructionProvenanceProject
 	}
-	return []session.Message{session.NewUserMessage(p.text)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: provenance, HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: provenance}, Text: p.text}}, nil
 }
 
 func TestHierarchyOddRemainingBudgetAndMalformedUTF8(t *testing.T) {

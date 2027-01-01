@@ -59,32 +59,37 @@ type UserModelAssembler struct {
 }
 
 // Compile-time assertion that UserModelAssembler satisfies the interface.
-var _ InstructionAssembler = UserModelAssembler{}
+var (
+	_ InstructionAssembler = UserModelAssembler{}
+	_ InstructionAdmitter  = UserModelAssembler{}
+)
 
-// Assemble renders the capped user-model into one user-role message.
-func (a UserModelAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
-	messages := a.assembleUserModel(ctx)
-	return messages, manifestFor(messages, InstructionProvenanceUserModel), nil
+// AdmitsInstruction claims source-less user-tier user-model guidance when a
+// UserModelSource is configured.
+func (a UserModelAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceUserModel, session.InstructionTrustTierUser)
 }
 
-func (a UserModelAssembler) assembleUserModel(ctx context.Context) []session.Message {
+// AssembleInitial renders the capped user-model into one user-tier instruction
+// under the user-model fence; the project-instruction budget does not apply.
+func (a UserModelAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	if a.Src == nil {
-		return nil
+		return nil, nil
 	}
 	entries, err := a.Src.Index(ctx)
 	if err != nil {
 		// Best-effort context: never fail a run on a user-model fault.
-		return nil
+		return nil, nil
 	}
 	if len(entries) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	text := renderUserModel(entries, a.maxEntries(), a.maxBytes())
 	if text == "" {
-		return nil
+		return nil, nil
 	}
-	return []session.Message{session.NewUserMessage(text)}
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceUserModel, TrustTier: session.InstructionTrustTierUser}, Text: text}}, nil
 }
 
 func (a UserModelAssembler) maxEntries() int {

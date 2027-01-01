@@ -34,84 +34,77 @@ func (m MultiAssembler) BindRun() InstructionAssembler {
 	return MultiAssembler{Assemblers: bound}
 }
 
-// AdmitPersistedInstruction admits metadata claimed by any scoped contributor.
-func (m MultiAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction admits metadata claimed by any contributor's sources,
+// scope-neutrally.
+func (m MultiAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	for _, child := range m.Assemblers {
-		if AdmitPersistedInstruction(child, meta) {
+		if AdmitInstructionSource(child, meta) {
 			return true
 		}
 	}
 	return false
 }
 
-// Assemble combines each contributor's messages and manifests within one
+// AssembleInitial combines each contributor's turn-0 instructions within one
 // snapshot budget.
-func (m MultiAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
-	return m.combine(state, maxContentBytes, false, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
-		return AssembleWithManifest(ctx, a, state, maxContentBytes)
+func (m MultiAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+	return m.combine(state, maxContentBytes, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+		return AssembleInitial(ctx, a, state, maxContentBytes)
 	})
 }
 
 // DiscoverScopes combines each contributor's newly discovered scopes within
 // one snapshot budget.
-func (m MultiAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
-	return m.combine(state, maxContentBytes, true, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
-		return DiscoverScopesWithManifest(ctx, a, directories, state, maxContentBytes)
+func (m MultiAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+	return m.combine(state, maxContentBytes, func(a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+		return DiscoverScopes(ctx, a, directories, state, maxContentBytes)
 	})
 }
 
 // combine runs each contributor and collapses their omission notices: one per
 // source, or a single global notice when the shared budget cannot name them
 // all.
-func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBytes int, persisted bool, run func(InstructionAssembler, *session.InstructionSnapshot, int) ([]session.Message, []InstructionManifest, error)) ([]session.Message, []InstructionManifest, error) {
+func (m MultiAssembler) combine(state *session.InstructionSnapshot, maxContentBytes int, run func(InstructionAssembler, *session.InstructionSnapshot, int) ([]RenderedInstruction, error)) ([]RenderedInstruction, error) {
 	if state == nil {
 		state = &session.InstructionSnapshot{}
 	}
-	if maxContentBytes <= 0 {
-		maxContentBytes = 65536
-	}
-	var messages []session.Message
-	var rows []InstructionManifest
+	maxContentBytes = limitOrDefault(maxContentBytes)
+	var items []RenderedInstruction
 	var firstErr error
 	for _, a := range m.Assemblers {
-		child, manifest, err := run(a, state, maxContentBytes)
-		messages = append(messages, child...)
-		rows = append(rows, manifest...)
+		child, err := run(a, state, maxContentBytes)
+		items = append(items, child...)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	remaining := maxContentBytes - state.MetadataBytes()
-	var kept []session.Message
-	var keptRows []InstructionManifest
-	var notices []session.Message
-	var noticeRows []InstructionManifest
+	var kept, notices []RenderedInstruction
 	seen := make(map[string]bool)
 	global := false
-	for i, row := range rows {
-		if row.HasGuidance || (row.NoticeKind != session.InstructionNoticeContentBudget && row.NoticeKind != session.InstructionNoticeMetadataBudget) {
-			kept, keptRows = append(kept, messages[i]), append(keptRows, row)
+	for _, item := range items {
+		kind := item.Meta.NoticeKind
+		if kind != session.InstructionNoticeContentBudget && kind != session.InstructionNoticeMetadataBudget {
+			kept = append(kept, item)
 			continue
 		}
-		if row.SourceID == "" {
+		if item.Meta.SourceID == "" {
 			global = true
 			continue
 		}
-		key := row.SourceID + "\x00" + string(row.NoticeKind)
+		key := item.Meta.SourceID + "\x00" + string(kind)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		remaining -= len(row.SourceID) + len("content") + 1
-		notices, noticeRows = append(notices, messages[i]), append(noticeRows, row)
+		remaining -= len(item.Meta.SourceID) + len("content") + 1
+		notices = append(notices, item)
 	}
 	if global || remaining < 0 {
-		notices = []session.Message{globalNotice(instructionBudgetNotice, session.InstructionNoticeContentBudget, persisted)}
-		noticeRows = []InstructionManifest{{
-			Kind:       InstructionKind,
-			Provenance: InstructionProvenanceProject,
-			NoticeKind: session.InstructionNoticeContentBudget,
+		notices = []RenderedInstruction{{
+			Text: instructionBudgetNotice,
+			Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeContentBudget, Provenance: InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 		}}
 	}
-	return append(kept, notices...), append(keptRows, noticeRows...), firstErr
+	return append(kept, notices...), firstErr
 }

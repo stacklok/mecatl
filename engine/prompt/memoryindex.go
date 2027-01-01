@@ -56,32 +56,38 @@ type MemoryIndexAssembler struct {
 }
 
 // Compile-time assertion that MemoryIndexAssembler satisfies the interface.
-var _ InstructionAssembler = MemoryIndexAssembler{}
+var (
+	_ InstructionAssembler = MemoryIndexAssembler{}
+	_ InstructionAdmitter  = MemoryIndexAssembler{}
+)
 
-// Assemble renders the capped tier-0 index into one user-role message.
-func (a MemoryIndexAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
-	messages := a.assembleIndex(ctx)
-	return messages, manifestFor(messages, InstructionProvenanceMemory), nil
+// AdmitsInstruction claims source-less user-tier memory-index guidance when a
+// MemoryIndexSource is configured.
+func (a MemoryIndexAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceMemory, session.InstructionTrustTierUser)
 }
 
-func (a MemoryIndexAssembler) assembleIndex(ctx context.Context) []session.Message {
+// AssembleInitial renders the capped tier-0 index into one user-tier
+// instruction under the memory-index fence; the project-instruction budget does
+// not apply.
+func (a MemoryIndexAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	if a.Src == nil {
-		return nil
+		return nil, nil
 	}
 	entries, err := a.Src.Index(ctx)
 	if err != nil {
 		// Best-effort context: never fail a run on a memory fault.
-		return nil
+		return nil, nil
 	}
 	if len(entries) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	text := renderMemoryIndex(entries, a.maxEntries(), a.maxBytes())
 	if text == "" {
-		return nil
+		return nil, nil
 	}
-	return []session.Message{session.NewUserMessage(text)}
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceMemory, TrustTier: session.InstructionTrustTierUser}, Text: text}}, nil
 }
 
 func (a MemoryIndexAssembler) maxEntries() int {

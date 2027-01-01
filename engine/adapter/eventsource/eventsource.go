@@ -53,9 +53,10 @@
 // notice) — so the fold reconstructs user turns in stream order, and the
 // pre-compaction span recovered from EvCompactionArchive carries its user messages
 // verbatim. The reconstructed conversation is therefore COMPLETE except the
-// provider-private replay fields above. (Project-instruction messages discovered at
-// turn 0 — AGENTS.md/CLAUDE.md — are NOT event-carried; they are reassembled from
-// the exactly reattached environment and are out of the conversation the fold rebuilds.)
+// provider-private replay fields above. (Session.InitialContext and the
+// InstructionSnapshot are NOT event-carried: a folded session restores unassembled
+// and reassembles turn-0 guidance from the reattached environment on its next
+// run, so its prefix may differ from the original. See sessnap.)
 //
 // This is an EXCLUDED reference adapter (engine/COMPATIBILITY.md): it carries no
 // public-API stability promise and is not part of the guarded core surface.

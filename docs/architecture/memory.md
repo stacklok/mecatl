@@ -34,8 +34,9 @@ to start when the two stores' directories resolve to the same place, symlinks in
 ## How memory reaches the model
 
 - **Project memory** contributes a value-free index (keys, descriptions, update times) as
-  an ephemeral turn-0 fragment through `prompt.MemoryIndexAssembler`. It is bounded in
-  entries and bytes, never persisted, and the model calls `Recall` for a value it needs.
+  a turn-0 fragment through `prompt.MemoryIndexAssembler`. It is bounded in entries and
+  bytes, persisted with the session's frozen `InitialContext` (outside conversation
+  transcripts) and refreshed on compaction; the model calls `Recall` for a value it needs.
 - **The user model** is reloaded before every provider request and rendered by
   `engine/prompt` as an `<operator-profile-data>` block in the volatile system suffix. It
   never enters conversation history or the cache-stable prompt prefix, so a fact written

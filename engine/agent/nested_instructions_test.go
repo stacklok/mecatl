@@ -86,6 +86,7 @@ func TestNestedInstructionsAppendOnlyWithLoadNotice(t *testing.T) {
 		File:           "engine/AGENTS.md",
 		Bytes:          len("ENGINE-RULES"),
 		Provenance:     prompt.InstructionProvenanceProject,
+		TrustTier:      session.InstructionTrustTierProject,
 	}
 	if len(nested) != 1 || nested[0].Role != session.RoleUser || nested[0].UserPromptProvenance != session.UserPromptProvenanceHarness || *nested[0].Instruction != want || session.IsGenuineUserPrompt(nested[0]) {
 		t.Fatalf("persisted nested instruction = %+v", nested)
@@ -128,9 +129,13 @@ func TestNestedInstructionsSeededAfterColdRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.InstructionSnapshot().Entries) != 0 {
-		t.Fatal("discovery snapshot unexpectedly persisted")
+	if len(restored.InstructionSnapshot().Entries) == 0 {
+		t.Fatal("discovery snapshot not persisted")
 	}
+	// Emulate a legacy snapshot that carried no instruction state, so the
+	// delivered scope must be re-seeded from the conversation.
+	restored.ReplaceInstructionSnapshot(session.InstructionSnapshot{})
+	restored.RestoreInitialContext(session.InitialContext{})
 	if err := restored.Reopen(); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +352,7 @@ func TestProjectInstructionGuidanceAcrossDiscoveryModes(t *testing.T) {
 	}{
 		{"scoped", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, agent.EnvForWS(ws, nil), session.EnvKindLocal, true},
 		{"no instructions", nil, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
-		{"custom unscoped", projectInstructionFixture{text: "custom"}, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
+		{"custom unscoped", projectInstructionFixture{text: "<project-instructions scope=\".\">\ncustom\n</project-instructions>"}, agent.EnvForWS(ws, nil), session.EnvKindLocal, false},
 		{"nofs", prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, noFS, session.EnvKindNoFS, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

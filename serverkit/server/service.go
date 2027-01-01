@@ -479,7 +479,7 @@ type ExecutionWorkspaceAcquirer func(context.Context) (tool.Workspace, func() er
 // AgentDefSessionSelectionFromContext selects a bounded agent root, when present;
 // its tools argument then holds only the root's gateway tools (see
 // AgentDefSessionEngineFactory). The trailing source ID is set only while constructing a same-placement successor
-// carrying a live instruction snapshot; ordinary builds and rehydration receive empty.
+// inheriting its source's persisted instruction state; ordinary builds and rehydration receive empty.
 // sessionToolKeys carries the exact frozen registration names; nil means derive
 // keys from the tools, while a non-nil empty slice requests a frozen empty set.
 type SessionContextEngineFactory func(context.Context, session.SessionID, *session.Principal, ExecutionWorkspaceAcquirer, ProviderSelector, []MCPServerSpec, SessionProfile, string, session.PermissionMode, []tool.Tool, []string, session.SessionID) (SessionEngineResult, error)
@@ -1287,11 +1287,6 @@ type Config struct {
 // zero. It bounds memory growth from teams that are created but never cleaned up.
 const defaultMaxTeams = 64
 
-type liveInstructionSnapshot struct {
-	incarnation session.IncarnationID
-	snapshot    session.InstructionSnapshot
-}
-
 // defaultMaxSessionEngines is the per-session engine registry cap applied when
 // Config.MaxSessionEngines is zero. It is generous (a per-session engine is a
 // legitimate per-conversation resource) but finite, so a client that never
@@ -1441,9 +1436,6 @@ type Service struct {
 	// lastEngineReclaim is when reclaimSessionEngines last swept for idle engines
 	// of sessions this process does not own. Guarded by mu.
 	lastEngineReclaim time.Time
-	// instructionSnapshots is process-local guidance, bounded independently of engine
-	// registrations so shared-engine sessions cannot accumulate without limit.
-	instructionSnapshots map[session.SessionID]liveInstructionSnapshot
 	// brokerAttachments are process-local handles. Closing one never deletes the
 	// broker's logical session state. brokerMu serializes attach/build/commit,
 	// local detach, and permanent logical deletion for one canonical session ID;
@@ -2115,7 +2107,6 @@ func NewService(cfg Config) (*Service, error) {
 		teams:                    make(map[string]*teamState),
 		reviewDetails:            configuredReviewDetailRegistry(cfg.ReviewDetails),
 		sessionEngines:           make(map[session.SessionID]*sessionEngine),
-		instructionSnapshots:     make(map[session.SessionID]liveInstructionSnapshot),
 		brokerAttachments:        make(map[session.SessionID]brokercontract.Attachment),
 		authorizationExpiry:      make(map[session.SessionID]*authorizationExpiry),
 		leaseHolds:               make(map[session.SessionID]*leaseHoldCount),
@@ -2837,15 +2828,31 @@ func (s *Service) rootAuthority(kind session.SessionKind, carried carriedAuthori
 // orphans, so this is a defense-in-depth re-check) and is legal only from
 // StateIdle (a freshly-created session). The error is wrapped for the caller to
 // map to a status; on failure the caller tears down any per-session engine it
-// already built.
-func seedCarryover(sess *session.Session, snap []session.Message) error {
+// already built. The source's instruction state follows inheritInstructionState.
+func seedCarryover(sess *session.Session, snap []session.Message, source *session.Session) error {
 	if snap == nil {
 		return nil
 	}
 	if err := sess.SeedHistory(snap); err != nil {
 		return fmt.Errorf("server: seed carryover history: %w", err)
 	}
+	inheritInstructionState(sess, source)
 	return nil
+}
+
+// inheritInstructionState copies source's persisted turn-0 context and
+// instruction discovery state onto a successor in the SAME environment; the
+// successor's first run still re-admits them. Across environments the
+// successor keeps both empty and assembles its own, so no guidance from the
+// source workspace leaks. It reports whether any state was inherited.
+func inheritInstructionState(dst, source *session.Session) bool {
+	if source == nil || source.EnvironmentRef != dst.EnvironmentRef {
+		return false
+	}
+	ic, snap := source.InitialContext(), source.InstructionSnapshot()
+	dst.RestoreInitialContext(ic)
+	dst.ReplaceInstructionSnapshot(snap)
+	return ic.Assembled || len(ic.Fragments) > 0 || len(snap.Entries) > 0 || len(snap.VisitedScopes) > 0 || snap.DiscoveryExhausted || snap.ReplaceWinner != ""
 }
 
 // createRequest is the immutable caller-controlled shape a retried explicit ID
@@ -3385,17 +3392,19 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 	// A carryover fork replaces the context owner with the source's owner below.
 
 	var carrySnap []session.Message
+	var carrySource *session.Session
 	var carried carriedAuthority
 	if opts.sourceSessionID != "" {
-		snap, srcOwner, sourceCarried, err := s.validateCarryover(ctx, opts.sourceSessionID, sel.ProviderID, placement.Ref)
+		snap, src, sourceCarried, err := s.validateCarryover(ctx, opts.sourceSessionID, sel.ProviderID, placement.Ref)
 		if err != nil {
 			return nil, err
 		}
 		carrySnap = snap
+		carrySource = src
 		carried = sourceCarried
 		// A fork inherits the SOURCE's owner, overriding the context principal
 		// (and any WithOwner) — see validateCarryover.
-		owner = srcOwner
+		owner = src.Owner
 	}
 
 	needPerSession := s.cfg.MCPBroker != nil ||
@@ -3446,7 +3455,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 		if err := checkEffectiveCapabilities(opts.capabilities, sess); err != nil {
 			return nil, err
 		}
-		if err := seedCarryover(sess, carrySnap); err != nil {
+		if err := seedCarryover(sess, carrySnap, carrySource); err != nil {
 			return nil, err
 		}
 		created, err := s.persistPlacedCreatedSession(ctx, sess, owner, retryRequest, placement)
@@ -3458,7 +3467,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 		return created, err
 	}
 
-	return s.createPerSessionEngine(ctx, mintID, mode, workspace, limits, sel, specs, profile, carrySnap, owner, opts, carried, retryRequest, placement, &publishedPlacement)
+	return s.createPerSessionEngine(ctx, mintID, mode, workspace, limits, sel, specs, profile, carrySnap, carrySource, owner, opts, carried, retryRequest, placement, &publishedPlacement)
 }
 
 // createPerSessionEngine is the per-session-engine create branch, factored out
@@ -3471,7 +3480,7 @@ func (s *Service) createSessionRecord(ctx context.Context, mode session.Permissi
 // profile-aware workspace rule and the carryover snapshot semantics.
 //
 //nolint:gocyclo // Creation keeps factory, authorization, broker ownership, registration, and teardown in one transaction.
-func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, carrySnap []session.Message, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
+func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() session.SessionID, mode session.PermissionMode, workspace string, limits session.Limits, sel ProviderSelector, specs []MCPServerSpec, profile SessionProfile, carrySnap []session.Message, carrySource *session.Session, owner *session.Principal, opts createSessionOpts, carried carriedAuthority, retryRequest *createRequest, placement *PlacementBinding, publishedPlacement *bool) (*session.Session, error) {
 	ctx = withExecutionCapabilities(ctx, placement.AdmittedCapabilities)
 	switch {
 	case opts.agentDefinitionName != "":
@@ -3665,7 +3674,7 @@ func (s *Service) createPerSessionEngine(ctx context.Context, mintID func() sess
 		}
 		return nil, err
 	}
-	if err := seedCarryover(sess, carrySnap); err != nil {
+	if err := seedCarryover(sess, carrySnap, carrySource); err != nil {
 		if closeFn != nil {
 			_ = closeFn()
 		}
@@ -4161,7 +4170,6 @@ func (s *Service) releaseSessionLocal(id session.SessionID, unowned func() bool)
 	if ok {
 		delete(s.sessionEngines, id)
 	}
-	delete(s.instructionSnapshots, id)
 	brokerAttachment := s.brokerAttachments[id]
 	delete(s.brokerAttachments, id)
 	// Drop any per-session environment override too: it closes over the (now
@@ -4334,7 +4342,6 @@ func (s *Service) Close() {
 	s.mu.Lock()
 	engines := s.sessionEngines
 	s.sessionEngines = make(map[session.SessionID]*sessionEngine)
-	s.instructionSnapshots = nil
 	teams := s.teams
 	s.teams = make(map[string]*teamState)
 	brokerAttachments := s.brokerAttachments
@@ -4872,8 +4879,8 @@ func (s *Service) WithAuthorizedSession(ctx context.Context, id session.SessionI
 // session at a turn boundary. caller is the verified transport principal; it is
 // bound to ctx only when the context has no principal, and a mismatch is rejected.
 // The operation is serialized against run entry and cross-process mutations.
-// A successful no-op saves only when the compactor returned accounting; it never
-// appends compaction events.
+// A successful no-op persists the session (accounting and invalidated initial
+// context) without appending compaction events.
 //
 //nolint:gocyclo // explicit authorization, state, liveness, lease, and persistence gates stay ordered.
 func (s *Service) CompactSession(ctx context.Context, id session.SessionID, caller *session.Principal) (agent.ManualCompactionResult, error) {
@@ -4940,16 +4947,25 @@ func (s *Service) CompactSession(ctx context.Context, id session.SessionID, call
 	beforeUsage := sess.UsageFor(session.UsageKindCompaction)
 	result, compactErr := eng.CompactSession(compactCtx, sess)
 	usageChanged := sess.UsageFor(session.UsageKindCompaction) != beforeUsage
-	if compactErr != nil || !result.Changed {
+	if compactErr != nil {
 		if usageChanged {
 			if !leaseHeld() {
 				return agent.ManualCompactionResult{}, fmt.Errorf("%w: session lease was lost during compaction", ErrSessionLeasedElsewhere)
 			}
 			if saveErr := s.saveSession(compactCtx, sess); saveErr != nil {
-				return agent.ManualCompactionResult{}, fmt.Errorf("%w: persist compaction usage: %v", ErrInternal, saveErr)
+				return agent.ManualCompactionResult{}, fmt.Errorf("%w: persist compaction state: %v", ErrInternal, saveErr)
 			}
 		}
 		return result, compactErr
+	}
+	if !result.Changed {
+		if !leaseHeld() {
+			return agent.ManualCompactionResult{}, fmt.Errorf("%w: session lease was lost during compaction", ErrSessionLeasedElsewhere)
+		}
+		if saveErr := s.saveSession(compactCtx, sess); saveErr != nil {
+			return agent.ManualCompactionResult{}, fmt.Errorf("%w: persist compaction state: %v", ErrInternal, saveErr)
+		}
+		return result, nil
 	}
 	// The storage port has no lease-token CAS, so this is not fencing: it is the
 	// narrowest available pre-save loss check. Cancellation also lets a cooperative
@@ -5860,7 +5876,7 @@ func (s *Service) LoadSession(ctx context.Context, id session.SessionID) (*sessi
 // default). The model is intentionally NOT compared: a model mismatch within a
 // provider is the point of the /models picker switch, so a same-provider
 // model change is permitted; a cross-provider model change strips and replays.
-func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID, newProviderID string, targetEnv session.EnvironmentRef) ([]session.Message, *session.Principal, carriedAuthority, error) {
+func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID, newProviderID string, targetEnv session.EnvironmentRef) ([]session.Message, *session.Session, carriedAuthority, error) {
 	src, err := s.loadAndReopen(ctx, srcID)
 	if err != nil {
 		return nil, nil, carriedAuthority{}, err
@@ -5868,15 +5884,14 @@ func (s *Service) validateCarryover(ctx context.Context, srcID session.SessionID
 	if src.State == session.StateRunning || src.State == session.StateAwaiting || src.State == session.StateAuthorizing {
 		return nil, nil, carriedAuthority{}, fmt.Errorf("%w: carryover requires a session at a turn boundary; source %q is %s", ErrFailedPrecondition, srcID, src.State)
 	}
-	// The SOURCE's owner travels with the carried history:
+	// The SOURCE's owner (src.Owner) travels with the carried history:
 	// a fork is attributed to whoever owned the session it copied, never to the
 	// caller doing the forking — otherwise fork is an ownership-laundering path
 	// (copy someone else's session, become its owner). An ownerless source
 	// yields an ownerless fork, never a fabricated one.
-	srcOwner := src.Owner
 	srcAuthority, srcAuthorityBound := src.BoundAuthority()
 	brokerKeys, brokerKeysPresent := src.WorkspaceEnrollmentBrokerKeys()
-	return s.providerCarryoverSnapshot(src, newProviderID, targetEnv), srcOwner, carriedAuthority{
+	return s.providerCarryoverSnapshot(src, newProviderID, targetEnv), src, carriedAuthority{
 		authority:         srcAuthority,
 		bound:             srcAuthorityBound,
 		brokerKeys:        brokerKeys,
@@ -5984,49 +5999,6 @@ func (s *Service) maybeReplayApprovals(ctx context.Context, sess *session.Sessio
 	s.cfg.ReplayApprovals(ctx, sess)
 }
 
-// attachLiveInstructions runs only after the caller has authorized the loaded
-// aggregate and acquired its run/mutation lease. No storage snapshot carries this
-// state; a new Service intentionally rediscovers it. Idle loads borrow an
-// existing snapshot without reserving capacity until a run is admitted.
-func (s *Service) attachLiveInstructions(sess *session.Session, reserve bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.draining.Load() {
-		return ErrUnavailable
-	}
-	entry, present := s.instructionSnapshots[sess.ID]
-	if present && entry.incarnation != sess.Incarnation() {
-		delete(s.instructionSnapshots, sess.ID)
-		entry = liveInstructionSnapshot{}
-		present = false
-	}
-	if !present && reserve {
-		if len(s.instructionSnapshots) >= s.cfg.MaxSessionEngines {
-			return fmt.Errorf("%w: live instruction capacity %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
-		}
-		s.instructionSnapshots[sess.ID] = liveInstructionSnapshot{incarnation: sess.Incarnation()}
-	}
-	sess.ReplaceInstructionSnapshot(entry.snapshot)
-	return nil
-}
-
-// publishLiveInstructionsLocked requires s.mu and an admitted run whose lease
-// has not been lost. Copies are detached in both directions by the aggregate API.
-func (s *Service) publishLiveInstructionsLocked(sess *session.Session) {
-	if sess == nil {
-		return
-	}
-	entry, ok := s.instructionSnapshots[sess.ID]
-	if !ok || entry.incarnation != sess.Incarnation() {
-		return
-	}
-	if _, lost := s.lostOwnership[sess.ID]; lost {
-		return
-	}
-	entry.snapshot = sess.InstructionSnapshot()
-	s.instructionSnapshots[sess.ID] = entry
-}
-
 // loadAndReopen is the shared load + reopen-if-completed / interrupt-if-cancelled
 // / recover-if-failed body of LoadSession and LoadSessionWithMCP, factored out so
 // the two cannot drift: it loads the latest snapshot, and if the session cleanly
@@ -6061,9 +6033,6 @@ func (s *Service) loadSessionContext(ctx context.Context, id session.SessionID, 
 	// Persisted workspace authority is enforced at the top of reopenLoadedSession.
 	sess, err = s.reopenLoadedSession(ctx, sess)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.attachLiveInstructions(sess, false); err != nil {
 		return nil, err
 	}
 	if activate && s.cfg.Commands != nil {
@@ -6808,9 +6777,6 @@ func (s *Service) startRunContentLocked(
 		// repair into a brokerless continuation: only the authorization control
 		// owns the paired result/resolution lifecycle.
 		return nil, fmt.Errorf("%w: restored MCP authorization requires its control", ErrFailedPrecondition)
-	}
-	if err := s.attachLiveInstructions(sess, true); err != nil {
-		return nil, err
 	}
 	// The early open above took the request's token; this open runs after the
 	// repair saves.
@@ -8922,9 +8888,6 @@ func (s *Service) resumeFromAwaitingOnce(
 	if err := s.validateAwaitingResume(sess, resolution, expectedRunID); err != nil {
 		return nil, err
 	}
-	if err := s.attachLiveInstructions(sess, true); err != nil {
-		return nil, err
-	}
 	engine, env, governanceRoot, err := s.engineAndEnvironmentFor(ctx, sess)
 	if err != nil {
 		return nil, err
@@ -9413,12 +9376,6 @@ func (s *Service) persistRun(ctx context.Context, id session.SessionID, st *runS
 	}
 	if st.sess.State == session.StateAwaiting {
 		st.awaiting.Store(true)
-		// The parked aggregate may be reloaded for approval before FinishRun.
-		s.mu.Lock()
-		if s.runs[id] == st {
-			s.publishLiveInstructionsLocked(st.sess)
-		}
-		s.mu.Unlock()
 	}
 	if st.sess.TitleRevision != st.titleRevision {
 		s.publishTitle(context.WithoutCancel(ctx), st.sess)
@@ -10225,7 +10182,6 @@ func (s *Service) onLeaseLost(ctx context.Context, id session.SessionID, expecte
 	// Local mutation capability is invalidated before the owning run is stopped.
 	expected.valid = false
 	s.lostOwnership[id] = struct{}{}
-	delete(s.instructionSnapshots, id)
 	// Another process now runs this session's agent; run entry registers
 	// again if this process wins it back.
 	s.cfg.IdentityAgents.Drop(string(id))
@@ -10858,25 +10814,6 @@ func (s *Service) beginRunAdmission(parent context.Context, id session.SessionID
 	return st, ctx, nil
 }
 
-func (s *Service) releaseSettledInstructionSnapshotLocked(id session.SessionID, st *runState) {
-	// A cancelled local run can leave a durable approval parked for resume.
-	preserveAwaiting := st.awaiting.Load() && st.sess.State == session.StateCancelled
-	if entry, ok := s.instructionSnapshots[id]; ok && entry.incarnation == st.sess.Incarnation() && !preserveAwaiting && (st.sess.State == session.StateIdle || st.sess.State.IsTerminal()) {
-		// Keep examined absence/errors while parked or alongside retained text,
-		// but do not charge settled guidance-free sessions for load metadata.
-		hasText := false
-		for _, item := range entry.snapshot.Entries {
-			if item.Text != "" {
-				hasText = true
-				break
-			}
-		}
-		if !hasText {
-			delete(s.instructionSnapshots, id)
-		}
-	}
-}
-
 func (s *Service) removeRunState(id session.SessionID, st *runState) {
 	removeCapability := false
 	var stopRunContext context.CancelFunc
@@ -10885,10 +10822,6 @@ func (s *Service) removeRunState(id session.SessionID, st *runState) {
 	var abandonedRun *agent.Run
 	s.mu.Lock()
 	if s.runs[id] == st {
-		if st.run != nil && st.run.Outcome() != agent.RunOutcomeUnknown {
-			s.publishLiveInstructionsLocked(st.sess)
-		}
-		s.releaseSettledInstructionSnapshotLocked(id, st)
 		delete(s.runs, id)
 		abandonedContinuation = st.planContinuation
 		abandonedRun = st.run

@@ -1371,8 +1371,10 @@ func TestCompactionAccountsForCompleteRequest(t *testing.T) {
 			if buildCalls != 1 {
 				t.Fatalf("system prompt built %d times, want once", buildCalls)
 			}
+			// Run start assembles once; automatic compaction defers the
+			// InitialContext reload to the next run.
 			if assembler != nil && assembler.called != 1 {
-				t.Fatalf("instruction fragments assembled %d times, want once", assembler.called)
+				t.Fatalf("instruction fragments assembled %d times, want once (run start)", assembler.called)
 			}
 			if len(sent.Messages) == 0 || sent.Messages[len(sent.Messages)-1].Text != "x" {
 				t.Fatalf("provider request did not use compacted history: %+v", sent.Messages)

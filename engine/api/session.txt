@@ -1,6 +1,7 @@
     method func (*Conversation).Append(m Message)
     method func (*Conversation).Len() int
     method func (*InstructionMeta).Clone() *InstructionMeta
+    method func (*InstructionSnapshot).Prune(keepInitialSource func(sourceID string) bool, keepNestedSource func(sourceID string) bool) (changed bool, nestedDropped bool)
     method func (*Principal).Clone() *Principal
     method func (*Principal).IdentityWellFramed() bool
     method func (*Principal).SameIdentity(other *Principal) bool
@@ -24,9 +25,11 @@
     method func (*Session).FailureMetadata() RetryMetadata
     method func (*Session).GrantToolAuthority(names []string) error
     method func (*Session).Incarnation() IncarnationID
+    method func (*Session).InitialContext() InitialContext
     method func (*Session).InstructionSnapshot() InstructionSnapshot
     method func (*Session).Interrupt() error
     method func (*Session).InterruptAuthorization() ([]ToolResult, error)
+    method func (*Session).InvalidateInitialContext() error
     method func (*Session).LastError() string
     method func (*Session).LatestContextOccupancy() (ContextOccupancy, bool)
     method func (*Session).LimitTripped() (StopReason, bool)
@@ -58,17 +61,19 @@
     method func (*Session).Reopen() error
     method func (*Session).ReplaceHistory(messages []Message) error
     method func (*Session).ReplaceHistoryAtBoundary(messages []Message) error
+    method func (*Session).ReplaceInitialContext(ic InitialContext) error
     method func (*Session).ReplaceInstructionSnapshot(snapshot InstructionSnapshot)
     method func (*Session).RestoreAuthorizationClaim(pending PendingAuthorization) error
     method func (*Session).RestoreFailedStepRetryPending(metadata RetryMetadata) error
     method func (*Session).RestoreIncarnation(inc IncarnationID) error
+    method func (*Session).RestoreInitialContext(ic InitialContext)
     method func (*Session).RestoreLabels(owner *Principal, authority Authority) error
     method func (*Session).RestoreSessionMetadata(kind SessionKind, rel SessionRelationship) error
     method func (*Session).RestoreTitleMetadata(title string, provenance TitleProvenance, revision uint64, generation TitleGenerationState, sources []string, attempts []TitleAttempt)
     method func (*Session).RestoreTokenUsage(usage map[UsageKind]TokenUsage)
     method func (*Session).RestoreWorkspaceEnrollmentBrokerKeys(keys []string, present bool) error
     method func (*Session).ResumeWith() (PendingAsk, error)
-    method func (*Session).RevokeProjectInstructions(keepSource func(sourceID string) bool) (bool, error)
+    method func (*Session).RevokeProjectInstructions(keepInitialSource func(sourceID string) bool, keepNestedSource func(sourceID string) bool, keepInitialFragment func(InstructionMeta) bool) (changed bool, initialChanged bool, err error)
     method func (*Session).RunID() string
     method func (*Session).RunOwner() *Principal
     method func (*Session).SeedHistory(messages []Message) error
@@ -97,8 +102,13 @@
     method func (EnvironmentRef).Valid() bool
     method func (GrantType).Valid() bool
     method func (IncarnationID).Valid() bool
+    method func (InitialContext).Clone() InitialContext
+    method func (InitialContext).EqualContent(other InitialContext) bool
+    method func (InitialContext).Messages() []Message
+    method func (InitialContextFragment).HasGuidance() bool
     method func (InstructionEntry).ContentBytes() int
     method func (InstructionMeta).IsNotice() bool
+    method func (InstructionSnapshot).Clone() InstructionSnapshot
     method func (InstructionSnapshot).MetadataBytes() int
     method func (Limits).WithDefaults(d Limits) Limits
     method func (PendingAuthorization).Clone() PendingAuthorization
@@ -195,6 +205,16 @@ const InstructionNoticeOther InstructionNoticeKind = "other"
 const InstructionNoticeReplacementIncomplete InstructionNoticeKind = "replacement_incomplete"
 const InstructionNoticeUnavailable InstructionNoticeKind = "unavailable"
 const InstructionNoticeUnmapped InstructionNoticeKind = "unmapped"
+const InstructionProvenanceCustom untyped string = "custom"
+const InstructionProvenanceMemory untyped string = "memory"
+const InstructionProvenanceProject untyped string = "project"
+const InstructionProvenanceRules untyped string = "rules"
+const InstructionProvenanceSoul untyped string = "soul"
+const InstructionProvenanceUnknown untyped string = "unknown"
+const InstructionProvenanceUserModel untyped string = "user_model"
+const InstructionTrustTierProject InstructionTrustTier = "project"
+const InstructionTrustTierUnknown InstructionTrustTier = ""
+const InstructionTrustTierUser InstructionTrustTier = "user"
 const MaxMediaBytes untyped int = 10485760
 const MaxPromptMediaBytes untyped int = 20971520
 const MaxPromptMediaParts untyped int = 16
@@ -347,6 +367,8 @@ func NewToolResult(callID ToolCallID, content string) ToolResult
 func NewToolResultWithParts(callID ToolCallID, content string, parts []Content) ToolResult
 func NewUserMessage(text string) Message
 func NewUserMessageWithParts(text string, parts []Content) Message
+func NormalizeInstructionProvenance(p string) string
+func NormalizeInstructionTrustTier(t InstructionTrustTier) InstructionTrustTier
 func ParseArgs(call ToolCall, dst any) (msg string, ok bool)
 func PersistedIncarnationID(inc IncarnationID, id SessionID, createdAtUnixNano int64, owner *Principal) IncarnationID
 func PrincipalFromClaims(claims map[string]any) *Principal
@@ -402,11 +424,14 @@ type GuardrailReviewPayload struct{ReviewID string; Job string; Assessment strin
 type HookDecision string
 type HookPayload struct{Phase string; Tool string; Decision HookDecision; CallID ToolCallID; Guardrail *GuardrailReviewPayload}
 type IncarnationID string
-type InstructionEntry struct{File SourcePath; Text string; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
+type InitialContext struct{Fragments []InitialContextFragment "json:\"fragments,omitempty\""; ProjectAdmitted bool "json:\"project_admitted,omitempty\""; Assembled bool "json:\"assembled,omitempty\""; ReloadPending bool "json:\"reload_pending,omitempty\""}
+type InitialContextFragment struct{Text string "json:\"text\""; Meta InstructionMeta "json:\"meta,omitzero\""}
+type InstructionEntry struct{File SourcePath; Partial bool; Omitted bool; Examined bool; Unavailable bool; Bytes int}
 type InstructionKey struct{SourceID string "json:\"source_id,omitempty\""; Directory SourcePath "json:\"directory,omitempty\""; Scope ExecPath "json:\"scope,omitempty\""}
-type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""}
+type InstructionMeta struct{InstructionKey; File ExecPath "json:\"file,omitempty\""; Bytes int "json:\"bytes,omitempty\""; Partial bool "json:\"partial,omitempty\""; Omitted bool "json:\"omitted,omitempty\""; NoticeKind InstructionNoticeKind "json:\"notice_kind,omitempty\""; Provenance string "json:\"provenance,omitempty\""; TrustTier InstructionTrustTier "json:\"trust_tier,omitempty\""; DeliveredInRunID string "json:\"delivered_in_run_id,omitempty\""}
 type InstructionNoticeKind string
-type InstructionSnapshot struct{VisitedScopes map[ExecPath]struct{}; Entries map[InstructionKey]InstructionEntry; DiscoveryExhausted bool}
+type InstructionSnapshot struct{VisitedScopes map[ExecPath]struct{}; Entries map[InstructionKey]InstructionEntry; DiscoveryExhausted bool; ReplaceWinner string}
+type InstructionTrustTier string
 type Limits struct{MaxTurns int; MaxToolCalls int; MaxConsecutiveFailures int}
 type MediaKind string
 type Message struct{Role Role; Text string; ToolCalls []ToolCall; ToolResult *ToolResult; Reasoning string; ProviderPhase string; ReasoningItemID string; Parts []Content; UserPromptProvenance UserPromptProvenance; Instruction *InstructionMeta}

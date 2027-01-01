@@ -408,11 +408,13 @@ func testExecutionSourceScheduledRestart(t *testing.T) {
 	if resumed.Load() != 1 || len(unpublished) != 3 || len(requests) != 2 {
 		t.Fatalf("resume binds=%d unpublished=%v requests=%d", resumed.Load(), unpublished, len(requests))
 	}
-	for _, request := range requests {
-		text := harnessRequestText(request)
-		if !strings.Contains(text, "AFTER-RESTART") || strings.Contains(text, "BEFORE-RESTART") {
-			t.Fatal("restart did not rebind live exact source")
-		}
+	// The resumed session keeps its frozen starting guidance across the cold
+	// restart; the scheduled fire's fresh session binds the live source.
+	if text := harnessRequestText(requests[0]); !strings.Contains(text, "BEFORE-RESTART") || strings.Contains(text, "AFTER-RESTART") {
+		t.Fatalf("resumed session did not keep its frozen starting guidance: %s", text)
+	}
+	if text := harnessRequestText(requests[1]); !strings.Contains(text, "AFTER-RESTART") || strings.Contains(text, "BEFORE-RESTART") {
+		t.Fatal("restart did not rebind live exact source")
 	}
 	for _, req := range provider.reattaches {
 		if req.Ref != placement.Ref || !req.Principal.SameIdentity(owner) {

@@ -74,8 +74,10 @@ another file or host source.
 
 Combined sources share the same instruction-content budget. In `replace` mode,
 the first source that produces starting-folder guidance wins and stays pinned
-for the run. When no source produces starting-folder guidance, the first source
-that delivers nested guidance wins and stays pinned across turns and restarts.
+for the session across turns, restarts, and compaction unless that source is
+removed from policy. When no source produces starting-folder guidance, the first
+source that delivers nested guidance wins and stays pinned across turns and
+restarts.
 
 If Mecatl cannot read a later scope, valid guidance loaded earlier remains
 available, along with a warning that does not expose instruction content. A
@@ -85,21 +87,21 @@ loaded in the session remains available without rereading earlier sources.
 
 ### Session lifetime and content limits
 
-Mecatl retains automatically loaded guidance for the live session. Editing a
-loaded instruction file does not refresh its body, even across messages,
-permission approvals, and compaction. Further file operations can discover
-additional directories.
+Mecatl freezes starting guidance (starting-folder instructions, rules, soul, and
+memory index) and discovery state with the session so the prompt prefix stays
+stable across turns, permission approvals, and server restarts. Editing a loaded
+instruction file does not refresh its body on subsequent turns or after a
+restart. Further file operations can still discover unvisited directories.
 
-Starting-folder guidance is ephemeral: it is not saved in the conversation, and
-restarting or reattaching to a different server process rediscovers it from the
-current admitted source. Nested guidance discovered mid-run is appended to the
-conversation as hidden harness messages (excluded from human transcripts) so
-the prompt prefix stays append-only across turns, restarts, and compaction. If
-project admission is revoked or a source is deselected, Mecatl strips those
-persisted nested instructions before the next model request. Explicitly reading
-an instruction file produces an ordinary saved tool result. The server can
-release a settled instruction snapshot that contains no guidance; a later file
-operation can still discover a newly created instruction file.
+Starting guidance is persisted outside the conversation transcript so human
+transcripts stay clean. Nested guidance discovered mid-run is appended to the
+conversation as hidden harness messages so the prefix stays append-only across
+turns, restarts, and compaction. Automatic and manual (`/compact`) compaction
+mark starting guidance to reload on the next turn, without changing the current
+turn's starting guidance, while carried-forward nested instructions remain
+frozen. If project admission changes or a source is deselected, Mecatl revokes
+the disallowed starting and nested guidance before the next model request.
+Explicitly reading an instruction file produces an ordinary saved tool result.
 
 The operator setting `harness_context.project_instruction_max_bytes` limits
 combined retained instruction content to 65,536 bytes by default. To allow more

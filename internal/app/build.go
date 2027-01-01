@@ -1882,7 +1882,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		}
 	}
 	if cfg.ProjectInstructionMaxBytes == 0 {
-		cfg.ProjectInstructionMaxBytes = 65536
+		cfg.ProjectInstructionMaxBytes = prompt.DefaultProjectInstructionMaxBytes
 	}
 	cfg = foldOperatorCommitCoauthor(cfg)
 	cfg.childPermResolver = buildChildPermResolver(cfg)
@@ -4667,7 +4667,7 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 	// (*soul.Store or the grpcdriver client) meets the prompt-defined SoulSource
 	// port HERE, in the composition layer — the one place the adapter binds the
 	// port. A missing file is fail-soft (no-op).
-	soulSrc := buildSoulSource(cfg)
+	soulSrc, soulTier := buildSoulSourceTier(cfg)
 
 	// Rules (issue #329): project/user rule discovery from <name>.md files, the
 	// pattern-2 turn-0 context (peer of soul). Conventional discovery is
@@ -4689,9 +4689,9 @@ func buildEngine(ctx context.Context, cfg Config, reg *providerRegistry, provide
 		if cfg.Workspace != "" {
 			instructionSource, _ = osfs.NewWorkspace(cfg.Workspace)
 		}
-		instructions = buildInstructionAssembler(instructionSource, rulesSrc, soulSrc, memStore, userModelStore, !projectIngestionAdmitted(cfg))
+		instructions = buildInstructionAssembler(instructionSource, rulesSrc, soulSrc, soulTier, memStore, userModelStore, !projectIngestionAdmitted(cfg))
 	} else {
-		instructions = prompt.NewMultiAssembler(instructions, prompt.RulesAssembler{Src: rulesSrc}, prompt.SoulAssembler{Src: soulSrc}, prompt.MemoryIndexAssembler{Src: memStore})
+		instructions = prompt.NewMultiAssembler(instructions, prompt.RulesAssembler{Src: rulesSrc, TrustTier: rulesTrustTier(cfg)}, prompt.SoulAssembler{Src: soulSrc, TrustTier: soulTier}, prompt.MemoryIndexAssembler{Src: memStore})
 	}
 
 	// Contextual review runs at the engine's exact action/result choke points;
@@ -4876,13 +4876,17 @@ func (p sessionPermissionPolicies) Learn(id session.SessionID, call session.Tool
 	p.standard.Learn(id, call)
 }
 
-// buildInstructionAssembler composes the ephemeral turn-0 instruction fragments:
+// buildInstructionAssembler composes the turn-0 instruction fragments:
 // RootAssembler (project instructions), rules, soul, then the project memory
 // index. userModelStore remains in the internal signature to keep existing
 // composition tests/source compatibility, but operator facts now load per request
 // through Deps.OperatorProfileSource into the volatile system suffix; they are
 // never emitted as a user-message fragment.
-func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSource, soulSrc prompt.SoulSource, memStore, userModelStore tool.MemoryStore, noRoot bool) prompt.InstructionAssembler {
+//
+// noRoot is !projectIngestionAdmitted, which also decides whether rulesSrc may
+// carry project-tier rules and so their trust tier; soulTier is the selected
+// soul's tier (buildSoulSourceTier).
+func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSource, soulSrc prompt.SoulSource, soulTier session.InstructionTrustTier, memStore, userModelStore tool.MemoryStore, noRoot bool) prompt.InstructionAssembler {
 	_ = userModelStore
 	if rulesSrc == nil && soulSrc == nil && memStore == nil {
 		if noRoot {
@@ -4901,10 +4905,10 @@ func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSourc
 		assemblers = append(assemblers, prompt.RootAssembler{Source: source, SourceID: harnessLocalSource, ExecPrefix: "."})
 	}
 	if rulesSrc != nil {
-		assemblers = append(assemblers, prompt.RulesAssembler{Src: rulesSrc})
+		assemblers = append(assemblers, prompt.RulesAssembler{Src: rulesSrc, TrustTier: projectTrustTier(!noRoot)})
 	}
 	if soulSrc != nil {
-		assemblers = append(assemblers, prompt.SoulAssembler{Src: soulSrc})
+		assemblers = append(assemblers, prompt.SoulAssembler{Src: soulSrc, TrustTier: soulTier})
 	}
 	if memStore != nil {
 		assemblers = append(assemblers, prompt.MemoryIndexAssembler{Src: memStore})
@@ -4919,7 +4923,32 @@ func buildInstructionAssembler(source tool.Workspace, rulesSrc prompt.RulesSourc
 // conventional ~/.config/mecatl/soul.md. A missing file is fail-soft, so leaving
 // soul on costs nothing. The adapter is read-only by construction — no write path.
 func buildSoulSource(cfg Config) prompt.SoulSource {
-	return buildSoulSourceWith(cfg, osBaselineIO)
+	src, _ := buildSoulSourceTier(cfg)
+	return src
+}
+
+// buildSoulSourceTier is buildSoulSource plus the trust tier of the selected
+// soul: project for a project-sourced SOUL.md, user for a user or driver soul.
+func buildSoulSourceTier(cfg Config) (prompt.SoulSource, session.InstructionTrustTier) {
+	src, meta := selectSoulSource(cfg, osBaselineIO, buildSoulGate(cfg))
+	if meta.Provenance == soulProject {
+		return src, session.InstructionTrustTierProject
+	}
+	return src, session.InstructionTrustTierUser
+}
+
+// rulesTrustTier is the trust tier of rules assembled under cfg: project when
+// project ingestion is admitted (project-tier rules may be included), user
+// otherwise.
+func rulesTrustTier(cfg Config) session.InstructionTrustTier {
+	return projectTrustTier(projectIngestionAdmitted(cfg))
+}
+
+func projectTrustTier(projectAdmitted bool) session.InstructionTrustTier {
+	if projectAdmitted {
+		return session.InstructionTrustTierProject
+	}
+	return session.InstructionTrustTierUser
 }
 
 // buildSoulSourceWith is buildSoulSource with an injectable baseline-IO seam, so the
@@ -5190,6 +5219,7 @@ func engineDepsForProvider(
 		Hooks:                      hooks,
 		Instructions:               instructions,
 		ProjectInstructionMaxBytes: cfg.ProjectInstructionMaxBytes,
+		ProjectIngestionDenied:     !projectIngestionAdmitted(cfg),
 		// Persist mid-run transitions (tool results, terminal state) so a durable
 		// store (StoreDir) holds current state. The Service additionally persists on
 		// entering awaiting and at run end; both share this store, so the latest
@@ -7263,6 +7293,7 @@ func childEngineDeps(cfg Config, role string, provider port.LLMProvider, provide
 	sink, recorder := childTelemetryFor(cfg, role)
 	return agent.Deps{
 		ProjectInstructionMaxBytes: cfg.ProjectInstructionMaxBytes,
+		ProjectIngestionDenied:     !projectIngestionAdmitted(cfg),
 		LLM:                        provider,
 		AppliedReasoningEffort:     appliedEffortReporter(provider),
 		Catalog:                    cat,
@@ -7370,7 +7401,7 @@ func childEngineDepsForProvider(cfg Config, role string, provider port.LLMProvid
 				// a verified child-relative layout outside a generation binding.
 				instructions = childUnmappedInstructions{source: instructions}
 			}
-			deps.Instructions = prompt.NewMultiAssembler(instructions, prompt.RulesAssembler{Src: cfg.harnessRules})
+			deps.Instructions = prompt.NewMultiAssembler(instructions, prompt.RulesAssembler{Src: cfg.harnessRules, TrustTier: rulesTrustTier(cfg)})
 		}
 	}
 	deps.OperatorProfileSource = childOperatorProfileSource(cfg, role)

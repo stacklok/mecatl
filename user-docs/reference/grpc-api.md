@@ -477,7 +477,7 @@ The bidi stream drives exactly one run:
 |Field|When|
 |-|-|
 |`prompt` (`Prompt{session_id, text, parts}`)|first frame for a normal run; records a new user message|
-|`retry` (`RetryStart{session_id}`)|first frame for a prompt-free failed-step retry; records no prompt, reuses conversation/tool state, re-resolves live instruction sources, and delegates eligibility to persisted server state|
+|`retry` (`RetryStart{session_id}`)|first frame for a prompt-free failed-step retry; records no prompt, reuses conversation/tool state and frozen starting instructions (re-checked against current admission), and delegates eligibility to persisted server state|
 |`resume_approval` (`ResumeApproval{ask_id, verdict, allow}`)|resolve a paused ask (three-way `verdict`; the `allow` bool is the legacy fallback)|
 |`cancel` (`Cancel{}`)|abort the in-flight run|
 |`cancel_child` (`CancelChild{child_id}`)|cancel one child run by its id (the `agentId:` / `child_id` handle), leaving the run and sibling children untouched; unknown/finished ids are ignored on the stream|

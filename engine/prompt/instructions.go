@@ -2,6 +2,10 @@ package prompt
 
 import (
 	"context"
+	"errors"
+	"math"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -10,36 +14,71 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 )
 
-// InstructionManifest identifies one emitted message without retaining its
-// body.
-type InstructionManifest struct {
-	Kind, Provenance, SourceID    string
-	Directory                     session.ExecPath
-	File                          session.SourcePath
-	Partial, Omitted, HasGuidance bool
-	// NoticeKind classifies a row without guidance that reports a notice.
-	NoticeKind session.InstructionNoticeKind
+// DefaultProjectInstructionMaxBytes is the project-instruction content budget
+// used when a caller passes a non-positive limit.
+const DefaultProjectInstructionMaxBytes = 65536
+
+// limitOrDefault returns n, or DefaultProjectInstructionMaxBytes when n is not
+// positive.
+func limitOrDefault(n int) int {
+	if n <= 0 {
+		return DefaultProjectInstructionMaxBytes
+	}
+	return n
+}
+
+// RenderedInstruction is one provider-ready instruction message produced by an
+// InstructionAssembler or ScopedInstructionDiscoverer. Each assembler owns its
+// own fencing and framing; non-notice project-provenance items must be framed
+// as <project-instructions ...>...</project-instructions>.
+type RenderedInstruction struct {
+	Text string
+	Meta session.InstructionMeta
+}
+
+// HasGuidance reports whether r carries guidance; see
+// session.InitialContextFragment.HasGuidance.
+func (r RenderedInstruction) HasGuidance() bool {
+	return !r.Meta.IsNotice() && !r.Meta.Omitted && r.Text != ""
+}
+
+// InitialContextFragment converts r to a persisted turn-0 fragment.
+func (r RenderedInstruction) InitialContextFragment() session.InitialContextFragment {
+	return session.InitialContextFragment{Text: r.Text, Meta: r.Meta}
+}
+
+// Message converts r to a persisted harness-delivered nested instruction
+// message, the shape Session.RecordHarnessInstruction records.
+func (r RenderedInstruction) Message() session.Message {
+	msg := session.NewUserMessage(r.Text)
+	msg.UserPromptProvenance = session.UserPromptProvenanceHarness
+	meta := r.Meta
+	msg.Instruction = &meta
+	return msg
 }
 
 // ProjectInstructionTagPrefix is the canonical opening-tag prefix of a
 // rendered project-instruction block.
 const ProjectInstructionTagPrefix = "<project-instructions "
 
-// InstructionKind labels injected instruction manifest rows, both turn-0
-// guidance and mid-run nested deliveries.
+const projectInstructionCloseTag = "</project-instructions>"
+
+var errUnframedProjectInstruction = errors.New("project instruction must be framed as <project-instructions>")
+
+// InstructionKind labels injected instruction components in the request prompt
+// manifest, both turn-0 guidance and mid-run nested deliveries.
 const InstructionKind = "instruction"
 
-// The InstructionProvenance* constants are the closed vocabulary of
-// instruction sources. Consumers treat empty or unrecognized values as
-// InstructionProvenanceUnknown and fail closed.
+// The InstructionProvenance* constants re-export the session vocabulary of
+// instruction sources; see session.InstructionProvenanceProject.
 const (
-	InstructionProvenanceProject   = "project"
-	InstructionProvenanceSoul      = "soul"
-	InstructionProvenanceMemory    = "memory"
-	InstructionProvenanceRules     = "rules"
-	InstructionProvenanceUserModel = "user_model"
-	InstructionProvenanceCustom    = "custom"
-	InstructionProvenanceUnknown   = "unknown"
+	InstructionProvenanceProject   = session.InstructionProvenanceProject
+	InstructionProvenanceSoul      = session.InstructionProvenanceSoul
+	InstructionProvenanceMemory    = session.InstructionProvenanceMemory
+	InstructionProvenanceRules     = session.InstructionProvenanceRules
+	InstructionProvenanceUserModel = session.InstructionProvenanceUserModel
+	InstructionProvenanceCustom    = session.InstructionProvenanceCustom
+	InstructionProvenanceUnknown   = session.InstructionProvenanceUnknown
 )
 
 const (
@@ -50,29 +89,33 @@ const (
 	contentBudgetNotice     = omittedNoticePrefix + " (content budget exhausted)."
 )
 
-// InstructionAssembler resolves the ordered ephemeral turn-0 messages from
-// admitted sources. Its output is rendered once per run and never changes
-// mid-run. Implementations must emit valid UTF-8 and enforce maxContentBytes
-// (defaulting when <= 0) across project-instruction content, reporting any
-// truncation or omission in InstructionManifest and state.
+// InstructionAssembler resolves the ordered turn-0 instruction messages from
+// admitted sources. Each implementation owns its own fencing, content-budget
+// enforcement, and discovery-snapshot accounting.
 type InstructionAssembler interface {
-	Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
+	AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error)
+}
+
+// InstructionAdmitter decides whether persisted instruction metadata still
+// belongs to an active admitted source. For source-keyed metadata
+// (meta.SourceID != ""), an empty meta.Provenance asks whether an active source
+// owns meta.SourceID regardless of provenance, while a non-empty meta.Provenance
+// restricts admission to sources that may emit that provenance tier. Built-in
+// source-less assemblers claim their own fragments by provenance and trust tier;
+// see AdmitInitialInstruction for the gate.
+type InstructionAdmitter interface {
+	AdmitsInstruction(meta session.InstructionMeta) bool
 }
 
 // ScopedInstructionDiscoverer is implemented by an assembler whose
 // contribution grows as the run touches nested target directories.
 // DiscoverScopes returns only the scopes and notices newly discovered by this
-// call, for append-only delivery. Implementations must emit valid UTF-8 and
-// enforce maxContentBytes (defaulting when <= 0) across state and newly
-// discovered project-instruction content, reporting truncation or omission in
-// InstructionMeta, InstructionManifest, and state.
+// call, for append-only delivery.
 type ScopedInstructionDiscoverer interface {
+	InstructionAdmitter
 	// TargetScoped reports whether later target directories can add guidance.
 	TargetScoped() bool
-	DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error)
-	// AdmitPersistedInstruction decides whether persisted instruction metadata
-	// still belongs to one of the discoverer's current sources.
-	AdmitPersistedInstruction(meta session.InstructionMeta) bool
+	DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error)
 }
 
 // RunInstructionBinder is implemented by an assembler that keeps per-run
@@ -81,12 +124,101 @@ type RunInstructionBinder interface {
 	BindRun() InstructionAssembler
 }
 
-// AssembleWithManifest nil-safely delegates to the canonical assembler method.
-func AssembleWithManifest(ctx context.Context, a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
+// AssembleInitial nil-safely runs a's turn-0 assembly with a positive content
+// limit, normalizes returned items (UTF-8, provenance, trust tier) without
+// re-framing, and fails closed if any non-notice project-provenance item is not
+// framed as <project-instructions ...>...</project-instructions>.
+func AssembleInitial(ctx context.Context, a InstructionAssembler, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
 	if a == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
-	return a.Assemble(ctx, state, maxContentBytes)
+	items, err := a.AssembleInitial(ctx, state, limitOrDefault(maxContentBytes))
+	normalized, vErr := normalizeRendered(items)
+	if vErr != nil {
+		return nil, vErr
+	}
+	return normalized, err
+}
+
+// DiscoverScopes nil-safely runs a's nested discovery when a currently has
+// scoped discovery, normalizes returned items without re-framing, and fails
+// closed on unframed non-notice project-provenance items. On error it unmarks
+// directories as visited so a later run retries them.
+func DiscoverScopes(ctx context.Context, a InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
+	d, ok := a.(ScopedInstructionDiscoverer)
+	if !ok || !d.TargetScoped() {
+		return nil, nil
+	}
+	items, err := d.DiscoverScopes(ctx, directories, state, limitOrDefault(maxContentBytes))
+	normalized, vErr := normalizeRendered(items)
+	if vErr != nil {
+		err = vErr
+		normalized = nil
+	}
+	if err != nil && state != nil {
+		// Unavailable entries are transient and never persisted; a target left
+		// visited would never be re-walked, so a later run could not retry it.
+		for _, dir := range directories {
+			delete(state.VisitedScopes, dir)
+			if clean := session.ExecPath(path.Clean(string(dir))); clean != dir {
+				delete(state.VisitedScopes, clean)
+			}
+		}
+	}
+	return normalized, err
+}
+
+// normalizeRendered enforces valid UTF-8, canonical provenance, canonical trust
+// tiers, and <project-instructions> framing on non-notice project items without
+// altering their framing or mutating the caller's slice. A notice without a
+// tier is harness-authored and defaults to the user tier.
+func normalizeRendered(items []RenderedInstruction) ([]RenderedInstruction, error) {
+	var out []RenderedInstruction
+	for i, item := range items {
+		text := strings.ToValidUTF8(item.Text, "")
+		prov := session.NormalizeInstructionProvenance(item.Meta.Provenance)
+		if !item.Meta.IsNotice() && prov == InstructionProvenanceProject &&
+			(!strings.HasPrefix(text, ProjectInstructionTagPrefix) || !strings.HasSuffix(text, projectInstructionCloseTag)) {
+			return nil, errUnframedProjectInstruction
+		}
+		tier := session.NormalizeInstructionTrustTier(item.Meta.TrustTier)
+		if item.Meta.IsNotice() && tier == session.InstructionTrustTierUnknown {
+			tier = session.InstructionTrustTierUser
+		}
+		if text == item.Text && prov == item.Meta.Provenance && tier == item.Meta.TrustTier {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(items)
+		}
+		out[i].Text = text
+		out[i].Meta.Provenance = prov
+		out[i].Meta.TrustTier = tier
+	}
+	if out != nil {
+		return out, nil
+	}
+	return items, nil
+}
+
+// addBytes adds two non-negative byte counts, saturating at math.MaxInt.
+func addBytes(a, b int) int {
+	if a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
+}
+
+// truncateUTF8 returns the longest valid UTF-8 prefix of s of at most n bytes.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // HasScopedDiscovery reports whether a currently discovers nested scopes.
@@ -104,20 +236,20 @@ func BindRun(a InstructionAssembler) InstructionAssembler {
 	return a
 }
 
-// DiscoverScopesWithManifest nil-safely delegates to a scoped discoverer.
-func DiscoverScopesWithManifest(ctx context.Context, a InstructionAssembler, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
-	d, ok := a.(ScopedInstructionDiscoverer)
-	if !ok || !d.TargetScoped() {
-		return nil, nil, nil
-	}
-	return d.DiscoverScopes(ctx, directories, state, maxContentBytes)
+// AdmitInstructionSource is the scope-neutral source check combinators
+// delegate to: it asks an InstructionAdmitter whether one of its current
+// sources claims meta, regardless of TargetScoped or meta.Scope. Assemblers
+// that are not admitters claim nothing.
+func AdmitInstructionSource(a InstructionAssembler, meta session.InstructionMeta) bool {
+	d, ok := a.(InstructionAdmitter)
+	return ok && d.AdmitsInstruction(meta)
 }
 
-// AdmitPersistedInstruction fails closed: persisted instruction metadata is
-// kept only while a has scoped discovery and one of its sources claims the
-// metadata. The source-less global budget notice is kept whenever scoped
-// discovery is active.
-func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionMeta) bool {
+// AdmitNestedInstruction is the top-level gate for persisted nested
+// instruction messages in the conversation. It fails closed: metadata is kept
+// only while a has scoped discovery and one of its sources claims it. The
+// source-less global notice is kept whenever scoped discovery is active.
+func AdmitNestedInstruction(a InstructionAssembler, meta session.InstructionMeta) bool {
 	d, ok := a.(ScopedInstructionDiscoverer)
 	if !ok || !d.TargetScoped() {
 		return false
@@ -125,26 +257,48 @@ func AdmitPersistedInstruction(a InstructionAssembler, meta session.InstructionM
 	if meta.IsNotice() && meta.SourceID == "" {
 		return true
 	}
-	return d.AdmitPersistedInstruction(meta)
+	if meta.SourceID == "" {
+		return false
+	}
+	return d.AdmitsInstruction(meta)
 }
 
-// globalNotice builds a source-less notice; persisted marks a mid-run
-// delivery.
-func globalNotice(text string, kind session.InstructionNoticeKind, persisted bool) session.Message {
-	msg := session.NewUserMessage(text)
-	if persisted {
-		msg.UserPromptProvenance = session.UserPromptProvenanceHarness
-		msg.Instruction = &session.InstructionMeta{NoticeKind: kind}
-	}
-	return msg
+// claimsSourceLess reports whether meta describes a source-less turn-0 fragment
+// with the given provenance and trust tier.
+func claimsSourceLess(meta session.InstructionMeta, provenance string, tier session.InstructionTrustTier) bool {
+	return meta.SourceID == "" && meta.Scope == "" && meta.Provenance == provenance && meta.TrustTier == tier
 }
 
-func manifestFor(messages []session.Message, provenance string) []InstructionManifest {
-	rows := make([]InstructionManifest, len(messages))
-	for i := range rows {
-		rows[i] = InstructionManifest{Kind: InstructionKind, Provenance: provenance, HasGuidance: true}
+// isUnclaimedSourceLessProvenance reports whether a source-less fragment of
+// this provenance is kept without a claim; see AdmitInitialInstruction.
+func isUnclaimedSourceLessProvenance(provenance string) bool {
+	switch provenance {
+	case "", InstructionProvenanceCustom, InstructionProvenanceUnknown:
+		return true
 	}
-	return rows
+	return false
+}
+
+// AdmitInitialInstruction is the top-level gate for persisted turn-0
+// fragments. Source-less notices are kept whenever a exists. For an
+// InstructionAdmitter (scoped or not), sourced metadata and every provenance
+// other than custom/unknown must be claimed by a current source, while custom
+// or unknown source-less fragments are kept. A non-admitter has no sources, so
+// only source-less fragments are kept.
+func AdmitInitialInstruction(a InstructionAssembler, meta session.InstructionMeta) bool {
+	if a == nil {
+		return false
+	}
+	if meta.IsNotice() && meta.SourceID == "" {
+		return true
+	}
+	if _, ok := a.(InstructionAdmitter); !ok {
+		return meta.SourceID == ""
+	}
+	if meta.SourceID == "" && isUnclaimedSourceLessProvenance(meta.Provenance) {
+		return true
+	}
+	return AdmitInstructionSource(a, meta)
 }
 
 // renderProjectInstructions frames one instruction block as a standalone
@@ -174,7 +328,7 @@ func renderProjectInstructions(file, scope string, partial, omitted bool, body s
 			b.WriteString("\n")
 		}
 	}
-	b.WriteString("</project-instructions>")
+	b.WriteString(projectInstructionCloseTag)
 	return b.String()
 }
 

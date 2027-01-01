@@ -2,14 +2,18 @@ package server_test
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/stacklok/mecatl/engine/adapter/fstools"
+	"github.com/stacklok/mecatl/engine/adapter/localauthority"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
 	"github.com/stacklok/mecatl/engine/adapter/memstore"
 	"github.com/stacklok/mecatl/engine/adapter/mockllm"
 	"github.com/stacklok/mecatl/engine/adapter/permpolicy"
 	"github.com/stacklok/mecatl/engine/agent"
+	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
@@ -17,107 +21,172 @@ import (
 	"github.com/stacklok/mecatl/serverkit/server"
 )
 
-func TestLiveInstructionsSurviveStoreReloadButNotServiceRestart(t *testing.T) {
+// keepInstructionsCompactor summarizes a conversation while carrying its nested
+// instruction messages forward, as a real compactor does.
+type keepInstructionsCompactor struct{}
+
+func (keepInstructionsCompactor) Compact(_ context.Context, conv *session.Conversation) ([]session.Message, string, session.AuxiliaryUsage, error) {
+	var out []session.Message
+	for _, m := range conv.Messages {
+		if m.Instruction != nil {
+			out = append(out, m)
+		}
+	}
+	return append(out, session.NewUserMessage("short")), "summary", session.AuxiliaryUsage{}, nil
+}
+
+// TestInstructionStatePersistsAcrossServiceRestartAndCompactionReloadsRoot pins
+// that the turn-0 prefix and discovery state live in the stored session, not a
+// process-local cache: a new Service over the same store (and a same-placement
+// fork) keeps the guidance the session started with, while manual compaction
+// re-reads the root AGENTS.md and keeps carried-forward nested guidance frozen.
+func TestInstructionStatePersistsAcrossServiceRestartAndCompactionReloadsRoot(t *testing.T) {
 	ctx := context.Background()
 	ws := memfs.NewWorkspace("/ws")
-	if err := ws.Write(ctx, "AGENTS.md", []byte("original guidance")); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{
+		"AGENTS.md":        "ROOT-ORIGINAL",
+		"engine/AGENTS.md": "ENGINE-ORIGINAL",
+		"engine/file.txt":  "file",
+		"docs/x.txt":       "x",
+	} {
+		if err := ws.Write(ctx, name, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	store := memstore.New()
 	var requests []string
-	makeService := func() *server.Service {
+	makeService := func(turns ...mockllm.Turn) *server.Service {
 		llm := mockllm.NewWith([]mockllm.Option{mockllm.WithRequestObserver(func(req port.LLMRequest) {
+			var texts []string
 			for _, m := range req.Messages {
-				requests = append(requests, m.Text)
+				texts = append(texts, m.Text)
 			}
-		})}, mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"))
-		eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}, Compactor: serviceCompactCompactor{out: []session.Message{session.NewUserMessage("short")}, summary: "summary"}, TokenCounter: serviceCompactCounter{}})
+			requests = append(requests, strings.Join(texts, "\n"))
+		})}, turns...)
+		eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: catalogWith(fstools.ReadTool{}), Policy: permpolicy.NewPolicy([]governance.Rule{{Scope: governance.ScopeBuiltinDefault, Tool: "Read", Effect: governance.Allow}}, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}, Compactor: keepInstructionsCompactor{}, TokenCounter: serviceCompactCounter{}, AuthorityEvaluator: localauthority.New()})
 		svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return svc
 	}
-	svc := makeService()
-	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{MaxTurns: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	turn := func(s *server.Service) {
+	turn := func(s *server.Service, id session.SessionID) string {
 		t.Helper()
-		run, err := s.StartRun(ctx, sess.ID, "continue")
+		requests = nil
+		run, err := s.StartRun(ctx, id, "continue")
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = finalText(t, run)
-		s.Persist(ctx, sess.ID)
-		s.FinishRun(sess.ID, run)
+		s.Persist(ctx, id)
+		s.FinishRun(id, run)
+		if len(requests) == 0 {
+			t.Fatal("run sent no request")
+		}
+		return requests[len(requests)-1]
 	}
-	turn(svc)
-	loaded, err := svc.LoadSession(ctx, sess.ID)
+	stored := func(id session.SessionID) *session.Session {
+		t.Helper()
+		got, err := store.Load(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	svc := makeService(
+		mockllm.ToolCallTurn(call("r1", "Read", `{"path":"engine/file.txt"}`)),
+		mockllm.ToolCallTurn(call("r2", "Read", `{"path":"docs/x.txt"}`)),
+		mockllm.TextTurn("ok"),
+	)
+	sess, err := svc.CreateSession(ctx, session.ModeDefault, session.Limits{MaxTurns: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := loaded.InstructionSnapshot()
-	if len(snapshot.Entries) == 0 {
-		t.Fatal("root guidance not captured")
+	if got := turn(svc, sess.ID); !strings.Contains(got, "ROOT-ORIGINAL") || strings.Count(got, "ENGINE-ORIGINAL") != 1 {
+		t.Fatalf("first run request = %q", got)
 	}
-	for k, v := range snapshot.Entries {
-		v.Text = "aliased guidance"
-		snapshot.Entries[k] = v
-		break
+	before := stored(sess.ID)
+	initial, discovery := before.InitialContext(), before.InstructionSnapshot()
+	if !initial.Assembled || len(initial.Fragments) == 0 {
+		t.Fatalf("stored InitialContext = %+v", initial)
 	}
-	loaded.ReplaceInstructionSnapshot(snapshot)
-	if err := ws.Write(ctx, "AGENTS.md", []byte("changed guidance")); err != nil {
-		t.Fatal(err)
+	engineKey := session.InstructionKey{SourceID: "ws@1", Directory: "engine", Scope: "engine"}
+	docsKey := session.InstructionKey{SourceID: "ws@1", Directory: "docs", Scope: "docs"}
+	if e := discovery.Entries[engineKey]; !e.Examined || e.File == "" {
+		t.Fatalf("nested scope not persisted: %+v", discovery.Entries)
 	}
-	requests = nil
-	turn(svc)
-	if got := strings.Join(requests, "\n"); !strings.Contains(got, "original guidance") || strings.Contains(got, "changed guidance") || strings.Contains(got, "aliased guidance") {
-		t.Fatalf("same live session request = %q", got)
+	if e, ok := discovery.Entries[docsKey]; !ok || !e.Examined || e.File != "" {
+		t.Fatalf("negative probe not persisted: %+v", discovery.Entries)
 	}
-	compaction, err := svc.CompactSession(ctx, sess.ID, nil)
-	if err != nil || !compaction.Changed {
-		t.Fatalf("manual compaction = %+v, %v", compaction, err)
+	if len(discovery.VisitedScopes) == 0 {
+		t.Fatalf("visited scopes not persisted: %+v", discovery)
 	}
-	requests = nil
-	turn(svc)
-	if got := strings.Join(requests, "\n"); !strings.Contains(got, "original guidance") || strings.Contains(got, "changed guidance") {
-		t.Fatalf("post-compaction request = %q", got)
-	}
+	// Same-placement fork inherits both through the store before the edits.
 	forkID, err := forkSession(svc, ctx, sess.ID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	requests = nil
-	forkRun, err := svc.StartRun(ctx, forkID, "fork")
+	if fork := stored(forkID); !reflect.DeepEqual(fork.InitialContext(), initial) || !reflect.DeepEqual(fork.InstructionSnapshot(), discovery) {
+		t.Fatalf("fork state = %+v / %+v, want the source's", fork.InitialContext(), fork.InstructionSnapshot())
+	}
+
+	for name, body := range map[string]string{"AGENTS.md": "ROOT-CHANGED", "engine/AGENTS.md": "ENGINE-CHANGED"} {
+		if err := ws.Write(ctx, name, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.Close()
+
+	next := makeService(mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"))
+	defer next.Close()
+	unchanged := func(label string, got string) {
+		t.Helper()
+		if !strings.Contains(got, "ROOT-ORIGINAL") || strings.Contains(got, "ROOT-CHANGED") || strings.Count(got, "ENGINE-ORIGINAL") != 1 || strings.Contains(got, "ENGINE-CHANGED") {
+			t.Fatalf("%s request = %q", label, got)
+		}
+	}
+	unchanged("restarted session", turn(next, sess.ID))
+	after := stored(sess.ID)
+	if !reflect.DeepEqual(after.InitialContext(), initial) || !reflect.DeepEqual(after.InstructionSnapshot(), discovery) {
+		t.Fatalf("restart changed instruction state:\nIC %+v\nwant %+v\nsnapshot %+v\nwant %+v", after.InitialContext(), initial, after.InstructionSnapshot(), discovery)
+	}
+	unchanged("restarted fork", turn(next, forkID))
+
+	// Manual compaction from a terminal state reloads the root on the next run,
+	// while the carried-forward nested guidance stays frozen.
+	if !stored(sess.ID).State.IsTerminal() {
+		t.Fatalf("session state after run = %q, want terminal", stored(sess.ID).State)
+	}
+	compactAndReload := func(label string) {
+		t.Helper()
+		compaction, err := next.CompactSession(ctx, sess.ID, nil)
+		if err != nil || !compaction.Changed {
+			t.Fatalf("%s: manual compaction = %+v, %v", label, compaction, err)
+		}
+		if ic := stored(sess.ID).InitialContext(); ic.Assembled {
+			t.Fatalf("%s: compaction left InitialContext frozen: %+v", label, ic)
+		}
+		got := turn(next, sess.ID)
+		if !strings.Contains(got, "ROOT-CHANGED") || strings.Contains(got, "ROOT-ORIGINAL") || strings.Count(got, "ENGINE-ORIGINAL") != 1 || strings.Contains(got, "ENGINE-CHANGED") {
+			t.Fatalf("%s: post-compaction request = %q", label, got)
+		}
+	}
+	compactAndReload("terminal")
+
+	// And from idle: a reopened session reloads the root edited since.
+	if err := ws.Write(ctx, "AGENTS.md", []byte("ROOT-CHANGED again")); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := next.LoadSession(ctx, sess.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = finalText(t, forkRun)
-	svc.Persist(ctx, forkID)
-	svc.FinishRun(forkID, forkRun)
-	if got := strings.Join(requests, "\n"); !strings.Contains(got, "original guidance") || strings.Contains(got, "changed guidance") || strings.Contains(got, "aliased guidance") {
-		t.Fatalf("fork request = %q", got)
+	if loaded.State != session.StateIdle {
+		t.Fatalf("loaded state = %q, want idle", loaded.State)
 	}
-	if err := store.Delete(ctx, sess.ID); err != nil {
-		t.Fatal(err)
-	}
-	replacement := session.New(sess.ID, session.ModeDefault, sess.EnvironmentRef, session.Limits{MaxTurns: 10}, sess.CreatedAt)
-	if err := store.Save(ctx, replacement); err != nil {
-		t.Fatal(err)
-	}
-	requests = nil
-	turn(svc)
-	if got := strings.Join(requests, "\n"); !strings.Contains(got, "changed guidance") || strings.Contains(got, "original guidance") {
-		t.Fatalf("new incarnation request = %q", got)
-	}
-	svc.Close()
-	requests = nil
-	next := makeService()
-	defer next.Close()
-	turn(next)
-	if got := strings.Join(requests, "\n"); !strings.Contains(got, "changed guidance") || strings.Contains(got, "original guidance") {
-		t.Fatalf("restarted session request = %q", got)
+	compactAndReload("idle")
+	if got := requests[len(requests)-1]; !strings.Contains(got, "ROOT-CHANGED again") {
+		t.Fatalf("idle compaction did not reload the root: %q", got)
 	}
 }

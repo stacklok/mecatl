@@ -387,9 +387,9 @@ type fakeAssembler struct {
 	msg    string
 }
 
-func (a *fakeAssembler) Assemble(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a *fakeAssembler) AssembleInitial(_ context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.RenderedInstruction, error) {
 	a.called++
-	return []session.Message{session.NewUserMessage(a.msg)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: a.msg}}, nil
 }
 
 // TestLoopUsesInjectedAssembler asserts the loop calls the injected

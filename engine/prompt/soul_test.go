@@ -22,7 +22,7 @@ func (f fakeSoulSource) Load(context.Context) (string, error) { return f.body, f
 
 func TestSoulAssemblerRendersUserMessage(t *testing.T) {
 	const body = "You are a terse, dry-witted engineer who prefers Go and hates ceremony."
-	got, _, err := prompt.SoulAssembler{Src: fakeSoulSource{body: body}}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.SoulAssembler{Src: fakeSoulSource{body: body}}.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -30,8 +30,8 @@ func TestSoulAssemblerRendersUserMessage(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Role != session.RoleUser {
-		t.Errorf("role = %q, want user (the soul must never ride the system role)", msg.Role)
+	if msg.Meta.Provenance != prompt.InstructionProvenanceSoul || msg.Meta.TrustTier != session.InstructionTrustTierUnknown || !msg.HasGuidance() {
+		t.Errorf("item = %+v, want unstamped soul guidance", msg)
 	}
 	if !strings.Contains(msg.Text, body) {
 		t.Errorf("rendered soul missing the body:\n%s", msg.Text)
@@ -65,7 +65,7 @@ func TestSoulAssemblerFailSoft(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, _, err := prompt.SoulAssembler{Src: tc.src}.Assemble(context.Background(), nil, 65536)
+			got, err := prompt.SoulAssembler{Src: tc.src}.AssembleInitial(context.Background(), nil, 65536)
 			if err != nil {
 				t.Errorf("soul faults must fail soft (persona is best-effort), got err=%v", err)
 			}
@@ -82,7 +82,7 @@ func TestSoulNotInStablePrefix(t *testing.T) {
 	cfg := prompt.Config{Role: "You are a test harness."}
 	base := prompt.Build(cfg).StablePrefix
 
-	soulMsg, _, _ := prompt.SoulAssembler{Src: fakeSoulSource{body: "secret-persona-marker"}}.Assemble(context.Background(), nil, 65536)
+	soulMsg, _ := prompt.SoulAssembler{Src: fakeSoulSource{body: "secret-persona-marker"}}.AssembleInitial(context.Background(), nil, 65536)
 	if len(soulMsg) != 1 {
 		t.Fatalf("want a soul message to test against")
 	}
@@ -107,7 +107,7 @@ func TestMultiAssemblerSoulBeforeMemory(t *testing.T) {
 		prompt.SoulAssembler{Src: fakeSoulSource{body: "persona-body"}},
 		prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: []tool.MemoryEntry{{Key: "pref/x", Description: "a pref"}}}},
 	)
-	got, _, err := multi.Assemble(context.Background(), nil, 65536)
+	got, err := multi.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}

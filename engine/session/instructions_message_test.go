@@ -178,10 +178,10 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 	if err := s.PauseForApproval(PendingAsk{AskID: "ask"}); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := s.RevokeProjectInstructions(func(string) bool { return true }); changed || err != nil {
+	if changed, _, err := s.RevokeProjectInstructions(nil, func(string) bool { return true }, nil); changed || err != nil {
 		t.Fatalf("kept everything: changed=%v err=%v", changed, err)
 	}
-	changed, err := s.RevokeProjectInstructions(nil)
+	changed, _, err := s.RevokeProjectInstructions(nil, nil, nil)
 	if !changed || err != nil || len(s.Conversation.Messages) != 1 || s.State != StateAwaiting {
 		t.Fatalf("awaiting revoke: changed=%v err=%v state=%q msgs=%+v", changed, err, s.State, s.Conversation.Messages)
 	}
@@ -195,7 +195,7 @@ func TestRevokeProjectInstructionsKeepsParkedCallAndRejectsTerminal(t *testing.T
 		t.Fatal(err)
 	}
 	done.State = StateCompleted
-	if changed, err := done.RevokeProjectInstructions(nil); changed || err == nil || len(done.Conversation.Messages) != 1 {
+	if changed, _, err := done.RevokeProjectInstructions(nil, nil, nil); changed || err == nil || len(done.Conversation.Messages) != 1 {
 		t.Fatalf("terminal revoke: changed=%v err=%v", changed, err)
 	}
 }
@@ -220,7 +220,7 @@ func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t 
 				t.Fatal(err)
 			}
 			s.instructionSnapshot.VisitedScopes = maps.Clone(tc.dirs)
-			if changed, err := s.RevokeProjectInstructions(nil); !changed || err != nil {
+			if changed, _, err := s.RevokeProjectInstructions(nil, nil, nil); !changed || err != nil {
 				t.Fatalf("changed=%v err=%v, want a drop", changed, err)
 			}
 			if got := s.instructionSnapshot.VisitedScopes; !maps.Equal(got, tc.want) || (tc.want == nil) != (got == nil) {
@@ -239,16 +239,19 @@ func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t 
 		}
 		keepKey := InstructionKey{SourceID: "keep", Directory: "a", Scope: "a"}
 		s.instructionSnapshot.Entries = map[InstructionKey]InstructionEntry{
-			keepKey: {File: "a/AGENTS.md", Text: "keep", Examined: true},
+			keepKey: {File: "a/AGENTS.md", Bytes: 4, Examined: true},
 			{SourceID: "old", Directory: "bad", Scope: "bad"}:   {Unavailable: true, Examined: true},
 			{SourceID: "old", Directory: "empty", Scope: "e"}:   {Examined: true},
-			{SourceID: "only-snap", Directory: ".", Scope: "."}: {Text: "stale", Examined: true},
+			{SourceID: "only-snap", Directory: ".", Scope: "."}: {Bytes: 5, Examined: true},
 		}
-		calls := map[string]int{}
-		changed, err := s.RevokeProjectInstructions(func(sourceID string) bool {
+		calls, rootCalls := map[string]int{}, map[string]int{}
+		changed, _, err := s.RevokeProjectInstructions(func(sourceID string) bool {
+			rootCalls[sourceID]++
+			return false
+		}, func(sourceID string) bool {
 			calls[sourceID]++
 			return sourceID == "keep"
-		})
+		}, nil)
 		if !changed || err != nil {
 			t.Fatalf("changed=%v err=%v", changed, err)
 		}
@@ -258,15 +261,15 @@ func TestRevokeProjectInstructionsResetsSnapshotVisitedScopesAndPrunesEntries(t 
 		if _, ok := s.instructionSnapshot.Entries[keepKey]; !ok {
 			t.Fatalf("kept entry missing: %+v", s.instructionSnapshot.Entries)
 		}
-		if calls["keep"] != 1 || calls["old"] != 1 || calls["only-snap"] != 1 {
-			t.Fatalf("keepSource calls = %v, want once per unique sourceID", calls)
+		if calls["keep"] != 1 || calls["old"] != 1 || calls["only-snap"] != 0 || rootCalls["only-snap"] != 1 || len(rootCalls) != 1 {
+			t.Fatalf("keepNested calls = %v, keepRoot calls = %v, want once per unique sourceID by scope", calls, rootCalls)
 		}
 	})
 }
 
 func TestInstructionEntryContentBytes(t *testing.T) {
-	if got := (InstructionEntry{Text: "abcd", Bytes: 2}).ContentBytes(); got != 4 {
-		t.Fatalf("ContentBytes = %d, want text length 4", got)
+	if got := (InstructionEntry{Bytes: -3}).ContentBytes(); got != 0 {
+		t.Fatalf("ContentBytes = %d, want negative clamped to 0", got)
 	}
 	if got := (InstructionEntry{Bytes: 9}).ContentBytes(); got != 9 {
 		t.Fatalf("ContentBytes = %d, want recorded Bytes 9", got)

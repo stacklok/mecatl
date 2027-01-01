@@ -30,7 +30,7 @@ func TestMemoryIndexAssemblerRendersUserMessage(t *testing.T) {
 		{Key: "project/deploy-gate", Description: "staging needs manual approval"},
 		{Key: "pref/editor", Description: "vim"},
 	}}
-	got, _, err := prompt.MemoryIndexAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.MemoryIndexAssembler{Src: src}.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -38,8 +38,8 @@ func TestMemoryIndexAssemblerRendersUserMessage(t *testing.T) {
 		t.Fatalf("got %d messages, want exactly 1", len(got))
 	}
 	msg := got[0]
-	if msg.Role != session.RoleUser {
-		t.Errorf("role = %q, want user (memory index must never ride the system role)", msg.Role)
+	if msg.Meta.Provenance != prompt.InstructionProvenanceMemory || msg.Meta.TrustTier != session.InstructionTrustTierUser || !msg.HasGuidance() {
+		t.Errorf("item = %+v, want user-tier memory guidance", msg)
 	}
 	for _, want := range []string{
 		"pref/test-runner", "preferred test runner",
@@ -73,7 +73,7 @@ func TestMemoryIndexAssemblerOmitsValues(t *testing.T) {
 	src := fakeIndexSource{entries: []tool.MemoryEntry{
 		{Key: "k", Value: "SECRET-VALUE-SHOULD-NOT-RENDER", Description: "a thing"},
 	}}
-	got, _, _ := prompt.MemoryIndexAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, _ := prompt.MemoryIndexAssembler{Src: src}.AssembleInitial(context.Background(), nil, 65536)
 	if len(got) != 1 {
 		t.Fatalf("want 1 message")
 	}
@@ -92,7 +92,7 @@ func TestMemoryIndexAssemblerCapAndFooter(t *testing.T) {
 			UpdatedAt:   base.Add(time.Duration(i) * time.Minute), // higher i == newer
 		})
 	}
-	got, _, err := prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: entries}, MaxEntries: 3}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: entries}, MaxEntries: 3}.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestMemoryIndexAssemblerCapAndFooter(t *testing.T) {
 }
 
 func TestMemoryIndexAssemblerNilSourceIsNoop(t *testing.T) {
-	got, _, err := prompt.MemoryIndexAssembler{Src: nil}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.MemoryIndexAssembler{Src: nil}.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil || got != nil {
 		t.Fatalf("nil source: got=%v err=%v, want nil/nil", got, err)
 	}
@@ -125,7 +125,7 @@ func TestMemoryIndexAssemblerNilSourceIsNoop(t *testing.T) {
 
 func TestMemoryIndexAssemblerFailsSoft(t *testing.T) {
 	src := fakeIndexSource{err: errors.New("disk on fire")}
-	got, _, err := prompt.MemoryIndexAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.MemoryIndexAssembler{Src: src}.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil {
 		t.Errorf("memory faults must fail soft (memory is best-effort context), got err=%v", err)
 	}
@@ -135,7 +135,7 @@ func TestMemoryIndexAssemblerFailsSoft(t *testing.T) {
 }
 
 func TestMemoryIndexAssemblerEmptyIsNoop(t *testing.T) {
-	got, _, err := prompt.MemoryIndexAssembler{Src: fakeIndexSource{}}.Assemble(context.Background(), nil, 65536)
+	got, err := prompt.MemoryIndexAssembler{Src: fakeIndexSource{}}.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil || got != nil {
 		t.Fatalf("empty index: got=%v err=%v, want nil/nil", got, err)
 	}
@@ -152,7 +152,7 @@ func TestMultiAssemblerConcatenatesInOrder(t *testing.T) {
 		prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
 		prompt.MemoryIndexAssembler{Src: src},
 	)
-	got, _, err := multi.Assemble(context.Background(), nil, 65536)
+	got, err := multi.AssembleInitial(context.Background(), nil, 65536)
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestMemoryIndexNotInStablePrefix(t *testing.T) {
 	// Render an index message and confirm none of its content appears in the
 	// StablePrefix — the index lives after the cache breakpoint, as a user message.
 	src := fakeIndexSource{entries: []tool.MemoryEntry{{Key: "pref/secret-key", Description: "do not cache me"}}}
-	idx, _, _ := prompt.MemoryIndexAssembler{Src: src}.Assemble(context.Background(), nil, 65536)
+	idx, _ := prompt.MemoryIndexAssembler{Src: src}.AssembleInitial(context.Background(), nil, 65536)
 	if len(idx) != 1 {
 		t.Fatalf("want an index message to test against")
 	}
@@ -208,17 +208,17 @@ func TestStablePrefixIdenticalWithAndWithoutMemoryIndex(t *testing.T) {
 
 	// "Without index": empty source → no index message at all.
 	withoutPrefix := prompt.Build(cfg).StablePrefix
-	emptyIdx, _, _ := prompt.MemoryIndexAssembler{Src: fakeIndexSource{}}.Assemble(context.Background(), nil, 65536)
+	emptyIdx, _ := prompt.MemoryIndexAssembler{Src: fakeIndexSource{}}.AssembleInitial(context.Background(), nil, 65536)
 	if len(emptyIdx) != 0 {
 		t.Fatalf("empty source should yield no index message, got %d", len(emptyIdx))
 	}
 
 	// "With index": a non-empty index is assembled (it would be recorded as turn-0
 	// conversation content). The StablePrefix from the SAME cfg must be byte-identical.
-	withIdx, _, _ := prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: []tool.MemoryEntry{
+	withIdx, _ := prompt.MemoryIndexAssembler{Src: fakeIndexSource{entries: []tool.MemoryEntry{
 		{Key: "pref/a", Description: "first pref"},
 		{Key: "pref/b", Description: "second pref"},
-	}}}.Assemble(context.Background(), nil, 65536)
+	}}}.AssembleInitial(context.Background(), nil, 65536)
 	if len(withIdx) != 1 {
 		t.Fatalf("non-empty source should yield exactly one index message, got %d", len(withIdx))
 	}

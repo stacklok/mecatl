@@ -82,36 +82,37 @@ func TestGenerationInstructionsRetireAndPruneUnmappedSnapshot(t *testing.T) {
 	bound, _ := bindInstructionRoots(root)
 	boundRoot := bound.(prompt.RootAssembler)
 	meta := session.InstructionMeta{InstructionKey: session.InstructionKey{SourceID: boundRoot.SourceID, Directory: "nested", Scope: "nested"}}
-	if !parentGen.AdmitPersistedInstruction(meta) {
+	if !parentGen.AdmitsInstruction(meta) {
 		t.Fatal("active generation rejected its own bound SourceID")
 	}
 
 	// Retired generation must fail closed on both admission and assembly.
 	resolver.Retire("reused")
 	releaseParent()
-	if parentGen.AdmitPersistedInstruction(meta) {
+	if parentGen.AdmitsInstruction(meta) {
 		t.Fatal("retired generation admitted persisted instruction")
 	}
-	if _, _, err := parentGen.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536); err == nil {
+	if _, err := prompt.AssembleInitial(t.Context(), parentGen, &session.InstructionSnapshot{}, 65536); err == nil {
 		t.Fatal("retired generation assembled instructions")
 	}
 
-	// Unmapped SourceIDs in a snapshot are discarded on Assemble.
+	// Unmapped SourceIDs in a snapshot are discarded on AssembleInitial.
 	childBinding, releaseChild, err := resolver.Borrow(t.Context(), "child", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer releaseChild()
+	unmapped := session.InstructionKey{SourceID: "root:unmapped", Directory: ".", Scope: "."}
 	state := &session.InstructionSnapshot{
 		VisitedScopes: map[session.ExecPath]struct{}{".": {}},
 		Entries: map[session.InstructionKey]session.InstructionEntry{
-			{SourceID: "binding:unmapped", Directory: ".", Scope: "."}: {File: "AGENTS.md", Text: "retired", Examined: true},
+			unmapped: {File: "AGENTS.md", Bytes: len("retired"), Examined: true},
 		},
 	}
 	childGen := generationInstructions{harnessGeneration: childBinding.(*resolvedCommandBinding).generation, source: root}
-	messages, _, err := childGen.Assemble(t.Context(), state, 65536)
-	if err != nil || strings.Contains(fmt.Sprint(messages), "retired") || !strings.Contains(fmt.Sprint(messages), "current") {
-		t.Fatalf("unmapped snapshot reused: messages=%v err=%v", messages, err)
+	messages, err := prompt.AssembleInitial(t.Context(), childGen, state, 65536)
+	if _, stale := state.Entries[unmapped]; err != nil || stale || !strings.Contains(fmt.Sprint(messages), "current") {
+		t.Fatalf("unmapped snapshot reused: messages=%v stale=%v err=%v", messages, stale, err)
 	}
 }
 

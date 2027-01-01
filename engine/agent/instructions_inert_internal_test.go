@@ -13,8 +13,8 @@ import (
 
 type fixedInstructions struct{}
 
-func (fixedInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return []session.Message{session.NewUserMessage("global guidance")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceCustom}}, nil
+func (fixedInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: "global guidance"}}, nil
 }
 
 func TestInertRootAssemblerDoesNotTrackScopesOrAddProtocol(t *testing.T) {
@@ -111,16 +111,16 @@ func TestHierarchyEmptyGlobalContributorRunsOnceAcrossScopes(t *testing.T) {
 
 type countingEmptyInstructions struct{ calls *int }
 
-func (c countingEmptyInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (c countingEmptyInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	*c.calls++
-	return nil, nil, nil
+	return nil, nil
 }
 
 type countingGlobalInstructions struct{ calls *int }
 
-func (c countingGlobalInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (c countingGlobalInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
 	*c.calls++
-	return []session.Message{session.NewUserMessage("global guidance")}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceSoul, HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: prompt.InstructionProvenanceCustom}, Text: "global guidance"}}, nil
 }
 
 func TestInertRootInMultiKeepsGlobalContributor(t *testing.T) {

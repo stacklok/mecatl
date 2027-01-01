@@ -28,21 +28,21 @@ func (s internalIndexSrc) Index(context.Context) ([]tool.MemoryEntry, error) {
 
 func injectedSoulFragment(t *testing.T) session.Message {
 	t.Helper()
-	msgs, _, err := (prompt.SoulAssembler{Src: internalSoulSrc{body: "terse engineer"}}).Assemble(context.Background(), nil, 65536)
+	msgs, err := prompt.AssembleInitial(context.Background(), prompt.SoulAssembler{Src: internalSoulSrc{body: "terse engineer"}}, nil, 65536)
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("render soul fragment: msgs=%d err=%v", len(msgs), err)
 	}
-	return msgs[0]
+	return session.InitialContext{Fragments: []session.InitialContextFragment{msgs[0].InitialContextFragment()}}.Messages()[0]
 }
 
 func injectedMemoryFragment(t *testing.T) session.Message {
 	t.Helper()
 	entries := []tool.MemoryEntry{{Key: "pref/runner", Description: "preferred test runner"}}
-	msgs, _, err := (prompt.MemoryIndexAssembler{Src: internalIndexSrc{entries: entries}}).Assemble(context.Background(), nil, 65536)
+	msgs, err := prompt.AssembleInitial(context.Background(), prompt.MemoryIndexAssembler{Src: internalIndexSrc{entries: entries}}, nil, 65536)
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("render memory fragment: msgs=%d err=%v", len(msgs), err)
 	}
-	return msgs[0]
+	return session.InitialContext{Fragments: []session.InitialContextFragment{msgs[0].InitialContextFragment()}}.Messages()[0]
 }
 
 // TestIsGenuineUserTurnSkipsInjectedFragments pins that the genuine-user predicate

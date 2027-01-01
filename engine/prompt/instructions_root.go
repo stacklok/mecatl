@@ -4,35 +4,46 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"maps"
 	"path"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
 )
 
-// RootAssembler reads only the selected source and its trusted source-relative
-// subtree.
+// RootAssembler reads project instructions (AGENTS.md / CLAUDE.md) from one
+// workspace source and its trusted source-relative subtree, framing each file
+// as a <project-instructions> block and accounting for content and metadata
+// budgets in the shared InstructionSnapshot.
 type RootAssembler struct {
-	Source     tool.WorkspaceReader
-	SourceID   string
+	// Source is the workspace reader; nil disables this assembler.
+	Source tool.WorkspaceReader
+	// SourceID identifies this source across snapshot entries, notice
+	// attribution, and persisted-instruction admission.
+	SourceID string
+	// ExecPrefix is the source-relative execution root (for example "." or
+	// "website"); ancestors at or above it collapse to execution scope ".".
 	ExecPrefix session.SourcePath
 }
 
 type discoveredEntry struct {
 	key   session.InstructionKey
 	entry session.InstructionEntry
+	text  string
 }
 
 // TargetScoped reports whether the assembler depends on a selected workspace
 // target.
 func (a RootAssembler) TargetScoped() bool { return a.Source != nil }
 
-// AdmitPersistedInstruction admits metadata recorded for this source by exact
-// SourceID match.
-func (a RootAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction admits project (or provenance-less) metadata recorded for
+// this source by exact SourceID match; it never claims non-project sources.
+func (a RootAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
 	if a.Source == nil || a.SourceID == "" {
+		return false
+	}
+	if meta.Provenance != "" && meta.Provenance != InstructionProvenanceProject {
 		return false
 	}
 	return meta.SourceID != "" && meta.SourceID == a.SourceID
@@ -42,133 +53,104 @@ func (a RootAssembler) prepare(state *session.InstructionSnapshot, maxContentByt
 	if a.SourceID == "" || !validInstructionDirectory(string(a.ExecPrefix)) {
 		return nil, 0, fmt.Errorf("invalid instruction source binding")
 	}
-	if maxContentBytes <= 0 {
-		maxContentBytes = 65536
-	}
+	maxContentBytes = limitOrDefault(maxContentBytes)
 	if state == nil {
 		state = &session.InstructionSnapshot{}
 	}
 	return state, maxContentBytes, nil
 }
 
-// Assemble resolves the starting-folder guidance (every ancestor up to
+// AssembleInitial resolves the starting-folder guidance (every ancestor up to
 // ExecPrefix, whose execution scope is ".") while retaining the shared
-// discovery snapshot. Nested scopes already in state are never rendered here;
-// DiscoverScopes delivers them.
-func (a RootAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
+// discovery snapshot. Root entries already in state carry no text, so every
+// root scope except a cached negative probe is re-read; a prior metadata
+// exhaustion does not block that re-read. Nested scopes already in state are
+// never emitted here; DiscoverScopes delivers them.
+func (a RootAssembler) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
 	if a.Source == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	state, maxContentBytes, err := a.prepare(state, maxContentBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	_, contentSkipped, err := a.discoverScopes(ctx, []session.ExecPath{"."}, state, maxContentBytes)
-	var messages []session.Message
-	var rows []InstructionManifest
-	for dir := range ancestorChain(a.ExecPrefix) {
-		key := session.InstructionKey{SourceID: a.SourceID, Directory: dir, Scope: "."}
-		entry, ok := state.Entries[key]
-		if !ok {
-			continue
-		}
-		if msg, row, ok := a.renderScope(key, entry); ok {
-			messages, rows = append(messages, msg), append(rows, row)
+	maps.DeleteFunc(state.Entries, func(key session.InstructionKey, entry session.InstructionEntry) bool {
+		return key.SourceID == a.SourceID && key.Scope == "." && (entry.File != "" || entry.Unavailable || !entry.Examined)
+	})
+	wasExhausted := state.DiscoveryExhausted
+	state.DiscoveryExhausted = false
+	added, contentSkipped, err := a.discoverScopes(ctx, []session.ExecPath{"."}, state, maxContentBytes)
+	state.DiscoveryExhausted = state.DiscoveryExhausted || wasExhausted
+	var items []RenderedInstruction
+	for _, d := range added {
+		if item, ok := a.item(d); ok {
+			items = append(items, item)
 		}
 	}
 	if err != nil {
-		return messages, rows, err
+		return items, err
 	}
 	if contentSkipped {
-		// Notices are request-local; never retain rejected paths in the
-		// snapshot.
-		messages = append(messages, session.NewUserMessage(a.contentNotice(state, maxContentBytes)))
-		rows = append(rows, InstructionManifest{
-			Kind:       InstructionKind,
-			Provenance: InstructionProvenanceProject,
-			SourceID:   a.SourceID,
-			NoticeKind: session.InstructionNoticeContentBudget,
-		})
+		items = append(items, a.contentNoticeItem(state, maxContentBytes))
 	}
 	if state.DiscoveryExhausted {
-		messages = append(messages, session.NewUserMessage(metadataNotice))
-		rows = append(rows, InstructionManifest{
-			Kind:       InstructionKind,
-			Provenance: InstructionProvenanceProject,
-			NoticeKind: session.InstructionNoticeMetadataBudget,
-		})
+		items = append(items, metadataNoticeItem())
 	}
-	return messages, rows, nil
+	return items, nil
 }
 
 // DiscoverScopes discovers the ancestor chains of directories and returns only
 // the newly examined nested scopes (execution directory other than ".") plus
-// newly triggered notices, each stamped with harness provenance and
-// InstructionMeta for persistence.
-func (a RootAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []InstructionManifest, error) {
+// newly triggered notices, each carrying InstructionMeta for persistence.
+func (a RootAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]RenderedInstruction, error) {
 	if a.Source == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 	state, maxContentBytes, err := a.prepare(state, maxContentBytes)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	prevExhausted := state.DiscoveryExhausted
 	added, contentSkipped, err := a.discoverScopes(ctx, directories, state, maxContentBytes)
-	var messages []session.Message
-	var rows []InstructionManifest
-	for _, item := range added {
-		if item.key.Scope == "." {
+	var items []RenderedInstruction
+	for _, d := range added {
+		if d.key.Scope == "." {
 			continue
 		}
-		msg, row, ok := a.renderScope(item.key, item.entry)
-		if !ok {
-			continue
+		if item, ok := a.item(d); ok {
+			items = append(items, item)
 		}
-		msg.UserPromptProvenance = session.UserPromptProvenanceHarness
-		meta := session.InstructionMeta{
-			InstructionKey: item.key,
-			Provenance:     InstructionProvenanceProject,
-		}
-		if item.entry.Unavailable {
-			meta.NoticeKind = session.InstructionNoticeUnavailable
-		} else {
-			if _, mapped := scopeExecutionDirectory(a.ExecPrefix, item.key.Directory); mapped && item.entry.File != "" {
-				meta.File = session.ExecPath(path.Join(string(item.key.Scope), path.Base(string(item.entry.File))))
-			}
-			meta.Bytes, meta.Partial, meta.Omitted = len(item.entry.Text), item.entry.Partial, item.entry.Omitted
-		}
-		msg.Instruction = &meta
-		messages, rows = append(messages, msg), append(rows, row)
 	}
 	if err != nil {
-		return messages, rows, err
+		return items, err
 	}
 	if contentSkipped {
-		msg := session.NewUserMessage(a.contentNotice(state, maxContentBytes))
-		msg.UserPromptProvenance = session.UserPromptProvenanceHarness
-		msg.Instruction = &session.InstructionMeta{
+		items = append(items, a.contentNoticeItem(state, maxContentBytes))
+	}
+	if state.DiscoveryExhausted && !prevExhausted {
+		items = append(items, metadataNoticeItem())
+	}
+	return items, nil
+}
+
+func (a RootAssembler) contentNoticeItem(state *session.InstructionSnapshot, maxContentBytes int) RenderedInstruction {
+	return RenderedInstruction{
+		Text: a.contentNotice(state, maxContentBytes),
+		Meta: session.InstructionMeta{
 			InstructionKey: session.InstructionKey{SourceID: a.SourceID},
 			NoticeKind:     session.InstructionNoticeContentBudget,
 			Provenance:     InstructionProvenanceProject,
-		}
-		messages = append(messages, msg)
-		rows = append(rows, InstructionManifest{
-			Kind:       InstructionKind,
-			Provenance: InstructionProvenanceProject,
-			SourceID:   a.SourceID,
-			NoticeKind: session.InstructionNoticeContentBudget,
-		})
+			TrustTier:      session.InstructionTrustTierUser,
+		},
 	}
-	if state.DiscoveryExhausted && !prevExhausted {
-		messages = append(messages, globalNotice(metadataNotice, session.InstructionNoticeMetadataBudget, true))
-		rows = append(rows, InstructionManifest{
-			Kind:       InstructionKind,
-			Provenance: InstructionProvenanceProject,
-			NoticeKind: session.InstructionNoticeMetadataBudget,
-		})
+}
+
+// metadataNoticeItem is the source-less metadata-budget notice.
+func metadataNoticeItem() RenderedInstruction {
+	return RenderedInstruction{
+		Text: metadataNotice,
+		Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeMetadataBudget, Provenance: InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
 	}
-	return messages, rows, nil
 }
 
 func (a RootAssembler) contentNotice(state *session.InstructionSnapshot, maxContentBytes int) string {
@@ -181,7 +163,7 @@ func (a RootAssembler) contentNotice(state *session.InstructionSnapshot, maxCont
 func (a RootAssembler) discoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]discoveredEntry, bool, error) {
 	usedContent := 0
 	for _, entry := range state.Entries {
-		usedContent += entry.ContentBytes()
+		usedContent = addBytes(usedContent, entry.ContentBytes())
 	}
 	var added []discoveredEntry
 	contentSkipped := false
@@ -222,16 +204,16 @@ func (a RootAssembler) discoverScopes(ctx context.Context, directories []session
 				state.DiscoveryExhausted = true
 				break
 			}
-			entry, err := a.readScope(ctx, dir, maxContentBytes-usedContent)
+			entry, text, err := a.readScope(ctx, dir, maxContentBytes-usedContent)
 			if state.Entries == nil {
 				state.Entries = make(map[session.InstructionKey]session.InstructionEntry)
 			}
 			state.Entries[key] = entry
-			added = append(added, discoveredEntry{key: key, entry: entry})
+			added = append(added, discoveredEntry{key: key, entry: entry, text: text})
 			if err != nil {
 				return added, false, err
 			}
-			usedContent += entry.ContentBytes()
+			usedContent = addBytes(usedContent, entry.ContentBytes())
 		}
 		if state.DiscoveryExhausted {
 			break
@@ -240,63 +222,49 @@ func (a RootAssembler) discoverScopes(ctx context.Context, directories []session
 	return added, contentSkipped, nil
 }
 
-func (a RootAssembler) readScope(ctx context.Context, dir session.SourcePath, remaining int) (session.InstructionEntry, error) {
+// readScope reads one directory's instruction file, bounding the returned
+// text to remaining bytes; the entry records its accounting but not the text.
+func (a RootAssembler) readScope(ctx context.Context, dir session.SourcePath, remaining int) (session.InstructionEntry, string, error) {
 	found, file, text, err := readInstructionScope(ctx, a.Source, dir)
 	entry := session.InstructionEntry{File: file, Examined: true}
 	if err != nil {
 		entry.Unavailable = true
-		return entry, err
+		return entry, "", err
 	}
 	if !found {
-		return entry, nil
+		return entry, "", nil
 	}
 	text = strings.ToValidUTF8(text, "")
 	if len(text) > remaining {
 		entry.Partial = true
-		text = text[:remaining]
-		for !utf8.ValidString(text) {
-			text = text[:len(text)-1]
-		}
-		if len(text) == 0 {
-			entry.Omitted = true
-		}
+		text = truncateUTF8(text, remaining)
+		entry.Omitted = text == ""
 	}
-	entry.Text = text
 	entry.Bytes = len(text)
-	return entry, nil
+	return entry, text, nil
 }
 
-// renderScope renders one examined entry; ok is false when it has nothing to
-// show.
-func (a RootAssembler) renderScope(key session.InstructionKey, entry session.InstructionEntry) (session.Message, InstructionManifest, bool) {
-	if !entry.Unavailable && !entry.Omitted && entry.Text == "" {
-		return session.Message{}, InstructionManifest{}, false
+// item converts one examined entry to a framed project instruction or notice;
+// ok is false when it has nothing to show.
+func (a RootAssembler) item(d discoveredEntry) (RenderedInstruction, bool) {
+	meta := session.InstructionMeta{InstructionKey: d.key, Provenance: InstructionProvenanceProject}
+	if d.entry.Unavailable {
+		meta.NoticeKind = session.InstructionNoticeUnavailable
+		meta.TrustTier = session.InstructionTrustTierUser
+		return RenderedInstruction{Text: unavailableNotice, Meta: meta}, true
 	}
-	if entry.Unavailable {
-		return session.NewUserMessage(unavailableNotice), InstructionManifest{
-			Kind:       InstructionKind,
-			Provenance: InstructionProvenanceProject,
-			SourceID:   a.SourceID,
-			NoticeKind: session.InstructionNoticeUnavailable,
-		}, true
+	if !d.entry.Omitted && d.text == "" {
+		return RenderedInstruction{}, false
 	}
-	execDir, mapped := scopeExecutionDirectory(a.ExecPrefix, key.Directory)
-	file := ""
-	if mapped && entry.File != "" {
-		file = path.Join(string(execDir), path.Base(string(entry.File)))
+	if _, mapped := scopeExecutionDirectory(a.ExecPrefix, d.key.Directory); mapped && d.entry.File != "" {
+		meta.File = session.ExecPath(path.Join(string(d.key.Scope), path.Base(string(d.entry.File))))
 	}
-	text := renderProjectInstructions(file, string(execDir), entry.Partial, entry.Omitted, entry.Text)
-	row := InstructionManifest{
-		Kind:        InstructionKind,
-		Provenance:  InstructionProvenanceProject,
-		SourceID:    a.SourceID,
-		Directory:   execDir,
-		File:        entry.File,
-		Partial:     entry.Partial,
-		Omitted:     entry.Omitted,
-		HasGuidance: entry.Text != "",
-	}
-	return session.NewUserMessage(text), row, true
+	meta.Bytes, meta.Partial, meta.Omitted = len(d.text), d.entry.Partial, d.entry.Omitted
+	meta.TrustTier = session.InstructionTrustTierProject
+	return RenderedInstruction{
+		Text: renderProjectInstructions(string(meta.File), string(meta.Scope), meta.Partial, meta.Omitted, d.text),
+		Meta: meta,
+	}, true
 }
 
 // scopeExecutionDirectory projects a source-relative directory into the

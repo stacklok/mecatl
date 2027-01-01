@@ -72,6 +72,21 @@ type compactTrackingStore struct {
 	events           []session.Event
 	saveErr          error
 	appendErr        error
+	onLoad           func(*session.Session)
+}
+
+func (s *compactTrackingStore) Load(ctx context.Context, id session.SessionID) (*session.Session, error) {
+	sess, err := s.Store.Load(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	hook := s.onLoad
+	s.mu.Unlock()
+	if hook != nil {
+		hook(sess)
+	}
+	return sess, nil
 }
 
 func (s *compactTrackingStore) Save(ctx context.Context, sess *session.Session) error {
@@ -317,6 +332,187 @@ func TestCompactSessionNoOpAndSaveFailureDoNotAppend(t *testing.T) {
 		reloaded, loadErr := store.Load(context.Background(), sess.ID)
 		if loadErr != nil || len(reloaded.Conversation.Messages) != 1 || reloaded.Conversation.Messages[0].Text != "short" {
 			t.Fatalf("committed snapshot was rolled back: session=%#v err=%v", reloaded, loadErr)
+		}
+	})
+}
+
+var (
+	compactRootKey   = session.InstructionKey{SourceID: "ws", Directory: ".", Scope: "."}
+	compactNestedKey = session.InstructionKey{SourceID: "ws", Directory: "web", Scope: "web"}
+)
+
+// seedFrozenInstructions persists an assembled InitialContext with root and
+// nested discovery entries onto the fixture session.
+func seedFrozenInstructions(t *testing.T, store *compactTrackingStore, sess *session.Session) {
+	t.Helper()
+	sess.RestoreInitialContext(session.InitialContext{
+		Fragments: []session.InitialContextFragment{{Text: "ROOT-V1", Meta: session.InstructionMeta{InstructionKey: compactRootKey}}},
+		Assembled: true,
+	})
+	sess.ReplaceInstructionSnapshot(session.InstructionSnapshot{Entries: map[session.InstructionKey]session.InstructionEntry{
+		compactRootKey:   {Examined: true, Bytes: 7},
+		compactNestedKey: {Examined: true, Bytes: 9},
+	}})
+	if err := store.Store.Save(context.Background(), sess); err != nil {
+		t.Fatalf("seed Save: %v", err)
+	}
+}
+
+// waitNoOpCompactor blocks until its context is canceled, then reports an
+// empty (no-op) candidate with no accounting.
+type waitNoOpCompactor struct{}
+
+func (waitNoOpCompactor) Compact(ctx context.Context, _ *session.Conversation) ([]session.Message, string, session.AuxiliaryUsage, error) {
+	<-ctx.Done()
+	return nil, "", session.AuxiliaryUsage{}, nil
+}
+
+func TestCompactSessionNoOpPersistsInvalidatedInitialContext(t *testing.T) {
+	t.Run("persists without events", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		seedFrozenInstructions(t, store, sess)
+		svc := newCompactService(t, store, serviceCompactCompactor{out: session.CloneMessages(sess.Conversation.Messages)}, true, nil, nil)
+		result, err := svc.CompactSession(context.Background(), sess.ID, owner)
+		if err != nil || result.Changed {
+			t.Fatalf("result=%#v err=%v", result, err)
+		}
+		saves, _, events := store.snapshot()
+		if saves != 1 {
+			t.Fatalf("saves = %d, want 1", saves)
+		}
+		for _, ev := range events {
+			if ev.Type == session.EvCompaction || ev.Type == session.EvCompactionArchive {
+				t.Fatalf("no-op appended %q", ev.Type)
+			}
+		}
+		reloaded, err := store.Load(context.Background(), sess.ID)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if ic := reloaded.InitialContext(); ic.Assembled || len(ic.Fragments) != 1 {
+			t.Fatalf("persisted InitialContext = %+v, want unassembled with fragments retained", ic)
+		}
+		entries := reloaded.InstructionSnapshot().Entries
+		if _, ok := entries[compactRootKey]; ok {
+			t.Fatal("root snapshot entry persisted after no-op compaction")
+		}
+		if _, ok := entries[compactNestedKey]; !ok {
+			t.Fatal("nested snapshot entry dropped by no-op compaction")
+		}
+	})
+
+	t.Run("assembled only without root entry still persists", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		sess.RestoreInitialContext(session.InitialContext{Assembled: true})
+		if err := store.Store.Save(context.Background(), sess); err != nil {
+			t.Fatalf("seed Save: %v", err)
+		}
+		svc := newCompactService(t, store, serviceCompactCompactor{out: session.CloneMessages(sess.Conversation.Messages)}, true, nil, nil)
+		if _, err := svc.CompactSession(context.Background(), sess.ID, owner); err != nil {
+			t.Fatal(err)
+		}
+		if saves, _, events := store.snapshot(); saves != 1 || len(events) != 0 {
+			t.Fatalf("saves=%d events=%d, want 1 and 0", saves, len(events))
+		}
+		reloaded, err := store.Load(context.Background(), sess.ID)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if reloaded.InitialContext().Assembled {
+			t.Fatal("InitialContext.Assembled remained true after reload")
+		}
+	})
+
+	t.Run("root entry only with unassembled context still persists", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		// Simulate a custom non-sessnap store that preserves root entries even
+		// when InitialContext.Assembled is false (sessnap strips them on Load).
+		store.onLoad = func(loaded *session.Session) {
+			loaded.ReplaceInstructionSnapshot(session.InstructionSnapshot{
+				Entries: map[session.InstructionKey]session.InstructionEntry{
+					compactRootKey:   {Examined: true, Bytes: 7},
+					compactNestedKey: {Examined: true, Bytes: 9},
+				},
+			})
+		}
+		svc := newCompactService(t, store, serviceCompactCompactor{out: session.CloneMessages(sess.Conversation.Messages)}, true, nil, nil)
+		if _, err := svc.CompactSession(context.Background(), sess.ID, owner); err != nil {
+			t.Fatal(err)
+		}
+		if saves, _, events := store.snapshot(); saves != 1 || len(events) != 0 {
+			t.Fatalf("saves=%d events=%d, want 1 and 0", saves, len(events))
+		}
+		store.onLoad = nil
+		reloaded, err := store.Load(context.Background(), sess.ID)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		entries := reloaded.InstructionSnapshot().Entries
+		if _, ok := entries[compactRootKey]; ok {
+			t.Fatal("root snapshot entry survived reload")
+		}
+		if _, ok := entries[compactNestedKey]; !ok {
+			t.Fatal("nested snapshot entry lost on reload")
+		}
+	})
+
+	t.Run("already invalidated still persists without events", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		svc := newCompactService(t, store, serviceCompactCompactor{out: session.CloneMessages(sess.Conversation.Messages)}, true, nil, nil)
+		if _, err := svc.CompactSession(context.Background(), sess.ID, owner); err != nil {
+			t.Fatal(err)
+		}
+		if saves, _, events := store.snapshot(); saves != 1 || len(events) != 0 {
+			t.Fatalf("saves=%d events=%d, want 1 and 0", saves, len(events))
+		}
+	})
+
+	t.Run("compactor error without usage does not save", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		seedFrozenInstructions(t, store, sess)
+		compactionErr := errors.New("summary failed")
+		svc := newCompactService(t, store, serviceCompactCompactor{err: compactionErr}, true, nil, nil)
+		if _, err := svc.CompactSession(context.Background(), sess.ID, owner); !errors.Is(err, compactionErr) {
+			t.Fatalf("error = %v, want %v", err, compactionErr)
+		}
+		if saves, _, events := store.snapshot(); saves != 0 || len(events) != 0 {
+			t.Fatalf("saves=%d events=%d, want 0 and 0", saves, len(events))
+		}
+	})
+
+	t.Run("save failure", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		seedFrozenInstructions(t, store, sess)
+		store.saveErr = errors.New("disk full")
+		svc := newCompactService(t, store, serviceCompactCompactor{out: session.CloneMessages(sess.Conversation.Messages)}, true, nil, nil)
+		if _, err := svc.CompactSession(context.Background(), sess.ID, owner); !errors.Is(err, server.ErrInternal) {
+			t.Fatalf("error = %v, want ErrInternal", err)
+		}
+		if _, _, events := store.snapshot(); len(events) != 0 {
+			t.Fatalf("save failure appended %d events", len(events))
+		}
+	})
+
+	t.Run("lease loss prevents save", func(t *testing.T) {
+		store, sess, owner := compactFixture(t, session.StateIdle)
+		seedFrozenInstructions(t, store, sess)
+		lease := &fakeLease{acquireExpiry: time.Now().Add(time.Hour), renewHook: func(port.Lease) (port.Lease, error) {
+			return port.Lease{}, port.ErrLeaseHeld
+		}}
+		eng := agent.NewEngine(agent.Deps{Compactor: waitNoOpCompactor{}, TokenCounter: serviceCompactCounter{}})
+		svc, err := newPlacementTestService(server.Config{
+			Engine: eng, Store: store, EventLog: store,
+			OwnershipEnforced: true, SessionLease: lease, LeaseOwner: "compact-noop-loss", LeaseTTL: time.Hour, LeaseRenewInterval: 5 * time.Millisecond,
+		})
+		if err != nil {
+			t.Fatalf("NewService: %v", err)
+		}
+		t.Cleanup(svc.Close)
+		if _, err := svc.CompactSession(context.Background(), sess.ID, owner); !errors.Is(err, server.ErrSessionLeasedElsewhere) {
+			t.Fatalf("error = %v, want ErrSessionLeasedElsewhere", err)
+		}
+		if saves, _, _ := store.snapshot(); saves != 0 {
+			t.Fatalf("saves after lease loss = %d, want 0", saves)
 		}
 	})
 }

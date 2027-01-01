@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -365,6 +364,8 @@ type Session struct {
 	// ID identifies this session.
 	ID                  SessionID
 	instructionSnapshot InstructionSnapshot
+	// initialContext is the persisted turn-0 instruction prefix.
+	initialContext InitialContext
 	// State is the current lifecycle state.
 	State State
 	// Mode is the permission posture.
@@ -773,44 +774,84 @@ func (s *Session) ReplaceHistory(messages []Message) error {
 	return nil
 }
 
-// RevokeProjectInstructions drops the persisted harness project-instruction
-// messages whose source keepSource rejects (see StripProjectInstructions),
-// clearing Reasoning and ReasoningItemID at or after the first dropped message
-// while preserving earlier turns and ProviderPhase/ToolCall.ItemID, prunes
-// entries of rejected sources from the live instruction snapshot so revoked
-// guidance, unavailable probes, and examined-empty directories cannot linger or
-// consume content budget, and resets VisitedScopes to the root so they cannot
-// block rediscovery. keepSource is memoized per unique sourceID across both
-// conversation messages and snapshot entries. It is the run-start revocation
-// seam, so unlike ReplaceHistory it is legal from idle, running, and awaiting:
-// removing standalone user-role instruction messages never alters
-// tool-call/result pairing, so a parked dangling call stays exactly as parked.
-// It is rejected from terminal and authorizing states, and while a workspace
-// enrollment is pending, but only when there is something to drop.
-func (s *Session) RevokeProjectInstructions(keepSource func(sourceID string) bool) (bool, error) {
-	memoKeep := memoizeKeepSource(keepSource)
-	stripped, changed := stripProjectInstructions(s.Conversation.Messages, memoKeep)
-	if !changed {
-		return false, nil
+// RevokeProjectInstructions is the run-start revocation seam. It drops
+// persisted harness project-instruction messages whose source keepNestedSource
+// rejects (see StripProjectInstructions), InitialContext fragments whose
+// metadata keepInitialFragment rejects, and the discovery entries and
+// ReplaceWinner that keepInitialSource or keepNestedSource reject (see
+// InstructionSnapshot.Prune, which also owns nil-predicate semantics);
+// keepInitialSource and keepNestedSource are memoized per unique sourceID.
+// Reasoning is cleared from the first dropped message, or across prior turns
+// when the initial context changed (initialChanged; see ReplaceInitialContext,
+// which owns the open tool-use exception).
+//
+// Unlike ReplaceHistory it is legal from idle, running, and awaiting: removing
+// standalone user-role instruction messages never alters tool-call/result
+// pairing, so a parked dangling call stays exactly as parked. It is rejected
+// from terminal and authorizing states, and while a workspace enrollment is
+// pending, but only when there is something to drop.
+func (s *Session) RevokeProjectInstructions(
+	keepInitialSource, keepNestedSource func(sourceID string) bool,
+	keepInitialFragment func(InstructionMeta) bool,
+) (changed, initialChanged bool, err error) {
+	snapEmpty := len(s.instructionSnapshot.Entries) == 0 && s.instructionSnapshot.ReplaceWinner == ""
+	if len(s.Conversation.Messages) == 0 && len(s.initialContext.Fragments) == 0 && snapEmpty {
+		return false, false, nil
 	}
+	// With nothing for a predicate to judge, a nil one is equivalent and
+	// avoids allocating its memo.
+	var memoInitial, memoNested func(string) bool
+	if !snapEmpty {
+		memoInitial = memoizeKeepSource(keepInitialSource)
+	}
+	if len(s.Conversation.Messages) > 0 || len(s.instructionSnapshot.Entries) > 0 {
+		memoNested = memoizeKeepSource(keepNestedSource)
+	}
+
+	stripped, messagesChanged := stripProjectInstructions(s.Conversation.Messages, memoNested)
+	fragments, initialChanged := filterInitialContextFragments(s.initialContext.Fragments, keepInitialFragment)
+	prunedSnap := s.instructionSnapshot.Clone()
+	snapChanged, nestedEntryDropped := prunedSnap.Prune(memoInitial, memoNested)
+	if !messagesChanged && !initialChanged && !snapChanged {
+		return false, false, nil
+	}
+
 	if err := s.rejectWhileWorkspaceEnrollmentPending("RevokeProjectInstructions"); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if s.State.IsTerminal() || s.State == StateAuthorizing {
-		return false, fmt.Errorf("%w: RevokeProjectInstructions from %q", ErrIllegalTransition, s.State)
+		return false, false, fmt.Errorf("%w: RevokeProjectInstructions from %q", ErrIllegalTransition, s.State)
+	}
+	if initialChanged {
+		s.initialContext.Fragments = fragments
+		stripped = s.clearInitialContextReasoning(stripped)
 	}
 	s.Conversation.Messages = stripped
-	maps.DeleteFunc(s.instructionSnapshot.Entries, func(key InstructionKey, _ InstructionEntry) bool {
-		return key.SourceID == "" || !memoKeep(key.SourceID)
-	})
-	// A visited scope may sit below a revoked directory, so exact matching
-	// cannot find every entry that blocks rediscovery; keep only root.
-	if _, ok := s.instructionSnapshot.VisitedScopes["."]; ok {
-		s.instructionSnapshot.VisitedScopes = map[ExecPath]struct{}{".": {}}
-	} else {
-		s.instructionSnapshot.VisitedScopes = nil
+	if messagesChanged && !nestedEntryDropped {
+		resetNestedVisitedScopes(&prunedSnap)
 	}
-	return true, nil
+	s.instructionSnapshot = prunedSnap
+	return true, initialChanged, nil
+}
+
+func filterInitialContextFragments(frags []InitialContextFragment, keep func(InstructionMeta) bool) ([]InitialContextFragment, bool) {
+	var out []InitialContextFragment
+	for _, f := range frags {
+		if keep != nil && keep(f.Meta) {
+			out = append(out, f)
+		}
+	}
+	return out, len(out) != len(frags)
+}
+
+// resetNestedVisitedScopes keeps only the root visited scope so dropped nested
+// directories cannot stay blocked from rediscovery.
+func resetNestedVisitedScopes(snap *InstructionSnapshot) {
+	if _, ok := snap.VisitedScopes["."]; ok {
+		snap.VisitedScopes = map[ExecPath]struct{}{".": {}}
+		return
+	}
+	snap.VisitedScopes = nil
 }
 
 // ReplaceHistoryAtBoundary atomically replaces conversation history while no
@@ -1315,13 +1356,19 @@ func (s *Session) Abandon() error {
 
 // Rehome replaces the exact environment identity of an idle delegated session
 // after a fresh child environment has been minted. The live environment used by
-// the caller must carry the same ref.
+// the caller must carry the same ref. Moving to a different environment
+// discards the initial context and discovery state, which describe the old
+// workspace.
 func (s *Session) Rehome(ref EnvironmentRef) error {
 	if s.State != StateIdle {
 		return fmt.Errorf("%w: Rehome from %q", ErrIllegalTransition, s.State)
 	}
 	if !ref.Valid() {
 		return fmt.Errorf("session: Rehome requires a valid environment ref")
+	}
+	if s.EnvironmentRef != ref {
+		s.initialContext = InitialContext{}
+		s.instructionSnapshot = InstructionSnapshot{}
 	}
 	s.EnvironmentRef = ref
 	return nil

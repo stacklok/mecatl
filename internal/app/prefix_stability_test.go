@@ -16,6 +16,8 @@ import (
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/prompt"
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/engine/tool"
+	"github.com/stacklok/mecatl/internal/adapter/memory"
 )
 
 // prefixRequests records every model request across the Builds of one test.
@@ -379,4 +381,92 @@ func TestRequestPrefixIsAppendOnly(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestInitialContextTrustFlipAcrossRestart flips project trust across a cold
+// restart through the real composition. Losing trust strips root AGENTS.md,
+// project-tier rules, and the project-tier SOUL.md from the frozen turn-0
+// context while re-assembling user-tier rules and keeping the memory index;
+// gaining trust re-admits all three in canonical order ahead of the memory
+// index. Either flip clears provider replay state.
+func TestInitialContextTrustFlipAcrossRestart(t *testing.T) {
+	for _, startTrusted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("trusted=%v", startTrusted), func(t *testing.T) {
+			xdg, home := t.TempDir(), t.TempDir()
+			fakeRulesEnv(t, xdg, home)
+			fakeSoulEnv(t, xdg)
+			workspace, storeDir, memoryDir, userModelDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+			prefixWriteTree(t, workspace, map[string]string{"AGENTS.md": "FLIP-ROOT", projectSoulSubpath: "FLIP-PROJECT-SOUL"})
+			writeProjectRule(t, workspace, "project", "# Project rule\nFLIP-PROJECT-RULE")
+			writeUserRule(t, xdg, "user", "# User rule\nFLIP-USER-RULE")
+			mem, err := memory.New(memoryDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mem.Remember(t.Context(), tool.MemoryEntry{Key: "flip-memory-key", Value: "remembered"}, tool.MemoryCurrent{}); err != nil {
+				t.Fatal(err)
+			}
+			rec := &prefixRequests{}
+			build := func(trusted bool, turn mockllm.Turn) *Built {
+				t.Helper()
+				built, err := buildIsolated(t, t.Context(), Config{Workspace: workspace, StoreDir: storeDir, MemoryDir: memoryDir, UserModelDir: userModelDir, TrustProject: trusted,
+					UseMock: true, Headless: true, NoShell: true, AllowAllTools: true, GuardrailsDisabled: true, MockProvider: rec.provider(turn)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return built
+			}
+			project := []string{"FLIP-ROOT", "FLIP-PROJECT-RULE", "FLIP-PROJECT-SOUL"}
+			assertPrefix := func(req port.LLMRequest, trusted bool) {
+				t.Helper()
+				// Canonical order: root AGENTS.md, rules, soul, memory index.
+				want, rules := []string{"FLIP-USER-RULE", "flip-memory-key"}, 0
+				if trusted {
+					want, rules = []string{"FLIP-ROOT", "FLIP-PROJECT-RULE", "FLIP-PROJECT-SOUL", "flip-memory-key"}, 1
+				}
+				for i, marker := range want {
+					if got := prefixIndices(req, marker); len(got) != 1 || got[0] != i {
+						t.Fatalf("trusted=%v: %s at %v, want turn-0 fragment %d: %+v", trusted, marker, got, i, req.Messages)
+					}
+				}
+				if !strings.Contains(req.Messages[rules].Text, "FLIP-USER-RULE") {
+					t.Fatalf("trusted=%v: user-tier rule not assembled with the rules fragment", trusted)
+				}
+				if !trusted {
+					for _, marker := range project {
+						if got := prefixIndices(req, marker); len(got) != 0 {
+							t.Fatalf("untrusted request carries project-tier %s at %v", marker, got)
+						}
+					}
+				}
+			}
+
+			first := build(startTrusted, mockllm.ChunksTurn(mockllm.ReasoningItemChunk("provider-thinking"), mockllm.TextChunk("done1"), mockllm.DoneChunk(session.StopEndTurn)))
+			id := harnessCreate(t, first, t.Context())
+			prefixRunOK(t, first, id, "one")
+			first.Close()
+
+			second := build(!startTrusted, mockllm.TextTurn("done2"))
+			defer second.Close()
+			prefixRunOK(t, second, id, "two")
+			requests := rec.all()
+			if len(requests) != 2 {
+				t.Fatalf("requests = %d, want 2", len(requests))
+			}
+			assertPrefix(requests[0], startTrusted)
+			assertPrefix(requests[1], !startTrusted)
+			sess, err := second.Service.LoadSession(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ic := sess.InitialContext(); !ic.Assembled || ic.ProjectAdmitted == startTrusted {
+				t.Fatalf("flipped InitialContext not re-frozen under current admission: %+v", ic)
+			}
+			for _, m := range sess.Conversation.Messages {
+				if m.Reasoning != "" || m.ReasoningItemID != "" {
+					t.Fatal("trust flip kept provider replay state")
+				}
+			}
+		})
+	}
 }

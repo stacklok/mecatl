@@ -38,31 +38,40 @@ type SoulSource interface {
 type SoulAssembler struct {
 	// Src is the soul source; nil makes the assembler a no-op (soul disabled).
 	Src SoulSource
+	// TrustTier is the trust decision that admitted this soul (project for a
+	// workspace SOUL.md, user for user or driver souls); see
+	// session.InstructionTrustTierUnknown for the fail-closed zero value.
+	TrustTier session.InstructionTrustTier
 }
 
 // Compile-time assertion that SoulAssembler satisfies the interface.
-var _ InstructionAssembler = SoulAssembler{}
+var (
+	_ InstructionAssembler = SoulAssembler{}
+	_ InstructionAdmitter  = SoulAssembler{}
+)
 
-// Assemble renders the soul body into one user-role message.
-func (a SoulAssembler) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []InstructionManifest, error) {
-	messages := a.assembleSoul(ctx)
-	return messages, manifestFor(messages, InstructionProvenanceSoul), nil
+// AdmitsInstruction claims source-less soul guidance matching this assembler's
+// TrustTier when a SoulSource is configured.
+func (a SoulAssembler) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return a.Src != nil && claimsSourceLess(meta, InstructionProvenanceSoul, a.TrustTier)
 }
 
-func (a SoulAssembler) assembleSoul(ctx context.Context) []session.Message {
+// AssembleInitial renders the soul body into one instruction under the soul
+// fence; the project-instruction budget does not apply.
+func (a SoulAssembler) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]RenderedInstruction, error) {
 	if a.Src == nil {
-		return nil
+		return nil, nil
 	}
 	body, err := a.Src.Load(ctx)
 	if err != nil {
 		// Best-effort context: never fail a run on a soul fault.
-		return nil
+		return nil, nil
 	}
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return nil
+		return nil, nil
 	}
-	return []session.Message{session.NewUserMessage(renderSoul(body))}
+	return []RenderedInstruction{{Meta: session.InstructionMeta{Provenance: InstructionProvenanceSoul, TrustTier: a.TrustTier}, Text: renderSoul(body)}}, nil
 }
 
 // Data fence for the soul body. The body is the OPERATOR'S persona — DATA that

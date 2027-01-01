@@ -22,23 +22,25 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 	}
 	a := prompt.RootAssembler{Source: ws, SourceID: "binding@revision", ExecPrefix: "website"}
 	state := &session.InstructionSnapshot{}
-	messages, rows, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{".", "sub"}, state, 65536)
+	messages, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{".", "sub"}, state, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 3 || len(rows) != 3 {
-		t.Fatalf("messages=%v rows=%v", messages, rows)
+	if len(messages) != 3 {
+		t.Fatalf("messages=%v", messages)
 	}
 	for i, want := range []string{"root-only=keep; mode=old", "website-only=keep; mode=middle", "mode=new"} {
-		if !strings.Contains(messages[i].Text, want) || messages[i].Role != session.RoleUser || rows[i].SourceID != "binding@revision" || !rows[i].HasGuidance {
-			t.Fatalf("row %d: %v %v", i, messages[i], rows[i])
+		if !strings.Contains(messages[i].Text, want) || messages[i].Meta.SourceID != "binding@revision" || !messages[i].HasGuidance() {
+			t.Fatalf("row %d: %+v", i, messages[i])
 		}
 	}
-	if rows[0].Directory != "." || rows[0].File != "AGENTS.md" || rows[1].Directory != "." || rows[1].File != "website/CLAUDE.md" || rows[2].Directory != "sub" || rows[2].File != "website/sub/AGENTS.md" {
-		t.Fatalf("ancestor-to-nearest conflict order and provenance: %v", rows)
+	rows := []session.InstructionMeta{messages[0].Meta, messages[1].Meta, messages[2].Meta}
+	if rows[0].Directory != "." || rows[0].Scope != "." || rows[0].File != "" || rows[1].Directory != "website" || rows[1].Scope != "." || rows[1].File != "CLAUDE.md" ||
+		rows[2].Directory != "website/sub" || rows[2].Scope != "sub" || rows[2].File != "sub/AGENTS.md" {
+		t.Fatalf("ancestor-to-nearest conflict order and provenance: %+v", rows)
 	}
 	fault := &faultingHierarchyWorkspace{Workspace: ws}
-	_, _, err = assembleAndDiscover(t.Context(), prompt.RootAssembler{Source: fault, SourceID: "fault", ExecPrefix: "."}, []session.ExecPath{"nested"}, &session.InstructionSnapshot{}, 65536)
+	_, err = assembleAndDiscover(t.Context(), prompt.RootAssembler{Source: fault, SourceID: "fault", ExecPrefix: "."}, []session.ExecPath{"nested"}, &session.InstructionSnapshot{}, 65536)
 	if !errors.Is(err, context.DeadlineExceeded) || fault.readClaude {
 		t.Fatalf("fault=%v fallback=%v", err, fault.readClaude)
 	}
@@ -48,26 +50,26 @@ func TestAgentsHierarchyFallbackCompatibility(t *testing.T) {
 	if err := missing.Write(t.Context(), "CLAUDE.md", []byte("root fallback")); err != nil {
 		t.Fatal(err)
 	}
-	msgs, fallbackRows, err := (prompt.RootAssembler{Source: missing, SourceID: "missing@1", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
-	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Text, "root fallback") || fallbackRows[0].File != "CLAUDE.md" {
-		t.Fatalf("missing AGENTS fallback: msgs=%v rows=%v err=%v", msgs, fallbackRows, err)
+	msgs, err := prompt.AssembleInitial(t.Context(), prompt.RootAssembler{Source: missing, SourceID: "missing@1", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
+	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Text, "root fallback") || msgs[0].Meta.File != "CLAUDE.md" {
+		t.Fatalf("missing AGENTS fallback: msgs=%v err=%v", msgs, err)
 	}
 	cached := &session.InstructionSnapshot{}
 	faultSource := prompt.RootAssembler{Source: fault, SourceID: "fault@1", ExecPrefix: "."}
-	delivered, deliveredRows, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
+	delivered, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
 	nestedKey := session.InstructionKey{SourceID: "fault@1", Directory: "nested", Scope: "nested"}
 	if !errors.Is(err, context.DeadlineExceeded) || len(cached.Entries) != 2 || !cached.Entries[nestedKey].Unavailable {
 		t.Fatalf("unavailable scope not recorded: %+v err=%v", cached, err)
 	}
 	// The unavailable notice is delivered once, with the error, as persisted
 	// metadata.
-	if len(delivered) != 2 || len(deliveredRows) != 2 || !deliveredRows[0].HasGuidance || deliveredRows[1].HasGuidance || delivered[1].Text != "Project instructions: selected guidance unavailable; ordinary tools remain available." ||
-		delivered[1].Instruction == nil || !delivered[1].Instruction.IsNotice() || delivered[1].Instruction.Scope != "nested" || delivered[1].UserPromptProvenance != session.UserPromptProvenanceHarness {
-		t.Fatalf("unavailable notice: messages=%+v rows=%v", delivered, deliveredRows)
+	if len(delivered) != 2 || !delivered[0].HasGuidance() || delivered[1].HasGuidance() || delivered[1].Text != "Project instructions: selected guidance unavailable; ordinary tools remain available." ||
+		!delivered[1].Meta.IsNotice() || delivered[1].Meta.Scope != "nested" || delivered[1].Message().UserPromptProvenance != session.UserPromptProvenanceHarness {
+		t.Fatalf("unavailable notice: messages=%+v", delivered)
 	}
 	fault.readClaude = false
-	retained, rows, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
-	if err != nil || fault.readClaude || len(cached.Entries) != 2 || len(retained) != 1 || len(rows) != 1 || !rows[0].HasGuidance {
+	retained, err := assembleAndDiscover(t.Context(), faultSource, []session.ExecPath{"nested"}, cached, 65536)
+	if err != nil || fault.readClaude || len(cached.Entries) != 2 || len(retained) != 1 || !retained[0].HasGuidance() {
 		t.Fatalf("examined fault reread, fell back, or was redelivered: %+v messages=%v err=%v", cached, retained, err)
 	}
 }
@@ -87,7 +89,7 @@ func (w *cancelAfterMissingWorkspace) Read(_ context.Context, _ string) ([]byte,
 func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	cancelSource := &cancelAfterMissingWorkspace{Workspace: memfs.NewWorkspace("/cancel"), cancel: cancel}
-	_, _, cancelErr := (prompt.RootAssembler{Source: cancelSource, SourceID: "cancel@1", ExecPrefix: "."}).Assemble(cancelCtx, &session.InstructionSnapshot{}, 256)
+	_, cancelErr := prompt.AssembleInitial(cancelCtx, prompt.RootAssembler{Source: cancelSource, SourceID: "cancel@1", ExecPrefix: "."}, &session.InstructionSnapshot{}, 256)
 	if !errors.Is(cancelErr, context.Canceled) || cancelSource.reads != 1 {
 		t.Fatalf("candidate cancellation: reads=%d err=%v", cancelSource.reads, cancelErr)
 	}
@@ -99,7 +101,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	}
 	state := &session.InstructionSnapshot{}
 	a := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "remote@1", ExecPrefix: "."})
-	_, _, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{".", "a/b", "z/deep"}, state, 256)
+	_, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{".", "a/b", "z/deep"}, state, 256)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,26 +109,30 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	if first > 2*5 || first == 0 {
 		t.Fatalf("new-pair reads=%d", first)
 	}
-	_, _, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{".", "a/b", "z/deep"}, state, 256)
-	if err != nil || ws.reads != first {
+	// Turn-0 entries carry no text, so a repeated Assemble re-reads only the
+	// root AGENTS.md; nested scopes and negative probes stay cached.
+	_, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{".", "a/b", "z/deep"}, state, 256)
+	if err != nil || ws.reads != first+1 {
 		t.Fatalf("cached reads=%d first=%d error=%v", ws.reads, first, err)
 	}
 	if len(state.VisitedScopes) != 3 || len(state.Entries) != 5 {
 		t.Fatalf("state=%+v", state)
 	}
 	limited := &session.InstructionSnapshot{}
-	_, _, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{".", session.ExecPath(strings.TrimSuffix(strings.Repeat("deep/", 100), "/"))}, limited, 64)
+	_, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{".", session.ExecPath(strings.TrimSuffix(strings.Repeat("deep/", 100), "/"))}, limited, 64)
 	if err != nil || !limited.DiscoveryExhausted {
 		t.Fatalf("metadata bound state=%+v err=%v", limited, err)
 	}
+	// Metadata exhaustion stops nested discovery but never the root re-read.
 	before := ws.reads
-	_, _, err = assembleAndDiscover(t.Context(), a, []session.ExecPath{"new"}, limited, 64)
-	if err != nil || ws.reads != before {
-		t.Fatalf("exhausted reads=%d before=%d err=%v", ws.reads, before, err)
+	rendered, err := assembleAndDiscover(t.Context(), a, []session.ExecPath{"new"}, limited, 64)
+	if err != nil || ws.reads != before+1 || !limited.DiscoveryExhausted || len(rendered) == 0 || !strings.Contains(rendered[0].Text, "root") {
+		t.Fatalf("exhausted reads=%d before=%d rendered=%v err=%v", ws.reads, before, rendered, err)
 	}
+	before = ws.reads
 	probeLimited := &countedHierarchyWorkspace{Workspace: memfs.NewWorkspace("/probe-limited")}
 	probeState := &session.InstructionSnapshot{}
-	_, _, err = assembleAndDiscover(t.Context(), prompt.RootAssembler{Source: probeLimited, SourceID: "budget@1", ExecPrefix: "."}, []session.ExecPath{".", "a"}, probeState, 32)
+	_, err = assembleAndDiscover(t.Context(), prompt.RootAssembler{Source: probeLimited, SourceID: "budget@1", ExecPrefix: "."}, []session.ExecPath{".", "a"}, probeState, 32)
 	if err != nil || !probeState.DiscoveryExhausted || len(probeState.Entries) != 1 || probeLimited.reads != 2 {
 		t.Fatalf("scope reservation failed before candidate: reads=%d state=%+v err=%v", probeLimited.reads, probeState, err)
 	}
@@ -135,19 +141,19 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 		prompt.RootAssembler{Source: probeLimited, SourceID: "budget@1", ExecPrefix: "."},
 		prompt.RootAssembler{Source: probeLimited, SourceID: "budget@2", ExecPrefix: "."},
 	)
-	shortMessages, shortRows, err := assembleAndDiscover(t.Context(), many, []session.ExecPath{".", "a"}, shortState, 32)
+	shortMessages, err := assembleAndDiscover(t.Context(), many, []session.ExecPath{".", "a"}, shortState, 32)
 	notices := 0
-	for _, row := range shortRows {
-		if !row.HasGuidance {
+	for _, row := range shortMessages {
+		if !row.HasGuidance() {
 			notices++
 		}
 	}
-	if err != nil || notices != 1 || len(shortMessages) != len(shortRows) {
-		t.Fatalf("metadata-full notice must be global: notices=%d messages=%v rows=%v err=%v", notices, shortMessages, shortRows, err)
+	if err != nil || notices != 1 {
+		t.Fatalf("metadata-full notice must be global: notices=%d messages=%v err=%v", notices, shortMessages, err)
 	}
 	canceled, stop := context.WithCancel(t.Context())
 	stop()
-	_, _, err = assembleAndDiscover(canceled, a, []session.ExecPath{"unseen"}, &session.InstructionSnapshot{}, 256)
+	_, err = assembleAndDiscover(canceled, a, []session.ExecPath{"unseen"}, &session.InstructionSnapshot{}, 256)
 	if !errors.Is(err, context.Canceled) || ws.reads != before {
 		t.Fatalf("cancellation read=%d err=%v", ws.reads, err)
 	}
@@ -163,7 +169,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	}
 	both := prompt.NewMultiAssembler(prompt.RootAssembler{Source: ws, SourceID: "remote@1", ExecPrefix: "."}, prompt.RootAssembler{Source: other, SourceID: "other@1", ExecPrefix: "."})
 	multiState := &session.InstructionSnapshot{}
-	_, _, err = assembleAndDiscover(t.Context(), both, []session.ExecPath{"a/b", "z/deep/branch/leaf"}, multiState, 1024)
+	_, err = assembleAndDiscover(t.Context(), both, []session.ExecPath{"a/b", "z/deep/branch/leaf"}, multiState, 1024)
 	if err != nil || len(multiState.Entries) != 14 || ws.reads-before > 14 || other.reads > 14 {
 		t.Fatalf("multi-source cost: entries=%d calls=%d,%d err=%v", len(multiState.Entries), ws.reads-before, other.reads, err)
 	}
@@ -179,7 +185,7 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	for _, source := range []*countedHierarchyWorkspace{ws, other} {
 		source.reads = 0
 	}
-	_, _, err = assembleAndDiscover(t.Context(), both, []session.ExecPath{"a/b", "z/deep/branch/leaf"}, multiState, 1024)
+	_, err = prompt.DiscoverScopes(t.Context(), both, []session.ExecPath{"a/b", "z/deep/branch/leaf"}, multiState, 1024)
 	if err != nil || ws.reads+other.reads != 0 {
 		t.Fatalf("shared ancestor reread: calls=%d,%d err=%v", ws.reads, other.reads, err)
 	}
@@ -190,40 +196,40 @@ func TestAgentsHierarchyDiscoveryCosts(t *testing.T) {
 	if err := ws.Write(t.Context(), "z/deep/AGENTS.md", []byte("late")); err != nil {
 		t.Fatal(err)
 	}
-	_, rows, err := assembleAndDiscover(t.Context(), both, []session.ExecPath{"z/deep"}, multiState, 1024)
+	rows, err := prompt.DiscoverScopes(t.Context(), both, []session.ExecPath{"z/deep"}, multiState, 1024)
 	if err != nil || ws.reads+other.reads != 0 {
 		t.Fatalf("examined absence reread: calls=%d,%d err=%v", ws.reads, other.reads, err)
 	}
 	for _, row := range rows {
-		if strings.Contains(string(row.File), "z/deep/AGENTS.md") {
+		if strings.Contains(string(row.Meta.File), "z/deep/AGENTS.md") {
 			t.Fatalf("late file entered snapshot: %+v", row)
 		}
 	}
 	revised := prompt.RootAssembler{Source: ws, SourceID: "remote@2", ExecPrefix: "."}
-	revisedMessages, revisedRows, err := assembleAndDiscover(t.Context(), revised, []session.ExecPath{"z/deep"}, multiState, 1024)
+	revisedMessages, err := assembleAndDiscover(t.Context(), revised, []session.ExecPath{"z/deep"}, multiState, 1024)
 	if err != nil || ws.reads == 0 {
 		t.Fatalf("changed binding revision did not discover: reads=%d err=%v", ws.reads, err)
 	}
 	foundLate := false
-	for i, row := range revisedRows {
-		foundLate = foundLate || row.SourceID == "remote@2" && row.File == "z/deep/AGENTS.md" && strings.Contains(revisedMessages[i].Text, "late")
+	for _, row := range revisedMessages {
+		foundLate = foundLate || row.Meta.SourceID == "remote@2" && row.Meta.File == "z/deep/AGENTS.md" && strings.Contains(row.Text, "late")
 	}
 	if !foundLate {
-		t.Fatalf("new binding revision reused old absence: %v", revisedRows)
+		t.Fatalf("new binding revision reused old absence: %v", revisedMessages)
 	}
 	full := &countedHierarchyWorkspace{Workspace: memfs.NewWorkspace("/full")}
 	if err := full.Write(t.Context(), "AGENTS.md", []byte(strings.Repeat("x", 128))); err != nil {
 		t.Fatal(err)
 	}
 	next := &countedHierarchyWorkspace{Workspace: memfs.NewWorkspace("/next")}
-	fullMessages, fullRows, err := assembleAndDiscover(t.Context(), prompt.NewMultiAssembler(
+	fullMessages, err := assembleAndDiscover(t.Context(), prompt.NewMultiAssembler(
 		prompt.RootAssembler{Source: full, SourceID: "full@1", ExecPrefix: "."},
 		prompt.RootAssembler{Source: next, SourceID: "next@1", ExecPrefix: "."},
 	), []session.ExecPath{".", "deep/new"}, &session.InstructionSnapshot{}, 128)
 	if err != nil || next.reads != 0 || full.reads != 1 {
 		t.Fatalf("content exhaustion: reads=%d,%d err=%v", full.reads, next.reads, err)
 	}
-	if len(fullRows) < 2 || fullRows[len(fullRows)-1].HasGuidance || !strings.Contains(fullMessages[len(fullMessages)-1].Text, "content") {
-		t.Fatalf("content exhaustion not disclosed: %v %v", fullMessages, fullRows)
+	if len(fullMessages) < 2 || fullMessages[len(fullMessages)-1].HasGuidance() || !strings.Contains(fullMessages[len(fullMessages)-1].Text, "content") {
+		t.Fatalf("content exhaustion not disclosed: %v", fullMessages)
 	}
 }

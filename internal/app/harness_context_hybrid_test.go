@@ -29,16 +29,16 @@ type harnessFileInstructions struct {
 	file   string
 }
 
-func (s harnessFileInstructions) Assemble(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (s harnessFileInstructions) AssembleInitial(ctx context.Context, _ *session.InstructionSnapshot, _ int) ([]prompt.RenderedInstruction, error) {
 	data, err := s.source.Read(ctx, s.file)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	body := strings.TrimSpace(string(data))
 	if body == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
-	return []session.Message{session.NewUserMessage(body)}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, HasGuidance: true}}, nil
+	return []prompt.RenderedInstruction{{Text: body}}, nil
 }
 
 func harnessHybridConfig(t *testing.T, includeRepository bool, instructionMode string) (Config, string) {

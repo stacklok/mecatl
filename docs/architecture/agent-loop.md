@@ -166,9 +166,11 @@ The optional `prompt.OperatorProfileSource`, wired by composition to the user-mo
 store, is reread before every request and rendered as a bounded JSONL block fenced as
 data. A failed read warns once and reuses the run's last good snapshot; profile text
 is never persisted into the conversation. Starting-folder project instructions, rules,
-the soul file, and the memory index are ephemeral user-role fragments placed ahead of
-the persisted conversation in each request and are not written to session storage.
-Nested project instructions discovered mid-run by structured file tools are instead
+the soul file, and the memory index are persisted with the session as frozen
+`Session.InitialContext` fragments (outside `Session.Conversation` and transcripts)
+and placed ahead of the conversation on each request. They remain frozen across
+turns, reopen, and cold restarts until revoked by a trust or source change or
+reloaded by compaction. Nested project instructions discovered mid-run by structured file tools are instead
 appended to `Session.Conversation` as harness user messages (carrying `InstructionMeta`)
 so the prompt prefix stays append-only across turns, restarts, and compactions; they
 are stripped if project admission is revoked. A host

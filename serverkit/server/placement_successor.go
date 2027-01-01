@@ -221,11 +221,6 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 	if err := s.admitStoredMode(source); err != nil {
 		return "", saved, err
 	}
-	if copyHistory {
-		if err := s.attachLiveInstructions(source, false); err != nil {
-			return "", saved, err
-		}
-	}
 	var destinationID session.SessionID
 	// preOpened is the broker session this call opened, so this call closes;
 	// a preset's is the caller's.
@@ -354,34 +349,10 @@ func (s *Service) createPlacedSuccessorLocked(ctx context.Context, req ForkSucce
 			return "", saved, err
 		}
 	}
-	// A same-placement fork starts with the source's live examined guidance, not
-	// the store's history. A new placement (or process with no cached source)
-	// discovers independently on its first run.
+	// Instruction state follows inheritInstructionState.
 	var inheritedSource session.SessionID
-	if copyHistory && source.EnvironmentRef == created.EnvironmentRef {
-		snap := source.InstructionSnapshot()
-		if len(snap.Entries) > 0 || len(snap.VisitedScopes) > 0 || snap.DiscoveryExhausted {
-			s.mu.Lock()
-			if s.draining.Load() {
-				s.mu.Unlock()
-				return "", saved, ErrUnavailable
-			}
-			if len(s.instructionSnapshots) >= s.cfg.MaxSessionEngines {
-				s.mu.Unlock()
-				return "", saved, fmt.Errorf("%w: live instruction capacity %d", ErrTooManySessionEngines, s.cfg.MaxSessionEngines)
-			}
-			created.ReplaceInstructionSnapshot(snap)
-			inheritedSource = source.ID
-			s.instructionSnapshots[created.ID] = liveInstructionSnapshot{incarnation: created.Incarnation(), snapshot: created.InstructionSnapshot()}
-			s.mu.Unlock()
-			defer func() {
-				if !publishedPlacement {
-					s.mu.Lock()
-					delete(s.instructionSnapshots, created.ID)
-					s.mu.Unlock()
-				}
-			}()
-		}
+	if copyHistory && inheritInstructionState(created, source) {
+		inheritedSource = source.ID
 	}
 	profile := profileForSession(created)
 	// An agent-bound successor (ADR 0353) gets an MCPBroker incarnation only

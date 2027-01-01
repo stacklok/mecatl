@@ -395,23 +395,44 @@ test("Chromium cancels steers when advertised and reattaches", async ({ browserH
       try {
         const cancelSession = await client.sessions.create({});
         const cancelledRun = await cancelSession.run("cancel the owned Chromium run");
-        await cancelledRun.cancel();
-        const cancelled = await cancelledRun.result();
+        let cancelledStopReason = "";
+        let cancelSent = false;
+        for await (const event of cancelledRun) {
+          if (event.kind === "turn.start" && !cancelSent) {
+            cancelSent = true;
+            await cancelledRun.cancel();
+          }
+          if (event.kind === "result") {
+            cancelledStopReason = event.payload.stop;
+          }
+        }
+        const cancelled = { runId: cancelledRun.id, stopReason: cancelledStopReason };
         await cancelSession.delete();
 
         const steerSession = await client.sessions.create({});
         const steeredRun = await steerSession.run("exercise strict browser steer");
-        await steeredRun.steer("keep this instruction on the advertised run only");
         let steer:
           | { kind: "supported"; runId: string; stopReason: string }
-          | { code: string; feature: string; kind: "unsupported"; runId: string };
+          | { code: string; feature: string; kind: "unsupported"; runId: string } = {
+          kind: "supported",
+          runId: steeredRun.id,
+          stopReason: "",
+        };
+        let steerSent = false;
         try {
-          const result = await steeredRun.result();
-          steer = {
-            kind: "supported",
-            runId: result.runId,
-            stopReason: result.stopReason,
-          };
+          for await (const event of steeredRun) {
+            if (event.kind === "turn.start" && !steerSent) {
+              steerSent = true;
+              await steeredRun.steer("keep this instruction on the advertised run only");
+            }
+            if (event.kind === "result") {
+              steer = {
+                kind: "supported",
+                runId: steeredRun.id,
+                stopReason: event.payload.stop,
+              };
+            }
+          }
         } catch (error) {
           if (!(error instanceof sdk.UnsupportedFeatureError)) throw error;
           steer = {

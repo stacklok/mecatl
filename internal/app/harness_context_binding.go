@@ -225,12 +225,12 @@ func replaceHarnessInstructions(base prompt.InstructionAssembler, cfg Config) pr
 			case policyInstructionAssembler, prompt.RootAssembler, *prompt.RootAssembler:
 				children = append(children, cfg.harnessInstructions)
 			case prompt.RulesAssembler, *prompt.RulesAssembler:
-				children = append(children, prompt.RulesAssembler{Src: cfg.harnessRules})
+				children = append(children, prompt.RulesAssembler{Src: cfg.harnessRules, TrustTier: rulesTrustTier(cfg)})
 			default:
 				children = append(children, child)
 			}
 		}
 		return prompt.NewMultiAssembler(children...)
 	}
-	return prompt.NewMultiAssembler(cfg.harnessInstructions, prompt.RulesAssembler{Src: cfg.harnessRules})
+	return prompt.NewMultiAssembler(cfg.harnessInstructions, prompt.RulesAssembler{Src: cfg.harnessRules, TrustTier: rulesTrustTier(cfg)})
 }

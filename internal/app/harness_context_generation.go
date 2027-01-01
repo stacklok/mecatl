@@ -85,34 +85,34 @@ func (g generationInstructions) BindRun() prompt.InstructionAssembler {
 	return g
 }
 
-// AdmitPersistedInstruction fails closed on a retired generation; otherwise it
-// admits metadata of a currently selected root.
-func (g generationInstructions) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+// AdmitsInstruction fails closed on a retired generation; otherwise it admits
+// metadata of a currently selected root.
+func (g generationInstructions) AdmitsInstruction(meta session.InstructionMeta) bool {
 	release, err := g.borrow()
 	if err != nil {
 		return false
 	}
 	defer release()
 	bound, _ := bindInstructionRoots(g.source)
-	return prompt.AdmitPersistedInstruction(bound, meta)
+	return prompt.AdmitInstructionSource(bound, meta)
 }
 
-func (g generationInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (g generationInstructions) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer release()
-	return prompt.AssembleWithManifest(ctx, g.bind(state), state, maxContentBytes)
+	return prompt.AssembleInitial(ctx, g.bind(state), state, maxContentBytes)
 }
 
-func (g generationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (g generationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer release()
-	return prompt.DiscoverScopesWithManifest(ctx, g.bind(state), directories, state, maxContentBytes)
+	return prompt.DiscoverScopes(ctx, g.bind(state), directories, state, maxContentBytes)
 }
 
 // bind returns the generation-bound source and restricts state to entries of
@@ -134,7 +134,9 @@ func (g generationInstructions) bind(state *session.InstructionSnapshot) prompt.
 // ExecPrefix) tuple so neither session IDs nor backend paths enter the logical
 // manifest or model-facing scope metadata. Hashing only the source identity
 // keeps SourceID stable across same-session close/resume, cold restarts, and
-// multi-generation forks while distinguishing changed or replaced sources.
+// multi-generation forks while distinguishing changed or replaced sources. The
+// hash is prefixed with the registration ID ("root" when unregistered) so the
+// SourceID stays readable.
 func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAssembler, map[string]bool) {
 	selected := make(map[string]bool)
 	var bind func(prompt.InstructionAssembler, HarnessSourceID) prompt.InstructionAssembler
@@ -143,7 +145,11 @@ func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAsse
 		case prompt.RootAssembler:
 			if v.Source != nil && v.SourceID != "" {
 				digest := sha256.Sum256([]byte(string(registration) + "\x00" + v.SourceID + "\x00" + string(v.ExecPrefix)))
-				v.SourceID = "binding:" + hex.EncodeToString(digest[:16])
+				prefix := string(registration)
+				if prefix == "" {
+					prefix = "root"
+				}
+				v.SourceID = prefix + ":" + hex.EncodeToString(digest[:16])
 				selected[v.SourceID] = true
 			}
 			return v
@@ -162,6 +168,7 @@ func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAsse
 				return bind(*v, registration)
 			}
 		case fixedInstructionAssembler:
+			selected[v.itemSourceID()] = true
 			v.inner = bind(v.inner, v.id)
 			return v
 		case policyInstructionAssembler:
@@ -179,28 +186,28 @@ func bindInstructionRoots(a prompt.InstructionAssembler) (prompt.InstructionAsse
 
 type childUnmappedInstructions struct{ source prompt.InstructionAssembler }
 
-// TargetScoped is false: an unmapped child never discovers or admits nested
-// guidance.
-func (childUnmappedInstructions) TargetScoped() bool { return false }
-
 func (g childUnmappedInstructions) BindRun() prompt.InstructionAssembler {
 	return childUnmappedInstructions{source: prompt.BindRun(g.source)}
 }
 
-func (childUnmappedInstructions) AdmitPersistedInstruction(session.InstructionMeta) bool {
-	return false
+// AdmitsInstruction admits only the source's root (".") guidance, which an
+// unmapped child keeps; nested scopes are never admitted.
+func (g childUnmappedInstructions) AdmitsInstruction(meta session.InstructionMeta) bool {
+	return meta.Scope == "." && prompt.AdmitInstructionSource(g.source, meta)
 }
 
-func (g childUnmappedInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (g childUnmappedInstructions) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	// Retain examined source-relative ancestors, but do not project paths
 	// visited only by the parent into an unmapped child workspace.
 	if state != nil {
 		state.VisitedScopes = map[session.ExecPath]struct{}{".": {}}
 	}
-	messages, rows, err := prompt.AssembleWithManifest(ctx, g.source, state, maxContentBytes)
-	messages = append(messages, session.NewUserMessage("Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available."))
-	rows = append(rows, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeUnmapped})
-	return messages, rows, err
+	items, err := prompt.AssembleInitial(ctx, g.source, state, maxContentBytes)
+	items = append(items, prompt.RenderedInstruction{
+		Text: "Project instructions: child workspace scope mapping unavailable; nested guidance is not automatically loaded. Selected root guidance remains available; ordinary tools remain available.",
+		Meta: session.InstructionMeta{NoticeKind: session.InstructionNoticeUnmapped, Provenance: prompt.InstructionProvenanceProject, TrustTier: session.InstructionTrustTierUser},
+	})
+	return items, err
 }
 
 // childGenerationInstructions keeps the admitted parent's source generation
@@ -213,19 +220,19 @@ func (g childGenerationInstructions) BindRun() prompt.InstructionAssembler {
 	return childGenerationInstructions{generationInstructions: g.generationInstructions.BindRun().(generationInstructions)}
 }
 
-func (g childGenerationInstructions) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (g childGenerationInstructions) AssembleInitial(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	context.AfterFunc(ctx, release)
-	return g.generationInstructions.Assemble(ctx, state, maxContentBytes)
+	return g.generationInstructions.AssembleInitial(ctx, state, maxContentBytes)
 }
 
-func (g childGenerationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (g childGenerationInstructions) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]prompt.RenderedInstruction, error) {
 	release, err := g.borrow()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	context.AfterFunc(ctx, release)
 	return g.generationInstructions.DiscoverScopes(ctx, directories, state, maxContentBytes)

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,16 +82,12 @@ func TestHarnessContext_ProjectInstructionsSessionRetention(t *testing.T) {
 		}
 	}
 	a := policyInstructionAssembler{mode: harnessModeCombine, sources: []prompt.InstructionAssembler{fixedInstructionAssembler{inner: prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}}}
-	plain, _, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+	rendered, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifested, rows, err := prompt.AssembleWithManifest(t.Context(), a, &session.InstructionSnapshot{}, 65536)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(plain, manifested) || len(rows) != 1 || rows[0].Kind != prompt.InstructionKind || rows[0].Provenance != prompt.InstructionProvenanceProject {
-		t.Fatalf("manifest provenance/message drift: %v", rows)
+	if len(rendered) != 1 || rendered[0].Meta.Provenance != prompt.InstructionProvenanceProject || rendered[0].Meta.TrustTier != session.InstructionTrustTierProject || !prompt.IsInjectedTurn0Fragment(rendered[0].Text) {
+		t.Fatalf("provenance/trust drift: %+v", rendered)
 	}
 }
 
@@ -113,16 +108,9 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 				harnessSeed(t, ws, "CLAUDE.md", tc.claude)
 			}
 			harnessSeed(t, ws, "nested/AGENTS.md", "NOT-ROOT")
-			assembled, _, err := (prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}).Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
+			assembled, err := prompt.AssembleInitial(t.Context(), prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."}, &session.InstructionSnapshot{}, 65536)
 			if err != nil {
 				t.Fatal(err)
-			}
-			discovered, _, err := prompt.DiscoverInstructions(t.Context(), ws, ".")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(assembled, discovered) {
-				t.Fatal("source binding changed discovery framing")
 			}
 			if tc.want == "" {
 				if len(assembled) != 0 {
@@ -138,10 +126,10 @@ func TestHarnessContext_RootDiscoveryCompatibility(t *testing.T) {
 	ws := memfs.NewWorkspace("/fault")
 	harnessSeed(t, ws, "CLAUDE.md", "must not hide fault")
 	source := &harnessInstructionReads{Workspace: ws, fault: fs.ErrPermission}
-	if _, _, err := (prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}).Assemble(t.Context(), nil, 65536); !errors.Is(err, fs.ErrPermission) {
+	if _, err := (prompt.RootAssembler{Source: source, SourceID: "source", ExecPrefix: "."}).AssembleInitial(t.Context(), nil, 65536); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("real read fault became fallback: %v", err)
 	}
-	if messages, _, err := (prompt.RootAssembler{}).Assemble(t.Context(), nil, 65536); err != nil || len(messages) != 0 {
+	if messages, err := (prompt.RootAssembler{}).AssembleInitial(t.Context(), nil, 65536); err != nil || len(messages) != 0 {
 		t.Fatal("optional nil source changed")
 	}
 }

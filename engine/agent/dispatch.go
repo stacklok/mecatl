@@ -625,6 +625,7 @@ func (e *Engine) driveFromAwaiting(ctx context.Context, r *Run, sess *session.Se
 	// adapters open a span/counter for the resumed run.
 	e.emit(r, session.Event{Type: session.EvSessionInit})
 	// Revocation runs before the pending call is located: it may drop messages.
+	r.resumedRun = true
 	e.initRunInstructions(ctx, r, sess, env)
 	noteOpenTurnInstructionTargets(r, sess, env)
 

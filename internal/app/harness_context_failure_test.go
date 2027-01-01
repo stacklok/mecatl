@@ -48,47 +48,78 @@ func checkHarnessCommandAgreement(ctx context.Context, binding server.CommandSou
 }
 
 type partialHarnessInstructions struct {
-	messages []session.Message
-	rows     []prompt.InstructionManifest
+	items []prompt.RenderedInstruction
 }
 
-func (p partialHarnessInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return p.messages, p.rows, fs.ErrPermission
+func (p partialHarnessInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return p.items, fs.ErrPermission
 }
 
 func TestFixedInstructionPartialOutputsStillRequireAdmission(t *testing.T) {
+	const framedPartial = "<project-instructions scope=\".\">\nPARTIAL-GUIDANCE\n</project-instructions>"
 	for _, tc := range []struct {
-		name, tier                                         string
-		policy                                             HarnessProvenancePolicy
-		admitted, mismatch, wantMessage, wantOriginalError bool
+		name, prov, wantProv                     string
+		policy                                   HarnessProvenancePolicy
+		admitted, wantMessage, wantOriginalError bool
+		wantTier                                 session.InstructionTrustTier
 	}{
-		{name: "admitted project", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, wantMessage: true, wantOriginalError: true},
-		{name: "untrusted project", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, wantOriginalError: true},
-		{name: "fixed project remains untrusted", tier: "custom", policy: HarnessProvenancePolicy{Fixed: "project"}, wantOriginalError: true},
-		{name: "project cannot become driver", tier: "project", policy: HarnessProvenancePolicy{Fixed: "driver"}, admitted: true},
-		{name: "preserve denies unknown tier", tier: "custom", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true},
-		{name: "preserve admits project", tier: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true, wantMessage: true, wantOriginalError: true},
-		{name: "independent driver", tier: "custom", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true},
-		{name: "mismatched manifest", tier: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, mismatch: true},
+		{name: "admitted project", prov: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierProject, wantProv: "project"},
+		{name: "fixed project forces project provenance", prov: "custom", policy: HarnessProvenancePolicy{Fixed: "project"}, admitted: true, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierProject, wantProv: "project"},
+		{name: "untrusted project", prov: "project", policy: HarnessProvenancePolicy{Fixed: "project"}, wantOriginalError: true},
+		{name: "fixed project remains untrusted", prov: "custom", policy: HarnessProvenancePolicy{Fixed: "project"}, wantOriginalError: true},
+		{name: "project cannot become driver", prov: "project", policy: HarnessProvenancePolicy{Fixed: "driver"}, admitted: true},
+		{name: "project cannot become driver untrusted", prov: "project", policy: HarnessProvenancePolicy{Fixed: "driver"}},
+		{name: "driver preserves custom", prov: "custom", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser, wantProv: "custom"},
+		{name: "driver preserves rules", prov: "rules", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser, wantProv: "rules"},
+		{name: "driver labels empty as custom", prov: "", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser, wantProv: "custom"},
+		{name: "driver normalizes unrecognized", prov: "driver", policy: HarnessProvenancePolicy{Fixed: "driver"}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser, wantProv: "unknown"},
+		{name: "preserve project denies custom", prov: "custom", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true},
+		{name: "preserve admits project", prov: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, admitted: true, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierProject, wantProv: "project"},
+		{name: "preserve project drops untrusted project", prov: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"project"}}, wantOriginalError: true},
+		{name: "preserve user denies project", prov: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}, admitted: true},
+		{name: "preserve user denies project untrusted", prov: "project", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}},
+		{name: "preserve user admits rules", prov: "rules", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser, wantProv: "rules"},
+		{name: "preserve user admits custom", prov: "custom", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}, wantMessage: true, wantOriginalError: true, wantTier: session.InstructionTrustTierUser, wantProv: "custom"},
+		{name: "preserve user denies empty", prov: "", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}},
+		{name: "preserve user denies unknown", prov: "unknown", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}},
+		{name: "preserve user denies tier name", prov: "user", policy: HarnessProvenancePolicy{PreserveAllowed: []string{"user"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inner := partialHarnessInstructions{
-				messages: []session.Message{session.NewUserMessage("PARTIAL-GUIDANCE")},
-				rows:     []prompt.InstructionManifest{{Kind: prompt.InstructionKind, Provenance: tc.tier, HasGuidance: true}},
+			text := "PARTIAL-GUIDANCE"
+			if tc.prov == "project" || tc.policy.Fixed == "project" {
+				text = framedPartial
 			}
-			if tc.mismatch {
-				inner.rows = nil
-			}
+			inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: tc.prov}, Text: text}}}
 			a := fixedInstructionAssembler{inner: inner, provenance: tc.policy, projectAdmitted: tc.admitted}
-			messages, rows, err := a.Assemble(t.Context(), &session.InstructionSnapshot{}, 65536)
-			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || len(messages) != len(rows) || (len(messages) == 1) != tc.wantMessage {
-				t.Fatalf("partial admission: messages=%v rows=%v err=%v", messages, rows, err)
+			items, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
+			if err == nil || errors.Is(err, fs.ErrPermission) != tc.wantOriginalError || (len(items) == 1) != tc.wantMessage {
+				t.Fatalf("partial admission: items=%v err=%v", items, err)
 			}
-			if tc.wantMessage && (messages[0].Text != "PARTIAL-GUIDANCE" || tc.policy.Fixed != "" && rows[0].Provenance != tc.policy.Fixed) {
-				t.Fatalf("partial contribution changed: %v %v", messages, rows)
+			if tc.wantMessage && (items[0].Text != text || items[0].Meta.TrustTier != tc.wantTier || items[0].Meta.Provenance != tc.wantProv) {
+				t.Fatalf("partial contribution changed: %+v", items)
 			}
 		})
 	}
+
+	// Unframed custom text coerced to project provenance by Fixed: "project"
+	// fails closed at prompt.AssembleInitial when admitted, and is dropped
+	// silently when project admission is disabled.
+	t.Run("fixed project rejects unframed coerced output when admitted", func(t *testing.T) {
+		inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: "custom"}, Text: "UNFRAMED"}}}
+		a := fixedInstructionAssembler{inner: inner, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: true}
+		items, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
+		if err == nil || errors.Is(err, fs.ErrPermission) || len(items) != 0 {
+			t.Fatalf("unframed coerced project: items=%v err=%v", items, err)
+		}
+	})
+	t.Run("fixed project drops unframed coerced output when untrusted", func(t *testing.T) {
+		inner := partialHarnessInstructions{items: []prompt.RenderedInstruction{{Meta: session.InstructionMeta{Provenance: "custom"}, Text: "UNFRAMED"}}}
+		a := fixedInstructionAssembler{inner: inner, provenance: HarnessProvenancePolicy{Fixed: "project"}, projectAdmitted: false}
+		items, err := prompt.AssembleInitial(t.Context(), a, &session.InstructionSnapshot{}, 65536)
+		if !errors.Is(err, fs.ErrPermission) || len(items) != 0 {
+			t.Fatalf("untrusted unframed coerced project: items=%v err=%v", items, err)
+		}
+	})
 }
 
 type inconsistentHarnessCommands struct {

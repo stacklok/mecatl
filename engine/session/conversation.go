@@ -382,20 +382,59 @@ func stripProjectInstructions(messages []Message, memoKeep func(string) bool) ([
 	if firstDrop < 0 {
 		return messages, false
 	}
-	for i := range filtered {
-		filtered[i].Instruction = filtered[i].Instruction.Clone()
-		if len(filtered[i].ToolCalls) > 0 {
-			filtered[i].ToolCalls = slices.Clone(filtered[i].ToolCalls)
-		}
-		if len(filtered[i].Parts) > 0 {
-			filtered[i].Parts = slices.Clone(filtered[i].Parts)
-		}
-		if i >= firstDrop {
-			filtered[i].Reasoning = ""
-			filtered[i].ReasoningItemID = ""
+	detachClearingReasoningRange(filtered, firstDrop, len(filtered))
+	return filtered, true
+}
+
+// clearReasoningRange returns a detached copy of messages with Reasoning and
+// ReasoningItemID cleared on indexes in [from, to). The input is never mutated.
+func clearReasoningRange(messages []Message, from, to int) []Message {
+	out := slices.Clone(messages)
+	detachClearingReasoningRange(out, from, to)
+	return out
+}
+
+// openToolLoopStart returns the index of the first message of the trailing
+// turn when its last assistant message requested tools, or len(messages) when
+// no tool loop is open.
+func openToolLoopStart(messages []Message) int {
+	start := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if (m.Role == RoleUser && m.Instruction == nil) || m.Role == RoleSystem {
+			start = i + 1
+			break
 		}
 	}
-	return filtered, true
+	for i := len(messages) - 1; i >= start; i-- {
+		if messages[i].Role == RoleAssistant {
+			if len(messages[i].ToolCalls) > 0 {
+				return start
+			}
+			break
+		}
+	}
+	return len(messages)
+}
+
+// detachClearingReasoningRange gives every message in the caller-owned slice
+// its own Instruction, ToolCalls, and Parts, and clears Reasoning and
+// ReasoningItemID on indexes in [from, to), preserving ProviderPhase and
+// ToolCall.ItemID.
+func detachClearingReasoningRange(messages []Message, from, to int) {
+	for i := range messages {
+		messages[i].Instruction = messages[i].Instruction.Clone()
+		if len(messages[i].ToolCalls) > 0 {
+			messages[i].ToolCalls = slices.Clone(messages[i].ToolCalls)
+		}
+		if len(messages[i].Parts) > 0 {
+			messages[i].Parts = slices.Clone(messages[i].Parts)
+		}
+		if from <= i && i < to {
+			messages[i].Reasoning = ""
+			messages[i].ReasoningItemID = ""
+		}
+	}
 }
 
 // Turn records one model call together with the tools it triggered. It is a

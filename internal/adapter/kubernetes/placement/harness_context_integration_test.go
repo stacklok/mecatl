@@ -25,8 +25,8 @@ import (
 
 type nativeContextInstructions string
 
-func (s nativeContextInstructions) Assemble(context.Context, *session.InstructionSnapshot, int) ([]session.Message, []prompt.InstructionManifest, error) {
-	return []session.Message{session.NewUserMessage(string(s))}, []prompt.InstructionManifest{{Kind: prompt.InstructionKind, HasGuidance: true}}, nil
+func (s nativeContextInstructions) AssembleInitial(context.Context, *session.InstructionSnapshot, int) ([]prompt.RenderedInstruction, error) {
+	return []prompt.RenderedInstruction{{Text: string(s)}}, nil
 }
 
 type contextPublicationBackend struct {
