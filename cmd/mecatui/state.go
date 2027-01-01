@@ -457,14 +457,15 @@ func isBareGitDir(dir string) bool {
 
 // readStateFile reads the state file with O_NOFOLLOW, so a symlink at the final
 // path fails the open (CWE-59) — symmetric with writeStateFile's symlink guard.
-// The caller treats any error fail-soft (no persisted state).
+// Reads are bounded to maxStateBytes+1 so an oversized file cannot exhaust
+// memory before the caller rejects it. The caller treats any error fail-soft.
 func readStateFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // path derived solely from XDG state base, not repo-controlled
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	return io.ReadAll(f)
+	return io.ReadAll(io.LimitReader(f, maxStateBytes+1))
 }
 
 // writeStateFile atomically replaces the state file with the trust-registry
@@ -479,7 +480,7 @@ func writeStateFile(path string, data []byte) error {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		return &os.PathError{Op: "open", Path: path, Err: syscall.ELOOP}
 	}
-	tmp, err := os.CreateTemp(dir, ".models-*.yaml.tmp")
+	tmp, err := os.CreateTemp(dir, ".state-*.yaml.tmp")
 	if err != nil {
 		return err
 	}

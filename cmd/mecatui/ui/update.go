@@ -761,8 +761,9 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.sessionTitleProvenance = msg.snapshot.TitleProvenance
 		m.sessionTitleRevision = msg.snapshot.TitleRevision
 		m.liveSessionKeepsClearedEffort = false
+		lineageCmd := (&m).recordSwitchPredecessor(msg.sourceID, msg.targetID)
 		m.refreshView()
-		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID)), handled
+		return m, tea.Batch(cmd, m.closeSessionCmd(msg.sourceID), lineageCmd), handled
 	case modelSetReadyMsg:
 		if msg.token != m.modelSwitchRequestToken || m.phase != phaseConnecting || m.sessionID != msg.sessionID {
 			return m, nil, true
@@ -867,11 +868,12 @@ func (m Model) updateLifecycle(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if sourceAgentBound {
 			m.agentBoundSessionID = msg.ready.SessionID
 		}
+		lineageCmd := (&m).recordSwitchPredecessor(msg.sourceID, msg.ready.SessionID)
 		m.refreshView()
 		// The source close is deliberately scheduled only after the target
 		// projection and metadata are installed. Its best-effort result cannot
 		// roll back the target.
-		return m, tea.Batch(cmd, m.saveSelectionCmd(sel), m.closeSessionCmd(msg.sourceID)), handled
+		return m, tea.Batch(cmd, m.saveSelectionCmd(sel), m.closeSessionCmd(msg.sourceID), lineageCmd), handled
 	case modelSwitchFailedMsg:
 		// The source was deliberately left bound and open. Restore only its live feed;
 		// no reset or rebind is permitted on this path, so its transcript and metadata

@@ -69,6 +69,7 @@ func (m *Model) newSessionsSurface(startup bool) *sessionsState {
 		deps:                          m.surfaceDeps(),
 		activeSessionID:               m.sessionID,
 		activeResolvedModel:           m.resolvedSessionModel,
+		superseded:                    sessionResolveSuperseded(m.supersededSessions),
 		pageRequestToken:              m.sessionsPageRequestToken,
 		transcriptSurfaceRequestToken: m.sessionsTranscriptRequestToken,
 		pager:                         m.deps.Sessions,

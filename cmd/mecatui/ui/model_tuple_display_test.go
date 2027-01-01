@@ -167,13 +167,13 @@ func TestModelTupleConsistentAcrossSurfaces(t *testing.T) {
 
 	// Nothing resolved yet: the row shows the summary's model only, with no
 	// invented provider or "(auto)" effort.
-	if got := sessionRowText(fallbackRowForTest(), "sess-1", true, false, client.ResolvedModel{}, 0); strings.Contains(got, "(auto)") || !strings.Contains(got, "  · stored-model  [current]") {
+	if got := sessionRowText(fallbackRowForTest(), "sess-1", true, false, client.ResolvedModel{}, 0, ""); strings.Contains(got, "(auto)") || !strings.Contains(got, "  · stored-model  [current]") {
 		t.Errorf("unresolved active row = %q, want bare model without effort", got)
 	}
 
 	// Active-row fallback in /sessions when activeModel.ModelID is empty falls back to s.ModelID.
 	fallbackRow := client.SessionListItem{ID: "sess-1", Title: "Fallback", State: "idle", Turns: 1, ModelID: "stored-model"}
-	if got := sessionRowText(fallbackRow, "sess-1", true, false, client.ResolvedModel{ProviderID: "openai", ReasoningEffort: "high"}, 0); !strings.Contains(got, "openai/stored-model (high)") {
+	if got := sessionRowText(fallbackRow, "sess-1", true, false, client.ResolvedModel{ProviderID: "openai", ReasoningEffort: "high"}, 0, ""); !strings.Contains(got, "openai/stored-model (high)") {
 		t.Errorf("active-row fallback = %q, want openai/stored-model (high)", got)
 	}
 }
@@ -550,7 +550,7 @@ func fallbackRowForTest() client.SessionListItem {
 func TestSessionRowElidesModelKeepsEffortSuffix(t *testing.T) {
 	row := client.SessionListItem{ID: "s", Title: "Chat", State: "idle", Turns: 1, ModelID: "anthropic/claude-sonnet-4-5"}
 	rm := client.ResolvedModel{ProviderID: "openrouter", ModelID: row.ModelID, ReasoningEffort: "high", RequestedReasoningEffort: "xhigh"}
-	got := sessionRowText(row, "", true, false, rm, 40)
+	got := sessionRowText(row, "", true, false, rm, 40, "")
 	if !strings.Contains(got, "… (xhigh→high)  [current]") {
 		t.Fatalf("narrow active row = %q, want elided model then intact (xhigh→high) suffix", got)
 	}
@@ -572,19 +572,19 @@ func TestNonActiveSessionRowsDisplayAndFilterModelTuples(t *testing.T) {
 		{ID: "s-legacy", Title: "Old", State: "completed", Turns: 1, ModelID: "legacy-model"},
 	}
 
-	if got := sessionRowText(rows[0], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · anthropic/claude-opus-4-5 (high)") {
+	if got := sessionRowText(rows[0], "", false, false, client.ResolvedModel{}, 0, ""); !strings.Contains(got, "  · anthropic/claude-opus-4-5 (high)") {
 		t.Errorf("non-active high row = %q", got)
 	}
-	if got := sessionRowText(rows[1], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · openai/gpt-5 (auto)") {
+	if got := sessionRowText(rows[1], "", false, false, client.ResolvedModel{}, 0, ""); !strings.Contains(got, "  · openai/gpt-5 (auto)") {
 		t.Errorf("non-active default-effort row = %q", got)
 	}
-	if got := sessionRowText(rows[2], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · openrouter/anthropic/claude-sonnet-4-5-20260101 (xhigh→high)") {
+	if got := sessionRowText(rows[2], "", false, false, client.ResolvedModel{}, 0, ""); !strings.Contains(got, "  · openrouter/anthropic/claude-sonnet-4-5-20260101 (xhigh→high)") {
 		t.Errorf("non-active stepped-down row = %q", got)
 	}
-	if got := sessionRowText(rows[2], "", false, false, client.ResolvedModel{}, 36); !strings.Contains(got, "… (xhigh→high)") {
+	if got := sessionRowText(rows[2], "", false, false, client.ResolvedModel{}, 36, ""); !strings.Contains(got, "… (xhigh→high)") {
 		t.Errorf("narrow non-active stepped-down row = %q, want elided model with intact (xhigh→high)", got)
 	}
-	if got := sessionRowText(rows[3], "", false, false, client.ResolvedModel{}, 0); !strings.Contains(got, "  · legacy-model") || strings.Contains(got, "(auto)") {
+	if got := sessionRowText(rows[3], "", false, false, client.ResolvedModel{}, 0, ""); !strings.Contains(got, "  · legacy-model") || strings.Contains(got, "(auto)") {
 		t.Errorf("legacy non-active row = %q, want bare model without (auto)", got)
 	}
 
