@@ -58,11 +58,12 @@ type LoginResult struct {
 	NewlyPinned bool
 }
 
-// Login runs Sign in with ChatGPT: dynamic registration on first use, or
-// re-authorization of the saved client. .chatgpt-store.lock is held only
-// before and after the browser interaction, never across it. A grant without
-// RequiredPlanUsageScope is persisted and reported as ErrPlanUsageNotEnabled
-// with a populated result; the next Login then requests consent.
+// Login runs Sign in with ChatGPT: dynamic registration on first use or after
+// sign-out, and re-authorization of an active saved client. .chatgpt-store.lock
+// is held only before and after the browser interaction, never across it. A
+// grant without RequiredPlanUsageScope is persisted and reported as
+// ErrPlanUsageNotEnabled with a populated result; the next Login then requests
+// consent.
 func Login(ctx context.Context, opts LoginOptions) (LoginResult, error) {
 	if opts.CredentialStoreMode == "" {
 		opts.CredentialStoreMode = credentialbackend.ModeAuto
@@ -283,7 +284,7 @@ type tokenResponse struct {
 	RefreshToken      string   `json:"refresh_token"`
 	IDToken           string   `json:"id_token"`
 	TokenType         string   `json:"token_type"`
-	ExpiresIn         int64    `json:"expires_in"`
+	ExpiresIn         *int64   `json:"expires_in"`
 	Scope             string   `json:"scope"`
 	EarliestRefreshAt flexTime `json:"earliest_refresh_at"`
 }
@@ -312,12 +313,7 @@ func postTokenForm(ctx context.Context, transport http.RoundTripper, form url.Va
 		return tokenResponse{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		var oe oauthErrorResponse
-		if json.Unmarshal(body, &oe) == nil && oe.Error != "" {
-			code := ""
-			if slices.Contains(knownOAuthErrors, oe.Error) {
-				code = oe.Error
-			}
+		if code, ok := extractOAuthErrorCode(body); ok {
 			return tokenResponse{}, &oauthError{Code: code, StatusCode: resp.StatusCode}
 		}
 		return tokenResponse{}, &StatusError{Code: resp.StatusCode}
@@ -382,10 +378,42 @@ var knownOAuthErrors = []string{
 	"refresh_token_invalidated", "refresh_token_reused",
 }
 
-// oauthErrorResponse is the RFC 6749 §5.2 error body.
-type oauthErrorResponse struct {
-	Error            string `json:"error"`
-	ErrorDescription string `json:"error_description"`
+// extractOAuthErrorCode reads an OAuth error code from RFC 6749 {"error":"..."},
+// OpenAI's nested {"error":{"code":"..."}}, or top-level {"code":"..."} bodies.
+// ok reports that one of those shapes carried a non-empty code; code is
+// non-empty only when it is in knownOAuthErrors.
+func extractOAuthErrorCode(body []byte) (code string, ok bool) {
+	var env struct {
+		Error json.RawMessage `json:"error"`
+		Code  string          `json:"code"`
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return "", false
+	}
+	raw := ""
+	if len(env.Error) > 0 {
+		var s string
+		if json.Unmarshal(env.Error, &s) == nil && s != "" {
+			raw = s
+		} else {
+			var nested struct {
+				Code string `json:"code"`
+			}
+			if json.Unmarshal(env.Error, &nested) == nil && nested.Code != "" {
+				raw = nested.Code
+			}
+		}
+	}
+	if raw == "" {
+		raw = env.Code
+	}
+	if raw == "" {
+		return "", false
+	}
+	if slices.Contains(knownOAuthErrors, raw) {
+		return raw, true
+	}
+	return "", true
 }
 
 // randomToken returns 32 random bytes, base64url without padding.
@@ -435,7 +463,9 @@ func (a *loginAttempt) prepare(ctx context.Context, canonical string, root *os.R
 	case err != nil:
 		return err
 	default:
-		a.prior, a.returning = regs.active()
+		if prior, ok := regs.active(); ok && !prior.SignedOut {
+			a.prior, a.returning = prior, true
+		}
 	}
 	store, selection, err := credentialbackend.ResolveAndOpen(ctx, canonical, a.opts.CredentialStoreMode, backendConfig(a.opts.Keyring))
 	if err != nil {
@@ -514,7 +544,8 @@ func (a *loginAttempt) exchange(ctx context.Context) error {
 		return err
 	}
 	if resp.AccessToken == "" || resp.RefreshToken == "" || resp.IDToken == "" ||
-		!strings.EqualFold(resp.TokenType, "Bearer") || resp.ExpiresIn <= 0 || resp.ExpiresIn > maxExpiresIn {
+		!strings.EqualFold(resp.TokenType, "Bearer") ||
+		resp.ExpiresIn == nil || *resp.ExpiresIn <= 0 || *resp.ExpiresIn > maxExpiresIn {
 		return fmt.Errorf("chatgpt: token response: %w", errMalformedResponse)
 	}
 	now := a.now().UTC()
@@ -526,7 +557,7 @@ func (a *loginAttempt) exchange(ctx context.Context) error {
 	}
 	a.bundle = TokenBundle{
 		accessToken: resp.AccessToken, refreshToken: resp.RefreshToken, idToken: resp.IDToken, tokenType: "Bearer",
-		expiresAt: now.Add(time.Duration(resp.ExpiresIn) * time.Second), earliestRefreshAt: resp.EarliestRefreshAt.Time,
+		expiresAt: now.Add(time.Duration(*resp.ExpiresIn) * time.Second), earliestRefreshAt: resp.EarliestRefreshAt.Time,
 		scopes: parseScopes(resp.Scope), savedAt: now,
 	}
 	return nil

@@ -48,13 +48,14 @@ type TokenSource struct {
 	// verifier caches the JWKS across refreshes by this source.
 	verifier *idTokenVerifier
 
-	// storeMu guards store, storeRoot, and closeGen. Reads of the cached store
-	// run under RLock so Close never closes it mid-call; storeMu is never held
-	// across withStoreLock or network I/O.
-	storeMu   sync.RWMutex
-	store     credentialstore.Store
-	storeRoot string
-	closeGen  uint64
+	// storeMu guards store, storeRoot, closeGen, and proactiveBackoffUntil.
+	// Reads of the cached store run under RLock so Close never closes it
+	// mid-call; storeMu is never held across withStoreLock or network I/O.
+	storeMu               sync.RWMutex
+	store                 credentialstore.Store
+	storeRoot             string
+	closeGen              uint64
+	proactiveBackoffUntil time.Time
 
 	// afterTokenResponse is a test hook run under the store lock once the
 	// token endpoint has answered; nil in production.
@@ -113,7 +114,8 @@ func (s *TokenSource) AccessToken(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if s.now().Before(refreshAt(bundle)) {
+		now := s.now()
+		if now.Before(refreshAt(bundle)) || (now.Before(bundle.expiresAt) && s.inProactiveBackoff(now)) {
 			return bundle.accessToken, nil
 		}
 	case errors.Is(err, credentialstore.ErrNotFound), errors.Is(err, credentialstore.ErrCorrupt), errors.Is(err, credentialbackend.ErrKeyNotFound):
@@ -130,6 +132,7 @@ func (s *TokenSource) Close() error {
 	s.storeMu.Lock()
 	defer s.storeMu.Unlock()
 	s.closeGen++
+	s.proactiveBackoffUntil = time.Time{}
 	if s.store == nil {
 		return nil
 	}
@@ -149,9 +152,18 @@ func (s *TokenSource) RefreshRejected(ctx context.Context, rejectedToken string)
 
 // --- File-private state and helpers ---
 
-// refreshSkew is how long before expiry an access token is proactively
-// refreshed.
-const refreshSkew = 5 * time.Minute
+const (
+	// refreshSkew is how long before expiry an access token is proactively
+	// refreshed.
+	refreshSkew = 5 * time.Minute
+	// proactiveRefreshBackoff bounds how soon after a transient proactive
+	// refresh failure this TokenSource retries while the current access token
+	// is still unexpired.
+	proactiveRefreshBackoff = 30 * time.Second
+	// defaultRefreshLifetime is the bounded access-token lifetime assumed when
+	// a refresh response omits expires_in (RFC 6749 §5.1 marks it RECOMMENDED).
+	defaultRefreshLifetime = time.Hour
+)
 
 // refreshState is what one locked refresh reads and writes.
 type refreshState struct {
@@ -183,15 +195,32 @@ func (s *TokenSource) exchange(ctx context.Context, st *refreshState, loaded cre
 	if s.afterTokenResponse != nil {
 		s.afterTokenResponse(bgCtx)
 	}
-	if err == nil && (resp.AccessToken == "" || !strings.EqualFold(resp.TokenType, "Bearer") ||
-		resp.ExpiresIn <= 0 || resp.ExpiresIn > maxExpiresIn) {
-		err = fmt.Errorf("chatgpt: token response: %w", errMalformedResponse)
-	}
 	if err != nil {
 		return s.refreshFailed(bgCtx, st, loaded.Version, bundle, reactive, err)
 	}
-
 	now := s.now().UTC()
+	lifetime, validLifetime := refreshLifetime(resp)
+	if resp.AccessToken == "" || !strings.EqualFold(resp.TokenType, "Bearer") || !validLifetime {
+		// Persist a newly rotated refresh_token before failing so the next
+		// refresh does not replay a token the server has already spent.
+		if resp.RefreshToken != "" && resp.RefreshToken != bundle.refreshToken {
+			preserved := bundle
+			preserved.refreshToken = resp.RefreshToken
+			preserved.savedAt = now
+			committed, adopted, saveErr := s.putOrAdopt(bgCtx, st, preserved, loaded.Version)
+			if saveErr != nil {
+				return "", saveErr
+			}
+			if adopted != "" {
+				s.clearProactiveBackoff()
+				return adopted, nil
+			}
+			loaded, bundle = committed, preserved
+		}
+		return s.refreshFailed(bgCtx, st, loaded.Version, bundle, reactive,
+			fmt.Errorf("chatgpt: token response: %w", errMalformedResponse))
+	}
+
 	scopes := slices.Clone(bundle.scopes)
 	scopeGranted := strings.TrimSpace(resp.Scope) != ""
 	if scopeGranted {
@@ -203,7 +232,7 @@ func (s *TokenSource) exchange(ctx context.Context, st *refreshState, loaded cre
 		refreshToken:      cmp.Or(resp.RefreshToken, bundle.refreshToken),
 		idToken:           bundle.idToken,
 		tokenType:         "Bearer",
-		expiresAt:         now.Add(time.Duration(resp.ExpiresIn) * time.Second),
+		expiresAt:         now.Add(lifetime),
 		earliestRefreshAt: resp.EarliestRefreshAt.Time,
 		scopes:            scopes,
 		savedAt:           now,
@@ -211,8 +240,12 @@ func (s *TokenSource) exchange(ctx context.Context, st *refreshState, loaded cre
 	// Persist before verifying a refreshed id_token so the rotated refresh
 	// token survives any later failure.
 	committed, adopted, err := s.putOrAdopt(bgCtx, st, rotated, loaded.Version)
-	if err != nil || adopted != "" {
-		return adopted, err
+	if err != nil {
+		return "", err
+	}
+	s.clearProactiveBackoff()
+	if adopted != "" {
+		return adopted, nil
 	}
 	// The id_token check precedes the scope check so a changed identity
 	// signs out rather than merely disabling plan usage.
@@ -351,7 +384,9 @@ func (s *TokenSource) refresh(ctx context.Context, rejected string, reactive boo
 		if err != nil {
 			return err
 		}
-		if s.now().Before(refreshAt(bundle)) && (!reactive || bundle.accessToken != rejected) {
+		now := s.now()
+		if (now.Before(refreshAt(bundle)) && (!reactive || bundle.accessToken != rejected)) ||
+			(!reactive && now.Before(bundle.expiresAt) && s.inProactiveBackoff(now)) {
 			token = bundle.accessToken
 			return nil
 		}
@@ -392,7 +427,9 @@ func (s *TokenSource) refreshFailed(ctx context.Context, st *refreshState, versi
 	case errors.As(err, &oe) && slices.Contains(terminalRefreshErrors, oe.Code):
 		return "", s.signOutTerminal(ctx, st, version, ErrSignedOut)
 	case !reactive && s.now().Before(bundle.expiresAt):
-		// A proactive refresh may keep using the unexpired token.
+		// A proactive refresh may keep using the unexpired token; back off
+		// briefly so callers do not queue behind repeated failed attempts.
+		s.setProactiveBackoff(s.now().Add(proactiveRefreshBackoff))
 		return bundle.accessToken, nil
 	default:
 		return "", fmt.Errorf("%w: %w", ErrTransientRefresh, err)
@@ -461,6 +498,37 @@ func (s *TokenSource) putOrAdopt(ctx context.Context, st *refreshState, bundle T
 	}
 	emitWarning(s.onWarning, WarningRefreshConflictAdopted)
 	return rec, newer.accessToken, nil
+}
+
+// refreshLifetime returns the access-token lifetime for a refresh response,
+// falling back to defaultRefreshLifetime when expires_in is omitted.
+func refreshLifetime(resp tokenResponse) (time.Duration, bool) {
+	if resp.ExpiresIn == nil {
+		return defaultRefreshLifetime, true
+	}
+	if *resp.ExpiresIn <= 0 || *resp.ExpiresIn > maxExpiresIn {
+		return 0, false
+	}
+	return time.Duration(*resp.ExpiresIn) * time.Second, true
+}
+
+func (s *TokenSource) inProactiveBackoff(now time.Time) bool {
+	s.storeMu.RLock()
+	until := s.proactiveBackoffUntil
+	s.storeMu.RUnlock()
+	return !until.IsZero() && now.Before(until)
+}
+
+func (s *TokenSource) setProactiveBackoff(until time.Time) {
+	s.storeMu.Lock()
+	s.proactiveBackoffUntil = until
+	s.storeMu.Unlock()
+}
+
+func (s *TokenSource) clearProactiveBackoff() {
+	s.storeMu.Lock()
+	s.proactiveBackoffUntil = time.Time{}
+	s.storeMu.Unlock()
 }
 
 // signOutTerminal CAS-deletes the record at version and, only when that

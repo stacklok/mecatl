@@ -616,6 +616,29 @@ func TestPostTokenForm(t *testing.T) {
 	if !errors.As(err, &oe) || oe.Code != "" || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("unknown code: %v", err)
 	}
+	_, err = postTokenForm(ctx, respond(http.StatusBadRequest, `{"error":{"code":"refresh_token_expired","message":"SECRET"}}`), url.Values{})
+	if !errors.As(err, &oe) || oe.Code != "refresh_token_expired" || oe.StatusCode != 400 || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("nested error.code: %v", err)
+	}
+	_, err = postTokenForm(ctx, respond(http.StatusUnauthorized, `{"code":"invalid_client","message":"SECRET"}`), url.Values{})
+	if !errors.Is(err, ErrInvalidClient) || !errors.As(err, &oe) || oe.Code != "invalid_client" || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("top-level code: %v", err)
+	}
+	_, err = postTokenForm(ctx, respond(http.StatusBadRequest, `{"error":{},"code":"refresh_token_reused"}`), url.Values{})
+	if !errors.As(err, &oe) || oe.Code != "refresh_token_reused" {
+		t.Fatalf("empty error object + code: %v", err)
+	}
+	_, err = postTokenForm(ctx, respond(http.StatusBadRequest, `{"error":{"code":"SECRET-nested"}}`), url.Values{})
+	if !errors.As(err, &oe) || oe.Code != "" || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("unknown nested code: %v", err)
+	}
+	for _, raw := range []string{`{"error":{}}`, `{"error":123}`, `{"error":""}`} {
+		_, err = postTokenForm(ctx, respond(http.StatusBadRequest, raw), url.Values{})
+		var se *StatusError
+		if !errors.As(err, &se) || se.Code != http.StatusBadRequest {
+			t.Fatalf("%s: err = %v, want *StatusError", raw, err)
+		}
+	}
 	_, err = postTokenForm(ctx, respond(http.StatusBadGateway, `<html>SECRET</html>`), url.Values{})
 	var se *StatusError
 	if !errors.As(err, &se) || se.Code != http.StatusBadGateway || strings.Contains(err.Error(), "SECRET") {
@@ -681,13 +704,61 @@ func TestLogoutRevokesAndSignsOut(t *testing.T) {
 		t.Fatal("second Logout rewrote registrations")
 	}
 
-	// Re-login after logout reuses the client.
-	e.launcher.clientID = ""
+	// Re-login after logout starts a fresh dynamic registration.
 	if got := e.login(); got.ClientID != testClientID {
 		t.Fatalf("re-login = %+v", got)
 	}
 	if e.registrations().Registrations[testClientID].SignedOut {
 		t.Fatal("still signed out after re-login")
+	}
+}
+
+func TestLoginAfterLogoutSwitchesAccounts(t *testing.T) {
+	e := newSIWCEnv(t)
+	e.login()
+	if _, err := Logout(context.Background(), e.logoutOptions()); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+
+	const secondClientID = "app_second_client"
+	const secondSubject = "user-second"
+	const secondEmail = "second@example.com"
+	e.launcher.clientID = secondClientID
+	e.fake.set(func(f *oauthFake) {
+		f.subject = secondSubject
+		f.email = secondEmail
+	})
+	res, err := Login(context.Background(), e.loginOptions())
+	if err != nil {
+		t.Fatalf("Login after logout: %v", err)
+	}
+	if res.ClientID != secondClientID || res.Email != secondEmail {
+		t.Fatalf("result = %+v", res)
+	}
+	q := e.launcher.opened[len(e.launcher.opened)-1]
+	if q.Get("client_id") != DynamicRegistrationClientID || q.Get("agent_name_hint") != AgentNameHint || q.Get("login_hint") != "" {
+		t.Fatalf("authorize query = %v", q)
+	}
+	regs := e.registrations()
+	if regs.ActiveClientID != secondClientID {
+		t.Fatalf("ActiveClientID = %q", regs.ActiveClientID)
+	}
+	if prev := regs.Registrations[testClientID]; !prev.SignedOut || prev.Subject != testSubject {
+		t.Fatalf("previous registration = %+v", prev)
+	}
+	if cur := regs.Registrations[secondClientID]; cur.SignedOut || cur.Subject != secondSubject || cur.Email != secondEmail {
+		t.Fatalf("active registration = %+v", cur)
+	}
+	if st, err := InspectStatus(e.root); err != nil || st.State != StateActive || st.ClientID != secondClientID || st.Email != secondEmail {
+		t.Fatalf("InspectStatus = %+v %v", st, err)
+	}
+	src, err := NewTokenSource(TokenSourceOptions{Root: e.root, Transport: e.fake, Keyring: e.kr, Now: fixedNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = src.Close() })
+	if tok, err := src.AccessToken(context.Background()); err != nil || tok != "at-SECRET-2" {
+		t.Fatalf("AccessToken = %q %v", tok, err)
 	}
 }
 
@@ -760,7 +831,6 @@ func TestLostKeyringEntryRecovers(t *testing.T) {
 	}
 	relogin := func(t *testing.T, e *siwcEnv, s *TokenSource) {
 		t.Helper()
-		e.launcher.clientID = ""
 		if res := e.login(); res.ClientID != testClientID {
 			t.Fatalf("re-login = %+v", res)
 		}
@@ -961,7 +1031,6 @@ func TestInitialLoginStoreFailureLeavesSignedOutRegistration(t *testing.T) {
 		t.Fatal("Logout rewrote registrations")
 	}
 	e.fake.set(func(f *oauthFake) { f.tokenFn = nil })
-	e.launcher.clientID = ""
 	e.login()
 	if tok, err := s.AccessToken(context.Background()); err != nil || tok != "at-SECRET-2" {
 		t.Fatalf("AccessToken after retry = %q %v", tok, err)

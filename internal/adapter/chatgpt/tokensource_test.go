@@ -357,7 +357,6 @@ func TestTokenSourceObservesLogoutAndReloginAcrossHandles(t *testing.T) {
 			t.Fatalf("after logout err = %v", err)
 		}
 	}
-	e.launcher.clientID = ""
 	e.login()
 	for _, s := range []*TokenSource{a, b} {
 		if tok, err := s.AccessToken(ctx); err != nil || tok != "at-SECRET-2" {
@@ -403,7 +402,6 @@ func TestTokenSourceCachesStoreHandleNotTokens(t *testing.T) {
 	if _, err := s.AccessToken(ctx); !errors.Is(err, ErrSignedOut) {
 		t.Fatalf("after logout err = %v", err)
 	}
-	e.launcher.clientID = ""
 	e.login()
 	accessN("at-SECRET-1")
 	if e.tokenCalls() != 1 {
@@ -743,7 +741,7 @@ func TestTokenSourceTransientRefreshFailures(t *testing.T) {
 		"temporarily_unavailable": func(e *tsEnv) {
 			e.respond(http.StatusServiceUnavailable, map[string]any{"error": "temporarily_unavailable"})
 		},
-		"malformed": func(e *tsEnv) { e.respond(http.StatusOK, refreshed("token_type", "mac")) },
+		"malformed": func(e *tsEnv) { e.respond(http.StatusOK, refreshed("token_type", "mac", "refresh_token", nil)) },
 	}
 	for name, fail := range failures {
 		t.Run(name, func(t *testing.T) {
@@ -779,33 +777,219 @@ func TestTokenSourceTransientRefreshFailures(t *testing.T) {
 }
 
 func TestTokenSourceTerminalRefreshErrors(t *testing.T) {
+	shapes := map[string]func(string) map[string]any{
+		"string": func(code string) map[string]any { return map[string]any{"error": code} },
+		"nested": func(code string) map[string]any {
+			return map[string]any{"error": map[string]any{"code": code, "message": "SECRET"}}
+		},
+		"top-level": func(code string) map[string]any { return map[string]any{"code": code} },
+	}
 	for _, code := range []string{
 		"invalid_grant", "invalid_refresh_token", "token_expired",
 		"refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused",
 	} {
-		t.Run(code, func(t *testing.T) {
-			e := newTSEnv(t)
-			e.expire()
-			e.respond(http.StatusBadRequest, map[string]any{"error": code})
-			if _, err := e.source().AccessToken(context.Background()); !errors.Is(err, ErrSignedOut) {
-				t.Fatalf("err = %v", err)
-			}
-			e.assertSignedOutAndDeleted()
-		})
+		for shape, body := range shapes {
+			t.Run(code+"/"+shape, func(t *testing.T) {
+				e := newTSEnv(t)
+				e.expire()
+				e.respond(http.StatusBadRequest, body(code))
+				if _, err := e.source().AccessToken(context.Background()); !errors.Is(err, ErrSignedOut) {
+					t.Fatalf("err = %v", err)
+				}
+				e.assertSignedOutAndDeleted()
+			})
+		}
 	}
 }
 
 func TestTokenSourceInvalidClient(t *testing.T) {
-	e := newTSEnv(t)
-	e.expire()
-	e.respond(http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
-	_, err := e.source().AccessToken(context.Background())
-	if !errors.Is(err, ErrInvalidClient) || errors.Is(err, ErrSignedOut) || errors.Is(err, ErrTransientRefresh) {
-		t.Fatalf("err = %v", err)
+	for name, body := range map[string]map[string]any{
+		"string":    {"error": "invalid_client"},
+		"nested":    {"error": map[string]any{"code": "invalid_client"}},
+		"top-level": {"code": "invalid_client"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTSEnv(t)
+			e.expire()
+			e.respond(http.StatusUnauthorized, body)
+			_, err := e.source().AccessToken(context.Background())
+			if !errors.Is(err, ErrInvalidClient) || errors.Is(err, ErrSignedOut) || errors.Is(err, ErrTransientRefresh) {
+				t.Fatalf("err = %v", err)
+			}
+			e.assertUnchanged()
+			if e.tokenCalls() != 1 {
+				t.Fatalf("token calls = %d", e.tokenCalls())
+			}
+		})
 	}
-	e.assertUnchanged()
-	if e.tokenCalls() != 1 {
-		t.Fatalf("token calls = %d", e.tokenCalls())
+}
+
+func TestTokenSourceProactiveRefreshBackoff(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("skips retries until cooldown expires, reactive and expiry bypass", func(t *testing.T) {
+		e := newTSEnv(t)
+		e.expire()
+		e.respond(http.StatusInternalServerError, map[string]any{})
+		s := e.source()
+
+		// First proactive failure falls back to the unexpired token and arms backoff.
+		if tok, err := s.AccessToken(ctx); err != nil || tok != "at-seed" {
+			t.Fatalf("first AccessToken = %q %v", tok, err)
+		}
+		if e.tokenCalls() != 1 {
+			t.Fatalf("token calls = %d, want 1", e.tokenCalls())
+		}
+		// Subsequent calls inside proactiveRefreshBackoff do not hit the network.
+		e.clock.advance(proactiveRefreshBackoff - time.Second)
+		for range 3 {
+			if tok, err := s.AccessToken(ctx); err != nil || tok != "at-seed" {
+				t.Fatalf("during backoff AccessToken = %q %v", tok, err)
+			}
+		}
+		if e.tokenCalls() != 1 {
+			t.Fatalf("token calls during backoff = %d, want 1", e.tokenCalls())
+		}
+
+		// Reactive 401 refresh bypasses proactive backoff immediately and clears it on success.
+		e.respond(http.StatusOK, refreshed())
+		if tok, err := s.RefreshRejected(ctx, "at-seed"); err != nil || tok != "at-new" {
+			t.Fatalf("RefreshRejected = %q %v", tok, err)
+		}
+		if e.tokenCalls() != 2 {
+			t.Fatalf("token calls after reactive = %d, want 2", e.tokenCalls())
+		}
+	})
+
+	t.Run("retries after cooldown elapses", func(t *testing.T) {
+		e := newTSEnv(t)
+		e.expire()
+		e.respond(http.StatusInternalServerError, map[string]any{})
+		s := e.source()
+
+		if tok, err := s.AccessToken(ctx); err != nil || tok != "at-seed" {
+			t.Fatalf("first AccessToken = %q %v", tok, err)
+		}
+		e.clock.advance(proactiveRefreshBackoff)
+		e.respond(http.StatusOK, refreshed())
+		if tok, err := s.AccessToken(ctx); err != nil || tok != "at-new" {
+			t.Fatalf("after cooldown AccessToken = %q %v", tok, err)
+		}
+		if e.tokenCalls() != 2 {
+			t.Fatalf("token calls = %d, want 2", e.tokenCalls())
+		}
+	})
+
+	t.Run("expired token bypasses proactive backoff", func(t *testing.T) {
+		e := newTSEnv(t)
+		// 10s before expiry, inside refreshSkew and shorter than proactiveRefreshBackoff.
+		e.clock.advance(time.Hour - 10*time.Second)
+		e.respond(http.StatusInternalServerError, map[string]any{})
+		s := e.source()
+
+		if tok, err := s.AccessToken(ctx); err != nil || tok != "at-seed" {
+			t.Fatalf("before expiry AccessToken = %q %v", tok, err)
+		}
+		e.clock.advance(10 * time.Second)
+		if _, err := s.AccessToken(ctx); !errors.Is(err, ErrTransientRefresh) {
+			t.Fatalf("after expiry err = %v, want ErrTransientRefresh", err)
+		}
+		if e.tokenCalls() != 2 {
+			t.Fatalf("token calls = %d, want 2", e.tokenCalls())
+		}
+	})
+
+	t.Run("concurrent waiters observe backoff under lock", func(t *testing.T) {
+		e := newTSEnv(t)
+		started, release := make(chan context.Context, 1), make(chan struct{})
+		e.transport = gateTokenEndpoint(e.fake, started, release)
+		e.respond(http.StatusInternalServerError, map[string]any{})
+		e.expire()
+		s := e.source()
+
+		type res struct {
+			tok string
+			err error
+		}
+		ch := make(chan res, 2)
+		go func() {
+			tok, err := s.AccessToken(ctx)
+			ch <- res{tok, err}
+		}()
+		<-started
+		go func() {
+			tok, err := s.AccessToken(ctx)
+			ch <- res{tok, err}
+		}()
+		time.Sleep(20 * time.Millisecond)
+		close(release)
+		for range 2 {
+			r := <-ch
+			if r.err != nil || r.tok != "at-seed" {
+				t.Fatalf("concurrent AccessToken = %q %v", r.tok, r.err)
+			}
+		}
+		if e.tokenCalls() != 1 {
+			t.Fatalf("concurrent token calls = %d, want 1", e.tokenCalls())
+		}
+	})
+}
+
+func TestTokenSourceRefreshOmittedExpiresInAndRotatedTokenPersistence(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("omitted expires_in uses bounded fallback lifetime", func(t *testing.T) {
+		e := newTSEnv(t)
+		e.expire()
+		now := e.clock.now()
+		e.respond(http.StatusOK, refreshed("expires_in", nil))
+		tok, err := e.source().AccessToken(ctx)
+		if err != nil || tok != "at-new" {
+			t.Fatalf("AccessToken = %q %v", tok, err)
+		}
+		got := e.bundle(testClientID)
+		if got.refreshToken != "rt-new" || !got.expiresAt.Equal(now.Add(defaultRefreshLifetime)) {
+			t.Fatalf("bundle = refresh:%q expiresAt:%v, want rt-new / %v", got.refreshToken, got.expiresAt, now.Add(defaultRefreshLifetime))
+		}
+	})
+
+	for name, bad := range map[string]map[string]any{
+		"zero expires_in":     refreshed("expires_in", 0),
+		"negative expires_in": refreshed("expires_in", -10),
+		"bad token_type":      refreshed("token_type", "mac"),
+		"empty access_token":  refreshed("access_token", ""),
+	} {
+		t.Run("persists rotated refresh_token on "+name, func(t *testing.T) {
+			e := newTSEnv(t)
+			e.expire()
+			e.respond(http.StatusOK, bad)
+			s := e.source()
+
+			// Proactive failure falls back to old access token but persists rt-new.
+			if tok, err := s.AccessToken(ctx); err != nil || tok != "at-seed" {
+				t.Fatalf("proactive AccessToken = %q %v", tok, err)
+			}
+			got := e.bundle(testClientID)
+			if got.accessToken != "at-seed" || got.refreshToken != "rt-new" || !got.expiresAt.Equal(seedBundle().expiresAt) {
+				t.Fatalf("stored bundle = access:%q refresh:%q expires:%v", got.accessToken, got.refreshToken, got.expiresAt)
+			}
+
+			// Next refresh uses rt-new, never replaying the spent rt-seed.
+			var seenRT string
+			e.fake.set(func(f *oauthFake) {
+				f.tokenFn = func(form url.Values) (int, []byte, http.Header) {
+					seenRT = form.Get("refresh_token")
+					return http.StatusOK, mustJSON(t, refreshed("access_token", "at-final", "refresh_token", "rt-final")), nil
+				}
+			})
+			e.clock.advance(proactiveRefreshBackoff)
+			if tok, err := s.AccessToken(ctx); err != nil || tok != "at-final" {
+				t.Fatalf("follow-up AccessToken = %q %v", tok, err)
+			}
+			if seenRT != "rt-new" {
+				t.Fatalf("follow-up posted refresh_token = %q, want rt-new", seenRT)
+			}
+		})
 	}
 }
 
