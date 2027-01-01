@@ -102,11 +102,16 @@ Once pinned, establish the candidate scope once and reuse it across all axes:
     (or `<fp>...HEAD`) command narrowed to the reviewer's paths plus the
     manifest of all owned uncommitted new files (**both untracked and newly
     staged**, which land untracked in the worktree). Instruct reviewers to run
-    `git diff --stat` first, inspect `git diff` in bounded per-file/per-package
-    chunks so shell truncation does not drop the tail, and `Read` listed new
-    files. For remote PRs (`gh pr diff <N>`), reviewers without `Shell`, or a
-    degraded-overlay advisory, the coordinator fetches the diff and passes
-    bounded inline chunks instead.
+    the supplied `git diff` command with `--stat` first (e.g.,
+    `git diff --no-ext-diff <base-oid> --stat -- <paths>` or `<fp>...HEAD --stat`),
+    then run that same command narrowed to bounded per-file/per-package paths
+    after `--` so shell truncation does not drop the tail, and `Read` listed
+    new files. For remote PRs (`gh pr diff <N>`), reviewers without `Shell`, or
+    a degraded-overlay advisory, the coordinator fetches the tracked diff plus
+    owned untracked file contents (inline or as bounded
+    `git diff --no-index /dev/null <file>` chunks) and passes bounded inline
+    chunks instead, splitting into smaller review slices if the combined inline
+    payload would overflow prompt limits.
   - **Gitignored / external inputs and caller-supplied uncommitted deltas:**
     under worktree-isolated subagents, inline gitignored or outside-repo
     specs/plans (e.g., `.scratch/` plans) and any uncommitted-to-uncommitted
@@ -119,8 +124,8 @@ Print to the user:
 > K commits.
 > <file list, capped at 20 with "+N more">
 
-If the diff is **empty**, ask for explicit file paths or a PR
-number.
+If both the diff and the owned uncommitted new-file manifest are **empty**, ask
+for explicit file paths or a PR number.
 
 If the diff is **> 50 files or > 3000 lines**, ask whether to split into
 smaller reviews or proceed.
@@ -548,9 +553,9 @@ Don't loop on synthesis. The panel ran once; the report stands.
 | No standards docs found | Report the absence; apply Step 4's package coherence check using comparable code. |
 | No executable behavior or tests in scope | Mark Test adequacy not applicable; do not count a reviewer failure. |
 | No domain agents installed | Run Spec + Standards + Test adequacy; mark Domain unavailable, not failed. |
-| `git diff` returns nothing | Ask for explicit scope (files / PR / branch). |
+| `git diff` and owned new-file manifest are both empty | Ask for explicit scope (files / PR / branch). |
 | `gh pr diff N` / `gh issue view N` fails | Tell the user `gh` isn't authenticated or the resource doesn't exist. |
-| Reviewer lacks `Shell` or reports degraded worktree overlay | Coordinator fetches the diff and passes bounded inline chunks instead. |
+| Reviewer lacks `Shell` or reports degraded worktree overlay | Coordinator fetches the diff plus owned untracked file contents (or `--no-index /dev/null` chunks) and passes bounded inline chunks, splitting into smaller slices if needed to stay within prompt limits. |
 | An agent times out / errors | Note the gap in synthesis; don't fail the whole panel. |
 | Two domain agents conflict | Surface both views as a judgement-call entry. |
 | Spec and Domain disagree | Present both; neither is wrong — they're asking different questions. |
