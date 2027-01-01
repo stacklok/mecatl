@@ -10,6 +10,17 @@ Harness API follow the wire API policy and its `APIMajor`, not this file.
 
 ### Fixed
 
+- **A prompt no longer discards a restored approval.** Every run-entry path that
+  sends a prompt (`StartRun`, `StartInteractiveRunContent` and the others) now
+  refuses, with `ErrFailedPrecondition`, a session stored awaiting a tool or plan
+  approval that has no live run, as it already did while the run was live.
+  Before, a prompt sent after a restart failed the session, and the pending
+  approval could not be resolved. The refused prompt gives back a session lease
+  it took, whatever `Config.LeaseReleaseWhenIdle` says, so any replica can
+  resolve the approval. An ACP client cannot resolve a restored approval yet: its
+  prompts are refused until the approval is resolved over HTTP or gRPC. Not
+  breaking.
+
 - **Shutdown keeps a parked run's handoff without a lease.** `GracefulDrain`
   and `Close` now stop the engine's cancellation save for a run whose awaiting
   snapshot is already persisted, also when no `SessionLease` is configured.

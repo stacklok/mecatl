@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -485,5 +489,201 @@ func TestConcurrentApproveAfterRestartExecutesOnce(t *testing.T) {
 	}
 	if final.State != session.StateCompleted {
 		t.Fatalf("resumed session final state = %q, want completed", final.State)
+	}
+}
+
+// TestPromptAfterRestartPreservesPendingApproval pins that an ordinary prompt to a
+// session restored in StateAwaiting is refused as it is while the parked run is
+// live: the snapshot keeps its pending ask and history, and the approval still
+// resumes the run.
+func TestPromptAfterRestartPreservesPendingApproval(t *testing.T) {
+	ctx := context.Background()
+	store := memstore.New()
+	var ran1 atomic.Int64
+	svc1 := newAskingService(t, store, permstore.New(), &ran1,
+		mockllm.New(mockllm.ToolCallTurn(session.NewToolCall("w1", "Write", json.RawMessage(`{"path":"a.go"}`)))), false)
+	sess, err := svc1.CreateSession(ctx, session.ModeDefault, session.Limits{})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	askID := driveServiceToAwaiting(t, svc1, sess.ID)
+	before, err := store.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load before prompt: %v", err)
+	}
+	messages := len(before.Conversation.Messages)
+
+	var ran2 atomic.Int64
+	svc2 := newAskingService(t, store, permstore.New(), &ran2, mockllm.New(mockllm.TextTurn("done")), true)
+	run, err := svc2.StartRun(ctx, sess.ID, "hello?")
+	if run != nil {
+		for range run.Events() { //nolint:revive // drain so the store holds the run's outcome
+		}
+		svc2.FinishRun(sess.ID, run)
+	}
+	if !errors.Is(err, server.ErrFailedPrecondition) {
+		t.Errorf("StartRun on a restored awaiting session: err = %v, want ErrFailedPrecondition", err)
+	}
+
+	after, err := store.Load(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Load after prompt: %v", err)
+	}
+	pending, ok := after.PendingAsk()
+	if after.State != session.StateAwaiting || !ok || pending.AskID != askID {
+		t.Fatalf("prompt consumed the pending approval: state=%s pending=%+v present=%t", after.State, pending, ok)
+	}
+	if got := len(after.Conversation.Messages); got != messages {
+		t.Fatalf("refused prompt changed the history: %d messages, want %d", got, messages)
+	}
+
+	resumed, err := svc2.ApproveRun(ctx, sess.ID, askID, session.VerdictAllowOnce, "")
+	if err != nil || resumed == nil {
+		t.Fatalf("ApproveRun after refused prompt = run %v, err %v", resumed, err)
+	}
+	drainAndFinish(t, svc2, sess.ID, resumed)
+	if ran2.Load() != 1 {
+		t.Fatalf("pending Write executed %d time(s), want exactly 1", ran2.Load())
+	}
+	requireResumedToCompletion(t, store, sess.ID)
+}
+
+// requireResumedToCompletion checks the stored outcome of an approval that
+// resumed a parked run.
+func requireResumedToCompletion(t *testing.T, store port.SessionStore, id session.SessionID) {
+	t.Helper()
+	final, err := store.Load(context.Background(), id)
+	if err != nil {
+		t.Fatalf("Load after resume: %v", err)
+	}
+	if stop, ok := final.RecordedStopReason(); final.State != session.StateCompleted || !ok || stop != session.StopEndTurn {
+		t.Fatalf("resumed session = state %q, stop %q (recorded=%t), want completed at %q", final.State, stop, ok, session.StopEndTurn)
+	}
+}
+
+// acquireHookLease runs before ahead of every Acquire.
+type acquireHookLease struct {
+	port.SessionLease
+	before func()
+}
+
+func (l *acquireHookLease) Acquire(ctx context.Context, id session.SessionID, owner string) (port.Lease, error) {
+	l.before()
+	return l.SessionLease.Acquire(ctx, id, owner)
+}
+
+// TestRefusedPromptLeavesApprovalToPeer: a prompt that replica
+// B refuses because the session awaits an approval does not leave B holding the
+// lease, so replica A can still resolve the approval. It holds with
+// Config.LeaseReleaseWhenIdle on and off.
+func TestRefusedPromptLeavesApprovalToPeer(t *testing.T) {
+	ctx := context.Background()
+	refuseInteractive := func(t *testing.T, svc *server.Service, id session.SessionID) {
+		t.Helper()
+		if run, err := svc.StartInteractiveRunContent(ctx, id, "hello?", nil); run != nil || !errors.Is(err, server.ErrFailedPrecondition) {
+			t.Fatalf("StartInteractiveRunContent on B = run %v, err %v; want ErrFailedPrecondition", run, err)
+		}
+	}
+	refuseHTTP := func(t *testing.T, svc *server.Service, id session.SessionID) {
+		t.Helper()
+		srv := httptest.NewServer(server.NewHTTPHandler(svc))
+		defer srv.Close()
+		resp, err := http.Post(srv.URL+"/v1/sessions/"+string(id)+"/prompt", "application/json", strings.NewReader(`{"text":"hello?"}`))
+		if err != nil {
+			t.Fatalf("POST prompt on B: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusPreconditionFailed {
+			t.Fatalf("POST prompt on B = %d, want 412", resp.StatusCode)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		// parksLate parks the session after B has loaded it and before B gets the
+		// lease, so only the check on the adopted snapshot can refuse the prompt.
+		parksLate bool
+		release   bool // Config.LeaseReleaseWhenIdle
+		refuse    func(*testing.T, *server.Service, session.SessionID)
+	}{
+		{name: "interactive", release: true, refuse: refuseInteractive},
+		{name: "http", release: true, refuse: refuseHTTP},
+		{name: "parked while waiting for the lease", release: true, parksLate: true, refuse: refuseInteractive},
+		{name: "option off", refuse: refuseInteractive},
+		{name: "option off, parked while waiting for the lease", parksLate: true, refuse: refuseInteractive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ranOnA, ranOnB atomic.Int64
+			beforeAcquire := func() {}
+			c := newIdleCluster(t,
+				idleOptions{release: tc.release, llm: mockllm.New(mockllm.TextTurn("done on A")), tools: []tool.Tool{&writeAskTool{ran: &ranOnA}}},
+				idleOptions{release: tc.release, tools: []tool.Tool{&writeAskTool{ran: &ranOnB}}, mutate: func(cfg *server.Config) {
+					cfg.SessionLease = &acquireHookLease{SessionLease: cfg.SessionLease, before: func() { beforeAcquire() }}
+				}})
+			// The process that parks the run is gone before A or B is asked.
+			gone := newAskingService(t, c.store, permstore.New(), new(atomic.Int64),
+				mockllm.New(mockllm.ToolCallTurn(call("w1", "Write", `{"path":"a.go"}`))), false)
+			id := idleCreate(t, c.a)
+			var askID string
+			park := func() { askID = driveServiceToAwaiting(t, gone, id) }
+			if tc.parksLate {
+				beforeAcquire = sync.OnceFunc(park)
+			} else {
+				park()
+			}
+
+			tc.refuse(t, c.b.svc, id)
+			if askID == "" {
+				t.Fatal("the session was never parked")
+			}
+			if !c.lease.free(t, id) {
+				t.Fatal("the refused prompt left B holding the lease")
+			}
+
+			resumed, err := c.a.svc.ApproveRun(ctx, id, askID, session.VerdictAllowOnce, "")
+			if err != nil || resumed == nil {
+				t.Fatalf("ApproveRun on A after B refused a prompt = run %v, err %v", resumed, err)
+			}
+			drainAndFinish(t, c.a.svc, id, resumed)
+			if ranOnA.Load() != 1 || ranOnB.Load() != 0 {
+				t.Fatalf("pending Write ran on A %d time(s) and on B %d, want 1 and 0", ranOnA.Load(), ranOnB.Load())
+			}
+			requireResumedToCompletion(t, c.store, id)
+		})
+	}
+}
+
+// TestRefusedPromptKeepsALeaseItDidNotTake: a refused prompt gives back only a
+// lease it took. The lease an earlier entry left on this replica stays, here from
+// a resume that failed admission.
+func TestRefusedPromptKeepsALeaseItDidNotTake(t *testing.T) {
+	ctx := context.Background()
+	for name, release := range map[string]bool{"option on": true, "option off": false} {
+		t.Run(name, func(t *testing.T) {
+			var ran atomic.Int64
+			admissionErr := errors.New("context window unavailable")
+			c := newIdleCluster(t, idleOptions{release: release}, idleOptions{release: release, llm: mockllm.New(mockllm.TextTurn("done on B")), tools: []tool.Tool{&writeAskTool{ran: &ran}}, mutate: func(cfg *server.Config) {
+				cfg.AwaitContextWindow = func(context.Context, string, string) error { return admissionErr }
+			}})
+			gone := newAskingService(t, c.store, permstore.New(), new(atomic.Int64),
+				mockllm.New(mockllm.ToolCallTurn(call("w1", "Write", `{"path":"a.go"}`))), false)
+			id := idleCreate(t, c.a)
+			askID := driveServiceToAwaiting(t, gone, id)
+			if _, err := c.b.svc.ApproveRun(ctx, id, askID, session.VerdictAllowOnce, ""); !errors.Is(err, admissionErr) {
+				t.Fatalf("ApproveRun on B = %v, want %v", err, admissionErr)
+			}
+			if c.lease.free(t, id) {
+				t.Fatal("precondition: the failed admission keeps the lease it took")
+			}
+
+			if _, err := c.b.svc.StartRun(ctx, id, "hello?"); !errors.Is(err, server.ErrFailedPrecondition) {
+				t.Fatalf("StartRun on B = %v, want ErrFailedPrecondition", err)
+			}
+			if c.lease.free(t, id) {
+				t.Fatal("the refused prompt released a lease it did not take")
+			}
+			if ran.Load() != 0 {
+				t.Fatalf("pending Write executed %d time(s) without an approval", ran.Load())
+			}
+		})
 	}
 }
