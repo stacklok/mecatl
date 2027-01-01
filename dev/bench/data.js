@@ -549977,6 +549977,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798761358722,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7da7d92842750d61b8aa9c30acbce2ab419e9716",
+          "message": "feat(chatgpt): extract credentialbackend and implement SIWC core (#3491) (#3503)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2026-12-31T18:57:35-08:00",
+          "tree_id": "2b93741f9afc934afde77dcb52f6f066f4736226",
+          "url": "https://github.com/stacklok/mecatl/commit/7da7d92842750d61b8aa9c30acbce2ab419e9716"
+        },
+        "date": 1798773004456,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13186,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12896,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -714517,6 +714556,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798772998275,
+  "lastUpdate": 1798773005237,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
