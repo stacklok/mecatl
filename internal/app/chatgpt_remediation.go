@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"iter"
 	"net/http"
 
@@ -15,61 +14,29 @@ import (
 // chatGPTLoginHint is the one place the chatgpt re-login remedy is spelled.
 const chatGPTLoginHint = "run `mecatui providers login chatgpt`"
 
-// chatGPTErrorClass is the closed classification of a chatgpt failure.
-type chatGPTErrorClass int
-
-const (
-	// chatGPTErrorOther passes through untouched: upstream API errors and
-	// genuine transport failures keep their normal llmresilience semantics.
-	chatGPTErrorOther chatGPTErrorClass = iota
-	// chatGPTErrorTransient is a retryable token-refresh failure.
-	chatGPTErrorTransient
-	// chatGPTErrorAuth is a permanent local auth, custody, or policy failure.
-	chatGPTErrorAuth
-)
-
-// classifyChatGPTErrorClass is the single source of truth for chatgpt error
-// classification, shared by inference remediation and model listing. The
-// chatgpt sentinels are checked with errors.Is BEFORE anything else could treat
-// the error as a network failure: http.Client wraps every RoundTrip error in
-// *url.Error, which satisfies net.Error, so a policy or token failure otherwise
-// looks exactly like a flaky network. It returns harness-authored guidance for
-// the auth class.
-func classifyChatGPTErrorClass(err error) (chatGPTErrorClass, string) {
-	if err == nil {
-		return chatGPTErrorOther, ""
+// chatGPTAuthGuidance returns harness-authored remediation copy for a permanent
+// chatgpt auth, custody, or policy ErrorKind.
+func chatGPTAuthGuidance(kind chatgpt.ErrorKind) string {
+	switch kind {
+	case chatgpt.ErrorKeyUnavailable:
+		return "chatgpt credential store key is unavailable: unlock the OS keyring, or run `mecatui providers login chatgpt --credential-store=file`"
+	case chatgpt.ErrorIdentityMismatch:
+		return "chatgpt signed-in identity changed and was signed out: " + chatGPTLoginHint
+	case chatgpt.ErrorPlanUsageDisabled:
+		return "chatgpt plan usage is not enabled: " + chatGPTLoginHint + " and approve ChatGPT plan usage"
+	case chatgpt.ErrorSignedOut:
+		return "chatgpt is signed out: " + chatGPTLoginHint
+	case chatgpt.ErrorInvalidClient:
+		return "chatgpt OAuth client was rejected: " + chatGPTLoginHint
+	case chatgpt.ErrorStateInvalid:
+		return "chatgpt local credential state is unusable: " + chatGPTLoginHint
+	case chatgpt.ErrorPolicyRefused:
+		return "chatgpt request refused by the ChatGPT request policy (non-allow-listed endpoint or redirect)"
+	case chatgpt.ErrorUnauthorized:
+		return "chatgpt rejected the credentials: " + chatGPTLoginHint
+	default:
+		return "chatgpt authentication failed: " + chatGPTLoginHint
 	}
-	// First: a transient refresh may wrap any cause, including a token-endpoint
-	// status that would otherwise read as an auth rejection.
-	if errors.Is(err, chatgpt.ErrTransientRefresh) {
-		return chatGPTErrorTransient, ""
-	}
-	var status *chatgpt.StatusError
-	switch {
-	case errors.Is(err, chatgpt.ErrKeyUnavailable), errors.Is(err, chatgpt.ErrSecretServiceDetection):
-		return chatGPTErrorAuth, "chatgpt credential store key is unavailable: unlock the OS keyring, or run `mecatui providers login chatgpt --credential-store=file`"
-	case errors.Is(err, chatgpt.ErrIdentityMismatch):
-		return chatGPTErrorAuth, "chatgpt signed-in identity changed and was signed out: " + chatGPTLoginHint
-	case errors.Is(err, chatgpt.ErrPlanUsageNotEnabled):
-		return chatGPTErrorAuth, "chatgpt plan usage is not enabled: " + chatGPTLoginHint + " and approve ChatGPT plan usage"
-	case errors.Is(err, chatgpt.ErrSignedOut), errors.Is(err, chatgpt.ErrNotEnrolled):
-		return chatGPTErrorAuth, "chatgpt is signed out: " + chatGPTLoginHint
-	case errors.Is(err, chatgpt.ErrInvalidClient):
-		return chatGPTErrorAuth, "chatgpt OAuth client was rejected: " + chatGPTLoginHint
-	case errors.Is(err, chatgpt.ErrStateInvalid), errors.Is(err, chatgpt.ErrBackendConflict):
-		return chatGPTErrorAuth, "chatgpt local credential state is unusable: " + chatGPTLoginHint
-	case errors.Is(err, chatgpt.ErrRefusedRequest), errors.Is(err, chatgpt.ErrRedirectRefused):
-		return chatGPTErrorAuth, "chatgpt request refused by the ChatGPT request policy (non-allow-listed endpoint or redirect)"
-	case errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden):
-		return chatGPTErrorAuth, "chatgpt rejected the credentials: " + chatGPTLoginHint
-	}
-	return chatGPTErrorOther, ""
-}
-
-// isChatGPTAuthError reports a permanent chatgpt auth/state/policy failure.
-func isChatGPTAuthError(err error) bool {
-	class, _ := classifyChatGPTErrorClass(err)
-	return class == chatGPTErrorAuth
 }
 
 // classifyChatGPTError rewrites a chatgpt failure for llmresilience: transient
@@ -77,13 +44,13 @@ func isChatGPTAuthError(err error) bool {
 // breaker-neutral (ErrCredentials) with guidance replacing the adapter's
 // generic network text. Everything else is returned unchanged.
 func classifyChatGPTError(err error) error {
-	switch class, guidance := classifyChatGPTErrorClass(err); class {
-	case chatGPTErrorTransient:
-		return &chatGPTRetryableError{err: err}
-	case chatGPTErrorAuth:
-		return &chatGPTCredentialError{msg: guidance, err: err}
-	default:
+	switch kind := chatgpt.ClassifyError(err); kind {
+	case chatgpt.ErrorOther:
 		return err
+	case chatgpt.ErrorTransientRefresh:
+		return &chatGPTRetryableError{err: err}
+	default:
+		return &chatGPTCredentialError{msg: chatGPTAuthGuidance(kind), err: err}
 	}
 }
 
@@ -141,7 +108,7 @@ type chatGPTLister struct{ inner *chatgpt.Lister }
 func (l chatGPTLister) ListModels(ctx context.Context) ([]modelEntry, error) {
 	raw, err := l.inner.ListModels(ctx)
 	if err != nil {
-		if isChatGPTAuthError(err) {
+		if chatgpt.ClassifyError(err).IsAuth() {
 			return nil, chatGPTUnauthorizedError{err: err}
 		}
 		return nil, err

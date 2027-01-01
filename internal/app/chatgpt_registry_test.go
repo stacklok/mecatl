@@ -551,7 +551,7 @@ func TestChatGPTRemediationClassification(t *testing.T) {
 		&chatgpt.StatusError{Code: http.StatusUnauthorized}, &chatgpt.StatusError{Code: http.StatusForbidden},
 	} {
 		got := classifyChatGPTError(wrap(err))
-		if !errors.Is(got, llmresilience.ErrCredentials) || !errors.Is(got, err) || !isChatGPTAuthError(wrap(err)) {
+		if !errors.Is(got, llmresilience.ErrCredentials) || !errors.Is(got, err) || !chatgpt.ClassifyError(wrap(err)).IsAuth() {
 			t.Errorf("%v: classified %v, want ErrCredentials wrapping the cause", err, got)
 		}
 		if strings.Contains(got.Error(), "network") || !strings.HasPrefix(got.Error(), "chatgpt ") {
@@ -569,7 +569,7 @@ func TestChatGPTRemediationClassification(t *testing.T) {
 		t.Errorf("transient refresh classified %v", transient)
 	}
 	for _, err := range []error{wrap(chatGPTNetErr{}), &chatgpt.StatusError{Code: http.StatusInternalServerError}, errors.New("other")} {
-		if got := classifyChatGPTError(err); got != err || isChatGPTAuthError(err) {
+		if got := classifyChatGPTError(err); got != err || chatgpt.ClassifyError(err).IsAuth() {
 			t.Errorf("%v: rewritten to %v, want untouched", err, got)
 		}
 	}
