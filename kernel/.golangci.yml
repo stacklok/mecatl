@@ -405,6 +405,41 @@ linters:
           deny:
             - pkg: os
               desc: 'internal summary formatting helper must not access host state'
+        kernel-internal-runtimetest:
+          list-mode: strict
+          files:
+            - '**/kernel/internal/runtimetest/**.go'
+            - '!$test'
+          allow:
+            - $gostd
+            - github.com/stacklok/mecatl/kernel/adapter/history/mem$
+            - github.com/stacklok/mecatl/kernel/codec$
+            - github.com/stacklok/mecatl/kernel/groupstorage$
+            - github.com/stacklok/mecatl/kernel/history$
+            - github.com/stacklok/mecatl/kernel/id$
+            - github.com/stacklok/mecatl/kernel/modelexec$
+            - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/resourcegroup$
+            - github.com/stacklok/mecatl/kernel/resourcegroup/id$
+            - github.com/stacklok/mecatl/kernel/session$
+            - github.com/stacklok/mecatl/kernel/session/id$
+            - github.com/stacklok/mecatl/kernel/sessionruntime$
+            - github.com/stacklok/mecatl/kernel/toolexec$
+          deny:
+            - pkg: os
+              desc: 'runtime composition test helpers must not access host state'
+        kernel-no-testkit-in-prod:
+          list-mode: lax
+          files:
+            - '**/kernel/**.go'
+            - '!$test'
+            - '!**/kernel/internal/runtimetest/**.go'
+            - '!**/kernel/internal/valuefixture/**.go'
+          deny:
+            - pkg: github.com/stacklok/mecatl/kernel/internal/runtimetest
+              desc: 'runtimetest is a test-only helper package and must not be imported by non-test kernel code'
+            - pkg: github.com/stacklok/mecatl/kernel/internal/valuefixture
+              desc: 'valuefixture is a test-only fixture package and must not be imported by non-test kernel code'
         kernel-adapter-history-conformance:
           list-mode: strict
           files:

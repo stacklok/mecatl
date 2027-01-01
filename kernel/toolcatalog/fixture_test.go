@@ -3,16 +3,14 @@ package toolcatalog_test
 import (
 	"bytes"
 	"context"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stacklok/mecatl/kernel/adapter/history/mem"
 	"github.com/stacklok/mecatl/kernel/codec"
-	"github.com/stacklok/mecatl/kernel/groupstorage"
 	"github.com/stacklok/mecatl/kernel/history"
-	resourceid "github.com/stacklok/mecatl/kernel/id"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
@@ -32,21 +30,7 @@ const testTimeout = 10 * time.Second
 
 const objectSchema = `{"type":"object"}`
 
-// frozenClock never advances, so leases never renew and commit attempts never
-// time out.
-type frozenClock struct{ now time.Time }
-
-func (c frozenClock) Now() time.Time { return c.now }
-
-func (c frozenClock) Wait(ctx context.Context, until time.Time) error {
-	if !c.now.Before(until) {
-		return nil
-	}
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-func testClock() frozenClock { return frozenClock{now: time.Unix(1_000_000, 0)} }
+func testClock() runtimetest.FrozenClock { return runtimetest.NewFrozenClock(time.Unix(1_000_000, 0)) }
 
 // limits bound commits, payloads, model requests, and tool calls.
 func limits() codec.Limits {
@@ -67,94 +51,31 @@ func historyPolicy() history.Policy {
 	return history.Policy{CommitLimits: l, RetryWindow: 16, MaxPageBytes: l.MaxBytes, MaxPageCommits: 4}
 }
 
-// recordingStorage keeps every appended commit's canonical bytes so tests can
-// prove raw secrets never reach durable history.
-type recordingStorage struct {
-	mu    sync.Mutex
-	bytes [][]byte
-}
-
-func (s *recordingStorage) contains(needle string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, b := range s.bytes {
-		if bytes.Contains(b, []byte(needle)) {
-			return true
-		}
-	}
-	return false
-}
-
-type recordingGroup struct {
-	groupstorage.Backend
-	s *recordingStorage
-}
-
-func (g recordingGroup) Bind(gen groupstorage.Generation, id resourceid.ID) history.Backend {
-	return recordingHistory{Backend: g.Backend.Bind(gen, id), s: g.s}
-}
-
-type recordingHistory struct {
-	history.Backend
-	s *recordingStorage
-}
-
-func (h recordingHistory) Append(ctx context.Context, rid resourceid.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
-	h.s.mu.Lock()
-	h.s.bytes = append(h.s.bytes, bytes.Clone(c.Bytes))
-	h.s.mu.Unlock()
-	return h.Backend.Append(ctx, rid, expected, c)
-}
-
 // newGroup opens a fresh resource group over an in-memory store whose appends
-// are recorded in s.
-func newGroup(t *testing.T, s *recordingStorage) *resourcegroup.Group {
+// are recorded in store; a nil store allocates a private one.
+func newGroup(t *testing.T, store *runtimetest.RecordingStore) *resourcegroup.Group {
 	t.Helper()
-	g, _ := newStoreGroup(t, s)
+	if store == nil {
+		store = runtimetest.NewRecordingStore(testClock().Now)
+	}
+	g, err := newManager(t, store).Load(context.Background(), groupid.NewGroupID())
+	if err != nil {
+		t.Fatal(err)
+	}
 	return g
 }
 
-// newStoreGroup is newGroup that also returns the underlying store so tests
-// can replay committed history independently of any live runtime.
-func newStoreGroup(t *testing.T, s *recordingStorage) (*resourcegroup.Group, *mem.Store) {
+// newManager opens a Manager over store, so a group shut down by one Manager
+// can be cold-loaded by another.
+func newManager(t *testing.T, store *runtimetest.RecordingStore) *resourcegroup.Manager {
 	t.Helper()
-	store := mem.New(testClock().Now)
-	g, err := newManager(t, store, s).Load(context.Background(), groupid.NewGroupID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return g, store
-}
-
-// newManager opens a Manager over store whose appends are recorded in s, so a
-// group shut down by one Manager can be cold-loaded by another.
-func newManager(t *testing.T, store *mem.Store, s *recordingStorage) *resourcegroup.Manager {
-	t.Helper()
-	clock := testClock()
-	m, err := resourcegroup.NewManager(resourcegroup.ManagerConfig{
-		ResolveStorage: func(ctx context.Context, gid groupid.GroupID) (groupstorage.Backend, error) {
-			b, err := store.OpenGroup(ctx, gid)
-			if err != nil {
-				return nil, err
-			}
-			return recordingGroup{Backend: b, s: s}, nil
-		},
-		Clock:           clock,
-		LeaseDuration:   10 * time.Second,
-		RenewInterval:   4 * time.Second,
-		AttemptTimeout:  time.Second,
-		RetryInterval:   500 * time.Millisecond,
-		ShutdownTimeout: 3 * time.Second,
+	return runtimetest.NewManager(t, store, testClock(), func(cfg *resourcegroup.ManagerConfig) {
+		cfg.LeaseDuration = 10 * time.Second
+		cfg.RenewInterval = 4 * time.Second
+		cfg.AttemptTimeout = time.Second
+		cfg.RetryInterval = 500 * time.Millisecond
+		cfg.ShutdownTimeout = 3 * time.Second
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-		defer cancel()
-		_ = m.Shutdown(ctx)
-	})
-	return m
 }
 
 // --- SessionRuntime fixture (pre-turn catalog sync) ---
@@ -163,16 +84,13 @@ func newManager(t *testing.T, store *mem.Store, s *recordingStorage) *resourcegr
 // closures through SessionRuntime.Commit.
 func newRuntime(t *testing.T, g *resourcegroup.Group) *sessionruntime.SessionRuntime {
 	t.Helper()
-	rt, _, err := sessionruntime.Create(context.Background(), g, sessionruntime.StaticConfig(sessionruntime.Config{
+	rt, _ := runtimetest.CreateRuntime(t, context.Background(), g, sessionruntime.Config{
 		Session:           sessionConfig(),
 		History:           historyPolicy(),
 		Clock:             testClock(),
 		CommitTimeout:     5 * time.Second,
 		SettlementTimeout: time.Hour,
-	}))
-	if err != nil {
-		t.Fatalf("sessionruntime.Create() = %v", err)
-	}
+	})
 	return rt
 }
 
@@ -227,12 +145,12 @@ func commitCatalogRT(t *testing.T, rt *sessionruntime.SessionRuntime, cat sessio
 type gateFixture struct {
 	gate    *sessiongate.Gate
 	sid     sessionid.SessionID
-	storage *recordingStorage
+	storage *runtimetest.RecordingStore
 }
 
 func newGateFixture(t *testing.T) *gateFixture {
 	t.Helper()
-	f := &gateFixture{storage: &recordingStorage{}, sid: sessionid.NewSessionID()}
+	f := &gateFixture{storage: runtimetest.NewRecordingStore(testClock().Now), sid: sessionid.NewSessionID()}
 	g := newGroup(t, f.storage)
 	gate, err := resourcegroup.Create(context.Background(), g, f.sid.ResourceID(), func(h *resourcegroup.Handle) (*sessiongate.Gate, error) {
 		hist, err := history.New(h.Backend(), historyPolicy())

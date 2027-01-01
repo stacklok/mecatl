@@ -17,6 +17,7 @@ import (
 	"github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp"
 	"github.com/stacklok/mecatl/kernel/groupstorage"
 	"github.com/stacklok/mecatl/kernel/history"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	groupid "github.com/stacklok/mecatl/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/kernel/session"
@@ -194,8 +195,8 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 	}
 	defer httpClient.CloseIdleConnections()
 
-	rec := newRecordingStore()
-	mgr := newCompositionManager(t, rec)
+	rec := runtimetest.NewRecordingStore(nil)
+	mgr := runtimetest.NewManager(t, rec, nil)
 	liveMgrShutDown := false
 	defer func() {
 		if !liveMgrShutDown {
@@ -208,7 +209,7 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 		t.Fatalf("mgr.Load: %v", err)
 	}
 
-	limits, sessPolicy, histPolicy := compositionPolicies()
+	policies := runtimetest.DefaultPolicies()
 	inv, err := New(
 		WithAPIKey(target.apiKey),
 		WithBaseURL(target.baseURL),
@@ -220,18 +221,14 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 	}
 	exec := &codewordExecutor{nonce: nonce}
 
-	rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-		History:           histPolicy,
-		Clock:             wallClock{},
+	rt, sid := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+		Session:           session.Config{Policy: policies.Session, InstanceID: 1},
+		History:           policies.History,
 		CommitTimeout:     5 * time.Second,
 		SettlementTimeout: 30 * time.Second,
 		Invoker:           inv,
 		ToolExecutor:      exec,
-	}))
-	if err != nil {
-		t.Fatalf("sessionruntime.Create: %v", err)
-	}
+	})
 
 	binding := session.ModelBinding{
 		Route:     target.route,
@@ -272,9 +269,14 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 			capturedProgress = append(capturedProgress, ev)
 			// The renderer is deterministic and timestamp-free; the elapsed
 			// prefix is added here.
+			// Never echo a line that matches a secret.
 			line := sessiondebug.Renderer{}.Event(ev)
 			rendered = append(rendered, []byte(line))
-			t.Logf("[%5.1fs] %s", time.Since(start).Seconds(), line)
+			if runtimetest.ContainsSecret([]byte(line), needles...) {
+				t.Logf("[%5.1fs] <redacted: secret needle detected>", time.Since(start).Seconds())
+			} else {
+				t.Logf("[%5.1fs] %s", time.Since(start).Seconds(), line)
+			}
 			if ev.Kind == sessionruntime.EventRunEnded {
 				return
 			}
@@ -319,7 +321,7 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 	if err != nil {
 		t.Fatalf("rt.Snapshot: %v", err)
 	}
-	if end := lastRunEnded(t, liveSnap); end.Reason() != session.RunEndedCompleted {
+	if end := runtimetest.LastRunEnded(t, liveSnap); end.Reason() != session.RunEndedCompleted {
 		t.Fatalf("last run ended with %q, want %q", end.Reason(), session.RunEndedCompleted)
 	}
 
@@ -329,11 +331,12 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 	var sawNonEmptyUsage bool
 	var reqIDs []session.ModelRequestID
 	var expectedCIDs []string
+	var diagBlobs [][]byte
 	for i := range liveSnap.RecordCount() {
 		rv := liveSnap.RecordAt(i)
 		if mr, ok := rv.ModelRequest(); ok {
 			reqIDs = append(reqIDs, mr.ID())
-			rebuilt, err := modelrequest.Reconstruct(liveSnap, mr.ID(), limits)
+			rebuilt, err := modelrequest.Reconstruct(liveSnap, mr.ID(), policies.Limits)
 			if err != nil {
 				t.Fatalf("live Reconstruct: %v", err)
 			}
@@ -363,6 +366,11 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 				}
 			}
 		}
+		if disp, ok := rv.ToolDisposition(); ok {
+			if diag, ok := disp.Diagnostic(); ok {
+				diagBlobs = append(diagBlobs, []byte(diag))
+			}
+		}
 	}
 	if !strings.Contains(finalText.String(), nonce) {
 		t.Fatalf("final ModelResponse text %q does not contain runtime nonce %q", finalText.String(), nonce)
@@ -371,8 +379,9 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 		t.Fatal("expected non-empty UsageReport counters from live provider")
 	}
 
-	// Scan persisted CBOR, progress payloads, and rendered events for the credential.
-	assertNoSecrets(t, "persisted CBOR", rec.allCommittedBytes(), needles...)
+	// Scan persisted CBOR, progress payloads, rendered events, and tool
+	// diagnostics for the credential.
+	runtimetest.AssertNoSecrets(t, "committed CBOR", rec.AllCommittedBytes(), nonce, needles...)
 	var progressBlobs [][]byte
 	for _, ev := range capturedProgress {
 		if ev.Kind == sessionruntime.EventModelProgress && ev.ModelProgress != nil {
@@ -383,8 +392,11 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 			progressBlobs = append(progressBlobs, blob)
 		}
 	}
-	assertNoSecrets(t, "progress events", progressBlobs, needles...)
-	assertNoSecrets(t, "rendered events", rendered, needles...)
+	runtimetest.AssertNoSecrets(t, "progress events", progressBlobs, "", needles...)
+	runtimetest.AssertNoSecrets(t, "rendered events", rendered, "", needles...)
+	if len(diagBlobs) > 0 {
+		runtimetest.AssertNoSecrets(t, "tool diagnostics", diagBlobs, "", needles...)
+	}
 
 	// Shut down the live manager and verify cold reconstruction without
 	// repeating effects.
@@ -393,12 +405,12 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 		t.Fatalf("live mgr.Shutdown: %v", err)
 	}
 
-	rec.readOnly.Store(true)
-	writesBeforeCold := rec.writes.Load()
-	coldInv := &failInvoker{}
-	coldExec := &failExecutor{}
+	rec.SetReadOnly(true)
+	writesBeforeCold := rec.AttemptCount()
+	coldInv := &runtimetest.FailInvoker{}
+	coldExec := &runtimetest.FailExecutor{}
 
-	coldMgr := newCompositionManager(t, rec)
+	coldMgr := runtimetest.NewManager(t, rec, nil)
 	defer func() {
 		if err := coldMgr.Shutdown(ctx); err != nil {
 			t.Errorf("coldMgr.Shutdown: %v", err)
@@ -408,18 +420,14 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 	if err != nil {
 		t.Fatalf("coldMgr.Load: %v", err)
 	}
-	coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.StaticConfig(sessionruntime.Config{
-		Session:           session.Config{Policy: sessPolicy, InstanceID: 2},
-		History:           histPolicy,
-		Clock:             wallClock{},
+	coldRT := runtimetest.LoadRuntime(t, ctx, coldGroup, sid, sessionruntime.Config{
+		Session:           session.Config{Policy: policies.Session, InstanceID: 2},
+		History:           policies.History,
 		CommitTimeout:     5 * time.Second,
 		SettlementTimeout: 30 * time.Second,
 		Invoker:           coldInv,
 		ToolExecutor:      coldExec,
-	}))
-	if err != nil {
-		t.Fatalf("sessionruntime.Load: %v", err)
-	}
+	})
 	coldSnap, err := coldRT.Snapshot()
 	if err != nil {
 		t.Fatalf("coldRT.Snapshot: %v", err)
@@ -428,20 +436,20 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 		t.Fatalf("cold RecordCount = %d, want %d", coldSnap.RecordCount(), liveSnap.RecordCount())
 	}
 
-	rawGroupBackend, err := rec.resolve(ctx, gid)
+	rawGroupBackend, err := rec.Resolve(ctx, gid)
 	if err != nil {
-		t.Fatalf("rec.resolve: %v", err)
+		t.Fatalf("rec.Resolve: %v", err)
 	}
-	coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), histPolicy)
+	coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), policies.History)
 	if err != nil {
 		t.Fatalf("history.New: %v", err)
 	}
-	if _, err := session.Load(ctx, coldHist, sid, session.Config{Policy: sessPolicy, InstanceID: 3}); err != nil {
+	if _, err := session.Load(ctx, coldHist, sid, session.Config{Policy: policies.Session, InstanceID: 3}); err != nil {
 		t.Fatalf("session.Load: %v", err)
 	}
 
 	for i, id := range reqIDs {
-		rebuilt, err := modelrequest.Reconstruct(coldSnap, id, limits)
+		rebuilt, err := modelrequest.Reconstruct(coldSnap, id, policies.Limits)
 		if err != nil {
 			t.Fatalf("cold Reconstruct(%d): %v", i, err)
 		}
@@ -449,9 +457,9 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 			t.Errorf("reconstructed request %d CID = %s, want %s", i, rebuilt.CID(), expectedCIDs[i])
 		}
 	}
-	if coldInv.calls.Load() != 0 || coldExec.calls.Load() != 0 || rec.writes.Load() != writesBeforeCold {
+	if coldInv.Calls() != 0 || coldExec.Calls() != 0 || rec.AttemptCount() != writesBeforeCold {
 		t.Fatalf("cold reconstruction repeated effects: inv=%d exec=%d writes=%d",
-			coldInv.calls.Load(), coldExec.calls.Load(), rec.writes.Load()-writesBeforeCold)
+			coldInv.Calls(), coldExec.Calls(), rec.AttemptCount()-writesBeforeCold)
 	}
 	t.Logf("+[%s] cold reconstruction verified: records=%d reconstructed_requests=%d writes=0 invoker_calls=0 tool_calls=0",
 		time.Since(start).Round(time.Millisecond), coldSnap.RecordCount(), len(reqIDs))

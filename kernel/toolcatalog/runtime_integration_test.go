@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stacklok/mecatl/kernel/adapter/history/mem"
 	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/history"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
@@ -173,8 +173,8 @@ func TestRuntimeDynamicCatalogEndToEnd(t *testing.T) {
 		),
 		textResp("all done"),
 	)
-	storage := &recordingStorage{}
-	g, store := newStoreGroup(t, storage)
+	store := runtimetest.NewRecordingStore(testClock().Now)
+	g := newGroup(t, store)
 	rt := createBound(t, g, catalogConfig(sessionConfig(), inv, catCfg, setup))
 	if coord.SessionID() != rt.SessionID() {
 		t.Fatalf("Catalog bound to %v; want runtime session %v", coord.SessionID(), rt.SessionID())
@@ -233,10 +233,10 @@ func TestRuntimeDynamicCatalogEndToEnd(t *testing.T) {
 	if d := disps["d1"]; d.NotInvoked == nil || d.NotInvoked.Reason != session.ToolNotInvokedPolicyRejected {
 		t.Fatalf("denied read_file disposition = %+v; want NotInvoked %q", d, session.ToolNotInvokedPolicyRejected)
 	}
-	if storage.contains("RAW_SECRET_TOKEN") {
+	if store.ContainsAttempted("RAW_SECRET_TOKEN") {
 		t.Fatal("committed history contains RAW_SECRET_TOKEN")
 	}
-	if !storage.contains("[REDACTED]") {
+	if !store.ContainsCommitted("[REDACTED]") {
 		t.Fatal("committed history lacks the scrubbed output")
 	}
 }
@@ -276,7 +276,7 @@ func TestRuntimeRequestSyncSurvivesLimitCloseout(t *testing.T) {
 		coord = c
 		return c.Register(dyn, []toolcatalog.ToolEntry{entry("refresh"), widgetEntry("v1")})
 	})
-	rt := createBound(t, newGroup(t, &recordingStorage{}), func(ctx context.Context, id sessionid.SessionID) (sessionruntime.Config, error) {
+	rt := createBound(t, newGroup(t, nil), func(ctx context.Context, id sessionid.SessionID) (sessionruntime.Config, error) {
 		cfg, err := fn(ctx, id)
 		cfg.History.CommitLimits = scfg.Policy.CommitLimits
 		return cfg, err
@@ -353,7 +353,7 @@ func TestRuntimeRequestSyncDuringToolBatchNotSwallowed(t *testing.T) {
 		textResp("run 2 done"),
 		textResp("run 3"),
 	)
-	rt := createBound(t, newGroup(t, &recordingStorage{}), catalogConfig(sessionConfig(), inv, toolcatalog.Config{}, func(c *toolcatalog.Catalog) error {
+	rt := createBound(t, newGroup(t, nil), catalogConfig(sessionConfig(), inv, toolcatalog.Config{}, func(c *toolcatalog.Catalog) error {
 		coord = c
 		return c.Register(dyn, []toolcatalog.ToolEntry{entry("refresh"), widgetEntry("v1")})
 	}))
@@ -413,10 +413,9 @@ func TestRuntimeConfigFuncBindsCatalogPerSession(t *testing.T) {
 		return catalogs[id], len(built)
 	}
 
-	storage := &recordingStorage{}
-	store := mem.New(testClock().Now)
+	store := runtimetest.NewRecordingStore(testClock().Now)
 	gid := groupid.NewGroupID()
-	g, err := newManager(t, store, storage).Load(ctx, gid)
+	g, err := newManager(t, store).Load(ctx, gid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +463,7 @@ func TestRuntimeConfigFuncBindsCatalogPerSession(t *testing.T) {
 	if err := g.Shutdown(ctx); err != nil {
 		t.Fatalf("Group Shutdown() = %v", err)
 	}
-	g2, err := newManager(t, store, storage).Load(ctx, gid)
+	g2, err := newManager(t, store).Load(ctx, gid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,8 +566,8 @@ func TestRuntimeCanaryErrorsNeverEscape(t *testing.T) {
 		callsResp([3]string{"e1", "bad_execute", `{}`}),
 		callsResp([3]string{"i1", "bad_policy", `{}`}),
 	)
-	storage := &recordingStorage{}
-	g, store := newStoreGroup(t, storage)
+	store := runtimetest.NewRecordingStore(testClock().Now)
+	g := newGroup(t, store)
 	rt := createBound(t, g, catalogConfig(sessionConfig(), inv, catCfg, setup))
 
 	_, sub, err := rt.Subscribe(sessionruntime.SubscribeOptions{Buffer: 4096})
@@ -628,7 +627,7 @@ func TestRuntimeCanaryErrorsNeverEscape(t *testing.T) {
 	if d := disps["e1"]; d.Indeterminate == nil {
 		t.Fatalf("e1 disposition = %+v; want Indeterminate", d)
 	}
-	if storage.contains(canary) {
+	if store.ContainsAttempted(canary) {
 		t.Fatalf("committed history contains %s", canary)
 	}
 }
@@ -746,10 +745,10 @@ func runToEnd(t *testing.T, rt *sessionruntime.SessionRuntime) sessionruntime.Ru
 
 // coldSnapshot replays rt's session from store with a fresh session.Load,
 // independently of the live runtime.
-func coldSnapshot(t *testing.T, store *mem.Store, rt *sessionruntime.SessionRuntime) session.Snapshot {
+func coldSnapshot(t *testing.T, store *runtimetest.RecordingStore, rt *sessionruntime.SessionRuntime) session.Snapshot {
 	t.Helper()
 	ctx := context.Background()
-	gb, err := store.OpenGroup(ctx, rt.GroupID())
+	gb, err := store.Resolve(ctx, rt.GroupID())
 	if err != nil {
 		t.Fatal(err)
 	}

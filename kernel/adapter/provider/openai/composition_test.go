@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,16 +14,13 @@ import (
 
 	"github.com/openai/openai-go/v4/option"
 
-	"github.com/stacklok/mecatl/kernel/adapter/history/mem"
 	"github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp"
-	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/groupstorage"
 	"github.com/stacklok/mecatl/kernel/history"
-	resourceid "github.com/stacklok/mecatl/kernel/id"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/modelresilience"
-	"github.com/stacklok/mecatl/kernel/resourcegroup"
 	groupid "github.com/stacklok/mecatl/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/kernel/session"
 	"github.com/stacklok/mecatl/kernel/sessionruntime"
@@ -37,88 +33,6 @@ const (
 	lookupToolSchema    = `{"type":"object","properties":{"topic":{"type":"string"}},"required":["topic"]}`
 	privateToolDiagNote = "private-diag:lookup-internal-only"
 )
-
-// wallClock implements resourcegroup.Clock against real time for composition
-// and live-smoke tests with deterministic timer cleanup.
-type wallClock struct{}
-
-func (wallClock) Now() time.Time { return time.Now().UTC() }
-
-func (wallClock) Wait(ctx context.Context, until time.Time) error {
-	d := time.Until(until)
-	if d <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// recordingStore wraps a mem.Store to capture every committed CBOR byte slice
-// for credential-leak inspection and optionally enforce read-only cold loading.
-type recordingStore struct {
-	store    *mem.Store
-	readOnly atomic.Bool
-	writes   atomic.Int32
-
-	mu      sync.Mutex
-	commits [][]byte
-}
-
-func newRecordingStore() *recordingStore {
-	return &recordingStore{store: mem.New(func() time.Time { return time.Now().UTC() })}
-}
-
-func (r *recordingStore) resolve(ctx context.Context, gid groupid.GroupID) (groupstorage.Backend, error) {
-	b, err := r.store.OpenGroup(ctx, gid)
-	if err != nil {
-		return nil, err
-	}
-	return &recordingGroupBackend{Backend: b, rec: r}, nil
-}
-
-func (r *recordingStore) allCommittedBytes() [][]byte {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([][]byte, len(r.commits))
-	for i, c := range r.commits {
-		out[i] = bytes.Clone(c)
-	}
-	return out
-}
-
-type recordingGroupBackend struct {
-	groupstorage.Backend
-	rec *recordingStore
-}
-
-func (b *recordingGroupBackend) Bind(gen groupstorage.Generation, id resourceid.ID) history.Backend {
-	return &recordingHistoryBackend{Backend: b.Backend.Bind(gen, id), rec: b.rec}
-}
-
-type recordingHistoryBackend struct {
-	history.Backend
-	rec *recordingStore
-}
-
-func (b *recordingHistoryBackend) Append(ctx context.Context, id resourceid.ID, expected history.CommitRef, c history.ByteCommit) (history.Observation, error) {
-	b.rec.writes.Add(1)
-	if b.rec.readOnly.Load() {
-		return history.Observation{}, errors.New("read-only backend: append forbidden during cold reconstruction")
-	}
-	obs, err := b.Backend.Append(ctx, id, expected, c)
-	if err == nil && obs.Commit == c.Ref {
-		b.rec.mu.Lock()
-		b.rec.commits = append(b.rec.commits, bytes.Clone(c.Bytes))
-		b.rec.mu.Unlock()
-	}
-	return obs, err
-}
 
 // codewordExecutor is a harmless, deterministic in-memory tool executor shared
 // by offline composition tests and the opt-in live smoke test.
@@ -196,82 +110,6 @@ func (e *codewordExecutor) Execute(_ context.Context, _ toolexec.ExecuteInput) (
 	}, nil
 }
 
-type failInvoker struct {
-	calls atomic.Int32
-}
-
-func (f *failInvoker) Invoke(context.Context, modelrequest.Request, func(modelexec.Progress)) (modelexec.Outcome, error) {
-	f.calls.Add(1)
-	return modelexec.Outcome{}, errors.New("unexpected model invocation during cold reconstruction")
-}
-
-type failExecutor struct {
-	calls atomic.Int32
-}
-
-func (f *failExecutor) Classify(toolexec.ClassifyInput) toolexec.Concurrency {
-	f.calls.Add(1)
-	return toolexec.ConcurrencySerial
-}
-
-func (f *failExecutor) Prepare(context.Context, toolexec.PrepareInput) (toolexec.Preparation, error) {
-	f.calls.Add(1)
-	return toolexec.Preparation{}, errors.New("unexpected tool prepare during cold reconstruction")
-}
-
-func (f *failExecutor) Execute(context.Context, toolexec.ExecuteInput) (toolexec.Outcome, error) {
-	f.calls.Add(1)
-	return toolexec.Outcome{}, errors.New("unexpected tool execute during cold reconstruction")
-}
-
-func compositionPolicies() (codec.Limits, session.Policy, history.Policy) {
-	limits := codec.Limits{
-		MaxBytes:              64 * 1024,
-		MaxStringBytes:        16 * 1024,
-		MaxByteStringBytes:    16 * 1024,
-		MaxArrayElements:      128,
-		MaxMapPairs:           128,
-		MaxDepth:              12,
-		MaxNodes:              8192,
-		MaxCollectionElements: 2048,
-	}
-	sessPolicy := session.Policy{
-		CommitLimits:           limits,
-		PayloadLimits:          limits,
-		MaxRecordsPerCommit:    32,
-		SoftMaxRetainedRecords: 256,
-		MaxRetainedRecords:     256,
-		SoftMaxPayloadBytes:    512 * 1024,
-		MaxPayloadBytes:        512 * 1024,
-		SoftMaxDecodedWork:     1 << 24,
-		MaxDecodedWork:         1 << 24,
-	}
-	histPolicy := history.Policy{
-		CommitLimits:   limits,
-		RetryWindow:    16,
-		MaxPageBytes:   limits.MaxBytes,
-		MaxPageCommits: 16,
-	}
-	return limits, sessPolicy, histPolicy
-}
-
-func newCompositionManager(t *testing.T, rec *recordingStore) *resourcegroup.Manager {
-	t.Helper()
-	mgr, err := resourcegroup.NewManager(resourcegroup.ManagerConfig{
-		ResolveStorage:  rec.resolve,
-		Clock:           wallClock{},
-		LeaseDuration:   5 * time.Second,
-		RenewInterval:   1 * time.Second,
-		AttemptTimeout:  2 * time.Second,
-		RetryInterval:   25 * time.Millisecond,
-		ShutdownTimeout: 2 * time.Second,
-	})
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-	return mgr
-}
-
 func setupSession(ctx context.Context, t *testing.T, rt *sessionruntime.SessionRuntime, binding session.ModelBinding, rootInstr string, tools []session.ToolDefinition) {
 	t.Helper()
 	if _, err := rt.Commit(ctx, func(a *sessionruntime.Authoring) error {
@@ -297,28 +135,6 @@ func setupSession(ctx context.Context, t *testing.T, rt *sessionruntime.SessionR
 		return nil
 	}); err != nil {
 		t.Fatalf("initial session setup Commit: %v", err)
-	}
-}
-
-func assertNoSecretInBytes(t *testing.T, commits [][]byte, secret, substr, mustContain string) {
-	t.Helper()
-	if len(commits) == 0 {
-		t.Fatal("assertNoSecretInBytes: no committed CBOR bytes captured (positive control failed)")
-	}
-	sawExpected := mustContain == ""
-	for i, c := range commits {
-		if mustContain != "" && bytes.Contains(c, []byte(mustContain)) {
-			sawExpected = true
-		}
-		if secret != "" && bytes.Contains(c, []byte(secret)) {
-			t.Fatalf("commit %d leaked full secret", i)
-		}
-		if substr != "" && bytes.Contains(c, []byte(substr)) {
-			t.Fatalf("commit %d leaked secret substring", i)
-		}
-	}
-	if !sawExpected {
-		t.Fatalf("assertNoSecretInBytes: expected positive-control marker %q not found in %d commits", mustContain, len(commits))
 	}
 }
 
@@ -392,21 +208,15 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	rec := newRecordingStore()
-	mgr := newCompositionManager(t, rec)
-	liveMgrShutDown := false
-	defer func() {
-		if !liveMgrShutDown {
-			_ = mgr.Shutdown(context.Background())
-		}
-	}()
+	rec := runtimetest.NewRecordingStore(nil)
+	mgr := runtimetest.NewManager(t, rec, nil)
 	gid := groupid.NewGroupID()
 	group, err := mgr.Load(ctx, gid)
 	if err != nil {
 		t.Fatalf("mgr.Load: %v", err)
 	}
 
-	limits, sessPolicy, histPolicy := compositionPolicies()
+	pol := runtimetest.DefaultPolicies()
 	inv := mustNew(t,
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
@@ -415,19 +225,10 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	)
 	exec := &codewordExecutor{nonce: nonce, maxCalls: 4}
 
-	rtCfg := sessionruntime.Config{
-		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-		History:           histPolicy,
-		Clock:             wallClock{},
-		CommitTimeout:     2 * time.Second,
-		SettlementTimeout: 5 * time.Second,
-		Invoker:           inv,
-		ToolExecutor:      exec,
-	}
-	rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(rtCfg))
-	if err != nil {
-		t.Fatalf("sessionruntime.Create: %v", err)
-	}
+	rt, sid := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+		Invoker:      inv,
+		ToolExecutor: exec,
+	})
 
 	setupSession(ctx, t, rt, session.ModelBinding{
 		Route:     "loopback-smoke",
@@ -572,7 +373,7 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 		recView := liveSnap.RecordAt(i)
 		if mr, ok := recView.ModelRequest(); ok {
 			reqIDs = append(reqIDs, mr.ID())
-			rebuilt, err := modelrequest.Reconstruct(liveSnap, mr.ID(), limits)
+			rebuilt, err := modelrequest.Reconstruct(liveSnap, mr.ID(), pol.Limits)
 			if err != nil {
 				t.Fatalf("live Reconstruct(%v): %v", mr.ID(), err)
 			}
@@ -584,22 +385,21 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}
 
 	// Scan every raw committed CBOR record for credential non-leakage (with positive control).
-	assertNoSecretInBytes(t, rec.allCommittedBytes(), apiKey, keySubstr, nonce)
+	runtimetest.AssertNoSecrets(t, "live commits", rec.AllCommittedBytes(), nonce, apiKey, keySubstr)
 
 	// Shut down and discard the live manager and runtime completely.
-	liveMgrShutDown = true
 	if err := mgr.Shutdown(ctx); err != nil {
 		t.Fatalf("live mgr.Shutdown: %v", err)
 	}
 
 	// Cold reconstruction with read-only storage and fail-on-invoke model/tool seams.
-	rec.readOnly.Store(true)
-	writesBeforeCold := rec.writes.Load()
-	coldInv := &failInvoker{}
-	coldExec := &failExecutor{}
+	rec.SetReadOnly(true)
+	writesBeforeCold := rec.AttemptCount()
+	coldInv := &runtimetest.FailInvoker{}
+	coldExec := &runtimetest.FailExecutor{}
 
 	// 1. Cold load via sessionruntime.Load on a fresh resourcegroup.Manager.
-	coldMgr := newCompositionManager(t, rec)
+	coldMgr := runtimetest.NewManager(t, rec, nil)
 	defer func() {
 		if err := coldMgr.Shutdown(ctx); err != nil {
 			t.Errorf("coldMgr.Shutdown: %v", err)
@@ -609,18 +409,11 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coldMgr.Load: %v", err)
 	}
-	coldRT, err := sessionruntime.Load(ctx, coldGroup, sid, sessionruntime.StaticConfig(sessionruntime.Config{
-		Session:           session.Config{Policy: sessPolicy, InstanceID: 2},
-		History:           histPolicy,
-		Clock:             wallClock{},
-		CommitTimeout:     2 * time.Second,
-		SettlementTimeout: 5 * time.Second,
-		Invoker:           coldInv,
-		ToolExecutor:      coldExec,
-	}))
-	if err != nil {
-		t.Fatalf("sessionruntime.Load: %v", err)
-	}
+	coldRT := runtimetest.LoadRuntime(t, ctx, coldGroup, sid, sessionruntime.Config{
+		Session:      session.Config{InstanceID: 2},
+		Invoker:      coldInv,
+		ToolExecutor: coldExec,
+	})
 	coldSnap, err := coldRT.Snapshot()
 	if err != nil {
 		t.Fatalf("coldRT.Snapshot: %v", err)
@@ -633,15 +426,15 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 	}
 
 	// 2. Cold load directly via session.Load over a read-only history.Backend.
-	rawGroupBackend, err := rec.resolve(ctx, gid)
+	rawGroupBackend, err := rec.Resolve(ctx, gid)
 	if err != nil {
 		t.Fatalf("rec.resolve: %v", err)
 	}
-	coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), histPolicy)
+	coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), pol.History)
 	if err != nil {
 		t.Fatalf("history.New: %v", err)
 	}
-	coldSession, err := session.Load(ctx, coldHist, sid, session.Config{Policy: sessPolicy, InstanceID: 3})
+	coldSession, err := session.Load(ctx, coldHist, sid, session.Config{Policy: pol.Session, InstanceID: 3})
 	if err != nil {
 		t.Fatalf("session.Load: %v", err)
 	}
@@ -704,7 +497,7 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 
 	// 3. Reconstruct both ModelRequests via modelrequest.Reconstruct and compare CIDs.
 	for i, id := range reqIDs {
-		rebuilt, err := modelrequest.Reconstruct(coldSnap, id, limits)
+		rebuilt, err := modelrequest.Reconstruct(coldSnap, id, pol.Limits)
 		if err != nil {
 			t.Fatalf("cold Reconstruct(%d): %v", i, err)
 		}
@@ -713,14 +506,14 @@ func TestCompositionModelToolModelAndColdReconstruction(t *testing.T) {
 		}
 	}
 
-	if coldInv.calls.Load() != 0 {
-		t.Fatalf("cold model invocations = %d, want 0", coldInv.calls.Load())
+	if coldInv.Calls() != 0 {
+		t.Fatalf("cold model invocations = %d, want 0", coldInv.Calls())
 	}
-	if coldExec.calls.Load() != 0 {
-		t.Fatalf("cold tool calls = %d, want 0", coldExec.calls.Load())
+	if coldExec.Calls() != 0 {
+		t.Fatalf("cold tool calls = %d, want 0", coldExec.Calls())
 	}
-	if rec.writes.Load() != writesBeforeCold {
-		t.Fatalf("cold storage writes = %d, want 0", rec.writes.Load()-writesBeforeCold)
+	if rec.AttemptCount() != writesBeforeCold {
+		t.Fatalf("cold storage writes = %d, want 0", rec.AttemptCount()-writesBeforeCold)
 	}
 }
 
@@ -733,31 +526,21 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		})
 
 		ctx := context.Background()
-		rec := newRecordingStore()
-		mgr := newCompositionManager(t, rec)
-		defer func() { _ = mgr.Shutdown(ctx) }()
+		rec := runtimetest.NewRecordingStore(nil)
+		mgr := runtimetest.NewManager(t, rec, nil)
 		group, err := mgr.Load(ctx, groupid.NewGroupID())
 		if err != nil {
 			t.Fatalf("mgr.Load: %v", err)
 		}
-		_, sessPolicy, histPolicy := compositionPolicies()
 		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-			History:           histPolicy,
-			Clock:             wallClock{},
-			CommitTimeout:     2 * time.Second,
-			SettlementTimeout: 5 * time.Second,
-			Invoker:           inv,
-		}))
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+			Invoker: inv,
+		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "wrong-api",
 			APIFlavor: "anthropic-messages",
@@ -793,31 +576,21 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		})
 
 		ctx := context.Background()
-		rec := newRecordingStore()
-		mgr := newCompositionManager(t, rec)
-		defer func() { _ = mgr.Shutdown(ctx) }()
+		rec := runtimetest.NewRecordingStore(nil)
+		mgr := runtimetest.NewManager(t, rec, nil)
 		group, err := mgr.Load(ctx, groupid.NewGroupID())
 		if err != nil {
 			t.Fatalf("mgr.Load: %v", err)
 		}
-		_, sessPolicy, histPolicy := compositionPolicies()
 		inv := mustNew(t,
 			WithAPIKey(apiKey),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-			History:           histPolicy,
-			Clock:             wallClock{},
-			CommitTimeout:     2 * time.Second,
-			SettlementTimeout: 5 * time.Second,
-			Invoker:           inv,
-		}))
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+			Invoker: inv,
+		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "err-route",
 			APIFlavor: APIFlavor,
@@ -838,7 +611,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			t.Fatalf("Snapshot: %v", err)
 		}
 		assertLastRunOutcome(t, snap, session.RunEndedError)
-		assertNoSecretInBytes(t, rec.allCommittedBytes(), apiKey, keySubstr, "openai-responses HTTP 500")
+		runtimetest.AssertNoSecrets(t, "http 500 commits", rec.AllCommittedBytes(), "openai-responses HTTP 500", apiKey, keySubstr)
 	})
 
 	t.Run("structured_http_failures_propagate_and_cold_reload", func(t *testing.T) {
@@ -922,15 +695,14 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 				})
 
 				ctx := context.Background()
-				rec := newRecordingStore()
-				mgr := newCompositionManager(t, rec)
-				defer func() { _ = mgr.Shutdown(ctx) }()
+				rec := runtimetest.NewRecordingStore(nil)
+				mgr := runtimetest.NewManager(t, rec, nil)
 				gid := groupid.NewGroupID()
 				group, err := mgr.Load(ctx, gid)
 				if err != nil {
 					t.Fatalf("mgr.Load: %v", err)
 				}
-				_, sessPolicy, histPolicy := compositionPolicies()
+				pol := runtimetest.DefaultPolicies()
 				inv := mustNew(t,
 					WithAPIKey(apiKey),
 					WithBaseURL(srv.URL+"/v1"),
@@ -938,17 +710,9 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 					WithClock(func() time.Time { return fixedNow }),
 					WithRequestOption(option.WithUnsafeAllowHTTP()),
 				)
-				rt, sid, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-					Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-					History:           histPolicy,
-					Clock:             wallClock{},
-					CommitTimeout:     2 * time.Second,
-					SettlementTimeout: 5 * time.Second,
-					Invoker:           inv,
-				}))
-				if err != nil {
-					t.Fatalf("Create: %v", err)
-				}
+				rt, sid := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+					Invoker: inv,
+				})
 				setupSession(ctx, t, rt, session.ModelBinding{
 					Route:     "fail-route",
 					APIFlavor: APIFlavor,
@@ -976,16 +740,16 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 				}
 
 				// Cold reload from durable storage with zero additional writes.
-				writesBeforeCold := rec.writes.Load()
-				rawGroupBackend, err := rec.resolve(ctx, gid)
+				writesBeforeCold := rec.AttemptCount()
+				rawGroupBackend, err := rec.Resolve(ctx, gid)
 				if err != nil {
 					t.Fatalf("rec.resolve: %v", err)
 				}
-				coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), histPolicy)
+				coldHist, err := history.New(rawGroupBackend.Bind(groupstorage.Generation(0), sid.ResourceID()), pol.History)
 				if err != nil {
 					t.Fatalf("history.New: %v", err)
 				}
-				coldSession, err := session.Load(ctx, coldHist, sid, session.Config{Policy: sessPolicy, InstanceID: 2})
+				coldSession, err := session.Load(ctx, coldHist, sid, session.Config{Policy: pol.Session, InstanceID: 2})
 				if err != nil {
 					t.Fatalf("session.Load: %v", err)
 				}
@@ -1009,11 +773,11 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 						t.Fatalf("cold Evidence.Detail unexpectedly set: %q", detail)
 					}
 				}
-				if rec.writes.Load() != writesBeforeCold {
-					t.Fatalf("cold reload performed %d writes, want 0", rec.writes.Load()-writesBeforeCold)
+				if rec.AttemptCount() != writesBeforeCold {
+					t.Fatalf("cold reload performed %d writes, want 0", rec.AttemptCount()-writesBeforeCold)
 				}
-				assertNoSecretInBytes(t, rec.allCommittedBytes(), apiKey, keySubstr, wantExpl)
-				for _, blob := range rec.allCommittedBytes() {
+				runtimetest.AssertNoSecrets(t, "structured failure commits", rec.AllCommittedBytes(), wantExpl, apiKey, keySubstr)
+				for _, blob := range rec.AllCommittedBytes() {
 					s := string(blob)
 					for _, forbidden := range []string{bodyCanary, "maximum context", "RetryDisposition", "ProviderUnhealthy", "RetryAfter", "TransportKind"} {
 						if strings.Contains(s, forbidden) {
@@ -1032,14 +796,12 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		})
 
 		ctx := context.Background()
-		rec := newRecordingStore()
-		mgr := newCompositionManager(t, rec)
-		defer func() { _ = mgr.Shutdown(ctx) }()
+		rec := runtimetest.NewRecordingStore(nil)
+		mgr := runtimetest.NewManager(t, rec, nil)
 		group, err := mgr.Load(ctx, groupid.NewGroupID())
 		if err != nil {
 			t.Fatalf("mgr.Load: %v", err)
 		}
-		_, sessPolicy, histPolicy := compositionPolicies()
 		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
 		inv := mustNew(t,
 			WithAPIKey("sk-test"),
@@ -1047,18 +809,10 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-			History:           histPolicy,
-			Clock:             wallClock{},
-			CommitTimeout:     2 * time.Second,
-			SettlementTimeout: 5 * time.Second,
-			Invoker:           inv,
-			ToolExecutor:      exec,
-		}))
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+			Invoker:      inv,
+			ToolExecutor: exec,
+		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "empty-cid-route",
 			APIFlavor: APIFlavor,
@@ -1095,14 +849,12 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		})
 
 		ctx := context.Background()
-		rec := newRecordingStore()
-		mgr := newCompositionManager(t, rec)
-		defer func() { _ = mgr.Shutdown(ctx) }()
+		rec := runtimetest.NewRecordingStore(nil)
+		mgr := runtimetest.NewManager(t, rec, nil)
 		group, err := mgr.Load(ctx, groupid.NewGroupID())
 		if err != nil {
 			t.Fatalf("mgr.Load: %v", err)
 		}
-		_, sessPolicy, histPolicy := compositionPolicies()
 		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
 		inv := mustNew(t,
 			WithAPIKey("sk-test"),
@@ -1110,18 +862,10 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-			History:           histPolicy,
-			Clock:             wallClock{},
-			CommitTimeout:     2 * time.Second,
-			SettlementTimeout: 5 * time.Second,
-			Invoker:           inv,
-			ToolExecutor:      exec,
-		}))
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+			Invoker:      inv,
+			ToolExecutor: exec,
+		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "inc-route",
 			APIFlavor: APIFlavor,
@@ -1155,7 +899,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Snapshot: %v", err)
 		}
-		if end := lastRunEnded(t, snap); end.Reason() != session.RunEndedLimit || end.BulkToolCloseout() {
+		if end := runtimetest.LastRunEnded(t, snap); end.Reason() != session.RunEndedLimit || end.BulkToolCloseout() {
 			t.Fatalf("RunEnded reason=%q bulk=%t, want limit and no bulk closeout", end.Reason(), end.BulkToolCloseout())
 		}
 		var sawLimit bool
@@ -1196,14 +940,12 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		})
 
 		ctx := context.Background()
-		rec := newRecordingStore()
-		mgr := newCompositionManager(t, rec)
-		defer func() { _ = mgr.Shutdown(ctx) }()
+		rec := runtimetest.NewRecordingStore(nil)
+		mgr := runtimetest.NewManager(t, rec, nil)
 		group, err := mgr.Load(ctx, groupid.NewGroupID())
 		if err != nil {
 			t.Fatalf("mgr.Load: %v", err)
 		}
-		_, sessPolicy, histPolicy := compositionPolicies()
 		exec := &codewordExecutor{nonce: "UNUSED", maxCalls: 4}
 		inv := mustNew(t,
 			WithAPIKey("sk-test"),
@@ -1211,18 +953,10 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-			History:           histPolicy,
-			Clock:             wallClock{},
-			CommitTimeout:     2 * time.Second,
-			SettlementTimeout: 5 * time.Second,
-			Invoker:           inv,
-			ToolExecutor:      exec,
-		}))
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+			Invoker:      inv,
+			ToolExecutor: exec,
+		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "inc-calls-route",
 			APIFlavor: APIFlavor,
@@ -1256,7 +990,7 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Snapshot: %v", err)
 		}
-		if end := lastRunEnded(t, snap); end.Reason() != session.RunEndedLimit || !end.BulkToolCloseout() {
+		if end := runtimetest.LastRunEnded(t, snap); end.Reason() != session.RunEndedLimit || !end.BulkToolCloseout() {
 			t.Fatalf("RunEnded reason=%q bulk=%t, want limit with bulk closeout", end.Reason(), end.BulkToolCloseout())
 		}
 		var committedCalls []string
@@ -1336,31 +1070,21 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		})
 
 		ctx := context.Background()
-		rec := newRecordingStore()
-		mgr := newCompositionManager(t, rec)
-		defer func() { _ = mgr.Shutdown(ctx) }()
+		rec := runtimetest.NewRecordingStore(nil)
+		mgr := runtimetest.NewManager(t, rec, nil)
 		group, err := mgr.Load(ctx, groupid.NewGroupID())
 		if err != nil {
 			t.Fatalf("mgr.Load: %v", err)
 		}
-		_, sessPolicy, histPolicy := compositionPolicies()
 		inv := mustNew(t,
 			WithAPIKey("sk-test"),
 			WithBaseURL(srv.URL+"/v1"),
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
-		rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-			Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-			History:           histPolicy,
-			Clock:             wallClock{},
-			CommitTimeout:     2 * time.Second,
-			SettlementTimeout: 5 * time.Second,
-			Invoker:           inv,
-		}))
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
+		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+			Invoker: inv,
+		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "cancel-route",
 			APIFlavor: APIFlavor,
@@ -1388,60 +1112,11 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 	})
 }
 
-func lastRunEnded(t *testing.T, snap session.Snapshot) session.RunEndedView {
-	t.Helper()
-	for i := snap.RecordCount() - 1; i >= 0; i-- {
-		if end, ok := snap.RecordAt(i).RunEnded(); ok {
-			return end
-		}
-	}
-	t.Fatal("no RunEnded record found in snapshot")
-	return session.RunEndedView{}
-}
-
 func assertLastRunOutcome(t *testing.T, snap session.Snapshot, want session.RunEndedReason) {
 	t.Helper()
-	if end := lastRunEnded(t, snap); end.Reason() != want {
+	if end := runtimetest.LastRunEnded(t, snap); end.Reason() != want {
 		t.Fatalf("RunEnded.Reason = %q, want %q", end.Reason(), want)
 	}
-}
-
-// gateClock is a modelresilience.Clock whose Wait blocks until release is
-// closed, so a test can observe the WaitingRetry status before the retry
-// proceeds without spending wall-clock backoff time.
-type gateClock struct{ release chan struct{} }
-
-func (gateClock) Now() time.Time { return time.Now().UTC() }
-
-func (c gateClock) Wait(ctx context.Context, _ time.Time) error {
-	select {
-	case <-c.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(10 * time.Second):
-		return errors.New("gateClock: WaitingRetry status was never observed")
-	}
-}
-
-// observingInvoker records what SessionRuntime hands the Invoker stack: the
-// request identity on the Invoke context and the final Outcome.
-type observingInvoker struct {
-	inner modelexec.Invoker
-
-	mu      sync.Mutex
-	reqIDs  []session.ModelRequestID
-	outcome []modelexec.Outcome
-}
-
-func (o *observingInvoker) Invoke(ctx context.Context, req modelrequest.Request, emit func(modelexec.Progress)) (modelexec.Outcome, error) {
-	id, _ := modelexec.RequestIDFromContext(ctx)
-	out, err := o.inner.Invoke(ctx, req, emit)
-	o.mu.Lock()
-	o.reqIDs = append(o.reqIDs, id)
-	o.outcome = append(o.outcome, out)
-	o.mu.Unlock()
-	return out, err
 }
 
 func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
@@ -1451,30 +1126,20 @@ func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	mgr := newCompositionManager(t, newRecordingStore())
-	defer func() { _ = mgr.Shutdown(ctx) }()
+	mgr := runtimetest.NewManager(t, runtimetest.NewRecordingStore(nil), nil)
 	group, err := mgr.Load(ctx, groupid.NewGroupID())
 	if err != nil {
 		t.Fatalf("mgr.Load: %v", err)
 	}
-	_, sessPolicy, histPolicy := compositionPolicies()
-	obs := &observingInvoker{inner: mustNew(t,
+	obs := runtimetest.NewObservingInvoker(mustNew(t,
 		WithAPIKey("sk-test"),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
-	)}
-	rt, _, err := sessionruntime.Create(ctx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-		History:           histPolicy,
-		Clock:             wallClock{},
-		CommitTimeout:     2 * time.Second,
-		SettlementTimeout: 5 * time.Second,
-		Invoker:           obs,
-	}))
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
+	))
+	rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
+		Invoker: obs,
+	})
 
 	routes := []string{"route-a", "route-b"}
 	for _, route := range routes {
@@ -1494,12 +1159,11 @@ func TestCompositionSharedInvokerFollowsBindingRoute(t *testing.T) {
 	// The adapter's own Outcome leaves SelectedRoute nil (adapters stay
 	// route-agnostic), while Interaction attributes each committed Usage record
 	// to its active ModelBinding.Route.
-	obs.mu.Lock()
-	defer obs.mu.Unlock()
-	if len(obs.outcome) != len(routes) {
-		t.Fatalf("outcomes = %d, want %d", len(obs.outcome), len(routes))
+	outcomes := obs.Outcomes()
+	if len(outcomes) != len(routes) {
+		t.Fatalf("outcomes = %d, want %d", len(outcomes), len(routes))
 	}
-	for i, out := range obs.outcome {
+	for i, out := range outcomes {
 		if out.Usage == nil || len(out.Usage.Buckets) != 1 {
 			t.Fatalf("outcome %d Usage = %+v", i, out.Usage)
 		}
@@ -1593,25 +1257,23 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	forgedID := testRequestID(t, "SES9999999999999999999999")
 	opCtx := modelexec.WithRequestID(context.Background(), forgedID)
 
-	rec := newRecordingStore()
-	mgr := newCompositionManager(t, rec)
-	defer func() { _ = mgr.Shutdown(context.Background()) }()
+	rec := runtimetest.NewRecordingStore(nil)
+	mgr := runtimetest.NewManager(t, rec, nil)
 	group, err := mgr.Load(opCtx, groupid.NewGroupID())
 	if err != nil {
 		t.Fatalf("mgr.Load: %v", err)
 	}
 
-	_, sessPolicy, histPolicy := compositionPolicies()
 	openai := mustNew(t,
 		WithAPIKey(apiKey),
 		WithBaseURL(srv.URL+"/v1"),
 		WithHTTPClient(srv.Client()),
 		WithRequestOption(option.WithUnsafeAllowHTTP()),
 	)
-	innerObs := &observingInvoker{inner: openai}
+	innerObs := runtimetest.NewObservingInvoker(openai)
 	releaseRetry := make(chan struct{})
 	resilient, err := modelresilience.Wrap(innerObs, modelresilience.Config{
-		Clock:          gateClock{release: releaseRetry},
+		Clock:          runtimetest.GateClock{Release: releaseRetry},
 		MaxAttempts:    3,
 		RecoveryBudget: 30 * time.Second,
 		BaseBackoff:    10 * time.Millisecond,
@@ -1621,19 +1283,11 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	if err != nil {
 		t.Fatalf("modelresilience.Wrap: %v", err)
 	}
-	obs := &observingInvoker{inner: resilient}
+	obs := runtimetest.NewObservingInvoker(resilient)
 
-	rt, sid, err := sessionruntime.Create(opCtx, group, sessionruntime.StaticConfig(sessionruntime.Config{
-		Session:           session.Config{Policy: sessPolicy, InstanceID: 1},
-		History:           histPolicy,
-		Clock:             wallClock{},
-		CommitTimeout:     2 * time.Second,
-		SettlementTimeout: 5 * time.Second,
-		Invoker:           obs,
-	}))
-	if err != nil {
-		t.Fatalf("sessionruntime.Create: %v", err)
-	}
+	rt, sid := runtimetest.CreateRuntime(t, opCtx, group, sessionruntime.Config{
+		Invoker: obs,
+	})
 	setupSession(opCtx, t, rt, session.ModelBinding{
 		Route:     "loopback-retry",
 		APIFlavor: APIFlavor,
@@ -1711,15 +1365,14 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 	}
 	mu.Unlock()
 
-	obs.mu.Lock()
-	if len(obs.reqIDs) != 1 || obs.reqIDs[0].RunID().SessionID() != sid || obs.reqIDs[0] == forgedID {
-		t.Errorf("Invoke ctx request IDs = %v, want one ID in real session %s", obs.reqIDs, wantSID)
+	obsReqIDs, obsOutcomes := obs.RequestIDs(), obs.Outcomes()
+	if len(obsReqIDs) != 1 || obsReqIDs[0].RunID().SessionID() != sid || obsReqIDs[0] == forgedID {
+		t.Errorf("Invoke ctx request IDs = %v, want one ID in real session %s", obsReqIDs, wantSID)
 	}
-	outBlob, _ := json.Marshal(obs.outcome)
-	if len(obs.outcome) != 1 || obs.outcome[0].Failure != nil || obs.outcome[0].Response == nil {
-		t.Errorf("final Outcome = %+v, want Response and no Failure", obs.outcome)
+	outBlob, _ := json.Marshal(obsOutcomes)
+	if len(obsOutcomes) != 1 || obsOutcomes[0].Failure != nil || obsOutcomes[0].Response == nil {
+		t.Errorf("final Outcome = %+v, want Response and no Failure", obsOutcomes)
 	}
-	obs.mu.Unlock()
 
 	// Subscribers see WaitingRetry -> Retrying -> content deltas.
 	waitIdx, retryIdx, deltaIdx := -1, -1, -1
@@ -1772,15 +1425,14 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 		t.Errorf("durable records requests=%d responses=%d failures=%d, want 1/1/0", requests, responses, failures)
 	}
 
-	innerObs.mu.Lock()
-	innerBlob, _ := json.Marshal(innerObs.outcome)
-	if len(innerObs.outcome) != 2 || innerObs.outcome[0].Failure == nil || innerObs.outcome[1].Response == nil {
-		t.Errorf("inner attempt outcomes = %+v, want [Failure, Response]", innerObs.outcome)
+	innerReqIDs, innerOutcomes := innerObs.RequestIDs(), innerObs.Outcomes()
+	innerBlob, _ := json.Marshal(innerOutcomes)
+	if len(innerOutcomes) != 2 || innerOutcomes[0].Failure == nil || innerOutcomes[1].Response == nil {
+		t.Errorf("inner attempt outcomes = %+v, want [Failure, Response]", innerOutcomes)
 	}
-	if len(innerObs.reqIDs) != 2 || innerObs.reqIDs[0] != innerObs.reqIDs[1] || innerObs.reqIDs[0].RunID().SessionID() != sid {
-		t.Errorf("inner attempt request IDs = %v, want two identical IDs in real session %s", innerObs.reqIDs, wantSID)
+	if len(innerReqIDs) != 2 || innerReqIDs[0] != innerReqIDs[1] || innerReqIDs[0].RunID().SessionID() != sid {
+		t.Errorf("inner attempt request IDs = %v, want two identical IDs in real session %s", innerReqIDs, wantSID)
 	}
-	innerObs.mu.Unlock()
 
 	// No planted secret reaches statuses, any attempt Outcome (including the 429 failure), or committed bytes.
 	for _, s := range summaries {
@@ -1798,8 +1450,8 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 			t.Errorf("final Outcome leaked %q", secret)
 		}
 	}
-	commits := rec.allCommittedBytes()
-	assertNoSecretInBytes(t, commits, apiKey, keySubstr, finalText)
-	assertNoSecretInBytes(t, commits, bodySecret, "", finalText)
-	assertNoSecretInBytes(t, commits, hdrSecret, "", finalText)
+	commits := rec.AllCommittedBytes()
+	runtimetest.AssertNoSecrets(t, "retry commits (api key)", commits, finalText, apiKey, keySubstr)
+	runtimetest.AssertNoSecrets(t, "retry commits (body secret)", commits, finalText, bodySecret)
+	runtimetest.AssertNoSecrets(t, "retry commits (header secret)", commits, finalText, hdrSecret)
 }

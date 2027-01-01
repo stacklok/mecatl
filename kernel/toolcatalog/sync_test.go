@@ -18,7 +18,7 @@ type syncFixture struct {
 
 func newSyncFixture(t *testing.T, policy toolcatalog.SyncPolicy) *syncFixture {
 	t.Helper()
-	rt := newRuntime(t, newGroup(t, &recordingStorage{}))
+	rt := newRuntime(t, newGroup(t, nil))
 	return &syncFixture{c: newSessionCatalog(t, rt.SessionID(), toolcatalog.Config{SyncPolicy: policy}), rt: rt}
 }
 
