@@ -210,7 +210,11 @@ func TestPlainFileInDirIsolationAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if want := filepath.Join(root, "chatgpt-plaintext"); s.nsPath != want {
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(canonicalRoot, "chatgpt-plaintext"); s.nsPath != want {
 		t.Fatalf("nsPath = %q, want %q", s.nsPath, want)
 	}
 	key := []byte("oaiapp_123")

@@ -5,10 +5,7 @@ package chatgpt
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -194,64 +191,38 @@ func TestBackendConfig(t *testing.T) {
 	}
 }
 
-// RFC 7517 Appendix A.1 P-256 key; expected digest computed independently.
-const (
-	rfc7517X     = "MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4"
-	rfc7517Y     = "4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"
-	rfc7517URN   = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s"
-	jwkCanonical = `{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}`
-)
+// Well-formed RFC 9278 SHA-256 JWK thumbprint URN sample.
+const sampleHostIDURN = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s"
 
-func TestComputeP256JWKThumbprintVector(t *testing.T) {
-	x, _ := base64.RawURLEncoding.DecodeString(rfc7517X)
-	y, _ := base64.RawURLEncoding.DecodeString(rfc7517Y)
-	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
-	if err != nil {
-		t.Fatal(err)
+func TestHostIDGenerationAndValidation(t *testing.T) {
+	first, second := generateHostID(), generateHostID()
+	if first == second {
+		t.Fatalf("generateHostID repeated %q", first)
 	}
-	got, err := computeP256JWKThumbprint(pub)
-	if err != nil || got != rfc7517URN {
-		t.Fatalf("thumbprint = %q, %v; want %q", got, err, rfc7517URN)
+	for _, id := range []string{first, second, sampleHostIDURN} {
+		if !validateHostID(id) {
+			t.Fatalf("validateHostID(%q) = false", id)
+		}
+		digest, ok := strings.CutPrefix(id, hostIDPrefix)
+		if !ok || len(digest) != 43 {
+			t.Fatalf("unexpected host ID shape: %q", id)
+		}
+		raw, err := base64.RawURLEncoding.Strict().DecodeString(digest)
+		if err != nil || len(raw) != hostIDBytes {
+			t.Fatalf("decode(%q) = %d bytes, %v", id, len(raw), err)
+		}
 	}
-	if !validateHostID(got) {
-		t.Fatal("vector URN rejected")
-	}
-
-	// A coordinate with a leading zero byte must still encode as 32 bytes.
-	for i := 0; ; i++ {
-		if i == 100000 {
-			t.Fatal("no key with a leading-zero coordinate")
-		}
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		point, _ := key.PublicKey.Bytes()
-		if point[1] != 0 && point[33] != 0 {
-			continue
-		}
-		ex, ey := base64.RawURLEncoding.EncodeToString(point[1:33]), base64.RawURLEncoding.EncodeToString(point[33:])
-		if len(ex) != 43 || len(ey) != 43 {
-			t.Fatalf("coordinate encodings not 32 bytes: %q %q", ex, ey)
-		}
-		sum := sha256.Sum256(fmt.Appendf(nil, jwkCanonical, ex, ey))
-		want := hostIDPrefix + base64.RawURLEncoding.EncodeToString(sum[:])
-		if got, err := computeP256JWKThumbprint(&key.PublicKey); err != nil || got != want {
-			t.Fatalf("padded thumbprint = %q, %v; want %q", got, err, want)
-		}
-		break
-	}
-
-	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	if _, err := computeP256JWKThumbprint(&p384.PublicKey); err == nil {
-		t.Fatal("P-384 key accepted")
-	}
+	sampleDigest := strings.TrimPrefix(sampleHostIDURN, hostIDPrefix)
 	for _, bad := range []string{
-		"", strings.TrimPrefix(rfc7517URN, hostIDPrefix),
-		rfc7517URN + "A", rfc7517URN[:len(rfc7517URN)-1],
-		strings.Replace(rfc7517URN, "sha-256", "sha-384", 1),
-		rfc7517URN[:len(rfc7517URN)-1] + "=",
-		rfc7517URN[:len(rfc7517URN)-1] + "t", // non-canonical trailing bits
+		"",
+		sampleDigest,
+		sampleHostIDURN + "A",
+		sampleHostIDURN[:len(sampleHostIDURN)-1],
+		strings.Replace(sampleHostIDURN, "sha-256", "sha-384", 1),
+		sampleHostIDURN[:len(sampleHostIDURN)-1] + "=",
+		sampleHostIDURN[:len(sampleHostIDURN)-1] + "t", // non-canonical trailing bits
+		hostIDPrefix + strings.Replace(sampleDigest, "-", "+", 1),
+		hostIDPrefix + strings.Replace(sampleDigest, "_", "/", 1),
 	} {
 		if validateHostID(bad) {
 			t.Errorf("validateHostID(%q) = true", bad)

@@ -52,11 +52,10 @@ type LoginOptions struct {
 
 // LoginResult is the secret-free outcome of Login.
 type LoginResult struct {
-	ClientID         string
-	Email            string
-	Backend          credentialbackend.Backend
-	NewlyPinned      bool
-	PlanUsageEnabled bool
+	ClientID    string
+	Email       string
+	Backend     credentialbackend.Backend
+	NewlyPinned bool
 }
 
 // Login runs Sign in with ChatGPT: dynamic registration on first use, or
@@ -98,15 +97,13 @@ func Login(ctx context.Context, opts LoginOptions) (LoginResult, error) {
 	}); err != nil {
 		return LoginResult{}, err
 	}
-	planUsage := planUsageEnabled(a.bundle.scopes)
 	result := LoginResult{
-		ClientID:         a.clientID,
-		Email:            a.email(),
-		Backend:          a.selection.Backend,
-		NewlyPinned:      a.selection.NewlyPinned,
-		PlanUsageEnabled: planUsage,
+		ClientID:    a.clientID,
+		Email:       a.email(),
+		Backend:     a.selection.Backend,
+		NewlyPinned: a.selection.NewlyPinned,
 	}
-	if !planUsage {
+	if !planUsageEnabled(a.bundle.scopes) {
 		return result, ErrPlanUsageNotEnabled
 	}
 	return result, nil

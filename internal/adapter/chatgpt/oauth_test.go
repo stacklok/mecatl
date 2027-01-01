@@ -308,7 +308,7 @@ func assertRandomToken(t *testing.T, name, v string) {
 func TestLoginInitialRegistration(t *testing.T) {
 	e := newSIWCEnv(t)
 	res := e.login()
-	if res != (LoginResult{ClientID: testClientID, Email: testEmail, Backend: credentialbackend.BackendKeyring, NewlyPinned: true, PlanUsageEnabled: true}) {
+	if res != (LoginResult{ClientID: testClientID, Email: testEmail, Backend: credentialbackend.BackendKeyring, NewlyPinned: true}) {
 		t.Fatalf("result = %+v", res)
 	}
 	if e.launcher.lockChecked != 1 {
@@ -399,7 +399,7 @@ func TestReauthReturningClient(t *testing.T) {
 	// The re-authorization callback may omit client_id.
 	e.launcher.clientID = ""
 	res := e.login()
-	if res != (LoginResult{ClientID: testClientID, Email: testEmail, Backend: credentialbackend.BackendKeyring, PlanUsageEnabled: true}) {
+	if res != (LoginResult{ClientID: testClientID, Email: testEmail, Backend: credentialbackend.BackendKeyring}) {
 		t.Fatalf("result = %+v", res)
 	}
 	q := e.launcher.opened[1]
@@ -433,7 +433,7 @@ func TestLoginScopeGate(t *testing.T) {
 	if !errors.Is(err, ErrPlanUsageNotEnabled) || errors.Is(err, oauthlogin.ErrAuthorizationFailed) {
 		t.Fatalf("err = %v", err)
 	}
-	if res.ClientID != testClientID || res.PlanUsageEnabled {
+	if res != (LoginResult{ClientID: testClientID, Email: testEmail, Backend: credentialbackend.BackendKeyring, NewlyPinned: true}) {
 		t.Fatalf("result = %+v", res)
 	}
 	regs := e.registrations()
@@ -450,7 +450,10 @@ func TestLoginScopeGate(t *testing.T) {
 	if q.Get("client_id") != testClientID || q.Get("prompt") != "consent" || q.Has("agent_name_hint") {
 		t.Fatalf("consent query = %v", q)
 	}
-	if !res.PlanUsageEnabled || !e.registrations().Registrations[testClientID].PlanUsageEnabled {
+	if res != (LoginResult{ClientID: testClientID, Email: testEmail, Backend: credentialbackend.BackendKeyring}) {
+		t.Fatalf("result = %+v", res)
+	}
+	if !e.registrations().Registrations[testClientID].PlanUsageEnabled {
 		t.Fatal("plan usage not enabled after consent")
 	}
 }

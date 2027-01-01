@@ -4,7 +4,7 @@
 //
 // All state lives under one caller-selected root directory (0700):
 //
-//   - host.json: the RFC 9278 ext_agent_host_id, retained across logout.
+//   - host.json: the RFC 9278-formatted ext_agent_host_id, retained across logout.
 //   - registrations.json: non-secret client registration metadata.
 //   - chatgpt-credential-backend.json and the store namespace: token custody,
 //     owned by credentialbackend.
