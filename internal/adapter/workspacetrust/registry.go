@@ -59,7 +59,7 @@ import (
 )
 
 // TrustFileName is the leaf name of the machine-written trust registry inside the
-// mecatl config directory (xdgconfig.MecatlConfigDir): <config>/mecatl/trust.yaml.
+// mecatl config directory (xdgconfig.AppConfigDir): <config>/mecatl/trust.yaml.
 // It is a SIBLING of settings.yaml but a SEPARATE file: the human edits
 // settings.yaml; only the harness writes trust.yaml. The two never share a parser.
 const TrustFileName = "trust.yaml"
@@ -141,7 +141,7 @@ func (r *Reader) Remembered(workspace, currentAnchorHash string) (remembered, dr
 // realpath at read time so a registry hand-edited with a non-canonical path still
 // matches the canonical lookup; an entry whose key does not resolve is dropped.
 func (r *Reader) registryEntries() map[string]registryEntry {
-	cfgDir := xdgconfig.MecatlConfigDir(r.env)
+	cfgDir := xdgconfig.AppConfigDir(r.env)
 	if cfgDir == "" {
 		return nil
 	}
@@ -222,7 +222,7 @@ func (r *Reader) Remember(workspace, anchorHash string, trustedAt time.Time) err
 	if err != nil {
 		return err
 	}
-	cfgDir := xdgconfig.MecatlConfigDir(r.env)
+	cfgDir := xdgconfig.AppConfigDir(r.env)
 	if cfgDir == "" {
 		return errors.New("workspacetrust: no mecatl config dir to write trust.yaml")
 	}

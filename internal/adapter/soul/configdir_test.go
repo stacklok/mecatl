@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestResolvePathUsesMecatlConfigDir(t *testing.T) {
+func TestResolvePathUsesAppConfigDir(t *testing.T) {
 	poisoned := filepath.Join("/poison-xdg", "mecatl", "soul.md")
 	profile := filepath.Join("/profiles", "work")
 	files := map[string]string{

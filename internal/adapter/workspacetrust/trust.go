@@ -176,7 +176,7 @@ func (r *Reader) IsDeclared(workspace string) bool {
 // user-global settings.yaml. It returns nil (no declared trust) on any read or
 // parse failure — fail-safe, logged at Warn, never an error that aborts startup.
 func (r *Reader) declaredEntries() []string {
-	cfgDir := xdgconfig.MecatlConfigDir(r.env)
+	cfgDir := xdgconfig.AppConfigDir(r.env)
 	if cfgDir == "" {
 		return nil
 	}

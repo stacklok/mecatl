@@ -30,7 +30,7 @@ func TestUserSettingsRelPathIsBuiltFromLeafConstant(t *testing.T) {
 	}
 }
 
-func TestResolverReadsSettingsThroughMecatlConfigDir(t *testing.T) {
+func TestResolverReadsSettingsThroughAppConfigDir(t *testing.T) {
 	poison := t.TempDir()
 	poisonDir := filepath.Join(poison, "xdg", "mecatl")
 	if err := os.MkdirAll(poisonDir, 0o700); err != nil {
@@ -55,7 +55,7 @@ func TestResolverReadsSettingsThroughMecatlConfigDir(t *testing.T) {
 	}
 }
 
-func TestResolverSkipsUserSettingsWithoutMecatlConfigDir(t *testing.T) {
+func TestResolverSkipsUserSettingsWithoutAppConfigDir(t *testing.T) {
 	var reads []string
 	env := fakeEnv()
 	env.ReadFile = func(path string) ([]byte, error) {

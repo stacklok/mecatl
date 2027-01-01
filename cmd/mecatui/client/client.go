@@ -46,6 +46,10 @@ type DialConfig struct {
 	// access token for only one session open. With a TokenRefresher source,
 	// every request that opens a session then carries a freshly refreshed token.
 	IdentityBrokerSignIn bool
+	// LoginCommand is the profile-aware login command prefix (e.g.
+	// "mecatui --profile work login") for unauthenticated dial hints; empty
+	// defaults to "mecatui login".
+	LoginCommand string
 }
 
 // TokenSource supplies a current bearer token for an RPC. NewClient must not invoke it.
@@ -158,8 +162,8 @@ func NewClient(cfg DialConfig) (*Client, error) {
 		// only an actual server rejection; network and TLS failures stay transport
 		// errors.
 		opts = append(opts,
-			grpc.WithChainUnaryInterceptor(credentialFreeUnaryHint(cfg.Server, cfg.ExplicitAnonymous)),
-			grpc.WithChainStreamInterceptor(credentialFreeStreamHint(cfg.Server, cfg.ExplicitAnonymous)),
+			grpc.WithChainUnaryInterceptor(credentialFreeUnaryHint(cfg.Server, cfg.ExplicitAnonymous, cfg.LoginCommand)),
+			grpc.WithChainStreamInterceptor(credentialFreeStreamHint(cfg.Server, cfg.ExplicitAnonymous, cfg.LoginCommand)),
 		)
 	}
 
@@ -256,7 +260,7 @@ func (e *credentialFreeAuthError) Unwrap() error              { return e.cause }
 func (e *credentialFreeAuthError) GRPCStatus() *status.Status { return status.Convert(e.cause) }
 func (e *credentialFreeAuthError) AuthReason() AuthReason     { return e.reason }
 
-func credentialFreeDialHint(server string, explicitAnonymous bool, err error) error {
+func credentialFreeDialHint(server string, explicitAnonymous bool, loginCommand string, err error) error {
 	switch status.Code(err) {
 	case codes.Unauthenticated:
 		reason := AuthNotEnrolled
@@ -265,10 +269,13 @@ func credentialFreeDialHint(server string, explicitAnonymous bool, err error) er
 			reason = AuthAnonymousRejected
 			prefix = "server rejected the explicit --anonymous connection because it requires caller authentication"
 		}
+		if loginCommand == "" {
+			loginCommand = "mecatui login"
+		}
 		return &credentialFreeAuthError{
 			cause:  err,
 			reason: reason,
-			msg:    fmt.Sprintf("%s; use --auth-token, or, if this server supports OIDC enrollment, run 'mecatui login %s': %v", prefix, server, err),
+			msg:    fmt.Sprintf("%s; use --auth-token, or, if this server supports OIDC enrollment, run '%s %s': %v", prefix, loginCommand, server, err),
 		}
 	case codes.PermissionDenied:
 		return fmt.Errorf("%w (server authorization denied this caller)", err)
@@ -277,19 +284,19 @@ func credentialFreeDialHint(server string, explicitAnonymous bool, err error) er
 	}
 }
 
-func credentialFreeUnaryHint(server string, explicitAnonymous bool) grpc.UnaryClientInterceptor {
+func credentialFreeUnaryHint(server string, explicitAnonymous bool, loginCommand string) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		return credentialFreeDialHint(server, explicitAnonymous, invoker(ctx, method, req, reply, cc, opts...))
+		return credentialFreeDialHint(server, explicitAnonymous, loginCommand, invoker(ctx, method, req, reply, cc, opts...))
 	}
 }
 
-func credentialFreeStreamHint(server string, explicitAnonymous bool) grpc.StreamClientInterceptor {
+func credentialFreeStreamHint(server string, explicitAnonymous bool, loginCommand string) grpc.StreamClientInterceptor {
 	return func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 		stream, err := streamer(ctx, desc, cc, method, opts...)
 		if err != nil {
-			return nil, credentialFreeDialHint(server, explicitAnonymous, err)
+			return nil, credentialFreeDialHint(server, explicitAnonymous, loginCommand, err)
 		}
-		return hintingStream{ClientStream: stream, server: server, explicitAnonymous: explicitAnonymous}, nil
+		return hintingStream{ClientStream: stream, server: server, explicitAnonymous: explicitAnonymous, loginCommand: loginCommand}, nil
 	}
 }
 
@@ -297,10 +304,11 @@ type hintingStream struct {
 	grpc.ClientStream
 	server            string
 	explicitAnonymous bool
+	loginCommand      string
 }
 
 func (s hintingStream) RecvMsg(m any) error {
-	return credentialFreeDialHint(s.server, s.explicitAnonymous, s.ClientStream.RecvMsg(m))
+	return credentialFreeDialHint(s.server, s.explicitAnonymous, s.loginCommand, s.ClientStream.RecvMsg(m))
 }
 
 type tokenContextKey struct{}

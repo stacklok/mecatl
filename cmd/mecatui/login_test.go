@@ -60,7 +60,7 @@ func TestRemoteLoginStoresAbsoluteCAReferencesAcrossCWDChanges(t *testing.T) {
 	if err := os.Chdir(second); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := savedConnection(testClientAuthRoot(), "remote.example:443")
+	conn, err := savedConnection(profilePaths{Mode: profileModeDefault, defaultAuthDir: testClientAuthRoot()}, "remote.example:443")
 	if err != nil {
 		t.Fatal(err)
 	}

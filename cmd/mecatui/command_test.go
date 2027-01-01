@@ -1544,6 +1544,12 @@ func TestResolveInvocationLeadingProfileErrors(t *testing.T) {
 		{"connect still needs address", []string{"mecatui", "--profile", "a", "connect"}, "missing ADDRESS"},
 		{"providers keeps strict arity", []string{"mecatui", "--profile", "a", "providers", "status", "--profile", "b"}, "providers: usage"},
 		{"providers rejects trailing selector", []string{"mecatui", "providers", "setup", "--profile", "b"}, "providers: usage"},
+		{"providers set-default rejects flag-like model", []string{"mecatui", "providers", "set-default", "openai", "-x"}, "providers: usage"},
+		{"providers set-default rejects trailing profile equals", []string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, "place --profile before 'providers'"},
+		{"providers set-default rejects trailing profile split", []string{"mecatui", "providers", "set-default", "openai", "--profile", "work"}, "place --profile before 'providers'"},
+		{"providers set-default rejects trailing config-dir", []string{"mecatui", "providers", "set-default", "openai", "--config-dir", "/c"}, "place --config-dir before 'providers'"},
+		{"login rejects selector before address", []string{"mecatui", "login", "--profile", "work", "gw:443"}, "place --profile before 'login'"},
+		{"logout rejects selector before address", []string{"mecatui", "logout", "--config-dir=/c", "gw:443"}, "place --config-dir before 'logout'"},
 		{"help rejects extra operands", []string{"mecatui", "--profile", "a", "--help", "x"}, "help does not accept additional operands"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1556,20 +1562,38 @@ func TestResolveInvocationLeadingProfileErrors(t *testing.T) {
 			}
 		})
 	}
+	// Non-selector flag-like MODEL is rejected without a profile placement hint.
+	if res := resolveInvocation([]string{"mecatui", "providers", "set-default", "openai", "-x"}); res.err == nil || strings.Contains(res.err.Error(), "before 'providers'") {
+		t.Fatalf("non-selector flag-like model err = %v", res.err)
+	}
 }
 
-// Trailing selectors on strict-arity commands are not accepted: the selector
-// must lead. login/logout carry them in remaining for their own flag parser,
-// which does not register selectors.
+// Trailing selectors on strict-arity commands are rejected with a targeted
+// leading-flag hint: the selector must precede the command word.
 func TestResolveInvocationTrailingSelectorNotAcceptedByStrictCommands(t *testing.T) {
-	for _, argv := range [][]string{
-		{"mecatui", "login", "gw:443", "--profile", "work"},
-		{"mecatui", "logout", "gw:443", "--profile", "work"},
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"mecatui", "login", "gw:443", "--profile", "work"}, "place --profile before 'login'"},
+		{[]string{"mecatui", "login", "gw:443", "--no-browser", "--profile=work"}, "place --profile before 'login'"},
+		{[]string{"mecatui", "login", "gw:443", "--state-dir", "/s"}, "place --state-dir before 'login'"},
+		{[]string{"mecatui", "logout", "gw:443", "--profile", "work"}, "place --profile before 'logout'"},
+		{[]string{"mecatui", "logout", "gw:443", "--data-dir=/d"}, "place --data-dir before 'logout'"},
+		{[]string{"mecatui", "providers", "setup", "--profile", "work"}, "place --profile before 'providers'"},
+		{[]string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, "place --profile before 'providers'"},
 	} {
-		res := resolveInvocation(argv)
-		if res.err != nil || res.profile.any() || len(res.remaining) != 2 {
-			t.Fatalf("%v: resolution = %+v", argv, res)
+		res := resolveInvocation(tc.argv)
+		if res.err == nil || res.profile.any() {
+			t.Fatalf("%v: resolution = %+v, want error without profile", tc.argv, res)
 		}
+		if !strings.Contains(res.err.Error(), tc.want) {
+			t.Errorf("%v: err = %q, want %q", tc.argv, res.err, tc.want)
+		}
+	}
+	// Tokens after `--` are not treated as trailing profile flags by command resolution.
+	if res := resolveInvocation([]string{"mecatui", "login", "gw:443", "--", "--profile", "work"}); res.err != nil || res.profile.any() {
+		t.Fatalf("after `--`: resolution = %+v", res)
 	}
 }
 

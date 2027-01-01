@@ -5042,7 +5042,7 @@ func resolveUserModelDir(cfg Config) string {
 	if cfg.UserModelDir != "" {
 		return cfg.UserModelDir
 	}
-	dir := xdgconfig.MecatlConfigDir(configResolveEnv(cfg))
+	dir := xdgconfig.AppConfigDir(configResolveEnv(cfg))
 	if dir == "" {
 		return ""
 	}

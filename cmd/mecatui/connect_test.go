@@ -132,7 +132,7 @@ func TestCanonicalSavedTargetFlowsThroughRecoveryRestart(t *testing.T) {
 	err = restartFromConnectIntentWith([]string{"mecatui"}, intent, options.connectTransport, connectRestartOps{
 		run: func(argv []string, _ runOptions) error { gotArgv = append([]string(nil), argv...); return nil },
 		connection: func(gotTarget string) (clientauth.Connection, error) {
-			return savedConnection(testClientAuthRoot(), gotTarget)
+			return savedConnection(profilePaths{Mode: profileModeDefault, defaultAuthDir: testClientAuthRoot()}, gotTarget)
 		},
 		login: func(_ context.Context, got clientauth.Connection, _ bool) error {
 			gotIssuerCA = got.IssuerCAFile
@@ -166,9 +166,15 @@ func TestDefaultConnectRestartOpsUsesExistingOnlyReauthLogin(t *testing.T) {
 		return nil, errors.New("runtime must not open")
 	}
 	root := filepath.Join(t.TempDir(), "profiles", "work")
-	ops := defaultConnectRestartOps(root)
+	workPaths := profilePaths{Mode: profileModeNamed, Name: "work", ConfigDir: root}
+	ops := defaultConnectRestartOps(workPaths)
 	if _, err := ops.connection("remote.example:443"); err == nil {
 		t.Fatal("saved connection found in an empty profile")
+	} else if !strings.Contains(err.Error(), "mecatui --profile work login remote.example:443") {
+		t.Fatalf("saved connection error = %v, want profile-aware login hint", err)
+	}
+	if got := ops.loginCommand("ADDRESS"); got != "mecatui --profile work login ADDRESS" {
+		t.Fatalf("loginCommand = %q, want profile-aware login hint", got)
 	}
 	err := ops.login(t.Context(), clientauth.Connection{}, true)
 	var authErr *client.AuthError

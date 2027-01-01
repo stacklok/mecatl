@@ -445,6 +445,21 @@ func TestProviderCommandsProfileAwareHints(t *testing.T) {
 	if got, want := custom.ProvidersCommand("setup"), "mecatui "+custom.SelectorHint()+" providers setup"; got != want {
 		t.Fatalf("custom setup = %q, want %q", got, want)
 	}
+	if got := def.LoginCommand(""); got != "mecatui login" {
+		t.Fatalf("default empty login = %q", got)
+	}
+	if got := def.LoginCommand("gw.example:443"); got != "mecatui login gw.example:443" {
+		t.Fatalf("default target login = %q", got)
+	}
+	if got := work.LoginCommand(""); got != "mecatui --profile work login" {
+		t.Fatalf("named empty login = %q", got)
+	}
+	if got := work.LoginCommand("ADDRESS"); got != "mecatui --profile work login ADDRESS" {
+		t.Fatalf("named target login = %q", got)
+	}
+	if got, want := custom.LoginCommand("gw.example:443"), "mecatui "+custom.SelectorHint()+" login gw.example:443"; got != want {
+		t.Fatalf("custom login = %q, want %q", got, want)
+	}
 
 	assertProfileScoped := func(t *testing.T, text string, wants ...string) {
 		t.Helper()

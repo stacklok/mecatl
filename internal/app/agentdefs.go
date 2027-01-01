@@ -1515,7 +1515,7 @@ func resolveAgentMemoryHead(cfg Config, def agents.AgentDef, sessionRoot string)
 	var root, tierLabel string
 	switch tier {
 	case "user":
-		base := xdgconfig.MecatlConfigDir(configResolveEnv(cfg))
+		base := xdgconfig.AppConfigDir(configResolveEnv(cfg))
 		if base == "" {
 			return "", false
 		}

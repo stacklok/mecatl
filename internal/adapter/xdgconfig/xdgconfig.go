@@ -28,7 +28,7 @@ type ResolveEnv struct {
 	UserHomeDir func() (string, error)
 	ReadFile    func(string) ([]byte, error)
 	// ConfigDir, when non-empty, overrides the mecatl application directory
-	// itself, not the XDG config base; see MecatlConfigDir.
+	// itself, not the XDG config base; see AppConfigDir.
 	ConfigDir string
 }
 
@@ -45,21 +45,6 @@ func UserConfigDir(env ResolveEnv) string {
 	}
 	if home, err := env.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".config")
-	}
-	return ""
-}
-
-// MecatlConfigDir returns the directory holding mecatl's user-level config files:
-// the cleaned env.ConfigDir override when set (the XDG base is then ignored
-// entirely), else <UserConfigDir>/mecatl. It returns "" when neither can be
-// resolved; readers then skip user-level files and writers must refuse to write
-// rather than fall back to a relative path.
-func MecatlConfigDir(env ResolveEnv) string {
-	if env.ConfigDir != "" {
-		return filepath.Clean(env.ConfigDir)
-	}
-	if base := UserConfigDir(env); base != "" {
-		return filepath.Join(base, "mecatl")
 	}
 	return ""
 }
@@ -90,6 +75,21 @@ func UserStateDir(env ResolveEnv) string {
 	}
 	if home, err := env.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".local", "state")
+	}
+	return ""
+}
+
+// AppConfigDir returns Mecatl's application-level config directory rather than a
+// raw XDG base: the cleaned env.ConfigDir override when set (the XDG base is then
+// ignored entirely), else <UserConfigDir>/mecatl. It returns "" when neither can
+// be resolved; readers then skip user-level files and writers must refuse to write
+// rather than fall back to a relative path.
+func AppConfigDir(env ResolveEnv) string {
+	if env.ConfigDir != "" {
+		return filepath.Clean(env.ConfigDir)
+	}
+	if base := UserConfigDir(env); base != "" {
+		return filepath.Join(base, "mecatl")
 	}
 	return ""
 }

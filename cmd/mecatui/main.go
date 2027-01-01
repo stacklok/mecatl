@@ -284,7 +284,7 @@ func runWithOptions(argv []string, options runOptions) error {
 	keyboardProbe := resolveKeyboardProbe(stdoutIsTTY)
 	if options.recoveryOnly {
 		_ = statusSource.Close(context.Background())
-		return runDisconnectedRecovery(context.Background(), restartArgv, cfg.paths().ClientAuthDir(), th, themeAutoDetect, title, options)
+		return runDisconnectedRecovery(context.Background(), restartArgv, cfg.paths(), th, themeAutoDetect, title, options)
 	}
 
 	// Manual two-signal handler: first signal = graceful shutdown (cancels ctx →
@@ -437,6 +437,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		ConnectReason:           options.connectReason,
 		ConnectTarget:           options.connectTarget,
 		ConnectResumeSessionID:  options.connectResumeSessionID,
+		ConnectLoginCommand:     cfg.paths().LoginCommand(""),
 		BearerBacked:            dial.AuthToken != "" || dial.TokenSource != nil,
 		InitialModel:            initialSel,
 		WorkspaceDefault:        wsDefault,
@@ -547,7 +548,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		return runErr
 	}
 	if intent, ok := connectRestartIntent(finalModel); ok {
-		return restartFromConnectIntent(restartArgv, cfg.paths().ClientAuthDir(), intent, restartTransport{Target: target, TLSCAFile: cfg.tlsCA})
+		return restartFromConnectIntent(restartArgv, cfg.paths(), intent, restartTransport{Target: target, TLSCAFile: cfg.tlsCA})
 	}
 	return runErr
 }
@@ -707,8 +708,8 @@ func resolveKeyboardProbe(stdoutIsTTY bool) bool {
 	return stdoutIsTTY
 }
 
-func runDisconnectedRecovery(ctx context.Context, argv []string, clientAuthDir string, th theme.Theme, themeAutoDetect bool, title *terminalTitleController, options runOptions) error {
-	deps := ui.Deps{Ctx: ctx, Theme: th, ThemeAutoDetect: themeAutoDetect, Connect: savedConnectController{root: clientAuthDir}, ConnectOpen: true, ConnectError: options.connectError, ConnectReason: options.connectReason, ConnectTarget: options.connectTarget, ConnectResumeSessionID: options.connectResumeSessionID}
+func runDisconnectedRecovery(ctx context.Context, argv []string, paths profilePaths, th theme.Theme, themeAutoDetect bool, title *terminalTitleController, options runOptions) error {
+	deps := ui.Deps{Ctx: ctx, Theme: th, ThemeAutoDetect: themeAutoDetect, Connect: savedConnectController{root: paths.ClientAuthDir()}, ConnectOpen: true, ConnectError: options.connectError, ConnectReason: options.connectReason, ConnectTarget: options.connectTarget, ConnectResumeSessionID: options.connectResumeSessionID, ConnectLoginCommand: paths.LoginCommand("")}
 	var finalModel tea.Model
 	var runErr error
 	if options.runProgram != nil {
@@ -723,7 +724,7 @@ func runDisconnectedRecovery(ctx context.Context, argv []string, clientAuthDir s
 		}
 	}
 	if intent, ok := connectRestartIntent(finalModel); ok {
-		return restartFromConnectIntent(argv, clientAuthDir, intent, options.connectTransport)
+		return restartFromConnectIntent(argv, paths, intent, options.connectTransport)
 	}
 	return runErr
 }
@@ -750,28 +751,31 @@ type connectRestartOps struct {
 	connection   func(string) (clientauth.Connection, error)
 	login        func(context.Context, clientauth.Connection, bool) error
 	loginContext func(time.Duration) (context.Context, context.CancelFunc)
+	loginCommand func(string) string
 }
 
 // restartFromConnectIntent re-enters runWithOptions. argv is the restart base:
 // the program name plus the profile selector flags, never the original command.
-func restartFromConnectIntent(argv []string, clientAuthDir string, intent ui.ConnectRestartIntent, transport restartTransport) error {
-	return restartFromConnectIntentWith(argv, intent, transport, defaultConnectRestartOps(clientAuthDir))
+func restartFromConnectIntent(argv []string, paths profilePaths, intent ui.ConnectRestartIntent, transport restartTransport) error {
+	return restartFromConnectIntentWith(argv, intent, transport, defaultConnectRestartOps(paths))
 }
 
 // defaultConnectRestartOps is the production connectRestartOps wiring,
 // factored out so a test can assert exactly which functions it wires (e.g.
 // that Reauthenticate uses the existing-only login, never the creating one)
 // without invoking the real run/login side effects.
-func defaultConnectRestartOps(clientAuthDir string) connectRestartOps {
+func defaultConnectRestartOps(paths profilePaths) connectRestartOps {
+	clientAuthDir := paths.ClientAuthDir()
 	return connectRestartOps{
 		run: runWithOptions,
 		connection: func(target string) (clientauth.Connection, error) {
-			return savedConnection(clientAuthDir, target)
+			return savedConnection(paths, target)
 		},
 		login: func(ctx context.Context, conn clientauth.Connection, noBrowser bool) error {
 			return runExistingSavedRemoteLogin(ctx, clientAuthDir, conn, noBrowser)
 		},
 		loginContext: newSavedLoginContext,
+		loginCommand: paths.LoginCommand,
 	}
 }
 
@@ -803,7 +807,11 @@ func restartFromConnectIntentWith(argv []string, intent ui.ConnectRestartIntent,
 	}
 	switch intent.Action {
 	case ui.AddTarget:
-		return ops.run(slices.Clone(argv), runOptions{connectOpen: true, connectError: "Add a target with mecatui login ADDRESS, then select it here.", recoveryOnly: true})
+		loginCmd := "mecatui login ADDRESS"
+		if ops.loginCommand != nil {
+			loginCmd = ops.loginCommand("ADDRESS")
+		}
+		return ops.run(slices.Clone(argv), runOptions{connectOpen: true, connectError: fmt.Sprintf("Add a target with %s, then select it here.", loginCmd), recoveryOnly: true})
 	case ui.ConnectSaved:
 		// Ordinary saved connects are intentionally browser-free and never carry a
 		// recovery candidate, even if a malformed reporter supplied one.
@@ -1347,7 +1355,7 @@ func normalizedLookupTarget(target string) string {
 // resolveRemoteTransport dials only the configured remote target. It never starts
 // an embedded server or reports embedded startup progress.
 func resolveRemoteTransport(ctx context.Context, cfg config, noop func()) (target string, dial client.DialConfig, cleanup func(), err error) {
-	dial = client.DialConfig{Server: cfg.connectAddress, AuthToken: cfg.authToken, ExplicitAnonymous: cfg.anonymous, UseTLS: cfg.useTLS, TLSCAFile: cfg.tlsCA, Insecure: cfg.insecure, RemotePlaintextAllowed: cfg.tlsExplicit && !cfg.useTLS}
+	dial = client.DialConfig{Server: cfg.connectAddress, AuthToken: cfg.authToken, ExplicitAnonymous: cfg.anonymous, UseTLS: cfg.useTLS, TLSCAFile: cfg.tlsCA, Insecure: cfg.insecure, RemotePlaintextAllowed: cfg.tlsExplicit && !cfg.useTLS, LoginCommand: cfg.paths().LoginCommand("")}
 	if cfg.authToken != "" || cfg.anonymous {
 		registry, regErr := clientauth.OpenExistingRegistry(cfg.paths().ClientAuthDir())
 		if regErr == nil {

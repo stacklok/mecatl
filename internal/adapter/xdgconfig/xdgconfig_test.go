@@ -47,36 +47,36 @@ func TestUserConfigDir(t *testing.T) {
 	})
 }
 
-func TestMecatlConfigDir(t *testing.T) {
+func TestAppConfigDir(t *testing.T) {
 	noHome := errors.New("no home")
 	t.Run("override wins over a poisoned XDG base and is cleaned", func(t *testing.T) {
 		env := fakeEnv(map[string]string{"XDG_CONFIG_HOME": "/poison"}, "/poison-home", nil)
 		env.ConfigDir = "/cfg/mecatl/profiles/work/../work/"
-		if got, want := MecatlConfigDir(env), filepath.Clean("/cfg/mecatl/profiles/work"); got != want {
+		if got, want := AppConfigDir(env), filepath.Clean("/cfg/mecatl/profiles/work"); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})
 	t.Run("override resolves even when no XDG base or home exists", func(t *testing.T) {
 		env := fakeEnv(nil, "", noHome)
 		env.ConfigDir = "/cfg/profile"
-		if got := MecatlConfigDir(env); got != "/cfg/profile" {
+		if got := AppConfigDir(env); got != "/cfg/profile" {
 			t.Errorf("got %q, want /cfg/profile", got)
 		}
 	})
 	t.Run("XDG base joins mecatl", func(t *testing.T) {
 		env := fakeEnv(map[string]string{"XDG_CONFIG_HOME": "/xdg"}, "/home/u", nil)
-		if got, want := MecatlConfigDir(env), filepath.Join("/xdg", "mecatl"); got != want {
+		if got, want := AppConfigDir(env), filepath.Join("/xdg", "mecatl"); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})
 	t.Run("home fallback joins .config/mecatl", func(t *testing.T) {
 		env := fakeEnv(nil, "/home/u", nil)
-		if got, want := MecatlConfigDir(env), filepath.Join("/home/u", ".config", "mecatl"); got != want {
+		if got, want := AppConfigDir(env), filepath.Join("/home/u", ".config", "mecatl"); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})
 	t.Run("nothing resolvable yields empty", func(t *testing.T) {
-		if got := MecatlConfigDir(fakeEnv(nil, "", noHome)); got != "" {
+		if got := AppConfigDir(fakeEnv(nil, "", noHome)); got != "" {
 			t.Errorf("got %q, want empty", got)
 		}
 	})

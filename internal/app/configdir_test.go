@@ -51,12 +51,12 @@ func poisonAmbientUserConfig(t *testing.T, settings string) string {
 
 func TestConfigResolveEnvLayersConfigDir(t *testing.T) {
 	injected := isolatedPermConfigEnv(t)
-	base := xdgconfig.MecatlConfigDir(*injected)
-	if got := xdgconfig.MecatlConfigDir(configResolveEnv(Config{permConfigEnv: injected})); got != base {
+	base := xdgconfig.AppConfigDir(*injected)
+	if got := xdgconfig.AppConfigDir(configResolveEnv(Config{permConfigEnv: injected})); got != base {
 		t.Fatalf("injected env without ConfigDir = %q, want %q", got, base)
 	}
 	profile := t.TempDir()
-	if got := xdgconfig.MecatlConfigDir(configResolveEnv(Config{permConfigEnv: injected, ConfigDir: profile})); got != profile {
+	if got := xdgconfig.AppConfigDir(configResolveEnv(Config{permConfigEnv: injected, ConfigDir: profile})); got != profile {
 		t.Fatalf("ConfigDir over injected env = %q, want %q", got, profile)
 	}
 	if got := configResolveEnv(Config{ConfigDir: profile}); got.ConfigDir != profile || got.Getenv == nil {

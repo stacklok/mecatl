@@ -17,7 +17,7 @@ var errConfigDirUnavailable = errors.New("mecatl config directory is unavailable
 // directories an update may create, and whether several levels may be missing
 // (an env.ConfigDir override). It fails closed when no config directory resolves.
 func settingsTarget(env xdgconfig.ResolveEnv) (string, bool, error) {
-	dir := xdgconfig.MecatlConfigDir(env)
+	dir := xdgconfig.AppConfigDir(env)
 	if dir == "" {
 		return "", false, errConfigDirUnavailable
 	}
@@ -54,7 +54,7 @@ func UpdateDefaults(ctx context.Context, path string, update DefaultUpdate) (pri
 
 // UpdateDefaultsWithEnv is UpdateDefaults resolving the conventional settings.yaml
 // against env; a profile's env.ConfigDir may be created (see
-// privatefile.UpdateNested, xdgconfig.MecatlConfigDir).
+// privatefile.UpdateNested, xdgconfig.AppConfigDir).
 func UpdateDefaultsWithEnv(ctx context.Context, env xdgconfig.ResolveEnv, path string, update DefaultUpdate) (privatefile.CommitState, error) {
 	if !providerIDPattern.MatchString(update.Provider) || strings.TrimSpace(update.Model) == "" {
 		return privatefile.CommitNotApplied, errors.New("settings default update: invalid provider or model")

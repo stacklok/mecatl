@@ -35,7 +35,7 @@ import (
 const maxFileBytes = 16 * 1024
 
 // AuthFileName is the leaf name of the credentials file inside the mecatl config
-// directory (xdgconfig.MecatlConfigDir) — the credential-file sibling of
+// directory (xdgconfig.AppConfigDir) — the credential-file sibling of
 // permconfig.SettingsFileName.
 const AuthFileName = "auth.yaml"
 
@@ -173,11 +173,11 @@ func LoadStrict(path string, explicit bool, env xdgconfig.ResolveEnv, knownProvi
 }
 
 // DefaultPath returns the conventional auth.yaml location inside
-// xdgconfig.MecatlConfigDir: env.ConfigDir when set, else
+// xdgconfig.AppConfigDir: env.ConfigDir when set, else
 // $XDG_CONFIG_HOME/mecatl/auth.yaml, falling back to ~/.config/mecatl/auth.yaml.
 // Empty when none can be resolved.
 func DefaultPath(env xdgconfig.ResolveEnv) string {
-	dir := xdgconfig.MecatlConfigDir(env)
+	dir := xdgconfig.AppConfigDir(env)
 	if dir == "" {
 		return ""
 	}

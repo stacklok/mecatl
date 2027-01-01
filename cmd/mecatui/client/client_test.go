@@ -182,12 +182,12 @@ func TestBearerRequireTransportSecurity(t *testing.T) {
 func TestCredentialFreeDialHintClassifiesOnlyServerAuthDecisions(t *testing.T) {
 	const server = "mecak8s.example:18081"
 
-	if got := credentialFreeDialHint(server, false, nil); got != nil {
+	if got := credentialFreeDialHint(server, false, "", nil); got != nil {
 		t.Fatalf("nil error became %v", got)
 	}
 
 	unauth := bearerRejectedStatus()
-	got := credentialFreeDialHint(server, false, unauth)
+	got := credentialFreeDialHint(server, false, "", unauth)
 	if !isBearerRejected(got) {
 		t.Fatalf("hint dropped the bearer_rejected detail: %v", got)
 	}
@@ -206,12 +206,17 @@ func TestCredentialFreeDialHintClassifiesOnlyServerAuthDecisions(t *testing.T) {
 		t.Fatalf("status code = %v, want Unauthenticated", status.Code(got))
 	}
 
-	explicit := credentialFreeDialHint(server, true, unauth)
-	if reason, ok := AuthFailure(explicit, false); !ok || reason != AuthAnonymousRejected || !strings.Contains(explicit.Error(), "rejected the explicit --anonymous connection") {
+	profileHint := credentialFreeDialHint(server, false, "mecatui --profile work login", unauth)
+	if !strings.Contains(profileHint.Error(), "'mecatui --profile work login "+server+"'") {
+		t.Fatalf("profile hint = %v, want profile-aware login command", profileHint)
+	}
+
+	explicit := credentialFreeDialHint(server, true, "mecatui --profile work login", unauth)
+	if reason, ok := AuthFailure(explicit, false); !ok || reason != AuthAnonymousRejected || !strings.Contains(explicit.Error(), "rejected the explicit --anonymous connection") || !strings.Contains(explicit.Error(), "'mecatui --profile work login "+server+"'") {
 		t.Fatalf("explicit anonymous rejection = %v, reason=%q ok=%v", explicit, reason, ok)
 	}
 
-	denied := credentialFreeDialHint(server, false, status.Error(codes.PermissionDenied, "policy"))
+	denied := credentialFreeDialHint(server, false, "", status.Error(codes.PermissionDenied, "policy"))
 	if reason, ok := AuthFailure(denied, false); ok || reason != "" {
 		t.Fatalf("PermissionDenied became auth recovery: reason=%q ok=%v", reason, ok)
 	}
@@ -222,7 +227,7 @@ func TestCredentialFreeDialHintClassifiesOnlyServerAuthDecisions(t *testing.T) {
 	// Network/TLS and other RPC failures must not acquire authentication recovery.
 	for _, code := range []codes.Code{codes.Internal, codes.Unavailable, codes.InvalidArgument} {
 		in := status.Error(code, "boom")
-		out := credentialFreeDialHint(server, false, in)
+		out := credentialFreeDialHint(server, false, "", in)
 		if out.Error() != in.Error() {
 			t.Fatalf("%v was annotated: %v", code, out)
 		}

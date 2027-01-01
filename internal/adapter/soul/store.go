@@ -51,7 +51,7 @@ import (
 const DefaultMaxBytes = soulbody.DefaultMaxBytes
 
 // SoulFileName is the leaf name of the user soul file inside the mecatl config
-// directory (xdgconfig.MecatlConfigDir), i.e. <config>/mecatl/soul.md by default.
+// directory (xdgconfig.AppConfigDir), i.e. <config>/mecatl/soul.md by default.
 const SoulFileName = "soul.md"
 
 // readFunc opens a soul file for a bounded read and returns its content limited to
@@ -144,7 +144,7 @@ func (s *Store) resolvePath() string {
 	if s.path != "" {
 		return s.path
 	}
-	if dir := xdgconfig.MecatlConfigDir(s.env); dir != "" {
+	if dir := xdgconfig.AppConfigDir(s.env); dir != "" {
 		return filepath.Join(dir, SoulFileName)
 	}
 	return ""

@@ -31,8 +31,8 @@ func (c savedConnectController) ListConnectTargets(context.Context) ([]ui.Connec
 	return targets, nil
 }
 
-func savedConnection(root, target string) (clientauth.Connection, error) {
-	registry, err := clientauth.OpenExistingRegistry(root)
+func savedConnection(paths profilePaths, target string) (clientauth.Connection, error) {
+	registry, err := clientauth.OpenExistingRegistry(paths.ClientAuthDir())
 	if err != nil {
 		return clientauth.Connection{}, fmt.Errorf("saved target unavailable: opening the connection registry failed: %w", err)
 	}
@@ -43,7 +43,7 @@ func savedConnection(root, target string) (clientauth.Connection, error) {
 		// separated them, and this one reporting both as one message is why an
 		// unenrolled target reached the server as an anonymous dial.
 		if clientauth.IsNotEnrolled(err) {
-			return clientauth.Connection{}, fmt.Errorf("no saved login for %s; run 'mecatui login %s'", target, target)
+			return clientauth.Connection{}, fmt.Errorf("no saved login for %s; run '%s'", target, paths.LoginCommand(target))
 		}
 		return clientauth.Connection{}, fmt.Errorf("saved target unavailable: reading the connection registry failed: %w", err)
 	}

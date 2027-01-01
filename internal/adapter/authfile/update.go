@@ -74,7 +74,7 @@ func UpdateAPIKey(ctx context.Context, path string, update APIKeyUpdate) (Commit
 
 // UpdateAPIKeyWithEnv is UpdateAPIKey resolving the conventional auth.yaml
 // against env; a profile's env.ConfigDir may be created (see
-// privatefile.UpdateNested, xdgconfig.MecatlConfigDir).
+// privatefile.UpdateNested, xdgconfig.AppConfigDir).
 func UpdateAPIKeyWithEnv(ctx context.Context, env xdgconfig.ResolveEnv, path string, update APIKeyUpdate) (CommitState, error) {
 	return updateAPIKey(ctx, env, path, update)
 }

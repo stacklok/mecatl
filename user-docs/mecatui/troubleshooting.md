@@ -27,7 +27,10 @@ mecatui --mock --workspace "$PWD"
 
 Do not put provider secrets in command-line flags. For provider credentials and
 server-side selection, use
-[Choose models and providers](/features/sessions/choose-models.md).
+[Choose models and providers](/features/sessions/choose-models.md). If you are
+using a named or custom profile, pass `--profile <NAME>` (or your `--*-dir`
+flags) before `providers` when checking or configuring credentials; see
+[Use configuration profiles](./profiles.md).
 
 ## Provider is not configured or credentials are unavailable
 

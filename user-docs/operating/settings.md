@@ -36,7 +36,7 @@ schema, defaults, and allowed configuration tiers.
 |Deployment option|Operator `settings.yaml` and `auth.yaml`|`daemon.yaml`|Agent/server flags|Client-only mecatui settings|Effective defaults|
 |-|-|-|-|-|-|
 |`mecated serve`|Read at startup.|Available through `mecated serve --config PATH`.|Configure the daemon; applicable explicit flags override file values.|Used only by a separate client.|Daemon defaults, then operator settings, then applicable explicit flags.|
-|Bare `mecatui`|Read by the embedded server at startup.|Not used.|Configure the embedded server.|Read locally.|Embedded-server defaults, operator settings, then applicable explicit flags.|
+|Bare `mecatui`|Read by the embedded server at startup (isolated per profile when using [configuration profiles](/mecatui/profiles.md)).|Not used.|Configure the embedded server.|Read locally.|Embedded-server defaults, operator settings, then applicable explicit flags.|
 |`mecatui connect ADDRESS`|Read by the remote server.|Owned by the remote operator.|Only connection and client flags apply.|Read locally.|The remote server controls agent behavior; local settings control only the client and connection.|
 |`mecatequi`|Read at startup.|Not used.|Configure the single run.|Not used.|Headless defaults, operator settings, then applicable explicit flags.|
 |`mecak8s`|Mount `settings.yaml` from a ConfigMap and `auth.yaml` from a read-only Secret. You can also project provider and MCP credentials as documented environment variables.|Not used; Helm and Kubernetes own topology.|Helm values supply arguments and environment variables.|Not used.|Headless `auto` posture, no-filesystem placement, pod listeners, Redis state when configured, and Kubernetes Lease coordination.|

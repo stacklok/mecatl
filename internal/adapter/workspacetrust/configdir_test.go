@@ -10,7 +10,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
-func TestReadersResolveThroughMecatlConfigDir(t *testing.T) {
+func TestReadersResolveThroughAppConfigDir(t *testing.T) {
 	base := t.TempDir()
 	ws := realDir(t, base, "repo")
 	poison := t.TempDir()
@@ -60,7 +60,7 @@ func TestReadersResolveThroughMecatlConfigDir(t *testing.T) {
 	}
 }
 
-func TestReadersFailSafeWithoutMecatlConfigDir(t *testing.T) {
+func TestReadersFailSafeWithoutAppConfigDir(t *testing.T) {
 	ws := realDir(t, t.TempDir(), "repo")
 	var reads, writes []string
 	env := xdgconfig.ResolveEnv{

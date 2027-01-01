@@ -133,8 +133,8 @@ func TestProfileNamedPaths(t *testing.T) {
 	if p.SelectorHint() != "--profile work" {
 		t.Errorf("SelectorHint = %q", p.SelectorHint())
 	}
-	if got := xdgconfig.MecatlConfigDir(p.ResolveEnv()); got != filepath.FromSlash("/xdg/config/mecatl/profiles/work") {
-		t.Errorf("MecatlConfigDir(ResolveEnv) = %q", got)
+	if got := xdgconfig.AppConfigDir(p.ResolveEnv()); got != filepath.FromSlash("/xdg/config/mecatl/profiles/work") {
+		t.Errorf("AppConfigDir(ResolveEnv) = %q", got)
 	}
 }
 
@@ -373,7 +373,7 @@ func TestProfileCustomLayout(t *testing.T) {
 		"ProviderOIDC":  {p.ProviderOIDCDir(), filepath.Join(s, "provider-oidc")},
 		"DiagLog":       {p.DiagLogPath(), filepath.Join(s, "mecatui.log")},
 		"Memory":        {p.MemoryRootDir(), filepath.Join(d, "memory")},
-		"ResolveEnv":    {xdgconfig.MecatlConfigDir(p.ResolveEnv()), c},
+		"ResolveEnv":    {xdgconfig.AppConfigDir(p.ResolveEnv()), c},
 	} {
 		if tc[0] != tc[1] {
 			t.Errorf("%s = %q, want %q", name, tc[0], tc[1])

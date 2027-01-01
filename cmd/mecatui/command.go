@@ -299,6 +299,25 @@ func hasUnexpectedHelpOperands(command string, args []string) bool {
 	return len(args) > 1 && isHelpMetaFlag(args[0])
 }
 
+// trailingProfileSelectorFlag reports the first profile selector flag appearing
+// before `--` in args, so strict-arity commands that require leading selectors
+// can tell the user to place the flag before the command word.
+func trailingProfileSelectorFlag(args []string) (string, bool) {
+	for _, arg := range args {
+		if arg == "--" {
+			return "", false
+		}
+		if name, _, _, ok := leadingProfileFlag(arg); ok {
+			return "--" + name, true
+		}
+	}
+	return "", false
+}
+
+func profileFlagPlacementHint(command, flag string) string {
+	return fmt.Sprintf("place %s before '%s' (for example: mecatui %s ... %s ...)", flag, command, flag, command)
+}
+
 func resolveRemoteLoginCommand(args []string) invocationResolution {
 	if len(args) == 1 && isHelpMetaFlag(args[0]) {
 		return invocationResolution{mode: modeRemoteLogin, remaining: args}
@@ -307,7 +326,13 @@ func resolveRemoteLoginCommand(args []string) invocationResolution {
 		return invocationResolution{err: errors.New("login: missing ADDRESS; usage: mecatui login ADDRESS")}
 	}
 	if strings.HasPrefix(args[0], "-") {
+		if name, _, _, ok := leadingProfileFlag(args[0]); ok {
+			return invocationResolution{err: fmt.Errorf("login: ADDRESS must immediately follow 'login' (got flag %q); %s; usage: mecatui login ADDRESS", args[0], profileFlagPlacementHint("login", "--"+name))}
+		}
 		return invocationResolution{err: fmt.Errorf("login: ADDRESS must immediately follow 'login' (got flag %q); usage: mecatui login ADDRESS", args[0])}
+	}
+	if flag, ok := trailingProfileSelectorFlag(args[1:]); ok {
+		return invocationResolution{err: fmt.Errorf("login: %s; usage: mecatui login ADDRESS", profileFlagPlacementHint("login", flag))}
 	}
 	return invocationResolution{mode: modeRemoteLogin, address: args[0], remaining: args[1:]}
 }
@@ -320,7 +345,13 @@ func resolveRemoteLogoutCommand(args []string) invocationResolution {
 		return invocationResolution{err: errors.New("logout: missing ADDRESS; usage: mecatui logout ADDRESS")}
 	}
 	if strings.HasPrefix(args[0], "-") {
+		if name, _, _, ok := leadingProfileFlag(args[0]); ok {
+			return invocationResolution{err: fmt.Errorf("logout: ADDRESS must immediately follow 'logout' (got flag %q); %s; usage: mecatui logout ADDRESS", args[0], profileFlagPlacementHint("logout", "--"+name))}
+		}
 		return invocationResolution{err: fmt.Errorf("logout: ADDRESS must immediately follow 'logout' (got flag %q); usage: mecatui logout ADDRESS", args[0])}
+	}
+	if flag, ok := trailingProfileSelectorFlag(args[1:]); ok {
+		return invocationResolution{err: fmt.Errorf("logout: %s; usage: mecatui logout ADDRESS", profileFlagPlacementHint("logout", flag))}
 	}
 	return invocationResolution{mode: modeRemoteLogout, address: args[0], remaining: args[1:]}
 }
@@ -357,6 +388,9 @@ func resolveProvidersCommand(args []string) invocationResolution {
 	}
 	if res, ok := resolveProviderCredentialCommand(args); ok {
 		return res
+	}
+	if flag, ok := trailingProfileSelectorFlag(args); ok {
+		return invocationResolution{err: fmt.Errorf("%s; %s", usage, profileFlagPlacementHint("providers", flag))}
 	}
 	return invocationResolution{err: errors.New(usage)}
 }
@@ -402,6 +436,9 @@ func resolveProviderSetDefaultCommand(args []string) (invocationResolution, bool
 		return invocationResolution{mode: modeProviderSetDefault, providerAction: providerActionSetDefault, remaining: args[1:]}, true
 	}
 	if len(args) < 2 || len(args) > 3 || args[0] != providerActionSetDefault || strings.HasPrefix(args[1], "-") {
+		return invocationResolution{}, false
+	}
+	if len(args) == 3 && strings.HasPrefix(args[2], "-") {
 		return invocationResolution{}, false
 	}
 	return invocationResolution{mode: modeProviderSetDefault, providerAction: providerActionSetDefault, providerName: args[1], remaining: args[2:]}, true

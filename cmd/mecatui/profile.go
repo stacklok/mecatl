@@ -302,6 +302,20 @@ func (p profilePaths) ProvidersCommand(subcommand string) string {
 	return cmd
 }
 
+// LoginCommand formats a `mecatui [...] login [...]` hint targeting this
+// profile, or bare `mecatui login [...]` for default.
+func (p profilePaths) LoginCommand(target string) string {
+	cmd := "mecatui"
+	if hint := p.SelectorHint(); hint != "" {
+		cmd += " " + hint
+	}
+	cmd += " login"
+	if target != "" {
+		cmd += " " + target
+	}
+	return cmd
+}
+
 // shellQuote single-quotes s for POSIX sh unless it is already safe bare.
 func shellQuote(s string) string {
 	safe := s != ""
@@ -383,7 +397,7 @@ func profileEnvSelection(env xdgconfig.ResolveEnv, names ...string) (profileSele
 func defaultProfilePaths(env xdgconfig.ResolveEnv, adrgConfigHome, adrgDataHome string) profilePaths {
 	return profilePaths{
 		Mode:             profileModeDefault,
-		ConfigDir:        xdgconfig.MecatlConfigDir(env),
+		ConfigDir:        xdgconfig.AppConfigDir(env),
 		env:              env,
 		defaultStateBase: xdgconfig.UserStateDir(env),
 		defaultAuthDir:   joinIfSet(adrgConfigHome, "mecatl"),

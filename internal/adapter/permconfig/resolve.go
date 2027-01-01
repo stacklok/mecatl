@@ -38,7 +38,7 @@ const (
 	// resolve different files.
 	UserSettingsRelPath = "mecatl/" + SettingsFileName
 	// SettingsFileName is the leaf name of the operator settings file inside the
-	// mecatl config directory (xdgconfig.MecatlConfigDir).
+	// mecatl config directory (xdgconfig.AppConfigDir).
 	SettingsFileName = "settings.yaml"
 	// userSubdirClaude is the Claude-Code-compatible user-level settings file,
 	// rooted at the home directory (~/.claude/settings.json).
@@ -970,7 +970,7 @@ func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
 	}
 
 	// User-global YAML under the XDG config dir.
-	if cfgDir := xdgconfig.MecatlConfigDir(r.env); cfgDir != "" {
+	if cfgDir := xdgconfig.AppConfigDir(r.env); cfgDir != "" {
 		path := filepath.Join(cfgDir, SettingsFileName)
 		if data, err := r.env.ReadFile(path); err == nil {
 			if cfg, perr := parseYAML(data); perr != nil {

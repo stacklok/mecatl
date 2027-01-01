@@ -18,7 +18,7 @@ func UpdateProviderMap(ctx context.Context, path string, update ProviderMapUpdat
 
 // UpdateProviderMapWithEnv is UpdateProviderMap resolving the conventional
 // settings.yaml against env; a profile's env.ConfigDir may be created (see
-// privatefile.UpdateNested, xdgconfig.MecatlConfigDir).
+// privatefile.UpdateNested, xdgconfig.AppConfigDir).
 func UpdateProviderMapWithEnv(ctx context.Context, env xdgconfig.ResolveEnv, path string, update ProviderMapUpdate) (privatefile.CommitState, error) {
 	if err := ValidateProviderID(update.Provider); err != nil {
 		return privatefile.CommitNotApplied, fmt.Errorf("settings provider update: %w", err)

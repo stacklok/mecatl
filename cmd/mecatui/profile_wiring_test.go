@@ -477,14 +477,15 @@ func TestProfileWiringClientAuth(t *testing.T) {
 			t.Fatalf("login = %v", err)
 		}
 		assertPrivateDir(t, work.ConfigDir)
-		if _, err := savedConnection(work.ClientAuthDir(), "example.test:443"); err == nil || !strings.Contains(err.Error(), "no saved login") {
+		if _, err := savedConnection(work, "example.test:443"); err == nil || !strings.Contains(err.Error(), "mecatui --profile work login example.test:443") {
 			t.Fatalf("saved connection = %v", err)
 		}
 	})
 
 	t.Run("saved targets and logout stay in their profile", func(t *testing.T) {
 		const defaultTarget, workTarget = "default-only.example:443", "work-only.example:443"
-		defaultRoot := defaultOSProfilePaths().ClientAuthDir()
+		defaultPaths := defaultOSProfilePaths()
+		defaultRoot := defaultPaths.ClientAuthDir()
 		plantSavedTarget(t, defaultRoot, defaultTarget)
 		plantSavedTarget(t, work.ClientAuthDir(), workTarget)
 		e.takeSnapshot(t)
@@ -496,13 +497,13 @@ func TestProfileWiringClientAuth(t *testing.T) {
 		if got := savedTargetNames(t, work.ClientAuthDir()); !slices.Equal(got, []string{workTarget}) {
 			t.Fatalf("work targets = %v, want only %s", got, workTarget)
 		}
-		if _, err := savedConnection(defaultRoot, defaultTarget); err != nil {
+		if _, err := savedConnection(defaultPaths, defaultTarget); err != nil {
 			t.Fatalf("default registry lost its own target: %v", err)
 		}
-		if _, err := savedConnection(work.ClientAuthDir(), workTarget); err != nil {
+		if _, err := savedConnection(work, workTarget); err != nil {
 			t.Fatalf("work registry lost its own target: %v", err)
 		}
-		if _, err := savedConnection(work.ClientAuthDir(), defaultTarget); err == nil || !strings.Contains(err.Error(), "no saved login") {
+		if _, err := savedConnection(work, defaultTarget); err == nil || !strings.Contains(err.Error(), "mecatui --profile work login "+defaultTarget) {
 			t.Fatalf("work profile resolved the default profile's target: %v", err)
 		}
 
@@ -571,11 +572,18 @@ func TestProfileWiringRestartKeepsProfile(t *testing.T) {
 	cfg := profileRunConfig(t, "--workspace", canonicalTempDir(t), "--profile", "work")
 	base := append([]string{"mecatui"}, cfg.profile.args()...)
 	var got [][]string
-	run := func(argv []string, _ runOptions) error { got = append(got, argv); return nil }
-	if err := restartFromConnectIntentWith(base, ui.ConnectRestartIntent{Target: "h.example:443", Action: ui.ConnectSaved}, restartTransport{}, connectRestartOps{run: run}); err != nil {
+	var gotOpts []runOptions
+	run := func(argv []string, opts runOptions) error {
+		got = append(got, argv)
+		gotOpts = append(gotOpts, opts)
+		return nil
+	}
+	ops := defaultConnectRestartOps(cfg.paths())
+	ops.run = run
+	if err := restartFromConnectIntentWith(base, ui.ConnectRestartIntent{Target: "h.example:443", Action: ui.ConnectSaved}, restartTransport{}, ops); err != nil {
 		t.Fatal(err)
 	}
-	if err := restartFromConnectIntentWith(base, ui.ConnectRestartIntent{Action: ui.AddTarget}, restartTransport{}, connectRestartOps{run: run}); err != nil {
+	if err := restartFromConnectIntentWith(base, ui.ConnectRestartIntent{Action: ui.AddTarget}, restartTransport{}, ops); err != nil {
 		t.Fatal(err)
 	}
 	for _, argv := range got {
@@ -585,6 +593,19 @@ func TestProfileWiringRestartKeepsProfile(t *testing.T) {
 	}
 	if want := []string{"mecatui", "--profile=work", "connect", "h.example:443", "--tls"}; !slices.Equal(got[0], want) {
 		t.Fatalf("restart argv = %q, want %q", got[0], want)
+	}
+	if want := "Add a target with mecatui --profile work login ADDRESS, then select it here."; gotOpts[1].connectError != want {
+		t.Fatalf("AddTarget hint = %q, want %q", gotOpts[1].connectError, want)
+	}
+	// Remote dial config also carries the profile's login command prefix.
+	remoteCfg := profileRunConfig(t, "--profile", "work", "connect", "remote.example:443", "--anonymous", "--tls")
+	_, dial, cleanup, err := resolveRemoteTransport(t.Context(), remoteCfg, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	if want := "mecatui --profile work login"; dial.LoginCommand != want {
+		t.Fatalf("dial.LoginCommand = %q, want %q", dial.LoginCommand, want)
 	}
 }
 
@@ -678,6 +699,9 @@ func TestProfileWiringRunWithOptionsUsesOnlyProfileTree(t *testing.T) {
 	connect, ok := deps.Connect.(savedConnectController)
 	if !ok || connect.root != work.ClientAuthDir() {
 		t.Fatalf("connect controller = %#v, want root %q", deps.Connect, work.ClientAuthDir())
+	}
+	if want := "mecatui --profile work login"; deps.ConnectLoginCommand != want {
+		t.Fatalf("deps.ConnectLoginCommand = %q, want %q", deps.ConnectLoginCommand, want)
 	}
 	if got := savedTargetNames(t, connect.root); !slices.Equal(got, []string{workTarget}) {
 		t.Fatalf("connect targets = %v, want only %s", got, workTarget)

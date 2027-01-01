@@ -33,7 +33,7 @@ func noConfigEnv() xdgconfig.ResolveEnv {
 	}
 }
 
-func TestDefaultPathResolvesThroughMecatlConfigDir(t *testing.T) {
+func TestDefaultPathResolvesThroughAppConfigDir(t *testing.T) {
 	poison := t.TempDir()
 	env := poisonedEnv(poison)
 	if got, want := DefaultPath(env), filepath.Join(poison, "xdg", "mecatl", "auth.yaml"); got != want {

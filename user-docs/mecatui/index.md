@@ -38,6 +38,7 @@ For an operator-provided deployment, follow [Connect to a remote deployment](./r
 - [Keybindings](./keybindings.md)
 - [Commands and memory](./commands-and-memory.md)
 - [Customize `mecatui`](./customization.md)
+- [Use configuration profiles](./profiles.md)
 - [Themes](./themes.md)
 - [Customize the status line](./status-line.md)
 - [Troubleshooting](./troubleshooting.md)
