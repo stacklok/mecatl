@@ -36,7 +36,7 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 
 	render := func(a prompt.InstructionAssembler) string {
 		t.Helper()
-		msgs, _, err := a.Assemble(ctx, []string{"."}, nil, 65536)
+		msgs, _, err := a.Assemble(ctx, nil, 65536)
 		if err != nil {
 			t.Fatalf("Assemble: %v", err)
 		}
@@ -56,8 +56,8 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 		name string
 		text string
 	}{
-		{"project-instructions (AGENTS.md)", render(prompt.RootAssembler{Source: agentsWS, SourceID: "agents", SourcePrefix: "."})},
-		{"project-instructions (CLAUDE.md)", render(prompt.RootAssembler{Source: claudeWS, SourceID: "claude", SourcePrefix: "."})},
+		{"project-instructions (AGENTS.md)", render(prompt.RootAssembler{Source: agentsWS, SourceID: "agents", ExecPrefix: "."})},
+		{"project-instructions (CLAUDE.md)", render(prompt.RootAssembler{Source: claudeWS, SourceID: "claude", ExecPrefix: "."})},
 		{"rules", render(prompt.RulesAssembler{Src: scriptedRules{rules: []prompt.Rule{{Name: "r1", Body: "body\n", Origin: prompt.RuleOriginProject}}}})},
 		{"soul", render(prompt.SoulAssembler{Src: scriptedSoul{body: "terse engineer"}})},
 		{"memory-index", render(prompt.MemoryIndexAssembler{Src: scriptedIndex{entries: entries}})},
@@ -73,12 +73,12 @@ func TestIsInjectedTurn0FragmentRecognisesRealAssemblerOutput(t *testing.T) {
 
 	// Negatives: a genuine user instruction (and the empty string) must NOT be
 	// recognised. The third deliberately starts with the words "Project
-	// instructions" but is a genuine question — it does NOT match the marker prefix
-	// "Project instructions (" (note the open paren), so it must read as a real turn.
+	// instructions" but is a genuine question, so it must read as a real turn.
 	for _, neg := range []string{
 		"rename Foo to Bar across the package",
 		"",
 		"Project instructions are unclear, please clarify.",
+		"<project-instructions> should be explained",
 	} {
 		if prompt.IsInjectedTurn0Fragment(neg) {
 			t.Fatalf("IsInjectedTurn0Fragment falsely flagged a genuine user turn: %q", neg)

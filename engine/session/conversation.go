@@ -88,6 +88,10 @@ type Message struct {
 	// UserPromptProvenance is explicit positive/non-principal provenance for a
 	// user-role message. Unknown is deliberately not treated as principal authority.
 	UserPromptProvenance UserPromptProvenance
+	// Instruction marks a harness-provenance user message as a delivered
+	// project instruction (or mid-run instruction notice); nil for every other
+	// message.
+	Instruction *InstructionMeta
 }
 
 // NewUserMessage constructs a user-role message.
@@ -197,10 +201,15 @@ func ValidateToolPairing(msgs []Message) error {
 // constructors build them once; the only mutation of a Conversation is Append,
 // which adds whole new Messages, never edits an existing one's fields). A fork
 // child therefore shares the parent's per-message tool-call / part data safely:
-// it only appends new Messages, it never rewrites a copied one. A nil input
-// returns nil.
+// it only appends new Messages, it never rewrites a copied one. Instruction is
+// the exception: it is deep-copied so no caller can alias the metadata. A nil
+// input returns nil.
 func CloneMessages(msgs []Message) []Message {
-	return slices.Clone(msgs)
+	out := slices.Clone(msgs)
+	for i := range out {
+		out[i].Instruction = out[i].Instruction.Clone()
+	}
+	return out
 }
 
 // ForkSnapshot returns a deep-enough copy (CloneMessages — fresh backing array,
@@ -295,9 +304,98 @@ func StripProviderState(messages []Message) []Message {
 			}
 			m.ToolCalls = calls
 		}
+		m.Instruction = m.Instruction.Clone()
 		out[i] = m
 	}
 	return out
+}
+
+// isProjectInstructionMessage reports whether m is a persisted
+// harness-delivered project-instruction message (or mid-run notice).
+func isProjectInstructionMessage(m Message) bool {
+	return m.Role == RoleUser && m.UserPromptProvenance == UserPromptProvenanceHarness && m.Instruction != nil
+}
+
+// memoizeKeepSource wraps keepSource so each unique sourceID is evaluated at
+// most once and receives a single consistent decision. A nil keepSource fails
+// closed and rejects every sourceID.
+func memoizeKeepSource(keepSource func(sourceID string) bool) func(string) bool {
+	if keepSource == nil {
+		return func(string) bool { return false }
+	}
+	var cache map[string]bool
+	return func(sourceID string) bool {
+		if keep, ok := cache[sourceID]; ok {
+			return keep
+		}
+		if cache == nil {
+			cache = make(map[string]bool)
+		}
+		keep := keepSource(sourceID)
+		cache[sourceID] = keep
+		return keep
+	}
+}
+
+// keepProjectInstructionMessage applies a memoized source predicate to meta.
+// Non-notice messages with an empty SourceID always fail closed; an empty
+// SourceID is eligible only on a notice (the global budget notice).
+func keepProjectInstructionMessage(meta InstructionMeta, memoKeep func(string) bool) bool {
+	if meta.SourceID == "" && !meta.IsNotice() {
+		return false
+	}
+	return memoKeep(meta.SourceID)
+}
+
+// StripProjectInstructions returns messages without the persisted harness
+// project-instruction messages whose source keepSource rejects (a nil
+// keepSource drops them all, including global notices); every other message is
+// kept. keepSource is memoized per unique sourceID so every message from a
+// source gets one consistent decision. Non-notice messages with an empty
+// SourceID fail closed without calling keepSource; global notices (IsNotice
+// with empty SourceID) consult keepSource(""). When nothing is dropped it
+// returns messages untouched and false. Otherwise it returns a fresh slice with
+// Reasoning and ReasoningItemID cleared on messages at or after the first
+// dropped position (leaving earlier turns intact for prompt-cache reuse and
+// preserving ProviderPhase and ToolCall.ItemID) and true. The input is never
+// mutated.
+func StripProjectInstructions(messages []Message, keepSource func(sourceID string) bool) ([]Message, bool) {
+	return stripProjectInstructions(messages, memoizeKeepSource(keepSource))
+}
+
+func stripProjectInstructions(messages []Message, memoKeep func(string) bool) ([]Message, bool) {
+	var filtered []Message
+	firstDrop := -1
+	for i, m := range messages {
+		if isProjectInstructionMessage(m) && !keepProjectInstructionMessage(*m.Instruction, memoKeep) {
+			if firstDrop < 0 {
+				firstDrop = i
+				filtered = make([]Message, i, len(messages)-1)
+				copy(filtered, messages[:i])
+			}
+			continue
+		}
+		if firstDrop >= 0 {
+			filtered = append(filtered, m)
+		}
+	}
+	if firstDrop < 0 {
+		return messages, false
+	}
+	for i := range filtered {
+		filtered[i].Instruction = filtered[i].Instruction.Clone()
+		if len(filtered[i].ToolCalls) > 0 {
+			filtered[i].ToolCalls = slices.Clone(filtered[i].ToolCalls)
+		}
+		if len(filtered[i].Parts) > 0 {
+			filtered[i].Parts = slices.Clone(filtered[i].Parts)
+		}
+		if i >= firstDrop {
+			filtered[i].Reasoning = ""
+			filtered[i].ReasoningItemID = ""
+		}
+	}
+	return filtered, true
 }
 
 // Turn records one model call together with the tools it triggered. It is a

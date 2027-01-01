@@ -104,6 +104,7 @@ func cloneMessages(messages []session.Message) []session.Message {
 			out[i].ToolCalls[j].Args = slices.Clone(out[i].ToolCalls[j].Args)
 		}
 		out[i].Parts = cloneContents(out[i].Parts)
+		out[i].Instruction = out[i].Instruction.Clone()
 		if out[i].ToolResult != nil {
 			result := *out[i].ToolResult
 			result.Parts = cloneContents(result.Parts)

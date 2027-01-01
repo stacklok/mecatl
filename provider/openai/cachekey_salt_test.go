@@ -113,7 +113,7 @@ func TestUnifiedPromptCache_Scenario3_KeyStableAcrossTurnsAndCompaction(t *testi
 	// the anchor — and therefore the key — survives.
 	compacted := cacheReq("gpt-5.2")
 	compacted.Messages = []session.Message{
-		session.NewUserMessage("Project instructions (AGENTS.md):\nfollow the layering rules"),
+		turn0Fragment("follow the layering rules"),
 		session.NewUserMessage("Please summarise the architecture."),
 		session.NewAssistantMessage("a summary of everything so far", "", nil),
 	}

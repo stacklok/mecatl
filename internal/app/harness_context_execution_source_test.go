@@ -132,7 +132,7 @@ func harnessExecutionConfig(t *testing.T, provider *harnessExecutionProvider, re
 			if err != nil {
 				return nil, nil, err
 			}
-			return prompt.RootAssembler{Source: workspace, SourceID: "repository", SourcePrefix: "."}, release, nil
+			return prompt.RootAssembler{Source: workspace, SourceID: "repository", ExecPrefix: "."}, release, nil
 		},
 	}}
 	cfg.HarnessCommandSources = []HarnessSourceRegistration[server.CommandSourceBinding]{{

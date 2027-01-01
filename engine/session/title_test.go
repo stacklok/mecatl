@@ -267,6 +267,35 @@ func TestIsGenuineUserPrompt(t *testing.T) {
 	}
 }
 
+func TestIsGenuineUserPromptExcludesHarnessProjectInstructions(t *testing.T) {
+	user := func(text string, provenance UserPromptProvenance, meta *InstructionMeta) Message {
+		m := NewUserMessage(text)
+		m.UserPromptProvenance = provenance
+		m.Instruction = meta
+		return m
+	}
+	tag := `<project-instructions path="engine/AGENTS.md" scope="engine">body</project-instructions>`
+	tests := []struct {
+		name string
+		msg  Message
+		want bool
+	}{
+		{"harness with metadata", user("anything", UserPromptProvenanceHarness, &InstructionMeta{File: "engine/AGENTS.md"}), false},
+		{"harness notice with metadata", user("Project instruction budget exhausted", UserPromptProvenanceHarness, &InstructionMeta{NoticeKind: InstructionNoticeContentBudget}), false},
+		{"harness tag without metadata", user(tag, UserPromptProvenanceHarness, nil), true},
+		{"scheduled harness delivery", user("run the nightly report", UserPromptProvenanceHarness, nil), true},
+		{"principal prompt shaped like a tag", user(tag, UserPromptProvenancePrincipal, nil), true},
+		{"unknown provenance prompt shaped like a tag", user(tag, UserPromptProvenanceUnknown, nil), true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsGenuineUserPrompt(tc.msg); got != tc.want {
+				t.Fatalf("IsGenuineUserPrompt(%q) = %v, want %v", tc.msg.Text, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSyntheticUserPromptReplay_Scenario1_GenuinePredicateRecognizesHarnessContinuations(t *testing.T) {
 	const (
 		gentle     = NoProgressNudgeText

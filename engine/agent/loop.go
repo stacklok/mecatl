@@ -13,17 +13,19 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/governance"
 	"github.com/stacklok/mecatl/engine/learning"
@@ -651,55 +653,12 @@ const (
 // terminates.
 type instructionScopes struct {
 	mu        sync.Mutex
-	dirs      []string // pending targets only; examined targets live in snapshot
+	dirs      []session.ExecPath // pending targets only; examined targets live in snapshot
 	snapshot  session.InstructionSnapshot
 	reserved  int
 	limit     int
 	exhausted bool
 	dirty     bool
-}
-
-// cacheGlobalInstructions keeps target-independent contributions stable for a run
-// while allowing selected project sources to discover later scopes.
-func cacheGlobalInstructions(a prompt.InstructionAssembler) prompt.InstructionAssembler {
-	switch v := a.(type) {
-	case prompt.MultiAssembler:
-		children := make([]prompt.InstructionAssembler, len(v.Assemblers))
-		for i, child := range v.Assemblers {
-			children[i] = cacheGlobalInstructions(child)
-		}
-		return prompt.MultiAssembler{Assemblers: children}
-	case *prompt.MultiAssembler:
-		if v != nil {
-			return cacheGlobalInstructions(*v)
-		}
-	}
-	if a == nil || a.TargetScoped() {
-		return a
-	}
-	return &runInstructionContributor{source: a}
-}
-
-type runInstructionContributor struct {
-	source   prompt.InstructionAssembler
-	messages []session.Message
-	rows     []prompt.InstructionManifest
-	cached   bool
-}
-
-func (*runInstructionContributor) TargetScoped() bool { return false }
-
-func (c *runInstructionContributor) Assemble(ctx context.Context, dirs []string, state *session.InstructionSnapshot, limit int) ([]session.Message, []prompt.InstructionManifest, error) {
-	if c.cached {
-		return append([]session.Message(nil), c.messages...), append([]prompt.InstructionManifest(nil), c.rows...), nil
-	}
-	messages, rows, err := prompt.AssembleWithManifest(ctx, c.source, dirs, state, limit)
-	if err == nil {
-		c.cached = true
-		c.messages = append([]session.Message(nil), messages...)
-		c.rows = append([]prompt.InstructionManifest(nil), rows...)
-	}
-	return messages, rows, err
 }
 
 // Run is an asynchronous agent execution.
@@ -888,11 +847,23 @@ type Run struct {
 	// Instructions.Assemble error leaves fragments nil and the run continues. They are
 	// written once (under fragmentsOnce) and read on every turn of the SAME goroutine
 	// (the run loop is single-goroutine for buildRequest), so the Once is belt-and-braces.
-	fragments                 []session.Message
-	fragmentManifest          []prompt.InstructionManifest
-	fragmentsOnce             sync.Once
-	instructionScopes         *instructionScopes
-	instructionAssembly       prompt.InstructionAssembler
+	// Nested scopes discovered mid-run are never added here: they are appended
+	// to the conversation at the turn boundary (flushPendingInstructions),
+	// keeping the request prefix append-only.
+	fragments           []session.Message
+	fragmentManifest    []prompt.InstructionManifest
+	fragmentsOnce       sync.Once
+	instructionScopes   *instructionScopes
+	instructionAssembly prompt.InstructionAssembler
+	// midRunInstructions records InstructionKeys delivered during this run so
+	// action review treats them as advisory (PositiveVerdict: false) rather than
+	// allowing in-run writes to self-elevate guardrail trust.
+	midRunInstructions map[session.InstructionKey]struct{}
+	// instructionsBound, targetedInstructions: initRunInstructions ran, and
+	// whether nested scoped discovery (and persisted-instruction admission) is
+	// active.
+	instructionsBound         bool
+	targetedInstructions      bool
 	warnedInstructionOmission bool
 	warnedInstructionMetadata bool
 	warnedInstructionError    bool
@@ -1400,6 +1371,7 @@ func (e *Engine) RetryFailedStep(ctx context.Context, sess *session.Session, env
 			return
 		}
 		e.emit(r, session.Event{Type: session.EvSessionInit})
+		e.initRunInstructions(ctx, r, sess, env)
 		metadata, pending := sess.FailedStepRetryPending()
 		if !pending {
 			e.terminate(ctx, r, sess, session.StopError, "", session.Usage{}, errors.New("agent: failed-step retry intent is not prepared"), false)
@@ -1597,6 +1569,8 @@ func (e *Engine) PrepareAuthorizationContinuation(ctx context.Context, sess *ses
 	status := resolution.Status()
 	return e.prepareRun(ctx, sess, RunRequest{RunID: sess.RunID(), CanPresentAuthorization: true}, session.Usage{}, func(ctx context.Context, r *Run) {
 		e.emit(r, session.Event{Type: session.EvSessionInit})
+		e.initRunInstructions(ctx, r, sess, env)
+		noteOpenTurnInstructionTargets(r, sess, env)
 		reject := func(callReason, resultReason string) {
 			results := []session.ToolResult{session.NewToolError(pending.Call.ID, resultReason)}
 			for _, deferred := range pending.Deferred {
@@ -1682,6 +1656,8 @@ func (e *Engine) PrepareAfterAuthorization(ctx context.Context, sess *session.Se
 	status := resolution.Status()
 	return e.prepareRun(ctx, sess, RunRequest{RunID: sess.RunID(), CanPresentAuthorization: true}, session.Usage{}, func(ctx context.Context, r *Run) {
 		e.emit(r, session.Event{Type: session.EvSessionInit})
+		e.initRunInstructions(ctx, r, sess, env)
+		noteOpenTurnInstructionTargets(r, sess, env)
 		e.emitAuthorizationResolution(r, sess.Counters.Turns, authorization, callID, status, results)
 		e.runLoop(ctx, r, sess, env, session.Usage{}, "", false)
 	}), nil
@@ -1875,6 +1851,7 @@ func (e *Engine) drive(ctx context.Context, r *Run, sess *session.Session, env t
 	// honest rather than relying on their defensive fallback. It must precede the
 	// SessionStart hook events and the first turn.start.
 	e.emit(r, session.Event{Type: session.EvSessionInit})
+	e.initRunInstructions(ctx, r, sess, env)
 
 	// Step 0b: fire SessionStart once before any work, before the prompt is even
 	// recorded. This is a BLOCKING run-level gate (symmetric with
@@ -1967,6 +1944,11 @@ func (e *Engine) runLoop(ctx context.Context, r *Run, sess *session.Session, env
 				return
 			}
 		}
+		// Step 2b: deliver nested project instructions discovered by the
+		// previous tool batch (or by the call a continuation just resolved) at
+		// the same provider-legal seam. Never gated by
+		// skipFirstBoundaryInjections.
+		e.flushPendingInstructions(ctx, r, sess)
 
 		// Step 2: stop conditions BEFORE the model call (limit / cancellation / token
 		// budget). preTurnTerminal owns the precedence and the matching terminate call;
@@ -2599,23 +2581,19 @@ func (r *Run) noteInstructionTargets(root string, call session.ToolCall) {
 		if rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
 			continue
 		}
-		dir := filepath.ToSlash(filepath.Dir(rel))
+		dir := session.ExecPath(filepath.ToSlash(filepath.Dir(rel)))
 		if dir == "." {
 			continue // the starting scope was already assembled on the first request
 		}
 		scopes.mu.Lock()
 		if !scopes.exhausted && !scopes.snapshot.DiscoveryExhausted {
-			found := false
-			for _, old := range scopes.snapshot.Directories {
-				if old == dir {
-					found = true
-					break
-				}
-			}
-			for _, old := range scopes.dirs {
-				if old == dir {
-					found = true
-					break
+			_, found := scopes.snapshot.VisitedScopes[dir]
+			if !found {
+				for _, old := range scopes.dirs {
+					if old == dir {
+						found = true
+						break
+					}
 				}
 			}
 			if !found {
@@ -2763,7 +2741,7 @@ func (e *Engine) recordPrompt(ctx context.Context, r *Run, sess *session.Session
 	// Emit the durable, log-only EvUserPrompt so the EventLog records WHAT THE USER
 	// ASKED (the relay never re-emits the prompt to the client). Turn 0 — the genuine
 	// prompt opens the run. parts ride verbatim so a fold rebuilds a multimodal prompt.
-	e.emitUserPrompt(r, 0, finalText, parts, provenance)
+	e.emitUserPrompt(r, 0, finalText, parts, provenance, nil)
 	return true, "", nil
 }
 
@@ -2781,9 +2759,9 @@ func validPlanApprovalReceipt(receipt PlanApprovalReceipt, sessionID session.Ses
 // nudge, background-completion notice) — so the durable log (and an event-sourced
 // fold) sees a COMPLETE user-turn sequence. The event is log-only: the relay appends
 // it and skips it on the live client wire (the client already holds the prompt).
-func (e *Engine) emitUserPrompt(r *Run, turnIdx int, text string, parts []session.Content, provenance session.UserPromptProvenance) {
+func (e *Engine) emitUserPrompt(r *Run, turnIdx int, text string, parts []session.Content, provenance session.UserPromptProvenance, instruction *session.InstructionMeta) {
 	e.emit(r, session.Event{Type: session.EvUserPrompt, Turn: turnIdx,
-		UserPrompt: &session.UserPromptPayload{Text: text, Parts: parts, Synthetic: provenance == session.UserPromptProvenanceHarness, Provenance: provenance}})
+		UserPrompt: &session.UserPromptPayload{Text: text, Parts: parts, Synthetic: provenance == session.UserPromptProvenanceHarness, Provenance: provenance, Instruction: instruction}})
 }
 
 // recordContinuation records a harness-authored synthetic user-role continuation
@@ -2795,7 +2773,7 @@ func (e *Engine) recordContinuation(r *Run, sess *session.Session, turnIdx int, 
 	if err := sess.RecordHarnessPrompt(text); err != nil {
 		return err
 	}
-	e.emitUserPrompt(r, turnIdx, text, nil, session.UserPromptProvenanceHarness)
+	e.emitUserPrompt(r, turnIdx, text, nil, session.UserPromptProvenanceHarness, nil)
 	return nil
 }
 
@@ -3125,14 +3103,12 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 		cfg.Env.Cwd = env.Workspace().Root()
 	}
 	e.refreshOperatorProfile(ctx, r, &cfg)
-	targetedInstructions := env.Ref().Kind != session.EnvKindNoFS && e.deps.Instructions != nil && e.deps.Instructions.TargetScoped()
-	if targetedInstructions {
+	// Idempotent; guarantees fail-closed revocation precedes any request.
+	e.initRunInstructions(ctx, r, sess, env)
+	if r.targetedInstructions {
 		cfg.ProjectInstructionHierarchy = true
 	}
-	e.assembleRequestInstructions(ctx, r, sess, targetedInstructions)
-	if targetedInstructions && r.instructionScopes == nil {
-		cfg.ProjectInstructionHierarchy = false
-	}
+	e.ensureTurn0Instructions(ctx, r, sess)
 	// Build a NEW slice — fragments first, then the persisted conversation — so
 	// Conversation.Messages is never mutated and the prefix is byte-stable per run.
 	msgs := requestMessages(r.fragments, sess.Conversation.Messages)
@@ -3166,127 +3142,352 @@ func (e *Engine) buildRequest(ctx context.Context, r *Run, sess *session.Session
 	}
 }
 
-func (e *Engine) assembleRequestInstructions(ctx context.Context, r *Run, sess *session.Session, targeted bool) {
-	if e.deps.Instructions == nil {
+// admitInstruction is the run's single persisted-instruction admission
+// predicate. It fails closed unless nested scoped discovery is active.
+func (r *Run) admitInstruction(meta session.InstructionMeta) bool {
+	if !r.targetedInstructions {
+		return false
+	}
+	return prompt.AdmitPersistedInstruction(r.instructionAssembly, meta)
+}
+
+// instructionSourceFilter returns a memoized source-admission predicate for
+// persisted project instructions, or nil (fail-closed) when scoped discovery
+// is inactive.
+func instructionSourceFilter(instructions prompt.InstructionAssembler, scoped bool) func(string) bool {
+	if !scoped {
+		return nil
+	}
+	var cache map[string]bool
+	return func(sourceID string) bool {
+		if keep, ok := cache[sourceID]; ok {
+			return keep
+		}
+		if cache == nil {
+			cache = make(map[string]bool)
+		}
+		meta := session.InstructionMeta{
+			InstructionKey: session.InstructionKey{SourceID: sourceID},
+		}
+		if sourceID == "" {
+			meta.NoticeKind = session.InstructionNoticeOther
+		}
+		keep := prompt.AdmitPersistedInstruction(instructions, meta)
+		cache[sourceID] = keep
+		return keep
+	}
+}
+
+// initRunInstructions runs once per run, at every run entry and again (as a
+// no-op) from buildRequest, before any model call or tool execution. It binds
+// the run's instruction state — the per-run assembler instance, whether nested
+// scoped discovery (and so persisted instruction admission) is active, and the
+// pending-target tracker, allocated only when discovery is active — and fails
+// closed by revoking persisted nested instructions the current configuration
+// no longer admits (revoked trust, a deselected source, a NoFS run, or no
+// instructions at all).
+func (e *Engine) initRunInstructions(ctx context.Context, r *Run, sess *session.Session, env tool.Environment) {
+	if r.instructionsBound {
+		return
+	}
+	r.instructionsBound = true
+	r.instructionAssembly = prompt.BindRun(e.deps.Instructions)
+	r.targetedInstructions = env.Ref().Kind != session.EnvKindNoFS && prompt.HasScopedDiscovery(r.instructionAssembly)
+	if r.targetedInstructions {
+		r.instructionScopes = &instructionScopes{limit: e.deps.ProjectInstructionMaxBytes}
+	}
+	keepSource := instructionSourceFilter(r.instructionAssembly, r.targetedInstructions)
+	changed, err := sess.RevokeProjectInstructions(keepSource)
+	if err != nil {
+		r.diag.Log(ctx, port.LevelWarn, "persisted project instructions could not be revoked", "error", err)
+	} else if changed {
+		e.save(ctx, r, sess)
+	}
+	if scopes := r.instructionScopes; scopes != nil {
+		scopes.mu.Lock()
+		scopes.snapshot = sess.InstructionSnapshot()
+		scopes.mu.Unlock()
+	}
+}
+
+// noteOpenTurnInstructionTargets notes the targets of file tool calls on the
+// latest assistant turn that already have a successful recorded result, so a
+// Read that completed before a sibling parked for approval or authorization
+// still delivers its nested guidance after the park/continue Run boundary.
+func noteOpenTurnInstructionTargets(r *Run, sess *session.Session, env tool.Environment) {
+	if r.instructionScopes == nil {
+		return
+	}
+	msgs := sess.Conversation.Messages
+	last := len(msgs) - 1
+	for last >= 0 && msgs[last].Role != session.RoleAssistant {
+		last--
+	}
+	if last < 0 {
+		return
+	}
+	root := env.Workspace().Root()
+	for _, m := range msgs[last+1:] {
+		if m.Role != session.RoleTool || m.ToolResult == nil || m.ToolResult.IsError {
+			continue
+		}
+		for _, call := range msgs[last].ToolCalls {
+			if call.ID == m.ToolResult.CallID {
+				r.noteInstructionTargets(root, call)
+			}
+		}
+	}
+}
+
+// isPersistedNestedInstruction reports whether m is a delivered nested
+// project-instruction message (not a notice).
+func isPersistedNestedInstruction(m session.Message) bool {
+	return m.Role == session.RoleUser && m.UserPromptProvenance == session.UserPromptProvenanceHarness && m.Instruction != nil && !m.Instruction.IsNotice()
+}
+
+// ensureTurn0Instructions assembles the run's turn-0 fragments exactly once
+// (starting-folder guidance plus non-scoped contributors), then seeds admitted
+// persisted nested scopes into the discovery snapshot so they are neither
+// rediscovered nor re-delivered. Root assembly runs first so persisted nested
+// content can never starve or alter root truncation. Both buildRequest and
+// flushPendingInstructions call it, so scoped discovery never precedes it.
+func (e *Engine) ensureTurn0Instructions(ctx context.Context, r *Run, sess *session.Session) {
+	if r.instructionAssembly == nil {
 		return
 	}
 	r.fragmentsOnce.Do(func() {
-		r.instructionAssembly = cacheGlobalInstructions(e.deps.Instructions)
-		if targeted {
-			r.instructionScopes = &instructionScopes{limit: e.deps.ProjectInstructionMaxBytes}
-		}
-		var (
-			discovered []session.Message
-			aerr       error
-		)
+		limit := e.deps.ProjectInstructionMaxBytes
 		snapshot := sess.InstructionSnapshot()
-		discovered, r.fragmentManifest, aerr = prompt.AssembleWithManifest(ctx, r.instructionAssembly, []string{"."}, &snapshot, e.deps.ProjectInstructionMaxBytes)
+		discovered, manifest, aerr := prompt.AssembleWithManifest(ctx, r.instructionAssembly, &snapshot, limit)
+		r.seedPersistedInstructionScopes(sess.Conversation.Messages, &snapshot)
 		sess.ReplaceInstructionSnapshot(snapshot)
 		if scopes := r.instructionScopes; scopes != nil {
+			scopes.mu.Lock()
 			scopes.snapshot = snapshot
+			scopes.mu.Unlock()
 		}
+		r.fragments, r.fragmentManifest = discovered, manifest
 		if aerr != nil {
 			r.diag.Log(ctx, port.LevelWarn, "instruction-fragment assembly failed; continuing with available turn-0 fragments")
-			r.fragments = append(discovered, session.NewUserMessage(instructionErrorWarning))
-			r.fragmentManifest = append(r.fragmentManifest, prompt.InstructionManifest{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceProject})
-			limited := boundProjectFragments(ctx, r, e.deps.ProjectInstructionMaxBytes)
-			e.warnInstructionAssembly(r, session.InstructionSnapshot{}, snapshot, true, limited)
-			return
+			r.fragments = append(r.fragments, session.NewUserMessage(instructionErrorWarning))
+			r.fragmentManifest = append(r.fragmentManifest, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeUnavailable})
 		}
-		r.fragments = discovered
-		limited := boundProjectFragments(ctx, r, e.deps.ProjectInstructionMaxBytes)
-		e.warnInstructionAssembly(r, session.InstructionSnapshot{}, snapshot, false, limited)
+		limited := warnLimitedProjectFragments(ctx, r)
+		e.warnInstructionAssembly(r, session.InstructionSnapshot{}, snapshot, aerr != nil, limited, r.fragments, r.fragmentManifest)
 	})
-	if scopes := r.instructionScopes; scopes != nil {
-		e.refreshTargetedInstructions(ctx, r, sess, scopes)
+}
+
+// seedPersistedInstructionScopes restores admitted delivered nested entries
+// from persisted InstructionMeta into snapshot (a cold restart has none live).
+// An entry the snapshot already holds is not seeded again: the live snapshot
+// wins.
+func (r *Run) seedPersistedInstructionScopes(messages []session.Message, snapshot *session.InstructionSnapshot) {
+	if !r.targetedInstructions {
+		return
+	}
+	for _, m := range messages {
+		if !isPersistedNestedInstruction(m) {
+			continue
+		}
+		if !r.admitInstruction(*m.Instruction) || m.Instruction.SourceID == "" {
+			continue
+		}
+		key := m.Instruction.InstructionKey
+		if _, exists := snapshot.Entries[key]; exists {
+			continue
+		}
+		var file session.SourcePath
+		if m.Instruction.File != "" {
+			file = session.SourcePath(path.Join(string(m.Instruction.Directory), path.Base(string(m.Instruction.File))))
+		}
+		if snapshot.Entries == nil {
+			snapshot.Entries = make(map[session.InstructionKey]session.InstructionEntry)
+		}
+		snapshot.Entries[key] = session.InstructionEntry{
+			File:     file,
+			Bytes:    m.Instruction.Bytes,
+			Partial:  m.Instruction.Partial,
+			Omitted:  m.Instruction.Omitted,
+			Examined: true,
+		}
 	}
 }
 
-func (e *Engine) refreshTargetedInstructions(ctx context.Context, r *Run, sess *session.Session, scopes *instructionScopes) {
-	scopes.mu.Lock()
-	if !scopes.dirty {
-		scopes.mu.Unlock()
+// instructionDiscoveryNotice is the model-visible mid-run discovery failure
+// notice.
+const instructionDiscoveryNotice = "Project instructions: additional guidance unavailable; continuing with previously loaded context."
+
+// flushPendingInstructions is the single turn-boundary delivery point for
+// nested project instructions. It discovers the scopes of targets noted since
+// the last flush and appends each newly found scope (and any mid-run budget or
+// error notice) to the conversation as a harness user message carrying
+// InstructionMeta, so the request prefix stays append-only: r.fragments and
+// earlier messages are never rewritten. It does no work while nothing is
+// pending and never injects inside an unpaired tool-call sequence.
+func (e *Engine) flushPendingInstructions(ctx context.Context, r *Run, sess *session.Session) {
+	scopes := r.instructionScopes
+	if scopes == nil {
 		return
 	}
-	directories := append([]string{"."}, scopes.dirs...)
+	scopes.mu.Lock()
+	dirty := scopes.dirty
+	scopes.mu.Unlock()
+	if !dirty || ctx.Err() != nil || session.ValidateToolPairing(sess.Conversation.Messages) != nil {
+		return
+	}
+	e.ensureTurn0Instructions(ctx, r, sess)
+	limit := e.deps.ProjectInstructionMaxBytes
 	prior := sess.InstructionSnapshot()
 	snapshot := sess.InstructionSnapshot()
-	scopes.dirty = false
-	discovered, manifest, err := prompt.AssembleWithManifest(ctx, r.instructionAssembly, directories, &snapshot, e.deps.ProjectInstructionMaxBytes)
-	if scopes.exhausted && !snapshot.DiscoveryExhausted {
+	// Hold the lock across discovery: reservations are measured against the
+	// snapshot it updates.
+	scopes.mu.Lock()
+	directories, exhausted := scopes.dirs, scopes.exhausted
+	scopes.dirty, scopes.dirs, scopes.reserved = false, nil, 0
+	discovered, manifest, err := prompt.DiscoverScopesWithManifest(ctx, r.instructionAssembly, directories, &snapshot, limit)
+	if exhausted && !snapshot.DiscoveryExhausted {
 		snapshot.DiscoveryExhausted = true
-		discovered = append(discovered, session.NewUserMessage(instructionMetadataWarning))
-		manifest = append(manifest, prompt.InstructionManifest{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceProject})
+		discovered = append(discovered, instructionNoticeMessage(instructionMetadataWarning, session.InstructionNoticeMetadataBudget))
+		manifest = append(manifest, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeMetadataBudget})
 	}
 	scopes.snapshot = snapshot
-	scopes.dirs = nil
-	scopes.reserved = 0
 	scopes.mu.Unlock()
 	sess.ReplaceInstructionSnapshot(snapshot)
-	r.fragments, r.fragmentManifest = discovered, manifest
-	limited := boundProjectFragments(ctx, r, e.deps.ProjectInstructionMaxBytes)
 	if err != nil {
-		e.replaceInstructionRefreshWarning(ctx, r, prior, snapshot, limited)
-		return
+		r.diag.Log(ctx, port.LevelWarn, "scoped instruction assembly failed; continuing with available guidance")
+		if ctx.Err() == nil {
+			discovered = append(discovered, instructionNoticeMessage(instructionDiscoveryNotice, session.InstructionNoticeUnavailable))
+			manifest = append(manifest, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeUnavailable})
+		}
 	}
-	e.warnInstructionAssembly(r, prior, snapshot, false, limited)
-}
-
-func (e *Engine) replaceInstructionRefreshWarning(ctx context.Context, r *Run, prior, snapshot session.InstructionSnapshot, limited bool) {
-	r.diag.Log(ctx, port.LevelWarn, "scoped instruction assembly failed; continuing with available guidance")
-	const warning = "Project instructions: additional guidance unavailable; continuing with previously loaded context."
-	r.fragments = append(r.fragments, session.NewUserMessage(warning))
-	r.fragmentManifest = append(r.fragmentManifest, prompt.InstructionManifest{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceProject})
-	e.warnInstructionAssembly(r, prior, snapshot, true, limited)
-}
-
-func boundProjectFragments(ctx context.Context, r *Run, limit int) bool {
-	used, limited, capped := 0, false, false
-	for i, row := range r.fragmentManifest {
-		if i >= len(r.fragments) || row.Provenance != prompt.InstructionProvenanceProject {
-			continue
-		}
-		if !row.HasGuidance && strings.HasPrefix(r.fragments[i].Text, "Project instructions: further scopes omitted") {
-			limited = true
-		}
-		if !row.HasGuidance {
-			continue
-		}
-		marker, body, framed := strings.Cut(r.fragments[i].Text, "\n\n")
-		framed = framed && row.SourceID != "" && row.File != "" && strings.HasPrefix(marker, "Project instructions (")
-		if !framed {
-			body = r.fragments[i].Text
-		}
-		body = strings.ToValidUTF8(body, "")
-		if len(body) > limit-used {
-			capped = true
-			body = body[:limit-used]
-			for !utf8.ValidString(body) {
-				body = body[:len(body)-1]
-			}
-			limited = true
-			used = limit
-			if framed {
-				marker += " [TRUNCATED: remaining guidance omitted]"
-			} else {
-				body += "\n[TRUNCATED: remaining guidance omitted]"
-			}
-		} else {
-			used += len(body)
-		}
-		if row.Partial || row.Omitted {
-			limited = true
-		}
-		if framed {
-			r.fragments[i].Text = marker + "\n\n" + body
-		} else {
-			r.fragments[i].Text = body
-		}
+	limited, recorded, nested := e.recordPendingInstructions(ctx, r, sess, discovered, manifest)
+	if recorded {
+		e.save(ctx, r, sess)
+	}
+	if nested {
+		e.establishReviewPrincipal(r, sess)
 	}
 	if limited {
 		r.diag.Log(ctx, port.LevelWarn, "automatic project instruction guidance truncated or omitted")
 	}
-	return capped
+	e.warnInstructionAssembly(r, prior, snapshot, err != nil, limited, discovered, manifest)
+}
+
+func (e *Engine) recordPendingInstructions(ctx context.Context, r *Run, sess *session.Session, discovered []session.Message, manifest []prompt.InstructionManifest) (limited, recorded, nested bool) {
+	for i, msg := range discovered {
+		meta := deliveredInstructionMeta(msg, manifest, i)
+		if meta.IsNotice() {
+			if instructionNoticeDelivered(sess.Conversation.Messages, meta) {
+				continue
+			}
+		} else {
+			limited = limited || meta.Partial || meta.Omitted
+		}
+		if rerr := sess.RecordHarnessInstruction(msg.Text, meta); rerr != nil {
+			r.diag.Log(ctx, port.LevelWarn, "project instruction delivery could not be recorded", "error", rerr)
+			break
+		}
+		recorded = true
+		e.emitUserPrompt(r, sess.Counters.Turns, msg.Text, nil, session.UserPromptProvenanceHarness, &meta)
+		if meta.IsNotice() {
+			continue
+		}
+		nested = true
+		if r.midRunInstructions == nil {
+			r.midRunInstructions = make(map[session.InstructionKey]struct{})
+		}
+		r.midRunInstructions[meta.InstructionKey] = struct{}{}
+		displayPath := meta.File
+		if displayPath == "" {
+			displayPath = meta.Scope
+		}
+		e.emit(r, session.Event{
+			Type: session.EvHook,
+			Text: "Injecting project instructions: " + strconv.Quote(string(displayPath)),
+			Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookInfo},
+		})
+	}
+	return limited, recorded, nested
+}
+
+// instructionNoticeMessage builds a source-less mid-run instruction notice.
+func instructionNoticeMessage(text string, kind session.InstructionNoticeKind) session.Message {
+	msg := session.NewUserMessage(text)
+	msg.UserPromptProvenance = session.UserPromptProvenanceHarness
+	msg.Instruction = &session.InstructionMeta{NoticeKind: kind}
+	return msg
+}
+
+// deliveredInstructionMeta returns the metadata for discovered message i,
+// synthesizing it from the manifest row when a custom discoverer omitted it.
+func deliveredInstructionMeta(msg session.Message, manifest []prompt.InstructionManifest, i int) session.InstructionMeta {
+	var row prompt.InstructionManifest
+	if i < len(manifest) {
+		row = manifest[i]
+	}
+	if msg.Instruction != nil {
+		meta := *msg.Instruction
+		// The admitted manifest row is authoritative over unvalidated message
+		// metadata.
+		meta.Provenance = cmp.Or(row.Provenance, meta.Provenance)
+		return meta
+	}
+	var dir session.SourcePath
+	var file session.ExecPath
+	if row.File != "" {
+		dir = session.SourcePath(path.Dir(string(row.File)))
+		file = session.ExecPath(path.Join(string(row.Directory), path.Base(string(row.File))))
+	}
+	meta := session.InstructionMeta{
+		InstructionKey: session.InstructionKey{SourceID: row.SourceID, Directory: dir, Scope: row.Directory},
+		File:           file,
+		Partial:        row.Partial,
+		Omitted:        row.Omitted,
+		Provenance:     row.Provenance,
+	}
+	if !row.HasGuidance {
+		meta.NoticeKind = cmp.Or(row.NoticeKind, session.InstructionNoticeOther)
+	} else if !meta.Omitted {
+		meta.Bytes = len(msg.Text)
+	}
+	return meta
+}
+
+// instructionNoticeDelivered reports whether a notice of the same kind for the
+// same InstructionKey is already in the conversation, so a repeated condition
+// is announced once.
+func instructionNoticeDelivered(messages []session.Message, meta session.InstructionMeta) bool {
+	for _, m := range messages {
+		if m.Instruction != nil && m.Instruction.NoticeKind == meta.NoticeKind && m.Instruction.InstructionKey == meta.InstructionKey {
+			return true
+		}
+	}
+	return false
+}
+
+// warnLimitedProjectFragments logs a diagnostic warning when any turn-0
+// project-instruction manifest row reports truncation, omission, or a budget
+// notice, and reports whether any guidance row was partial or omitted.
+func warnLimitedProjectFragments(ctx context.Context, r *Run) bool {
+	diagLimited, contentLimited := false, false
+	for i, row := range r.fragmentManifest {
+		if i >= len(r.fragments) || row.Provenance != prompt.InstructionProvenanceProject {
+			continue
+		}
+		if !row.HasGuidance {
+			if row.NoticeKind == session.InstructionNoticeContentBudget || row.NoticeKind == session.InstructionNoticeMetadataBudget {
+				diagLimited = true
+			}
+			continue
+		}
+		if row.Partial || row.Omitted {
+			diagLimited, contentLimited = true, true
+		}
+	}
+	if diagLimited {
+		r.diag.Log(ctx, port.LevelWarn, "automatic project instruction guidance truncated or omitted")
+	}
+	return contentLimited
 }
 
 const (
@@ -3298,9 +3499,16 @@ const (
 	instructionReplaceWarning  = "Project instructions: replacement guidance incomplete; lower-priority sources were not loaded."
 )
 
-// Only harness-authored, fixed text crosses the event boundary. Scope names and
-// backend errors are never interpolated into an operator-facing warning.
-func (e *Engine) warnInstructionAssembly(r *Run, prior, snapshot session.InstructionSnapshot, failed, limited bool) {
+// Operator-facing ProjectInstructions events carry harness-authored text only.
+// HookAdvisory warnings are fixed text: scope names and backend errors are
+// never interpolated, and only they are projected from a child run to its
+// parent. The one narrow exception is the session-local HookInfo load notice,
+// which carries the strconv.Quote-escaped execution-relative path of an
+// injected instruction file and is never forwarded from a child.
+//
+// messages/manifest are the instruction messages just assembled (turn 0) or
+// delivered (mid-run), scanned for omission and replacement notices.
+func (e *Engine) warnInstructionAssembly(r *Run, prior, snapshot session.InstructionSnapshot, failed, limited bool, messages []session.Message, manifest []prompt.InstructionManifest) {
 	warn := func(text string) {
 		e.emit(r, session.Event{Type: session.EvHook, Text: text, Hook: &session.HookPayload{Phase: "ProjectInstructions", Decision: session.HookAdvisory}})
 	}
@@ -3309,7 +3517,7 @@ func (e *Engine) warnInstructionAssembly(r *Run, prior, snapshot session.Instruc
 		warn(instructionScopeWarning)
 		r.warnedInstructionOmission = true
 	}
-	if (instructionOmissionWarning(r) || limited) && !r.warnedInstructionOmission {
+	if (instructionOmissionWarning(messages, manifest) || limited) && !r.warnedInstructionOmission {
 		warn(instructionContentWarning)
 		r.warnedInstructionOmission = true
 	}
@@ -3317,7 +3525,7 @@ func (e *Engine) warnInstructionAssembly(r *Run, prior, snapshot session.Instruc
 		warn(instructionErrorWarning)
 		r.warnedInstructionError = true
 	}
-	warnInstructionReplacement(r, warn)
+	warnInstructionReplacement(r, warn, messages, manifest)
 	if snapshot.DiscoveryExhausted && !r.warnedInstructionMetadata {
 		warn(instructionMetadataWarning)
 		r.warnedInstructionMetadata = true
@@ -3325,46 +3533,40 @@ func (e *Engine) warnInstructionAssembly(r *Run, prior, snapshot session.Instruc
 }
 
 func instructionScopeWarnings(prior, snapshot session.InstructionSnapshot) (limited, unavailable bool) {
-	for _, scope := range snapshot.Scopes {
-		if instructionScopeSeen(prior.Scopes, scope) {
+	for key, entry := range snapshot.Entries {
+		if prev, ok := prior.Entries[key]; ok &&
+			prev.Partial == entry.Partial &&
+			prev.Omitted == entry.Omitted &&
+			prev.Unavailable == entry.Unavailable {
 			continue
 		}
-		limited = limited || scope.Partial || scope.Omitted
-		unavailable = unavailable || scope.Unavailable
+		limited = limited || entry.Partial || entry.Omitted
+		unavailable = unavailable || entry.Unavailable
 	}
 	return limited, unavailable
 }
 
-func instructionScopeSeen(scopes []session.InstructionScope, scope session.InstructionScope) bool {
-	for _, previous := range scopes {
-		if previous.SourceID == scope.SourceID && previous.Directory == scope.Directory && previous.Partial == scope.Partial && previous.Omitted == scope.Omitted && previous.Unavailable == scope.Unavailable {
+func instructionOmissionWarning(messages []session.Message, manifest []prompt.InstructionManifest) bool {
+	for i, row := range manifest {
+		if i < len(messages) && row.Provenance == prompt.InstructionProvenanceProject && !row.HasGuidance && row.NoticeKind == session.InstructionNoticeContentBudget {
 			return true
 		}
 	}
 	return false
 }
 
-func instructionOmissionWarning(r *Run) bool {
-	for i, row := range r.fragmentManifest {
-		if i < len(r.fragments) && row.Provenance == prompt.InstructionProvenanceProject && !row.HasGuidance && strings.HasPrefix(r.fragments[i].Text, "Project instructions: further scopes omitted") && !strings.Contains(r.fragments[i].Text, "metadata budget exhausted") {
-			return true
-		}
-	}
-	return false
-}
-
-func warnInstructionReplacement(r *Run, warn func(string)) {
-	for i, row := range r.fragmentManifest {
-		if i >= len(r.fragments) || row.Provenance != prompt.InstructionProvenanceProject || row.HasGuidance {
+func warnInstructionReplacement(r *Run, warn func(string), messages []session.Message, manifest []prompt.InstructionManifest) {
+	for i, row := range manifest {
+		if i >= len(messages) || row.Provenance != prompt.InstructionProvenanceProject || row.HasGuidance {
 			continue
 		}
-		switch r.fragments[i].Text {
-		case instructionUnmappedWarning:
+		switch row.NoticeKind {
+		case session.InstructionNoticeUnmapped:
 			if !r.warnedInstructionUnmapped {
 				warn(instructionUnmappedWarning)
 				r.warnedInstructionUnmapped = true
 			}
-		case instructionReplaceWarning:
+		case session.InstructionNoticeReplacementIncomplete:
 			if !r.warnedInstructionReplace {
 				warn(instructionReplaceWarning)
 				r.warnedInstructionReplace = true

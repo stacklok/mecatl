@@ -58,9 +58,7 @@ type HarnessSourceRegistration[T any] struct {
 	Provenance HarnessProvenancePolicy
 	// UsesExecutionWorkspace declares this source's workspace dependency; it neither enables it nor grants authority.
 	UsesExecutionWorkspace bool
-	// repositoryBinding marks the built-in repository workspace source; never inferred from ID.
-	repositoryBinding bool
-	Bind              func(context.Context, HarnessSourceScope) (T, func() error, error)
+	Bind                   func(context.Context, HarnessSourceScope) (T, func() error, error)
 }
 
 const (
@@ -1282,19 +1280,67 @@ func (staticCommandResolver) Activate(context.Context, session.SessionID, *sessi
 func (staticCommandResolver) Retire(session.SessionID) {}
 
 type fixedInstructionAssembler struct {
-	id                HarnessSourceID
-	inner             prompt.InstructionAssembler
-	provenance        HarnessProvenancePolicy
-	projectAdmitted   bool
-	repositoryBinding bool
+	id              HarnessSourceID
+	inner           prompt.InstructionAssembler
+	provenance      HarnessProvenancePolicy
+	projectAdmitted bool
+}
+
+// projectTierBlocked reports whether every scope this source could discover is
+// project guidance that project admission currently excludes.
+func (a fixedInstructionAssembler) projectTierBlocked() bool {
+	return !a.projectAdmitted && (a.provenance.Fixed == harnessProjectTier || scopedProjectRootsOnly(a.inner))
+}
+
+// scopedProjectRootsOnly reports whether a's scoped discovery comes only from
+// RootAssembler contributors, which emit project provenance exclusively.
+func scopedProjectRootsOnly(a prompt.InstructionAssembler) bool {
+	switch v := a.(type) {
+	case prompt.RootAssembler, *prompt.RootAssembler:
+		return true
+	case *prompt.MultiAssembler:
+		return v != nil && scopedProjectRootsOnly(*v)
+	case prompt.MultiAssembler:
+		for _, child := range v.Assemblers {
+			if prompt.HasScopedDiscovery(child) && !scopedProjectRootsOnly(child) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func (a fixedInstructionAssembler) TargetScoped() bool {
-	return a.inner != nil && a.inner.TargetScoped()
+	return !a.projectTierBlocked() && prompt.HasScopedDiscovery(a.inner)
 }
 
-func (a fixedInstructionAssembler) Assemble(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
-	messages, manifest, err := prompt.AssembleWithManifest(ctx, a.inner, directories, state, maxContentBytes)
+func (a fixedInstructionAssembler) BindRun() prompt.InstructionAssembler {
+	a.inner = prompt.BindRun(a.inner)
+	return a
+}
+
+func (a fixedInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+	// Persisted nested deliveries are project-tier by construction, so excluded
+	// project admission revokes them regardless of what the inner source
+	// claims.
+	if !a.projectAdmitted || !a.TargetScoped() {
+		return false
+	}
+	return prompt.AdmitPersistedInstruction(a.inner, meta)
+}
+
+func (a fixedInstructionAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+	return a.admit(prompt.AssembleWithManifest(ctx, a.inner, state, maxContentBytes))
+}
+
+func (a fixedInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+	return a.admit(prompt.DiscoverScopesWithManifest(ctx, a.inner, directories, state, maxContentBytes))
+}
+
+// admit validates the inner source's provenance and drops project guidance
+// that project admission excludes.
+func (a fixedInstructionAssembler) admit(messages []session.Message, manifest []prompt.InstructionManifest, err error) ([]session.Message, []prompt.InstructionManifest, error) {
 	if len(messages) != len(manifest) {
 		return nil, nil, fmt.Errorf("instruction manifest count mismatch")
 	}
@@ -1324,139 +1370,171 @@ func (a fixedInstructionAssembler) Assemble(ctx context.Context, directories []s
 type policyInstructionAssembler struct {
 	mode    string
 	sources []prompt.InstructionAssembler
-	cache   *policyInstructionRunCache
+	// runState holds the replace-mode winner for one run; BindRun allocates it.
+	runState *policyInstructionRunState
 }
 
-type policyInstructionRunCache struct {
-	mu   sync.Mutex
-	runs map[<-chan struct{}][]prompt.InstructionAssembler
+type policyInstructionRunState struct {
+	mu        sync.Mutex
+	hasWinner bool
+	winner    int
 }
 
-func cachePolicyGlobals(source prompt.InstructionAssembler) prompt.InstructionAssembler {
-	switch a := source.(type) {
-	case fixedInstructionAssembler:
-		a.inner = cachePolicyGlobals(a.inner)
-		return a
-	case prompt.MultiAssembler:
-		children := make([]prompt.InstructionAssembler, len(a.Assemblers))
-		for i, child := range a.Assemblers {
-			children[i] = cachePolicyGlobals(child)
-		}
-		return prompt.MultiAssembler{Assemblers: children}
+func (s *policyInstructionRunState) get() (int, bool) {
+	if s == nil {
+		return 0, false
 	}
-	if source != nil && !source.TargetScoped() {
-		return &policyInstructionContributor{source: source}
-	}
-	return source
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.winner, s.hasWinner
 }
 
-type policyInstructionContributor struct {
-	mu       sync.Mutex
-	source   prompt.InstructionAssembler
-	messages []session.Message
-	rows     []prompt.InstructionManifest
-	cached   bool
+func (s *policyInstructionRunState) pin(winner int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.winner, s.hasWinner = winner, true
 }
 
-func (c *policyInstructionContributor) TargetScoped() bool {
-	return c.source != nil && c.source.TargetScoped()
-}
-func (c *policyInstructionContributor) Assemble(ctx context.Context, directories []string, state *session.InstructionSnapshot, limit int) ([]session.Message, []prompt.InstructionManifest, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.cached || c.TargetScoped() {
-		messages, rows, err := prompt.AssembleWithManifest(ctx, c.source, directories, state, limit)
-		if err != nil && len(messages) == 0 && len(rows) == 0 {
-			// An empty failed refresh cannot replace this run's admitted guidance.
-			return append([]session.Message(nil), c.messages...), append([]prompt.InstructionManifest(nil), c.rows...), err
-		}
-		c.messages, c.rows = append([]session.Message(nil), messages...), append([]prompt.InstructionManifest(nil), rows...)
-		c.cached = err == nil
-		return messages, rows, err
-	}
-	return append([]session.Message(nil), c.messages...), append([]prompt.InstructionManifest(nil), c.rows...), nil
-}
+const replacementIncompleteNotice = "Project instructions: replacement guidance incomplete; lower-priority sources were not loaded."
 
-// previous returns only contributions already admitted in this run, without
-// invoking a lower-priority source after a configured source fails.
-func (c *policyInstructionContributor) previous() ([]session.Message, []prompt.InstructionManifest) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]session.Message(nil), c.messages...), append([]prompt.InstructionManifest(nil), c.rows...)
-}
-
-// runSources retains admitted contributions within one run, including when a
-// scoped source changes the replacement winner or stops a combine refresh.
-// Cancellation releases the cache; a new run re-reads globals.
-func (a policyInstructionAssembler) runSources(ctx context.Context) []prompt.InstructionAssembler {
-	if a.cache == nil || ctx.Done() == nil {
-		return a.sources
-	}
-	key := ctx.Done()
-	a.cache.mu.Lock()
-	defer a.cache.mu.Unlock()
-	if sources, ok := a.cache.runs[key]; ok {
-		return sources
-	}
+func (a policyInstructionAssembler) BindRun() prompt.InstructionAssembler {
 	sources := make([]prompt.InstructionAssembler, len(a.sources))
 	for i, source := range a.sources {
-		sources[i] = &policyInstructionContributor{source: cachePolicyGlobals(source)}
+		sources[i] = prompt.BindRun(source)
 	}
-	if a.cache.runs == nil {
-		a.cache.runs = make(map[<-chan struct{}][]prompt.InstructionAssembler)
-	}
-	a.cache.runs[key] = sources
-	context.AfterFunc(ctx, func() {
-		a.cache.mu.Lock()
-		delete(a.cache.runs, key)
-		a.cache.mu.Unlock()
-	})
-	return sources
+	a.sources, a.runState = sources, &policyInstructionRunState{}
+	return a
 }
 
 func (a policyInstructionAssembler) TargetScoped() bool {
 	for _, source := range a.sources {
-		if source != nil && source.TargetScoped() {
+		if prompt.HasScopedDiscovery(source) {
 			return true
 		}
 	}
 	return false
 }
 
-func (a policyInstructionAssembler) Assemble(ctx context.Context, directories []string, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+func (a policyInstructionAssembler) AdmitPersistedInstruction(meta session.InstructionMeta) bool {
+	for _, source := range a.sources {
+		if prompt.AdmitPersistedInstruction(source, meta) {
+			return true
+		}
+	}
+	return false
+}
+
+// Assemble renders turn-0 guidance. In replace mode the first source with
+// guidance wins and is pinned for the run's later scoped discovery.
+func (a policyInstructionAssembler) Assemble(ctx context.Context, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
 	var out []session.Message
 	var metadata []prompt.InstructionManifest
-	sources := a.runSources(ctx)
-	for i, source := range sources {
-		messages, manifest, err := prompt.AssembleWithManifest(ctx, source, directories, state, maxContentBytes)
+	for i, source := range a.sources {
+		messages, manifest, err := prompt.AssembleWithManifest(ctx, source, state, maxContentBytes)
 		out = append(out, messages...)
 		metadata = append(metadata, manifest...)
 		if err != nil {
-			if a.mode == harnessModeCombine {
-				for _, later := range sources[i+1:] {
-					if cached, ok := later.(*policyInstructionContributor); ok {
-						messages, rows := cached.previous()
-						out = append(out, messages...)
-						metadata = append(metadata, rows...)
-					}
-				}
-			}
 			return out, metadata, err
 		}
 		if a.mode == harnessModeReplace && hasInstructionGuidance(manifest) {
-			if i+1 < len(sources) {
-				for _, row := range manifest {
-					if row.Partial || row.Omitted {
-						out = append(out, session.NewUserMessage("Project instructions: replacement guidance incomplete; lower-priority sources were not loaded."))
-						metadata = append(metadata, prompt.InstructionManifest{Kind: prompt.InstructionKindTurn0, Provenance: prompt.InstructionProvenanceProject})
-						break
-					}
-				}
+			a.runState.pin(i)
+			if i+1 < len(a.sources) && incompleteInstructionGuidance(manifest) {
+				out = append(out, session.NewUserMessage(replacementIncompleteNotice))
+				metadata = append(metadata, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeReplacementIncomplete})
 			}
 			break
 		}
 	}
 	return out, metadata, nil
+}
+
+// DiscoverScopes delivers newly discovered nested guidance. Combine mode asks
+// every source; replace mode asks only the pinned winner, pinning the first
+// source with guidance when none is pinned yet.
+func (a policyInstructionAssembler) DiscoverScopes(ctx context.Context, directories []session.ExecPath, state *session.InstructionSnapshot, maxContentBytes int) ([]session.Message, []prompt.InstructionManifest, error) {
+	var out []session.Message
+	var metadata []prompt.InstructionManifest
+	if a.mode != harnessModeReplace {
+		for _, source := range a.sources {
+			messages, manifest, err := prompt.DiscoverScopesWithManifest(ctx, source, directories, state, maxContentBytes)
+			out = append(out, messages...)
+			metadata = append(metadata, manifest...)
+			if err != nil {
+				return out, metadata, err
+			}
+		}
+		return out, metadata, nil
+	}
+	winner, pinned := a.runState.get()
+	if !pinned {
+		if seeded, ok := a.persistedWinner(state); ok {
+			a.runState.pin(seeded)
+			winner, pinned = seeded, true
+		}
+	}
+	if pinned {
+		messages, manifest, err := prompt.DiscoverScopesWithManifest(ctx, a.sources[winner], directories, state, maxContentBytes)
+		if err == nil && winner+1 < len(a.sources) && incompleteInstructionGuidance(manifest) {
+			messages, manifest = appendReplacementNotice(messages, manifest)
+		}
+		return messages, manifest, err
+	}
+	for i, source := range a.sources {
+		messages, manifest, err := prompt.DiscoverScopesWithManifest(ctx, source, directories, state, maxContentBytes)
+		out = append(out, messages...)
+		metadata = append(metadata, manifest...)
+		if err != nil {
+			return out, metadata, err
+		}
+		if hasInstructionGuidance(manifest) {
+			a.runState.pin(i)
+			if i+1 < len(a.sources) && incompleteInstructionGuidance(manifest) {
+				out, metadata = appendReplacementNotice(out, metadata)
+			}
+			break
+		}
+	}
+	return out, metadata, nil
+}
+
+// persistedWinner finds the highest-priority source owning guidance already
+// delivered in an earlier run (seeded into state from persisted metadata after
+// turn 0), so a resumed or cold-restarted run keeps that run's replacement
+// winner deterministically.
+func (a policyInstructionAssembler) persistedWinner(state *session.InstructionSnapshot) (int, bool) {
+	if state == nil {
+		return 0, false
+	}
+	for i, source := range a.sources {
+		for key, entry := range state.Entries {
+			if entry.File == "" && entry.ContentBytes() == 0 && !entry.Omitted {
+				continue
+			}
+			if prompt.AdmitPersistedInstruction(source, session.InstructionMeta{InstructionKey: key}) {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func appendReplacementNotice(messages []session.Message, manifest []prompt.InstructionManifest) ([]session.Message, []prompt.InstructionManifest) {
+	notice := session.NewUserMessage(replacementIncompleteNotice)
+	notice.UserPromptProvenance = session.UserPromptProvenanceHarness
+	notice.Instruction = &session.InstructionMeta{NoticeKind: session.InstructionNoticeReplacementIncomplete}
+	return append(messages, notice), append(manifest, prompt.InstructionManifest{Kind: prompt.InstructionKind, Provenance: prompt.InstructionProvenanceProject, NoticeKind: session.InstructionNoticeReplacementIncomplete})
+}
+
+func incompleteInstructionGuidance(rows []prompt.InstructionManifest) bool {
+	for _, row := range rows {
+		if row.Partial || row.Omitted {
+			return true
+		}
+	}
+	return false
 }
 
 func hasInstructionGuidance(rows []prompt.InstructionManifest) bool {
@@ -1505,7 +1583,7 @@ func resolveProcessHarnessInstructions(ctx context.Context, cfg *Config) error {
 		}
 		sources = append(sources, bound...)
 	}
-	cfg.harnessInstructions = policyInstructionAssembler{mode: policy.mode, sources: sources, cache: &policyInstructionRunCache{}}
+	cfg.harnessInstructions = policyInstructionAssembler{mode: policy.mode, sources: sources}
 	previousClose := cfg.harnessContextClose
 	cfg.harnessContextClose = func() {
 		closeHarnessCleanups(cleanups)
@@ -1533,7 +1611,7 @@ func bindProcessHarnessInstructionSource(ctx context.Context, cfg Config, reg Ha
 		}
 		return nil, nil, false, err
 	}
-	fixed := fixedInstructionAssembler{id: reg.ID, inner: assembler, provenance: reg.Provenance, projectAdmitted: projectIngestionAdmitted(cfg), repositoryBinding: reg.repositoryBinding}
+	fixed := fixedInstructionAssembler{id: reg.ID, inner: assembler, provenance: reg.Provenance, projectAdmitted: projectIngestionAdmitted(cfg)}
 	if mode != harnessModeCombine {
 		return []prompt.InstructionAssembler{fixed}, cleanup, false, nil
 	}

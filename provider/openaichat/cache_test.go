@@ -10,6 +10,13 @@ import (
 	"github.com/stacklok/mecatl/engine/session"
 )
 
+// turn0Fragment builds a RoleUser message matching
+// prompt.IsInjectedTurn0Fragment via the canonical <project-instructions ...>
+// block framing rendered by RootAssembler.
+func turn0Fragment(body string) session.Message {
+	return session.NewUserMessage(prompt.ProjectInstructionTagPrefix + `path="AGENTS.md" scope=".">` + "\n" + body + "\n</project-instructions>")
+}
+
 // cacheReq builds a small but non-trivial conversation (a leading turn-0
 // fragment, a genuine user prompt, and an assistant reply) for the cache
 // dialect test suite.
@@ -18,7 +25,7 @@ func cacheReq(model string) port.LLMRequest {
 		Model:  model,
 		System: prompt.Layered{StablePrefix: "You are a coding agent.", VolatileSuffix: "cwd: /repo"},
 		Messages: []session.Message{
-			session.NewUserMessage("Project instructions (AGENTS.md):\nfollow the layering rules"),
+			turn0Fragment("follow the layering rules"),
 			session.NewUserMessage("Please summarise the architecture."),
 			session.NewAssistantMessage("Sure, looking now.", "", nil),
 		},
@@ -96,11 +103,11 @@ func TestPromptCacheKeySkipsTurn0Fragments(t *testing.T) {
 	prefix := "You are a coding agent."
 	genuine := "Please summarise the architecture."
 	withFragmentA := []session.Message{
-		session.NewUserMessage("Project instructions (AGENTS.md):\nfragment body A"),
+		turn0Fragment("fragment body A"),
 		session.NewUserMessage(genuine),
 	}
 	withFragmentB := []session.Message{
-		session.NewUserMessage("Project instructions (AGENTS.md):\na COMPLETELY different fragment body"),
+		turn0Fragment("a COMPLETELY different fragment body"),
 		session.NewUserMessage(genuine),
 	}
 	keyA := p.promptCacheKey(prefix, withFragmentA)

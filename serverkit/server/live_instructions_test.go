@@ -31,7 +31,7 @@ func TestLiveInstructionsSurviveStoreReloadButNotServiceRestart(t *testing.T) {
 				requests = append(requests, m.Text)
 			}
 		})}, mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"), mockllm.TextTurn("ok"))
-		eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", SourcePrefix: "."}, Compactor: serviceCompactCompactor{out: []session.Message{session.NewUserMessage("short")}, summary: "summary"}, TokenCounter: serviceCompactCounter{}})
+		eng := agent.NewEngine(agent.Deps{LLM: llm, Catalog: tool.NewCatalog(), Policy: permpolicy.NewPolicy(nil, nil), Model: "test-model", Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws@1", ExecPrefix: "."}, Compactor: serviceCompactCompactor{out: []session.Message{session.NewUserMessage("short")}, summary: "summary"}, TokenCounter: serviceCompactCounter{}})
 		svc, err := newPlacementTestService(server.Config{Engine: eng, Store: store, PlacementProvider: testPlacementProvider{Root: "/ws", Workspaces: func(string) tool.Workspace { return ws }}, PlacementScope: "test", SharedEngineRoot: "/ws"})
 		if err != nil {
 			t.Fatal(err)
@@ -59,10 +59,14 @@ func TestLiveInstructionsSurviveStoreReloadButNotServiceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := loaded.InstructionSnapshot()
-	if len(snapshot.Scopes) == 0 {
+	if len(snapshot.Entries) == 0 {
 		t.Fatal("root guidance not captured")
 	}
-	snapshot.Scopes[0].Text = "aliased guidance"
+	for k, v := range snapshot.Entries {
+		v.Text = "aliased guidance"
+		snapshot.Entries[k] = v
+		break
+	}
 	loaded.ReplaceInstructionSnapshot(snapshot)
 	if err := ws.Write(ctx, "AGENTS.md", []byte("changed guidance")); err != nil {
 		t.Fatal(err)

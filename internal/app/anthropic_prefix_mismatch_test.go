@@ -101,8 +101,8 @@ func (a *prefixCheckingAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // TestAnthropicRunSurvivesNestedInstructions covers issue #3421 through the real
-// provider factory: a nested AGENTS.md found mid-run changes the prompt prefix, and
-// the run must finish instead of ending on a permanent 400.
+// provider factory: a nested AGENTS.md found mid-run is appended to the
+// conversation, so the prompt prefix never changes and no request is rejected.
 func TestAnthropicRunSurvivesNestedInstructions(t *testing.T) {
 	const notice = "prompt prefix changed; dropping earlier thinking blocks for this session"
 	for _, tc := range []struct {
@@ -111,7 +111,7 @@ func TestAnthropicRunSurvivesNestedInstructions(t *testing.T) {
 		want   []int
 	}{
 		{"unchanged prefix keeps the strict check", false, []int{200, 200, 200, 200}},
-		{"nested AGENTS.md costs one rejected request", true, []int{200, 200, 400, 200, 200}},
+		{"nested AGENTS.md keeps the prefix append-only", true, []int{200, 200, 200, 200}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &prefixCheckingAPI{reads: []string{"a.txt", "engine/b.txt", "a.txt"}}
@@ -134,7 +134,7 @@ func TestAnthropicRunSurvivesNestedInstructions(t *testing.T) {
 			engine := agent.NewEngine(agent.Deps{
 				LLM: entry.provider, Model: "claude-opus-5-6", Catalog: catalog,
 				Policy:       permpolicy.NewPolicy(permpolicy.AllowAllFloorRules(), nil),
-				Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", SourcePrefix: "."},
+				Instructions: prompt.RootAssembler{Source: ws, SourceID: "ws", ExecPrefix: "."},
 			})
 			ref := session.EnvironmentRef{Kind: session.EnvKindLocal, ID: "/ws", Revision: "in-tree-v1"}
 			sess := session.New("prefix", session.ModeDefault, ref, session.Limits{}, time.Unix(0, 0))
@@ -150,11 +150,8 @@ func TestAnthropicRunSurvivesNestedInstructions(t *testing.T) {
 			if !slices.Equal(api.statuses, tc.want) {
 				t.Fatalf("statuses = %v, want %v", api.statuses, tc.want)
 			}
-			if got := diag.has(notice); got != tc.nested {
-				t.Fatalf("notice logged = %v, want %v", got, tc.nested)
-			}
-			if id, ok := diag.attr("session"); tc.nested && (!ok || id != "prefix") {
-				t.Fatalf("notice session = %v, want prefix", id)
+			if diag.has(notice) {
+				t.Fatal("prefix change notice logged for an append-only run")
 			}
 		})
 	}

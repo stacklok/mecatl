@@ -165,9 +165,13 @@ task-persistence clause to the role for every model, plus the plan-mode posture.
 The optional `prompt.OperatorProfileSource`, wired by composition to the user-model
 store, is reread before every request and rendered as a bounded JSONL block fenced as
 data. A failed read warns once and reuses the run's last good snapshot; profile text
-is never persisted into the conversation. Project instructions, rules, the soul file,
-and the memory index are user-role fragments placed ahead of the persisted
-conversation in each request, and are not written to session storage either. A host
+is never persisted into the conversation. Starting-folder project instructions, rules,
+the soul file, and the memory index are ephemeral user-role fragments placed ahead of
+the persisted conversation in each request and are not written to session storage.
+Nested project instructions discovered mid-run by structured file tools are instead
+appended to `Session.Conversation` as harness user messages (carrying `InstructionMeta`)
+so the prompt prefix stays append-only across turns, restarts, and compactions; they
+are stripped if project admission is revoked. A host
 can supply `Deps.PromptBuilder` to own the system prompt; the loop then adds none of
 the default text.
 
