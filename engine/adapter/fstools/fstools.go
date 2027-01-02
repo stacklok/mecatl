@@ -141,11 +141,20 @@ func truncate(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
 	}
-	cut := maxBytes
+	return cutOnRune(s, maxBytes) + TruncationMarker
+}
+
+// cutOnRune returns the longest prefix of s of at most maxBytes bytes that does
+// not split a UTF-8 rune.
+func cutOnRune(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := max(maxBytes, 0)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + TruncationMarker
+	return s[:cut]
 }
 
 // schema wraps a static JSON-schema literal as json.RawMessage for a ToolSpec.

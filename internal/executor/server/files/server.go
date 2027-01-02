@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,6 +30,8 @@ const (
 	defaultMaxResults   = 10_000
 	defaultMaxPathBytes = 4096
 	maxChunkBytes       = 3 << 20
+
+	maxLimitMessageBytes = 2048
 )
 
 // Server implements executorv1.FileServiceServer.
@@ -327,8 +330,16 @@ func (s *Server) Grep(
 		return nil, err
 	}
 	matches, err := s.ws.Grep(ctx, req.GetPattern(), req.GetPathGlob())
+	var reason string
 	if err != nil {
-		return nil, s.status(err)
+		// Opt-in budget errors carry incomplete_reason (even with 0 matches) so
+		// clients preserve tool.ErrGrepBudgetExceeded symmetrically; cancellation
+		// or deadline still wins.
+		if !req.GetAllowPartialResults() || !errors.Is(err, tool.ErrGrepBudgetExceeded) ||
+			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, s.status(err)
+		}
+		reason = limitMessage(err)
 	}
 	if err := s.checkResults(len(matches), req.GetMaxResults()); err != nil {
 		return nil, err
@@ -341,7 +352,7 @@ func (s *Server) Grep(
 			Text: validUTF8(m.Text),
 		}
 	}
-	return &executorv1.GrepResponse{Matches: out}, nil
+	return &executorv1.GrepResponse{Matches: out, IncompleteReason: reason}, nil
 }
 
 // ResolveAuthorityPath returns the physical target of a workspace path.
@@ -388,6 +399,8 @@ func (s *Server) status(err error) error {
 		return failure(codes.FailedPrecondition, reasonVersionMismatch, "file version mismatch")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
+	case errors.Is(err, tool.ErrGrepBudgetExceeded):
+		return limitExceeded(limitMessage(err))
 	case isAny(err, s.escapes):
 		return failure(codes.PermissionDenied, reasonPathEscape, "path is outside workspace")
 	case errors.Is(err, fs.ErrNotExist):
@@ -475,6 +488,23 @@ func infoOut(i tool.FileInfo) *executorv1.FileInfo {
 }
 
 func validUTF8(s string) string { return strings.ToValidUTF8(s, "�") }
+
+// limitMessage returns the text of a grep budget error as valid UTF-8 of
+// at most maxLimitMessageBytes, ending in "..." when cut.
+func limitMessage(err error) string {
+	msg := validUTF8(err.Error())
+	if msg == "" {
+		return "workspace safety limit exceeded"
+	}
+	if len(msg) <= maxLimitMessageBytes {
+		return msg
+	}
+	cut := maxLimitMessageBytes - len("...")
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "..."
+}
 
 func limitExceeded(msg string) error {
 	return failure(codes.ResourceExhausted, reasonLimitExceeded, msg)

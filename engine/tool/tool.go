@@ -34,6 +34,13 @@ var ErrDirectoryNotEmpty = errors.New("tool: directory not empty")
 // RPC). Callers should surface it as a model-addressable capability limitation.
 var ErrFileOperationUnsupported = errors.New("tool: filesystem operation unsupported")
 
+// ErrGrepBudgetExceeded is returned by Workspace.Grep when a search stops
+// early at a workspace safety budget. Implementations may return the matches
+// found so far alongside an error wrapping it. Its text (and wrapped
+// diagnostics) is model-visible and relayed across executors, so it omits a
+// package prefix and wrapped messages must name only workspace-relative paths.
+var ErrGrepBudgetExceeded = errors.New("grep search exceeds the workspace safety budget")
+
 // ToolSpec is what the model sees for a tool: its name, a documentation-quality
 // description (when to use / when not / example / limits), and the JSON schema
 // for its arguments. ToolSpecs are stable across turns so the LLM adapter can
@@ -501,6 +508,13 @@ type Workspace interface {
 	Glob(ctx context.Context, pattern string) ([]string, error)
 	// Grep returns the matches of a regular expression across files selected by
 	// an optional path glob. Results are capped/shaped by the adapter.
+	//
+	// An implementation may cap the length of GrepMatch.Text. When a safety
+	// budget stops the search early it may return the matches found so far
+	// together with an error wrapping ErrGrepBudgetExceeded; consumers treat
+	// (non-empty matches, ErrGrepBudgetExceeded) as a partial result. On
+	// cancellation, deadline, or an invalid pattern it returns nil matches and
+	// the error.
 	Grep(ctx context.Context, pattern, pathGlob string) ([]GrepMatch, error)
 }
 

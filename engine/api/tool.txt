@@ -175,6 +175,7 @@ var ErrDuplicateTool error
 var ErrEnvironmentNoReadLedger error
 var ErrEnvironmentNoWorkspace error
 var ErrFileOperationUnsupported error
+var ErrGrepBudgetExceeded error
 var ErrInstructionMemory error
 var ErrInvalidFileVersion error
 var ErrInvalidMemoryKey error

@@ -6,8 +6,9 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
+
+	"github.com/stacklok/mecatl/engine/tool"
 )
 
 func TestGlobWalkStopsImmediatelyOnVisitorError(t *testing.T) {
@@ -69,7 +70,7 @@ func TestGrepGlobAppliesCumulativeBudgetsWhileWalking(t *testing.T) {
 				maxBytes: test.maxBytes,
 			}
 			err = ws.grepGlob("**", &search)
-			if err == nil || !strings.Contains(err.Error(), grepSafetyBudgetMessage) {
+			if !errors.Is(err, tool.ErrGrepBudgetExceeded) {
 				t.Fatalf("grepGlob error = %v, want safety-budget error", err)
 			}
 			if search.files != test.wantFiles || search.readBytes != test.wantBytes {

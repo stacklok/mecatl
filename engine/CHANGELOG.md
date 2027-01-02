@@ -10,6 +10,13 @@ API snapshots live in [`engine/api/`](./api/).
 
 ## [Unreleased]
 
+### Added
+
+- **Grep budget sentinel**: adds `tool.ErrGrepBudgetExceeded`, which
+  `Workspace.Grep` implementations wrap when a search stops early at a
+  workspace safety budget; consumers treat non-empty matches with this error as
+  a partial result. Added (minor).
+
 ### Removed
 
 - **Kernel packages move to their own module**: `engine/id`, `engine/kernel/*`,
