@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	"github.com/stacklok/mecatl/internal/adapter/authfile"
+	"github.com/stacklok/mecatl/internal/adapter/chatgpt"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/llmendpoint"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
@@ -116,16 +118,26 @@ func providerDisplay(value string) string {
 	return value
 }
 
+func hideUnconfiguredBuiltin(status providerStatus, selectedProvider, authFileWarning string) bool {
+	if status.Class != providerClassBuiltin || status.Configured || status.Name == selectedProvider {
+		return false
+	}
+	if status.Name == chatGPTEndpointID && status.Auth != chatGPTAuthNotEnrolled {
+		return false
+	}
+	return status.Name != openAICodexEndpointID || authFileWarning == ""
+}
+
 func (c providerCommands) statuses(ctx context.Context, inspection providerInspection, includeUnconfiguredBuiltin bool) []providerStatus {
 	// OpenRouter's last-resort credential is environment-only, just as in composition.
 	keys := inspection.credentials
 	if keys.OpenRouter == "" && inspection.sources[providerOpenRouterID] == "OPENAI_API_KEY (environment fallback)" {
 		keys.OpenRouter = keys.OpenAI
 	}
-	statuses := builtinProviderStatuses(keys, inspection.shadowed, c.paths)
+	statuses := append(builtinProviderStatuses(keys, inspection.shadowed, c.paths), c.chatGPTStatus())
 	if !includeUnconfiguredBuiltin {
 		statuses = slices.DeleteFunc(statuses, func(status providerStatus) bool {
-			return status.Class == providerClassBuiltin && !status.Configured && status.Name != inspection.selectedProvider && (status.Name != openAICodexEndpointID || keys.AuthFileWarning == "")
+			return hideUnconfiguredBuiltin(status, inspection.selectedProvider, keys.AuthFileWarning)
 		})
 	}
 	for id, definition := range inspection.definitions {
@@ -156,7 +168,9 @@ func (c providerCommands) statuses(ctx context.Context, inspection providerInspe
 	}
 	for i := range statuses {
 		status := &statuses[i]
-		status.Source = providerSource(inspection.sources[status.Name], status.AuthMethod)
+		if status.Source == "" {
+			status.Source = providerSource(inspection.sources[status.Name], status.AuthMethod)
+		}
 		status.Shadowed = inspection.shadowed[status.Name]
 		status.Selected = status.Name == inspection.selectedProvider
 		if status.Selected && inspection.selectedModel != "" {
@@ -313,6 +327,49 @@ func builtinProviderStatuses(keys cliconfig.ResolvedCredentials, shadowed map[st
 		statuses = append(statuses, builtinAPIKeyStatus(provider, shadowed[provider.id], keys, paths))
 	}
 	return append(statuses, codexProviderStatus(keys))
+}
+
+const chatGPTAuthNotEnrolled = "not enrolled"
+
+// chatGPTStatus reports Sign in with ChatGPT enrollment from the profile's
+// store root via the passive chatGPTInspect seam.
+func (c providerCommands) chatGPTStatus() providerStatus {
+	status := providerStatus{
+		Name: chatGPTEndpointID, Class: providerClassBuiltin, AuthMethod: "oauth",
+		DefaultModel: "explicit model selector required", Source: "ChatGPT local store",
+	}
+	login := "run `" + c.paths.ProvidersCommand("login "+chatGPTEndpointID) + "`"
+	state := chatgpt.Status{State: chatgpt.StateNotEnrolled}
+	if root := c.paths.ChatGPTRoot(); root != "" {
+		var err error
+		if state, err = c.backend.chatGPTInspect(root); err != nil {
+			status.Auth, status.Next = "local credential state unreadable", login
+			return status
+		}
+	}
+	switch state.Backend {
+	case credentialbackend.BackendKeyring, credentialbackend.BackendFile:
+		status.Source = "ChatGPT local store (" + string(state.Backend) + ")"
+	}
+	who := ""
+	if email := providerDisplay(state.Email); email != "" {
+		who = email + "; "
+	}
+	switch state.State {
+	case chatgpt.StateActive:
+		status.Configured = true
+		status.Auth = "signed in (" + who + "ChatGPT plan usage enabled)"
+		status.Next = "select a default with `" + c.paths.ProvidersCommand("set-default "+chatGPTEndpointID+" MODEL") + "`"
+	case chatgpt.StatePlanUsageDisabled:
+		status.Auth = "signed in (" + who + "ChatGPT plan usage not enabled)"
+		status.Next = login + " and approve ChatGPT plan usage"
+	case chatgpt.StateSignedOut:
+		status.Auth = "signed out (" + who + "registration retained)"
+		status.Next = login
+	default:
+		status.Auth, status.Source, status.Next = chatGPTAuthNotEnrolled, "none", login
+	}
+	return status
 }
 
 func codexProviderStatus(keys cliconfig.ResolvedCredentials) providerStatus {

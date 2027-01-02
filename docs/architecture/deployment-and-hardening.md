@@ -327,6 +327,15 @@ anonymous, then a saved enrollment, which it refreshes on demand; only an OAuth
 `invalid_grant` deletes it. Credentials use the OS keyring with an encrypted store, or a
 plain owner-only file store, pinned per store root.
 
+That custody model lives in `internal/adapter/credentialbackend`, with a per-adapter
+`Config` so markers, locks, and keyring accounts stay disjoint. The built-in `chatgpt`
+provider shares it with `mecatui login` (`--credential-store auto|keyring|file`). On
+Linux, `auto` selects the plain file store only when Secret Service is detectably
+absent, and fails closed when detection is inconclusive. The plaintext store is readable
+by same-UID processes, so login prints a notice when it is selected. A pinned backend
+changes only by removing the store root and logging in again. Custom
+`credential_store.oidc` providers stay encrypted-only.
+
 ## Rate limiting, health, and shutdown
 
 Rate limiting uses a per-client and a global token bucket with idle eviction. A

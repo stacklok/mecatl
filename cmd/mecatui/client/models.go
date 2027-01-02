@@ -25,12 +25,13 @@ type ModelInfo struct {
 	Reasoning    bool   // emits reasoning
 	ContextLimit int64  // total context window in tokens; 0 = unknown
 	// PromptCached is true when mecatl ASKS the upstream to cache this
-	// (provider, model) pair's conversation prefix. The breakpoint is
-	// armed on every Responses endpoint, so false means the server was started
-	// with --no-prompt-cache, not that this endpoint cannot cache. Decisive for
-	// an Anthropic model, which caches only on an explicit ask; for an implicit
-	// cacher the upstream may still cache regardless, which is why the renderer
-	// scopes its marker (see modelCapSegments).
+	// (provider, model) pair's conversation prefix. Mecatl arms the breakpoint
+	// on Responses endpoints unless disabled for that endpoint (such as
+	// chatgpt) or harness-wide via --no-prompt-cache, so false means caching
+	// was not requested for this pair, not that the endpoint cannot cache.
+	// Decisive for an Anthropic model, which caches only on an explicit ask;
+	// for an implicit cacher the upstream may still cache regardless, which is
+	// why the renderer scopes its marker (see modelCapSegments).
 	PromptCached bool
 	// EffortLevels are the reasoning-effort levels a session on this model sends,
 	// in vocabulary order. Meaningful only when EffortLevelsKnown; then an empty

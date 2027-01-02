@@ -9,16 +9,21 @@ import (
 	"github.com/stacklok/mecatl/provider/openai"
 )
 
-// chatGPTStatusHints is the chatgpt provider_status remediation copy.
-var chatGPTStatusHints = map[string]string{
-	statusUnreachable:  "check connectivity to api.openai.com and retry",
-	statusUnauthorized: chatGPTLoginHint + " to sign in again or enable ChatGPT plan usage",
-	statusEmpty:        "the ChatGPT account lists no selectable models; check the subscription or " + chatGPTLoginHint,
+// newChatGPTStatusHints is the chatgpt provider_status remediation copy.
+func newChatGPTStatusHints(cfg Config) map[string]string {
+	h := newChatGPTLoginHints(cfg)
+	return map[string]string{
+		statusUnreachable:  "check connectivity to api.openai.com and retry",
+		statusUnauthorized: h.runCmd + " to sign in again or enable ChatGPT plan usage",
+		statusEmpty:        "check the subscription or " + h.runCmd,
+	}
 }
 
-// chatGPTCompatOptions applies chatgpt error remediation on every mint and keeps
+// newChatGPTCompatOptions applies chatgpt error remediation on every mint and keeps
 // prompt_cache_breakpoint off until the endpoint is verified to accept it.
-var chatGPTCompatOptions = openAICompatOptions{remediate: wrapChatGPTRemediation, disablePromptCacheBreakpoints: true}
+func newChatGPTCompatOptions(cfg Config) openAICompatOptions {
+	return openAICompatOptions{remediate: wrapChatGPTRemediation(newChatGPTLoginHints(cfg)), disablePromptCacheBreakpoints: true}
+}
 
 // ChatGPTAvailable reports whether cfg.ChatGPTRoot holds a saved chatgpt
 // registration. It reads only registrations.json: never the credential store,
@@ -75,19 +80,20 @@ func newChatGPTEntry(cfg Config) (providerEntry, func(), error) {
 		closer()
 		return providerEntry{}, nil, fmt.Errorf("chatgpt: %w", err)
 	}
-	entry := newOpenAICompatEntryWith(cfg, providerChatGPT, "policy-owned", chatgpt.APIBaseURL, chatGPTCompatOptions,
+	hints := newChatGPTLoginHints(cfg)
+	entry := newOpenAICompatEntryWith(cfg, providerChatGPT, "policy-owned", chatgpt.APIBaseURL, newChatGPTCompatOptions(cfg),
 		openai.WithHTTPClient(policy.HTTPClientWithFinalTransport(withSessionCorrelationTransport)))
 	entry.lister = chatGPTLister{inner: chatgpt.NewLister(policy)}
 	entry.entitledInventory = true
-	entry.statusHints = chatGPTStatusHints
+	entry.statusHints = newChatGPTStatusHints(cfg)
 	switch status.State {
 	case chatgpt.StateActive:
 	case chatgpt.StatePlanUsageDisabled:
 		entry.excludeFromAutoDefault = true
-		entry.excludeReason = "chatgpt plan usage is not enabled: " + chatGPTLoginHint + " and approve ChatGPT plan usage"
+		entry.excludeReason = chatGPTAuthGuidance(chatgpt.ErrorPlanUsageDisabled, hints)
 	default:
 		entry.excludeFromAutoDefault = true
-		entry.excludeReason = "chatgpt is signed out: " + chatGPTLoginHint
+		entry.excludeReason = chatGPTAuthGuidance(chatgpt.ErrorSignedOut, hints)
 	}
 	return entry, closer, nil
 }

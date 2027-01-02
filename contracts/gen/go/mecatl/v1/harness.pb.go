@@ -14724,9 +14724,10 @@ type ModelInfo struct {
 	ContextLimit int64 `protobuf:"varint,6,opt,name=context_limit,json=contextLimit,proto3" json:"context_limit,omitempty"`
 	// prompt_cached is true when mecatl ASKS the upstream to cache this
 	// (provider, model) pair's conversation prefix. Mecatl arms
-	// the protocol-native breakpoint on EVERY Responses endpoint, so false means
-	// caching is off harness-wide (the server's --no-prompt-cache), NOT that this
-	// endpoint cannot cache. Whether an upstream HONOURS the ask is not
+	// the protocol-native breakpoint on every Responses endpoint unless that
+	// endpoint opts out (chatgpt) or caching is off harness-wide (the server's
+	// --no-prompt-cache), so false means caching was not requested for this pair,
+	// NOT that the upstream cannot cache. Whether an upstream HONOURS the ask is not
 	// statically knowable and this field does not claim it. Clients SHOULD mark a
 	// false row rather than hide it; scoping the mark to Anthropic-family ids is
 	// the useful convention, since those cache solely on an explicit ask while an

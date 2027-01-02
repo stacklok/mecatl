@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/stacklok/mecatl/engine/session"
+	"github.com/stacklok/mecatl/internal/adapter/chatgpt"
+	"github.com/stacklok/mecatl/internal/testutil/chatgpttest"
 	"github.com/stacklok/mecatl/serverkit/server"
 )
 
@@ -49,18 +51,18 @@ func TestChatGPTCompositionWireContract(t *testing.T) {
 	} {
 		t.Setenv(name, value)
 	}
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	f.backend.set(func(b *chatGPTBackend) {
-		b.modelsBody = `{"models":[
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	f.Set(func(k *chatgpttest.Knobs) {
+		k.ModelsBody = `{"models":[
 			{"slug":"zz-unknown-model","display_name":"Unknown","visibility":"list","context_window":200000},
 			{"slug":"hidden-model","visibility":"hide"},
 			{"slug":"gpt-5.4","visibility":"list"}]}`
 	})
-	f.clock.advance(2 * time.Hour) // access token expired; refresh token valid
+	f.Clock.Advance(2 * time.Hour) // access token expired; refresh token valid
 
 	ctx := context.Background()
-	built, err := buildIsolated(t, ctx, f.config(Config{
+	built, err := buildIsolated(t, ctx, chatGPTConfig(f, Config{
 		Workspace:            t.TempDir(),
 		NoSoul:               true,
 		DefaultProvider:      providerChatGPT,
@@ -73,14 +75,14 @@ func TestChatGPTCompositionWireContract(t *testing.T) {
 	}
 	defer built.Close()
 
-	models, _, refreshes, token := f.backend.snapshot()
-	if refreshes != 1 || len(models) != 1 {
-		t.Fatalf("bootstrap refreshes=%d /v1/models calls=%d, want 1/1", refreshes, len(models))
+	seen := f.Snapshot()
+	if seen.Refreshes != 1 || len(seen.Models) != 1 {
+		t.Fatalf("bootstrap refreshes=%d /v1/models calls=%d, want 1/1", seen.Refreshes, len(seen.Models))
 	}
-	if models[0].url != "https://api.openai.com/v1/models" {
-		t.Fatalf("models URL = %q, want no query (client_version omitted)", models[0].url)
+	if seen.Models[0].URL != "https://api.openai.com/v1/models" {
+		t.Fatalf("models URL = %q, want no query (client_version omitted)", seen.Models[0].URL)
 	}
-	if got := models[0].header.Get("Authorization"); got != "Bearer "+token {
+	if got := seen.Models[0].Header.Get("Authorization"); got != "Bearer "+seen.AccessToken {
 		t.Fatalf("models Authorization = %q, want the refreshed bearer", got)
 	}
 
@@ -115,7 +117,7 @@ func TestChatGPTCompositionWireContract(t *testing.T) {
 	if got := built.Service.ResolvedModel(sess.ID); got.ProviderID != providerChatGPT || got.ModelID != "zz-unknown-model" {
 		t.Fatalf("default = %s/%s, want chatgpt/zz-unknown-model (first listed in server order)", got.ProviderID, got.ModelID)
 	}
-	f.clock.advance(2 * time.Hour)
+	f.Clock.Advance(2 * time.Hour)
 	// Two turns: the second replays an assistant message, where an armed
 	// prompt_cache_breakpoint would be placed.
 	for _, prompt := range []string{"hello", "again"} {
@@ -128,37 +130,37 @@ func TestChatGPTCompositionWireContract(t *testing.T) {
 		}
 	}
 
-	_, responses, refreshes, token := f.backend.snapshot()
-	if refreshes != 2 || len(responses) != 2 {
-		t.Fatalf("refreshes=%d /v1/responses calls=%d, want 2/2", refreshes, len(responses))
+	seen = f.Snapshot()
+	if seen.Refreshes != 2 || len(seen.Responses) != 2 {
+		t.Fatalf("refreshes=%d /v1/responses calls=%d, want 2/2", seen.Refreshes, len(seen.Responses))
 	}
-	for _, req := range responses {
-		assertChatGPTResponsesRequest(t, req, token, sentinel)
+	for _, req := range seen.Responses {
+		assertChatGPTResponsesRequest(t, req, seen.AccessToken, sentinel)
 	}
 }
 
-func assertChatGPTResponsesRequest(t *testing.T, req chatGPTCapturedRequest, token, sentinel string) {
+func assertChatGPTResponsesRequest(t *testing.T, req chatgpttest.CapturedRequest, token, sentinel string) {
 	t.Helper()
-	if req.method != http.MethodPost || req.url != "https://api.openai.com/v1/responses" {
-		t.Fatalf("request target = %s %s", req.method, req.url)
+	if req.Method != http.MethodPost || req.URL != "https://api.openai.com/v1/responses" {
+		t.Fatalf("request target = %s %s", req.Method, req.URL)
 	}
-	if got := req.header.Get("Authorization"); got != "Bearer "+token {
+	if got := req.Header.Get("Authorization"); got != "Bearer "+token {
 		t.Fatalf("Authorization = %q, want the refreshed bearer", got)
 	}
 	for _, name := range []string{"OpenAI-Organization", "OpenAI-Project", "ChatGPT-Account-ID", "X-Leak"} {
-		if req.header.Get(name) != "" {
+		if req.Header.Get(name) != "" {
 			t.Errorf("request carried %s", name)
 		}
 	}
-	for name, values := range req.header {
+	for name, values := range req.Header {
 		if strings.Contains(strings.Join(values, ","), sentinel) {
 			t.Errorf("header %s carried ambient environment", name)
 		}
 	}
-	if strings.Contains(string(req.body), sentinel) || strings.Contains(string(req.body), "prompt_cache_breakpoint") {
-		t.Fatalf("body leaked ambient environment or a cache breakpoint: %s", req.body)
+	if strings.Contains(string(req.Body), sentinel) || strings.Contains(string(req.Body), "prompt_cache_breakpoint") {
+		t.Fatalf("body leaked ambient environment or a cache breakpoint: %s", req.Body)
 	}
-	body := chatGPTBody(t, req.body)
+	body := chatGPTBody(t, req.Body)
 	if body["store"] != false || body["stream"] != true {
 		t.Fatalf("store=%v stream=%v, want false/true", body["store"], body["stream"])
 	}
@@ -177,18 +179,18 @@ func assertChatGPTResponsesRequest(t *testing.T, req chatGPTCapturedRequest, tok
 func TestChatGPTSignedOutDynamicRelogin(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		state     string
+		state     chatgpt.EnrollmentState
 		wantError string
 	}{
-		{name: "signed_out", state: "signed_out", wantError: "chatgpt is signed out"},
-		{name: "plan_disabled", state: "plan_disabled", wantError: "chatgpt plan usage is not enabled"},
+		{name: "signed_out", state: chatgpt.StateSignedOut, wantError: "chatgpt is signed out"},
+		{name: "plan_disabled", state: chatgpt.StatePlanUsageDisabled, wantError: "chatgpt plan usage is not enabled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newChatGPTFixture(t)
-			f.enroll(tc.state)
-			discoveryClock := &chatGPTClock{now: chatGPTTestEpoch}
+			f := chatgpttest.New(t)
+			f.Enroll(tc.state)
+			discoveryClock := chatgpttest.NewClock(chatgpttest.Epoch)
 			ctx := context.Background()
-			built, err := buildIsolated(t, ctx, f.config(Config{
+			built, err := buildIsolated(t, ctx, chatGPTConfig(f, Config{
 				Workspace:            t.TempDir(),
 				NoSoul:               true,
 				LLMMaxAttempts:       3,
@@ -204,7 +206,7 @@ func TestChatGPTSignedOutDynamicRelogin(t *testing.T) {
 			defer built.Close()
 
 			status := findProviderStatus(built.Service.ProviderStatuses(), providerChatGPT)
-			if status == nil || status.GetState() != statusUnauthorized || !strings.Contains(status.GetHint(), chatGPTLoginHint) {
+			if status == nil || status.GetState() != statusUnauthorized || !strings.Contains(status.GetHint(), testChatGPTServerHostRunCmd) {
 				t.Fatalf("chatgpt provider_status = %v, want unauthorized with login hint", status)
 			}
 			sess, err := built.Service.CreateSessionWithProvider(ctx, "", defaultLimits(), server.ProviderSelector{})
@@ -227,17 +229,17 @@ func TestChatGPTSignedOutDynamicRelogin(t *testing.T) {
 				}
 				result, retries := chatGPTRunResult(run)
 				if result.Stop != session.StopError || !strings.Contains(result.Error, tc.wantError) ||
-					!strings.Contains(result.Error, chatGPTLoginHint) || retries != 0 ||
+					!strings.Contains(result.Error, testChatGPTServerHostRunCmd) || retries != 0 ||
 					result.Disposition != session.RetryDispositionPermanent {
 					t.Fatalf("%s turn = %+v retries=%d, want one permanent %q failure", tc.name, result, retries, tc.wantError)
 				}
 			}
-			if _, responses, _, _ := f.backend.snapshot(); len(responses) != 0 {
+			if responses := f.Snapshot().Responses; len(responses) != 0 {
 				t.Fatalf("%s turns reached /v1/responses %d times", tc.name, len(responses))
 			}
 
-			f.login(false) // external `mecatui providers login chatgpt` into the same root
-			discoveryClock.advance(time.Minute)
+			f.Enroll(chatgpt.StateActive) // external `mecatui providers login chatgpt` into the same root
+			discoveryClock.Advance(time.Minute)
 			built.Service.ListModels(ctx)
 			if status := findProviderStatus(built.Service.ProviderStatuses(), providerChatGPT); status == nil || status.GetState() != statusOK {
 				t.Fatalf("chatgpt provider_status after login = %v, want ok", status)
@@ -260,10 +262,10 @@ func TestChatGPTSignedOutDynamicRelogin(t *testing.T) {
 // TestChatGPTBuildClosesTokenSource proves Built.Close releases the TokenSource
 // store handle, and a failed Build or ResolveDeploymentDefault leaks none.
 func TestChatGPTBuildClosesTokenSource(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
 	ctx := context.Background()
-	cfg := f.config(Config{Workspace: t.TempDir(), NoSoul: true, DefaultProvider: providerChatGPT, envDetector: fakeEnv(nil)})
+	cfg := chatGPTConfig(f, Config{Workspace: t.TempDir(), NoSoul: true, DefaultProvider: providerChatGPT, envDetector: fakeEnv(nil)})
 	built, err := buildIsolated(t, ctx, cfg)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -279,15 +281,15 @@ func TestChatGPTBuildClosesTokenSource(t *testing.T) {
 	if result, _ := chatGPTRunResult(run); result.Text != "CHATGPT-DONE" {
 		t.Fatalf("result = %+v", result)
 	}
-	if n := openFDsUnder(t, f.root); n == 0 {
+	if n := openFDsUnder(t, f.Root); n == 0 {
 		t.Fatal("TokenSource holds no store handle after a turn; the close assertion would be vacuous")
 	}
 	built.Close()
-	if n := openFDsUnder(t, f.root); n != 0 {
+	if n := openFDsUnder(t, f.Root); n != 0 {
 		t.Fatalf("open store descriptors after Built.Close = %d, want 0", n)
 	}
 
-	f.backend.set(func(b *chatGPTBackend) { b.modelsBody = `{"models":[]}` })
+	f.Set(func(k *chatgpttest.Knobs) { k.ModelsBody = `{"models":[]}` })
 	if _, err := buildIsolated(t, ctx, cfg); err == nil {
 		t.Fatal("Build succeeded with an empty entitlement inventory")
 	}
@@ -302,7 +304,7 @@ func TestChatGPTBuildClosesTokenSource(t *testing.T) {
 	if _, _, err := ResolveDeploymentDefault(ctx, failResolveCfg); err == nil {
 		t.Fatal("ResolveDeploymentDefault succeeded for nonexistent provider")
 	}
-	if n := openFDsUnder(t, f.root); n != 0 {
+	if n := openFDsUnder(t, f.Root); n != 0 {
 		t.Fatalf("open store descriptors after failed Build/ResolveDeploymentDefault = %d, want 0", n)
 	}
 
@@ -323,10 +325,10 @@ func TestChatGPTBuildClosesTokenSource(t *testing.T) {
 func TestBuildIsolatedIgnoresAmbientChatGPTRegistration(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	f := newChatGPTFixture(t)
-	f.root = filepath.Join(xdg, "mecatl", "chatgpt")
-	f.enroll("active")
-	if _, err := os.Stat(filepath.Join(f.root, "registrations.json")); err != nil {
+	f := chatgpttest.New(t)
+	f.Root = filepath.Join(xdg, "mecatl", "chatgpt")
+	f.Enroll(chatgpt.StateActive)
+	if _, err := os.Stat(filepath.Join(f.Root, "registrations.json")); err != nil {
 		t.Fatalf("ambient registration not planted: %v", err)
 	}
 	for name, configDir := range map[string]string{
@@ -334,9 +336,9 @@ func TestBuildIsolatedIgnoresAmbientChatGPTRegistration(t *testing.T) {
 		"explicit ConfigDir": filepath.Join(xdg, "mecatl"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			f.keyring.calls.Store(0)
+			f.Keyring.ResetCalls()
 			built, err := buildIsolated(t, context.Background(), Config{
-				Workspace: t.TempDir(), ConfigDir: configDir, NoSoul: true, chatGPTKeyring: f.keyring, chatGPTTransport: f.backend,
+				Workspace: t.TempDir(), ConfigDir: configDir, NoSoul: true, chatGPTKeyring: f.Keyring, chatGPTTransport: f,
 				envDetector:         fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}),
 				liveModelHTTPClient: offlineHTTPClient(),
 			})
@@ -349,7 +351,7 @@ func TestBuildIsolatedIgnoresAmbientChatGPTRegistration(t *testing.T) {
 					t.Fatal("ambient chatgpt registration leaked into an isolated Build")
 				}
 			}
-			if f.keyring.calls.Load() != 0 {
+			if f.Keyring.Calls() != 0 {
 				t.Fatal("isolated Build reached the keyring")
 			}
 		})

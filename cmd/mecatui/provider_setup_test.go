@@ -20,14 +20,14 @@ func setupCommands(t *testing.T, inspection providerInspection, input ...string)
 }
 
 func TestProviderSetupMenuSelectionAndCapabilityLabels(t *testing.T) {
-	commands := setupCommands(t, providerInspection{definitions: permconfig.ProviderDefinitions{"corp": {ID: "corp", Auth: permconfig.ProviderAuth{Method: providerAuthAPIKey}}}}, "6")
+	commands := setupCommands(t, providerInspection{definitions: permconfig.ProviderDefinitions{"corp": {ID: "corp", Auth: permconfig.ProviderAuth{Method: providerAuthAPIKey}}}}, "7")
 	commands.backend.toolHiveAvailable = func() bool { return true }
 	var output bytes.Buffer
 	provider, err := commands.chooseForSetup(context.Background(), &output)
 	if err != nil || provider != toolHiveEndpointID {
 		t.Fatalf("selection = %q, %v", provider, err)
 	}
-	for _, want := range []string{"1. anthropic (API key)", "corp (custom API key)", "toolhive (external lifecycle)", "custom (custom provider"} {
+	for _, want := range []string{"1. anthropic (API key)", "2. chatgpt (ChatGPT subscription OAuth)", "3. corp (custom API key)", "toolhive (external lifecycle)", "custom (custom provider"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("menu missing %q:\n%s", want, output.String())
 		}
@@ -50,7 +50,7 @@ func TestProviderSetupMenuUsesFullInventoryNotBareStatus(t *testing.T) {
 }
 
 func TestProviderSetupToolHiveMenuSelectionOffersDeploymentDefault(t *testing.T) {
-	commands := setupCommands(t, providerInspection{}, "5", "yes", "")
+	commands := setupCommands(t, providerInspection{}, "6", "yes", "")
 	commands.backend.toolHiveAvailable = func() bool { return true }
 	loginCalled := false
 	commands.backend.toolHiveLogin = func(context.Context, bool) error {
@@ -88,7 +88,7 @@ func TestProviderSetupCustomPromptStatesProviderIDFormat(t *testing.T) {
 	commands.terminal.readField = func(_ context.Context, prompt string) (string, error) {
 		prompts = append(prompts, prompt)
 		if len(prompts) == 1 {
-			return "5", nil
+			return "6", nil
 		}
 		return "", context.Canceled
 	}
@@ -134,7 +134,7 @@ func TestProviderSetupCancellationBeforeMutation(t *testing.T) {
 
 func TestNoProviderRecoveryIsStructuredAndLocalOnly(t *testing.T) {
 	err := validateEmbeddedProvider(config{transportMode: modeLocal})
-	for _, want := range []string{"mecatui providers setup", "mecatui connect ADDRESS", "remote mecated's provider configuration"} {
+	for _, want := range []string{"mecatui providers setup", "`mecatui providers login chatgpt`", "mecatui connect ADDRESS", "remote mecated's provider configuration"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("recovery missing %q: %v", want, err)
 		}
@@ -142,7 +142,7 @@ func TestNoProviderRecoveryIsStructuredAndLocalOnly(t *testing.T) {
 }
 
 func TestProviderSetupRejectsInvalidCustomProviderNameBeforeCollectingDefinition(t *testing.T) {
-	commands := setupCommands(t, providerInspection{}, "5", "MYPROVIDER")
+	commands := setupCommands(t, providerInspection{}, "6", "MYPROVIDER")
 	wrote := false
 	commands.backend.updateProviderMap = func(context.Context, string, permconfig.ProviderMapUpdate) (authfile.CommitState, error) {
 		wrote = true

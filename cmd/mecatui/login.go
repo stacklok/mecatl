@@ -97,7 +97,8 @@ func runRemoteLogin(sel profileSelection, address string, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := validateRemoteLoginOptions(fs.NArg(), timeout, credentialStore); err != nil {
+	storeMode, err := validateRemoteLoginOptions(fs.NArg(), timeout, credentialStore)
+	if err != nil {
 		return err
 	}
 	paths, err := resolveMergedProfilePaths(sel, trailing)
@@ -105,7 +106,6 @@ func runRemoteLogin(sel profileSelection, address string, args []string) error {
 		return err
 	}
 	root := paths.ClientAuthDir()
-	storeMode := credentialbackend.Mode(credentialStore)
 	serverCAFile, err := resolveCAFlag(serverTLSCA, serverCAFlag)
 	if err != nil {
 		return err
@@ -159,17 +159,18 @@ func runRemoteLogin(sel profileSelection, address string, args []string) error {
 	return nil
 }
 
-func validateRemoteLoginOptions(extra int, timeout time.Duration, credentialStore string) error {
+func validateRemoteLoginOptions(extra int, timeout time.Duration, credentialStore string) (credentialbackend.Mode, error) {
 	if extra != 0 {
-		return errors.New("login: unexpected arguments after ADDRESS; usage: mecatui login ADDRESS")
+		return "", errors.New("login: unexpected arguments after ADDRESS; usage: mecatui login ADDRESS")
 	}
 	if timeout <= 0 {
-		return errors.New("login: a positive --callback-timeout is required")
+		return "", errors.New("login: a positive --callback-timeout is required")
 	}
-	if credentialStore != "auto" && credentialStore != "keyring" && credentialStore != "file" {
-		return errors.New("login: --credential-store must be auto, keyring, or file")
+	mode, err := credentialbackend.ParseMode(credentialStore)
+	if err != nil {
+		return "", fmt.Errorf("login: --%w", err)
 	}
-	return nil
+	return mode, nil
 }
 
 func resolveCAFlag(path string, name caFlagName) (string, error) {

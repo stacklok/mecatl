@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/stacklok/mecatl/internal/adapter/authfile"
+	"github.com/stacklok/mecatl/internal/adapter/chatgpt"
 	"github.com/stacklok/mecatl/internal/adapter/credentialstore"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/toolhivellm"
@@ -34,6 +35,10 @@ type providerBackend struct {
 	toolHiveAvailable func() bool
 	toolHiveLogin     func(context.Context, bool) error
 	resolveDefault    func(context.Context, string, string) (string, string, error)
+	chatGPTLogin      func(context.Context, chatgpt.LoginOptions) (chatgpt.LoginResult, error)
+	chatGPTLogout     func(context.Context, chatgpt.LogoutOptions) (chatgpt.LogoutResult, error)
+	// chatGPTInspect is passive; see chatgpt.InspectStatus.
+	chatGPTInspect func(string) (chatgpt.Status, error)
 }
 
 // providerCommands owns one invocation's terminal and provider backend dependencies.
@@ -86,6 +91,9 @@ func newProviderCommands(paths profilePaths) providerCommands {
 			resolveDefault: func(ctx context.Context, provider, model string) (string, string, error) {
 				return resolveProviderDefaultWithContext(ctx, paths, provider, model)
 			},
+			chatGPTLogin:   chatgpt.Login,
+			chatGPTLogout:  chatgpt.Logout,
+			chatGPTInspect: chatgpt.InspectStatus,
 		},
 	}
 }

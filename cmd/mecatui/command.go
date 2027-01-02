@@ -20,10 +20,13 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 )
 
 // transportMode is the canonical transport mode resolved from the leading CLI
@@ -137,7 +140,9 @@ type invocationResolution struct {
 	// (bare/sessions/debug/connect/login/logout) are merged when those commands
 	// parse their own flags.
 	profile profileSelection
-	err     error
+	// loginOpts holds the parsed `providers login PROVIDER` flags.
+	loginOpts providerLoginOptions
+	err       error
 }
 
 // resolveInvocation classifies argv (the FULL arg vector, argv[0] included as
@@ -314,8 +319,9 @@ func hasUnexpectedHelpOperands(command string, args []string) bool {
 
 // extractProfileFlags strips profile selector flags from anywhere before `--`
 // in args and returns the selection alongside the remaining arguments. Only
-// safe for commands whose own flags take no values (`providers`, whose only
-// flags are booleans `--no-login`, `--no-browser`, and help).
+// safe for commands whose own flags take no values: `providers` actions other
+// than login (whose only flags are the boolean `--no-login` and help).
+// `providers login` takes valued flags and parses them with a FlagSet instead.
 func extractProfileFlags(args []string) (profileSelection, []string, error) {
 	var sel profileSelection
 	rest := make([]string, 0, len(args))
@@ -380,9 +386,22 @@ func resolveRemoteLogoutCommand(args []string) invocationResolution {
 	return invocationResolution{mode: modeRemoteLogout, address: args[0], remaining: args[1:], profile: sel}
 }
 
+const providerLoginUsage = "login PROVIDER [--no-browser] [--callback-port PORT] [--credential-store auto|keyring|file]"
+
 func resolveProvidersCommand(args []string) invocationResolution {
-	const usage = "providers: usage: mecatui providers [status [PROVIDER] | setup [PROVIDER] | add PROVIDER [--no-login] | login PROVIDER [--no-browser] | logout PROVIDER | set-default PROVIDER [MODEL] | remove PROVIDER]"
-	sel, args, err := extractProfileFlags(args)
+	const usage = "providers: usage: mecatui providers [status [PROVIDER] | setup [PROVIDER] | add PROVIDER [--no-login] | " + providerLoginUsage + " | logout PROVIDER | set-default PROVIDER [MODEL] | remove PROVIDER]"
+	leading, args, err := peelProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	if len(args) > 0 && args[0] == providerActionLogin {
+		return resolveProviderLoginCommand(leading, args[1:])
+	}
+	trailing, args, err := extractProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	sel, err := mergeProfileSelection(leading, trailing)
 	if err != nil {
 		return invocationResolution{err: err}
 	}
@@ -392,6 +411,92 @@ func resolveProvidersCommand(args []string) invocationResolution {
 	}
 	res.profile = sel
 	return res
+}
+
+// providerLoginOptions are the parsed `providers login PROVIDER` flags. The
+// *Set bits record explicit presence so a provider that does not support a
+// flag rejects it even when given its default value.
+type providerLoginOptions struct {
+	noBrowser          bool
+	callbackPort       int
+	callbackPortSet    bool
+	credentialStore    credentialbackend.Mode
+	credentialStoreSet bool
+}
+
+// validateProviderLoginOptions checks the loopback-port and credential-store
+// flag values and returns the typed credential custody mode.
+func validateProviderLoginOptions(port int, rawStore string) (credentialbackend.Mode, error) {
+	if port != 0 && (port < 1024 || port > 65535) {
+		return "", fmt.Errorf("providers login: --callback-port must be 0 or between 1024 and 65535 (got %d)", port)
+	}
+	mode, err := credentialbackend.ParseMode(rawStore)
+	if err != nil {
+		return "", fmt.Errorf("providers login: --%w (got %q)", err, providerDisplay(rawStore))
+	}
+	return mode, nil
+}
+
+// resolveProviderLoginCommand parses `login [SELECTORS] PROVIDER [FLAGS]`.
+// Profile selectors may appear before PROVIDER and among the trailing flags;
+// every placement merges with leading, and a repeated selector fails.
+func resolveProviderLoginCommand(leading profileSelection, args []string) invocationResolution {
+	const usage = "usage: mecatui providers " + providerLoginUsage
+	mid, rest, err := peelProfileFlags(args)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	sel, err := mergeProfileSelection(leading, mid)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	help := invocationResolution{mode: modeProviderCredential, providerAction: providerActionLogin, remaining: []string{helpLongFlag}, profile: sel}
+	if len(rest) == 1 && isHelpMetaFlag(rest[0]) {
+		return help
+	}
+	if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
+		return invocationResolution{err: errors.New("providers login: missing PROVIDER; " + usage)}
+	}
+	provider := rest[0]
+	var trailing profileSelection
+	var opts providerLoginOptions
+	var rawStore string
+	fs := flag.NewFlagSet("providers login", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	registerProfileFlags(fs, &trailing)
+	fs.BoolVar(&opts.noBrowser, "no-browser", false, "")
+	fs.IntVar(&opts.callbackPort, "callback-port", 0, "")
+	fs.StringVar(&rawStore, "credential-store", string(credentialbackend.ModeAuto), "")
+	if err := fs.Parse(rest[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			help.providerName = provider
+			return help
+		}
+		return invocationResolution{err: fmt.Errorf("providers login: %w; %s", err, usage)}
+	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "callback-port":
+			opts.callbackPortSet = true
+		case "credential-store":
+			opts.credentialStoreSet = true
+		}
+	})
+	// Validate values before operands: `--credential-store --profile work`
+	// consumes "--profile" as the store value and must fail on it.
+	mode, err := validateProviderLoginOptions(opts.callbackPort, rawStore)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	opts.credentialStore = mode
+	if fs.NArg() != 0 {
+		return invocationResolution{err: fmt.Errorf("providers login: unexpected argument %q; %s", providerDisplay(fs.Arg(0)), usage)}
+	}
+	sel, err = mergeProfileSelection(sel, trailing)
+	if err != nil {
+		return invocationResolution{err: err}
+	}
+	return invocationResolution{mode: modeProviderCredential, providerAction: providerActionLogin, providerName: provider, profile: sel, loginOpts: opts}
 }
 
 func resolveProvidersArgs(args []string, usage string) invocationResolution {
@@ -479,23 +584,17 @@ func resolveProviderSetDefaultCommand(args []string) (invocationResolution, bool
 }
 
 func resolveProviderCredentialCommand(args []string) (invocationResolution, bool) {
-	if len(args) == 2 && (args[0] == providerActionLogin || args[0] == providerActionLogout) && isHelpMetaFlag(args[1]) {
-		return invocationResolution{mode: modeProviderCredential, providerAction: args[0], remaining: args[1:]}, true
-	}
-	if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+	// login is parsed by resolveProviderLoginCommand.
+	if len(args) != 2 || args[0] != providerActionLogout {
 		return invocationResolution{}, false
 	}
-	switch args[0] {
-	case providerActionLogin:
-		if len(args) == 2 || (len(args) == 3 && args[2] == "--no-browser") {
-			return invocationResolution{mode: modeProviderCredential, providerAction: args[0], providerName: args[1], remaining: args[2:]}, true
-		}
-	case providerActionLogout:
-		if len(args) == 2 {
-			return invocationResolution{mode: modeProviderCredential, providerAction: args[0], providerName: args[1]}, true
-		}
+	if isHelpMetaFlag(args[1]) {
+		return invocationResolution{mode: modeProviderCredential, providerAction: args[0], remaining: args[1:]}, true
 	}
-	return invocationResolution{}, false
+	if strings.HasPrefix(args[1], "-") {
+		return invocationResolution{}, false
+	}
+	return invocationResolution{mode: modeProviderCredential, providerAction: args[0], providerName: args[1]}, true
 }
 
 // resolveConnectCommand preserves connect's special grammar: ADDRESS must

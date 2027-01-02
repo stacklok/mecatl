@@ -17,9 +17,10 @@ permanent error card's complete sanitized message.
 
 ## Embedded startup says no provider is available
 
-Embedded mode detects provider credentials from its environment. Set one
-supported provider credential, or use the explicit offline path while learning
-the UI:
+Embedded mode detects provider credentials from its environment and a saved
+`chatgpt` sign-in. Set one supported provider credential, run
+`mecatui providers login chatgpt`, or use the explicit offline path while
+learning the UI:
 
 ```sh
 mecatui --mock --workspace "$PWD"
@@ -62,13 +63,69 @@ different values.
 ### Distinguish provider and server login
 
 `mecatui providers setup` configures model access. The built-in Anthropic,
-OpenAI, OpenRouter, and OpenCode providers require API keys. ChatGPT Plus or Pro
-subscriptions cannot sign in to the built-in OpenAI provider.
+OpenAI, OpenRouter, and OpenCode providers require API keys. `openai` uses an
+OpenAI API key and bills your API account, so a ChatGPT Plus or Pro subscription
+cannot sign in to it. To use a ChatGPT subscription, sign in to the separate
+`chatgpt` provider with `mecatui providers login chatgpt`.
 
 Custom-provider OIDC works only with an operator-configured gateway that exposes
 the required OIDC details. `mecatui login ADDRESS` instead authenticates the
 client to a remote Mecatl server; it does not configure that server's model
 provider.
+
+### Sign in with ChatGPT fails
+
+Run `mecatui providers status chatgpt` to see whether the sign-in is missing,
+signed out, or missing ChatGPT plan usage approval. Pass `--profile <NAME>`
+before `providers` if you use a named profile. Sign-in times out after five
+minutes. See
+[Sign in with a ChatGPT subscription](/features/sessions/choose-models.md#sign-in-with-a-chatgpt-subscription)
+for the commands and
+[ChatGPT subscription credentials](/operating/mecated/configure-providers-and-storage.md#chatgpt-subscription-credentials)
+for where the credentials live.
+
+#### Sign in over SSH or without a browser
+
+On a host that cannot open a browser, forward a fixed port from your local
+machine, then run the login on the host:
+
+```sh
+ssh -L <PORT>:127.0.0.1:<PORT> <USER>@<HOST>
+mecatui providers login chatgpt --no-browser --callback-port <PORT>
+```
+
+Choose an unused `<PORT>` from 1024 to 65535. Open the printed URL in your local
+browser to finish sign-in. Forward to `127.0.0.1`, not `localhost`: `mecatui`
+listens on the IPv4 loopback address only, and `localhost` can resolve to IPv6.
+
+`--callback-port` is opt-in for forwarded sessions. By default (`0`), each
+sign-in listens on a random free port, so another local process cannot claim the
+callback port in advance. A fixed port gives up that protection. If the port is
+in use, stop the process that holds it or choose another.
+
+#### The keyring is locked or you need another credential store
+
+When login or logout reports an unavailable key or an unreachable keyring,
+unlock or start your OS keyring and retry. To move a keyring store to an
+owner-only plaintext file, remove the local `chatgpt/` store directory, then run
+`mecatui providers login chatgpt --credential-store=file`. Without the removal,
+login refuses the flag because the store is pinned to its first backend. Any
+process under your OS account can read a `file` store. For the directory
+location and backend choices, see
+[Choose where tokens are stored](/operating/mecated/configure-providers-and-storage.md#choose-where-tokens-are-stored).
+
+#### Plan usage is not enabled
+
+If sign-in reports that ChatGPT plan usage was not enabled, run
+`mecatui providers login chatgpt` again and approve ChatGPT plan usage in the
+browser. Until then, `chatgpt` is not chosen as the default provider.
+
+#### Logout warns that revocation is unconfirmed
+
+`mecatui providers logout chatgpt` always clears the local credentials. If it
+warns that it could not confirm remote revocation, the local tokens are gone
+but ChatGPT may still honor them. Revoke mecatl's access in your ChatGPT
+settings.
 
 ### A custom model is listed but requests fail
 

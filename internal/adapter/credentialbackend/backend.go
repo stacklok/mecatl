@@ -110,8 +110,8 @@ func (k lockedKeys) StoreKey(ctx context.Context) ([]byte, error) {
 }
 
 func validMode(requested Mode, cfg Config) error {
-	if requested != ModeAuto && requested != ModeKeyring && requested != ModeFile {
-		return fmt.Errorf("%s: credential-store must be auto, keyring, or file", cfg.ErrorPrefix)
+	if _, err := ParseMode(string(requested)); err != nil {
+		return fmt.Errorf("%s: %w", cfg.ErrorPrefix, err)
 	}
 	return nil
 }

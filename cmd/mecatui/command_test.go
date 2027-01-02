@@ -350,7 +350,7 @@ func TestResolveLoginCommands(t *testing.T) {
 	if providers.err != nil || providers.mode != modeProviderCredential {
 		t.Fatalf("provider API-key lifecycle command did not resolve, got %+v", providers)
 	}
-	if got := resolveInvocation([]string{"mecatui", "providers", "login", "custom", "--no-browser"}); got.err != nil || got.mode != modeProviderCredential || got.providerName != "custom" || len(got.remaining) != 1 || got.remaining[0] != "--no-browser" {
+	if got := resolveInvocation([]string{"mecatui", "providers", "login", "custom", "--no-browser"}); got.err != nil || got.mode != modeProviderCredential || got.providerName != "custom" || !got.loginOpts.noBrowser || len(got.remaining) != 0 {
 		t.Fatalf("provider OIDC login resolution = %+v", got)
 	}
 	if got := resolveInvocation([]string{"mecatui", "providers", "login", "custom", "--skip-browser"}); got.err == nil {
@@ -1588,7 +1588,7 @@ func TestResolveInvocationTrailingAndMiddleProfileSelectors(t *testing.T) {
 		{"providers set-default trailing equals", []string{"mecatui", "providers", "set-default", "openai", "--profile=work"}, modeProviderSetDefault, "work", "", "openai", []string{}},
 		{"providers set-default model then trailing", []string{"mecatui", "providers", "set-default", "openai", "gpt-5", "--profile", "work"}, modeProviderSetDefault, "work", "", "openai", []string{"gpt-5"}},
 		{"providers add with bool and trailing", []string{"mecatui", "providers", "add", "corp", "--no-login", "--profile", "work"}, modeProviderAdd, "work", "", "corp", []string{"--no-login"}},
-		{"providers login with middle and bool", []string{"mecatui", "providers", "login", "corp", "--profile", "work", "--no-browser"}, modeProviderCredential, "work", "", "corp", []string{"--no-browser"}},
+		{"providers login with middle and bool", []string{"mecatui", "providers", "login", "corp", "--profile", "work", "--no-browser"}, modeProviderCredential, "work", "", "corp", nil},
 		{"login middle before address", []string{"mecatui", "login", "--profile", "work", "gw:443"}, modeRemoteLogin, "work", "gw:443", "", []string{}},
 		{"login trailing forwarded to FlagSet", []string{"mecatui", "login", "gw:443", "--no-browser", "--profile=work"}, modeRemoteLogin, "", "gw:443", "", []string{"--no-browser", "--profile=work"}},
 		{"logout middle before address", []string{"mecatui", "logout", "--profile", "work", "gw:443"}, modeRemoteLogout, "work", "gw:443", "", []string{}},

@@ -9,6 +9,27 @@ import (
 	"testing"
 )
 
+func TestParseMode(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want Mode
+	}{
+		{"auto", ModeAuto},
+		{"keyring", ModeKeyring},
+		{"file", ModeFile},
+	} {
+		got, err := ParseMode(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseMode(%q) = (%q, %v), want (%q, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, raw := range []string{"", "AUTO", "bogus", " file "} {
+		if got, err := ParseMode(raw); err == nil || got != "" {
+			t.Errorf("ParseMode(%q) = (%q, %v), want error", raw, got, err)
+		}
+	}
+}
+
 func TestConfigValidate(t *testing.T) {
 	if err := testConfig(nil).Validate(); err != nil {
 		t.Fatal(err)

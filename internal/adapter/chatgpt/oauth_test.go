@@ -504,6 +504,85 @@ func TestLoginTypedErrors(t *testing.T) {
 	})
 }
 
+type launcherFunc func(context.Context, string) error
+
+func (f launcherFunc) Open(ctx context.Context, raw string) error { return f(ctx, raw) }
+
+// TestLoginOnBackendSelected pins the hook's placement: after custody is
+// resolved, before the browser, outside .chatgpt-store.lock, and regardless of
+// how authorization ends; never when preparation fails.
+func TestLoginOnBackendSelected(t *testing.T) {
+	// hooked returns options whose hook records the selection and proves the
+	// store lock is free, and whose launcher runs open after checking the
+	// hook already fired.
+	hooked := func(t *testing.T, e *siwcEnv, open func(context.Context, string) error) (LoginOptions, *[]credentialbackend.Selection) {
+		var got []credentialbackend.Selection
+		opts := e.loginOptions()
+		opts.CredentialStoreMode = credentialbackend.ModeFile
+		opts.OnBackendSelected = func(sel credentialbackend.Selection) {
+			got = append(got, sel)
+			lockCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := withStoreLock(lockCtx, e.root, false, func(string, *os.Root) error { return nil }); err != nil {
+				t.Errorf(".chatgpt-store.lock held during OnBackendSelected: %v", err)
+			}
+		}
+		opts.Launcher = launcherFunc(func(ctx context.Context, raw string) error {
+			if len(got) != 1 {
+				t.Errorf("browser launched after %d OnBackendSelected calls, want 1", len(got))
+			}
+			return open(ctx, raw)
+		})
+		return opts, &got
+	}
+	want := credentialbackend.Selection{Backend: credentialbackend.BackendFile, NewlyPinned: true}
+
+	t.Run("success", func(t *testing.T) {
+		e := newSIWCEnv(t)
+		opts, got := hooked(t, e, e.launcher.Open)
+		res, err := Login(context.Background(), opts)
+		if err != nil || res.Backend != credentialbackend.BackendFile || !res.NewlyPinned {
+			t.Fatalf("Login = %+v, %v", res, err)
+		}
+		if len(*got) != 1 || (*got)[0] != want {
+			t.Fatalf("selections = %+v, want [%+v]", *got, want)
+		}
+	})
+	t.Run("launcher failure", func(t *testing.T) {
+		e := newSIWCEnv(t)
+		opts, got := hooked(t, e, func(context.Context, string) error { return oauthlogin.ErrBrowserLaunch })
+		if _, err := Login(context.Background(), opts); err == nil {
+			t.Fatal("Login succeeded despite launcher failure")
+		}
+		if len(*got) != 1 || (*got)[0] != want {
+			t.Fatalf("selections = %+v, want [%+v]", *got, want)
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		e := newSIWCEnv(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		opts, got := hooked(t, e, func(context.Context, string) error { cancel(); return context.Canceled })
+		if _, err := Login(ctx, opts); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Login err = %v, want context.Canceled", err)
+		}
+		if len(*got) != 1 || (*got)[0] != want {
+			t.Fatalf("selections = %+v, want [%+v]", *got, want)
+		}
+	})
+	t.Run("prepare failure", func(t *testing.T) {
+		e := newSIWCEnv(t)
+		e.login() // pins the keyring backend
+		opts, got := hooked(t, e, e.launcher.Open)
+		if _, err := Login(context.Background(), opts); !errors.Is(err, ErrBackendConflict) {
+			t.Fatalf("Login err = %v, want ErrBackendConflict", err)
+		}
+		if len(*got) != 0 {
+			t.Fatalf("OnBackendSelected fired after a failed prepare: %+v", *got)
+		}
+	})
+}
+
 func TestLoginRejectsCallbackClientID(t *testing.T) {
 	for name, id := range map[string]string{
 		"missing":     "",

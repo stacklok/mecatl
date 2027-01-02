@@ -1465,12 +1465,24 @@ func TestModelsEmptyCopy_Default(t *testing.T) {
 }
 
 // TestModelsEmptyCopy_GatewayEmpty proves an "empty" status REPLACES the
-// generic note (issue #262 R6.2) — even when caps.ModelSelection is true.
+// generic note (issue #262 R6.2) — even when caps.ModelSelection is true —
+// while scoping the ToolHive gateway note strictly to toolhive* providers.
 func TestModelsEmptyCopy_GatewayEmpty(t *testing.T) {
-	statuses := []client.ProviderStatus{{ProviderID: "toolhive", State: "empty", Hint: "ask your admin"}}
-	got := modelsEmptyCopy(client.Capabilities{ModelSelection: true}, statuses)
-	if got != modelsGatewayEmptyNote {
-		t.Errorf("gateway-empty copy = %q, want %q", got, modelsGatewayEmptyNote)
+	for _, pid := range []string{"toolhive", "toolhive-anthropic"} {
+		statuses := []client.ProviderStatus{{ProviderID: pid, State: "empty", Hint: "ask your admin"}}
+		if got := modelsEmptyCopy(client.Capabilities{ModelSelection: true}, statuses); got != modelsGatewayEmptyNote {
+			t.Errorf("%s empty copy = %q, want %q", pid, got, modelsGatewayEmptyNote)
+		}
+	}
+	for _, pid := range []string{"chatgpt", "openai-codex", "corp-gateway"} {
+		statuses := []client.ProviderStatus{{ProviderID: pid, State: "empty", Hint: "check models"}}
+		got := modelsEmptyCopy(client.Capabilities{ModelSelection: true}, statuses)
+		if got == modelsGatewayEmptyNote || strings.Contains(got, "thv llm setup") {
+			t.Errorf("%s empty copy wrongly used ToolHive gateway note: %q", pid, got)
+		}
+		if !strings.HasPrefix(got, pid+": ") || !strings.Contains(got, "check models") {
+			t.Errorf("%s empty copy = %q, want provider status line", pid, got)
+		}
 	}
 }
 
@@ -2465,5 +2477,105 @@ func TestUnifiedPromptCache_Scenario2_PickerMarksUncachedRow(t *testing.T) {
 	clean = feedCmd(t, cm.(Model), ccmd)
 	if cleanView := string(stripANSI([]byte(clean.View().Content))); strings.Contains(cleanView, "no-cache") {
 		t.Errorf("an all-cached catalog must show no marker and no legend, got:\n%s", cleanView)
+	}
+}
+
+// TestChatGPTProviderStatusLine pins the chatgpt-specific status copy with both
+// the server-host default hint and a profile-scoped hint; the hint is appended
+// verbatim after the clause.
+func TestChatGPTProviderStatusLine(t *testing.T) {
+	for _, tc := range []struct {
+		state, hint, want string
+	}{
+		{"unauthorized", "run `mecatui providers login chatgpt` on the server host to sign in again or enable ChatGPT plan usage",
+			"chatgpt: ChatGPT authentication required — run `mecatui providers login chatgpt` on the server host to sign in again or enable ChatGPT plan usage"},
+		{"unauthorized", "run `mecatui --profile work providers login chatgpt` to sign in again or enable ChatGPT plan usage",
+			"chatgpt: ChatGPT authentication required — run `mecatui --profile work providers login chatgpt` to sign in again or enable ChatGPT plan usage"},
+		{"unreachable", "check connectivity to api.openai.com and retry",
+			"chatgpt: ChatGPT service not reachable — check connectivity to api.openai.com and retry"},
+		{"empty", "check the subscription or run `mecatui --profile work providers login chatgpt`",
+			"chatgpt: ChatGPT account lists no selectable models — check the subscription or run `mecatui --profile work providers login chatgpt`"},
+		{"unauthorized", "", "chatgpt: ChatGPT authentication required"},
+	} {
+		got := providerStatusLine(client.ProviderStatus{ProviderID: "chatgpt", State: tc.state, Hint: tc.hint})
+		if got != tc.want {
+			t.Errorf("providerStatusLine(%s) = %q, want %q", tc.state, got, tc.want)
+		}
+	}
+	if got := providerStatusLine(client.ProviderStatus{ProviderID: "chatgpt", State: "weird"}); got != "chatgpt: weird" {
+		t.Errorf("unknown state line = %q", got)
+	}
+}
+
+// TestChatGPTModelsOverlayStatuses renders each non-ok chatgpt status as the
+// sole cause of an empty inventory: the chatgpt copy and hint appear, the
+// ToolHive gateway note never does, and terminal control text is neutralized.
+func TestChatGPTModelsOverlayStatuses(t *testing.T) {
+	const profileHint = "run `mecatui --profile work providers login chatgpt` to sign in again or enable ChatGPT plan usage"
+	// The overlay truncates long lines, so the hint is checked by its leading words.
+	for _, tc := range []struct {
+		state, hint, clause, hintPrefix string
+	}{
+		{"unauthorized", profileHint, "ChatGPT authentication required", "run `mecatui --profile work"},
+		{"unreachable", "check connectivity to api.openai.com and retry", "ChatGPT service not reachable", "check connectivity to api.openai.com"},
+		{"empty", "check the subscription or run `mecatui providers login chatgpt` on the server host", "ChatGPT account lists no selectable models", "check the subscription"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			fm := &fakeModels{statuses: []client.ProviderStatus{{ProviderID: "chatgpt", State: tc.state, Hint: tc.hint}}}
+			m := newModelsModel(t, fm, &fakeStore{}, modelsCaps(), client.ModelSelection{})
+			mm, cmd := m.runModels()
+			m = feedCmd(t, mm.(Model), cmd)
+			m = goldenStatusFrame(t, m)
+			rendered := string(stripANSI([]byte(m.View().Content)))
+			for _, want := range []string{"chatgpt: " + tc.clause, tc.hintPrefix} {
+				if !strings.Contains(rendered, want) {
+					t.Errorf("overlay missing %q:\n%s", want, rendered)
+				}
+			}
+			if strings.Contains(rendered, "thv llm setup") || strings.Contains(rendered, "gateway") {
+				t.Errorf("chatgpt status borrowed gateway copy:\n%s", rendered)
+			}
+		})
+	}
+}
+
+// TestChatGPTModelsOverlayMixedInventorySurfacesStatus proves a chatgpt status
+// beside a healthy provider renders as its own line with the chatgpt copy.
+func TestChatGPTModelsOverlayMixedInventorySurfacesStatus(t *testing.T) {
+	lines := renderProviderStatusLines([]client.ProviderStatus{
+		{ProviderID: "openai", State: "ok", ModelCount: 2},
+		{ProviderID: "chatgpt", State: "unauthorized", Hint: "run `x`"},
+	}, false)
+	if len(lines) != 1 || lines[0] != "chatgpt: ChatGPT authentication required — run `x`" {
+		t.Fatalf("lines = %q", lines)
+	}
+}
+
+// TestChatGPTModelsOverlaySanitizesHint proves an escape-laden server hint
+// cannot inject terminal control sequences through either the sole-cause or
+// the mixed-inventory rendering path.
+func TestChatGPTModelsOverlaySanitizesHint(t *testing.T) {
+	const hostile = "run `x`\x1b]0;pwned\x07\x1b[2J"
+	for name, models := range map[string][]client.ModelInfo{
+		"sole cause": nil,
+		"mixed":      {{ID: "gpt-5", ProviderID: "openai", DisplayName: "GPT-5"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fm := &fakeModels{
+				models:   models,
+				statuses: []client.ProviderStatus{{ProviderID: "chatgpt", State: "unauthorized", Hint: hostile}},
+			}
+			m := newModelsModel(t, fm, &fakeStore{}, modelsCaps(), client.ModelSelection{})
+			mm, cmd := m.runModels()
+			m = feedCmd(t, mm.(Model), cmd)
+			m = goldenStatusFrame(t, m)
+			raw := m.View().Content
+			if strings.Contains(raw, "\x1b]0;") || strings.Contains(raw, "\x07") || strings.Contains(raw, "\x1b[2J") {
+				t.Fatalf("control sequence from hint reached the rendered view:\n%q", raw)
+			}
+			if rendered := string(stripANSI([]byte(raw))); !strings.Contains(rendered, "ChatGPT authentication required") {
+				t.Fatalf("status missing from overlay:\n%s", rendered)
+			}
+		})
 	}
 }

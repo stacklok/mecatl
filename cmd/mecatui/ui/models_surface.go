@@ -934,9 +934,15 @@ const modelsDisabledNote = "Model selection is not available on this server.\nCo
 const modelsErrorHint = "the model service may be unavailable — check mecated is running (log: $XDG_STATE_HOME/mecatl/mecatui.log)"
 const modelsGatewayEmptyNote = "your gateway credential lists no models — ask your platform admin or re-run `thv llm setup`"
 
+const (
+	providerStatusUnreachable  = "unreachable"
+	providerStatusUnauthorized = "unauthorized"
+	providerStatusEmpty        = "empty"
+)
+
 func modelsEmptyCopy(caps client.Capabilities, statuses []client.ProviderStatus) string {
 	if s, ok := promotedStatus(statuses); ok {
-		if s.State == "empty" {
+		if s.State == providerStatusEmpty && (s.ProviderID == "toolhive" || s.ProviderID == "toolhive-anthropic") {
 			return modelsGatewayEmptyNote
 		}
 		return providerStatusLine(s)
@@ -956,12 +962,17 @@ func promotedStatus(statuses []client.ProviderStatus) (client.ProviderStatus, bo
 }
 
 var customProviderStatusCopy = map[string]string{
-	"unreachable":  "model service not reachable — check provider configuration",
-	"unauthorized": "model service rejected access — check provider access configuration",
-	"empty":        "no selectable models",
+	providerStatusUnreachable:  "model service not reachable — check provider configuration",
+	providerStatusUnauthorized: "model service rejected access — check provider access configuration",
+	providerStatusEmpty:        "no selectable models",
 }
-var toolhiveStatusCopy = map[string]string{"unreachable": "gateway not reachable", "unauthorized": "gateway rejected the credential", "empty": "credential lists no models"}
-var openAICodexStatusCopy = map[string]string{"unreachable": "ChatGPT Codex service not reachable", "unauthorized": "manual token rejected", "empty": "account lists no selectable models"}
+var toolhiveStatusCopy = map[string]string{providerStatusUnreachable: "gateway not reachable", providerStatusUnauthorized: "gateway rejected the credential", providerStatusEmpty: "credential lists no models"}
+var chatGPTStatusCopy = map[string]string{
+	providerStatusUnreachable:  "ChatGPT service not reachable",
+	providerStatusUnauthorized: "ChatGPT authentication required",
+	providerStatusEmpty:        "ChatGPT account lists no selectable models",
+}
+var openAICodexStatusCopy = map[string]string{providerStatusUnreachable: "ChatGPT Codex service not reachable", providerStatusUnauthorized: "manual token rejected", providerStatusEmpty: "account lists no selectable models"}
 
 func providerStatusLine(s client.ProviderStatus) string {
 	copyByState := customProviderStatusCopy
@@ -970,6 +981,8 @@ func providerStatusLine(s client.ProviderStatus) string {
 		copyByState = toolhiveStatusCopy
 	case "openai-codex":
 		copyByState = openAICodexStatusCopy
+	case "chatgpt":
+		copyByState = chatGPTStatusCopy
 	}
 	clause := copyByState[s.State]
 	if clause == "" {

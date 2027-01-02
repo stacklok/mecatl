@@ -210,7 +210,12 @@ type Config struct {
 	// Empty disables the chatgpt entry; Build never derives a default. The
 	// command root resolves it (see ChatGPTAvailable for startup inspection).
 	ChatGPTRoot string
-	UseMock     bool
+	// ChatGPTLoginCommand is the login command (without "run"/backticks) that
+	// ChatGPT remediation and status hints quote verbatim, e.g. embedded mecatui
+	// with a profile selector. It must accept an appended `--credential-store=file`.
+	// Empty selects the server-host default (see chatGPTLoginCommands).
+	ChatGPTLoginCommand string
+	UseMock             bool
 	// MockProvider, when non-nil, REPLACES the canned UseMock turn with this
 	// scripted provider — the test-only seam for driving a full Build offline
 	// with scripted tool calls (UseMock scripts a single fixed text turn, which

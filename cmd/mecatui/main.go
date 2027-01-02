@@ -1704,6 +1704,7 @@ func embeddedConfig(cfg config, diag port.Diagnostics) app.Config {
 	out.NativeEndpointCredentialLoader = nativeEndpointLoader
 	out.NativeEndpointCredentialLifecycle = nativeEndpointLoader
 	out.ProviderOverrides = cfg.providerFlags.EndpointOverrides()
+	out.ChatGPTLoginCommand = cfg.paths().ProvidersCommand("login chatgpt")
 	return out
 }
 

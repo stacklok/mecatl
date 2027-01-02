@@ -61,6 +61,7 @@ adapter with a different base URL, credential, or transport policy. The registry
 | --- | --- | --- |
 | `openai` | Responses | an OpenAI key or bearer-token file is configured |
 | `openai-codex` | Responses | a manual ChatGPT Codex token snapshot is configured (experimental) |
+| `chatgpt` | Responses | `app.Config.ChatGPTRoot` holds a saved `registrations.json` (Sign in with ChatGPT) |
 | `openrouter` | Responses | an OpenRouter key resolves |
 | `openrouter-anthropic` | Messages | same OpenRouter key; Anthropic models only |
 | `anthropic` | Messages | an Anthropic key resolves |
@@ -70,13 +71,29 @@ adapter with a different base URL, credential, or transport policy. The registry
 | operator-defined | any of the three | declared in operator settings |
 | `mock` | `mockllm` | offline mode only; replaces every other entry |
 
-The two OpenAI identities are separate billing and entitlement boundaries: `openai`
+The `openai` and `openai-codex` identities are separate billing and entitlement boundaries: `openai`
 uses a public API key against the supported Responses API, `openai-codex` a ChatGPT
 subscription token against OpenAI's undocumented private Codex backend, and neither
 enables the other. `internal/adapter/openaicodex` adds only credential, header, and
 model-list policy around the same `provider/openai.Provider`, so request building,
 replay, stream translation, and resilience stay single-sourced. Codex inventory
 comes only from the account's live model list, never the public catalog.
+
+`chatgpt` is a third billing identity: a ChatGPT subscription signed in through OAuth
+(`internal/adapter/chatgpt`), wrapped around the same `provider/openai.Provider` with
+its own token source, request policy, and model lister. It is never routed through the
+API-key resolution, so `OPENAI_API_KEY` neither enables nor authenticates it. Startup is
+enrollment-gated and filesystem-only: the entry exists when `registrations.json` is
+present under `app.Config.ChatGPTRoot`, and an unenrolled host never touches the keyring
+or credential store. The token source reloads state on every request, so logout, refresh,
+and re-login take effect without a restart, while first enrollment needs one. A
+signed-out or plan-usage-disabled registration stays registered but is excluded from
+automatic default selection. `ChatGPTRoot` is injected by the command root; `mecak8s`
+leaves it empty and `chatgpt` unavailable. The endpoint does not receive
+`prompt_cache_breakpoint`. Auth remediation quotes `app.Config.ChatGPTLoginCommand`
+verbatim (embedded `mecatui` supplies its profile-scoped command); when empty it tells
+the operator to run `mecatui providers login chatgpt` on the server host, because
+enrollment is host-local.
 
 ToolHive composes two wire adapters as two identities over one detected gateway
 configuration: `toolhive` (Responses) and `toolhive-anthropic` (Messages). Their
