@@ -499054,6 +499054,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798860607784,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "09eb82039585a1809254c498e1e19318f7e673f4",
+          "message": "ci(execution): split execution-consumer checkout and published sibling modes (#3522)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-01T20:30:34-08:00",
+          "tree_id": "8aa2f4629e292ad2a730d3b4ebc124b5085ebf4e",
+          "url": "https://github.com/stacklok/mecatl/commit/09eb82039585a1809254c498e1e19318f7e673f4"
+        },
+        "date": 1798865066747,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -718571,6 +718605,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798865060836,
+  "lastUpdate": 1798865067627,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
