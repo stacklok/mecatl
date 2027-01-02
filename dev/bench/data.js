@@ -498696,6 +498696,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798858164602,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2ec234babf74540e59ea6a12fd211ad39e66e392",
+          "message": "fix(kubernetes): return gRPC context status on expired provider RPCs (#3524)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-02T03:17:25Z",
+          "tree_id": "807f197ffe7bd30c80bd430ac5e4bc42c5da91ec",
+          "url": "https://github.com/stacklok/mecatl/commit/2ec234babf74540e59ea6a12fd211ad39e66e392"
+        },
+        "date": 1798860607784,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -718060,6 +718094,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798860601620,
+  "lastUpdate": 1798860608831,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
