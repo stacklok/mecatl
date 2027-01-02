@@ -102,16 +102,22 @@ func (p chatGPTRemediationProvider) Stream(ctx context.Context, req port.LLMRequ
 // chatGPTLister projects the account's picker-visible models, enriching
 // omitted metadata from the embedded openai catalog. Permanent auth failures
 // surface as HTTP 401 so the vendor-neutral classifyLiveListError projects
-// provider_status "unauthorized", never "unreachable".
+// provider_status "unauthorized", never "unreachable"; transient refresh
+// failures surface as HTTP 503 so an inner token-endpoint 401/403 (e.g. a WAF
+// or proxy page) projects "unreachable", never "unauthorized".
 type chatGPTLister struct{ inner *chatgpt.Lister }
 
 func (l chatGPTLister) ListModels(ctx context.Context) ([]modelEntry, error) {
 	raw, err := l.inner.ListModels(ctx)
 	if err != nil {
-		if chatgpt.ClassifyError(err).IsAuth() {
+		switch kind := chatgpt.ClassifyError(err); {
+		case kind.IsAuth():
 			return nil, chatGPTUnauthorizedError{err: err}
+		case kind == chatgpt.ErrorTransientRefresh:
+			return nil, chatGPTUnreachableError{err: err}
+		default:
+			return nil, err
 		}
-		return nil, err
 	}
 	models := make([]entitledModel, 0, len(raw))
 	for _, m := range raw {
@@ -125,3 +131,9 @@ type chatGPTUnauthorizedError struct{ err error }
 func (e chatGPTUnauthorizedError) Error() string { return e.err.Error() }
 func (e chatGPTUnauthorizedError) Unwrap() error { return e.err }
 func (chatGPTUnauthorizedError) StatusCode() int { return http.StatusUnauthorized }
+
+type chatGPTUnreachableError struct{ err error }
+
+func (e chatGPTUnreachableError) Error() string { return e.err.Error() }
+func (e chatGPTUnreachableError) Unwrap() error { return e.err }
+func (chatGPTUnreachableError) StatusCode() int { return http.StatusServiceUnavailable }

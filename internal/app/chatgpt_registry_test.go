@@ -402,18 +402,77 @@ func TestChatGPTUnconfiguredRootOmitsEntry(t *testing.T) {
 	}
 }
 
-func TestChatGPTCorruptRegistrationFailsBuild(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	if err := os.WriteFile(filepath.Join(f.root, "registrations.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
+func TestChatGPTUnreadableRegistrationDegradesUnlessForcedOrSole(t *testing.T) {
+	cases := []struct {
+		name    string
+		corrupt func(t *testing.T, f *chatGPTFixture)
+	}{
+		{
+			name: "corrupt registrations.json",
+			corrupt: func(t *testing.T, f *chatGPTFixture) {
+				f.enroll("active")
+				if err := os.WriteFile(filepath.Join(f.root, "registrations.json"), []byte("{not json"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "unsafe root permissions",
+			corrupt: func(t *testing.T, f *chatGPTFixture) {
+				if err := os.MkdirAll(f.root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(f.root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
 	}
-	if ChatGPTAvailable(f.config(Config{})) {
-		t.Fatal("ChatGPTAvailable = true for corrupt registrations.json")
-	}
-	_, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4"}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}))
-	if err == nil || !strings.Contains(err.Error(), "chatgpt") {
-		t.Fatalf("corrupt registration error = %v, want chatgpt inspection failure", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChatGPTFixture(t)
+			tc.corrupt(t, f)
+			if ChatGPTAvailable(f.config(Config{})) {
+				t.Fatal("ChatGPTAvailable = true for unreadable root")
+			}
+
+			diag := &toolhiveLevelDiag{}
+			reg, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4", Diagnostics: diag}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}))
+			if err != nil {
+				t.Fatalf("beside API key: buildProviderRegistry failed: %v", err)
+			}
+			defer reg.Close()
+			if _, ok := reg.Lookup(providerChatGPT); ok {
+				t.Fatal("chatgpt registered despite unreadable root")
+			}
+			if got := reg.Default(); got != providerOpenAI {
+				t.Fatalf("Default = %q, want %q", got, providerOpenAI)
+			}
+			if !diag.hasAtLevel(port.LevelWarn, "chatgpt provider unavailable") {
+				t.Fatal("missing LevelWarn diagnostic for unreadable chatgpt registration")
+			}
+
+			for name, env := range map[string]map[string]string{
+				"forced": {"OPENAI_API_KEY": "sk-api"},
+				"sole":   nil,
+			} {
+				cfg := Config{Model: "gpt-5.4"}
+				if name == "forced" {
+					cfg.DefaultProvider = providerChatGPT
+				}
+				_, err := buildProviderRegistry(f.config(cfg), fakeEnv(env))
+				if err == nil || !strings.Contains(err.Error(), "chatgpt") {
+					t.Fatalf("%s: error = %v, want chatgpt inspection failure", name, err)
+				}
+				resolveCfg := f.config(cfg)
+				resolveCfg.Model = ""
+				resolveCfg.DefaultModel = "gpt-5.4"
+				resolveCfg.envDetector = fakeEnv(env)
+				if _, _, err := ResolveDeploymentDefault(context.Background(), resolveCfg); err == nil || !strings.Contains(err.Error(), "chatgpt") {
+					t.Fatalf("%s: ResolveDeploymentDefault error = %v, want chatgpt inspection failure", name, err)
+				}
+			}
+		})
 	}
 }
 
@@ -576,6 +635,47 @@ func TestChatGPTRemediationClassification(t *testing.T) {
 	var netErr net.Error
 	if !errors.As(wrap(chatGPTNetErr{}), &netErr) {
 		t.Fatal("fixture is not a net.Error")
+	}
+}
+
+func TestChatGPTListerTransientRefreshStatusErrorIsUnreachable(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			f := newChatGPTFixture(t)
+			f.enroll("active")
+			// Expire the access token so ListModels must refresh first.
+			f.clock.advance(2 * time.Hour)
+			f.backend.set(func(b *chatGPTBackend) {
+				b.refreshFn = func(int) (int, string) {
+					return code, "<html>waf challenge</html>"
+				}
+			})
+
+			reg, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4"}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
+			if err != nil {
+				t.Fatalf("buildProviderRegistry: %v", err)
+			}
+			defer reg.Close()
+			entry, ok := reg.Lookup(providerChatGPT)
+			if !ok {
+				t.Fatal("chatgpt not registered")
+			}
+
+			_, err = entry.lister.ListModels(context.Background())
+			if !errors.Is(err, chatgpt.ErrTransientRefresh) {
+				t.Fatalf("ListModels error = %v, want ErrTransientRefresh", err)
+			}
+			if got := classifyLiveListError(err); got != statusUnreachable {
+				t.Fatalf("classifyLiveListError = %q, want %q", got, statusUnreachable)
+			}
+
+			// When chatgpt is the default with no explicit model, bootstrap must
+			// report unreachable, not unauthorized / re-login.
+			_, err = buildProviderRegistry(f.config(Config{}), fakeEnv(nil))
+			if err == nil || !strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "unauthorized") {
+				t.Fatalf("bootstrap error = %v, want unreachable (not unauthorized)", err)
+			}
+		})
 	}
 }
 

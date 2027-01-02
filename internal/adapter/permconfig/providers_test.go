@@ -167,7 +167,14 @@ func TestCustomProviderChatGPTReserved(t *testing.T) {
 	if _, err := parseYAML([]byte(fmt.Sprintf(def, "gateway"))); err != nil {
 		t.Fatalf("control definition rejected: %v", err)
 	}
-	if _, err := parseYAML([]byte(fmt.Sprintf(def, "chatgpt"))); err == nil {
-		t.Fatal("providers.chatgpt accepted")
+	if _, err := parseYAML([]byte(fmt.Sprintf(def, "chatgpt"))); err == nil || !strings.Contains(err.Error(), `"chatgpt"`) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("providers.chatgpt error = %v, want reserved error naming chatgpt", err)
+	}
+	r, _ := newCapturedResolver(t, "/etc/mecatl/operator.yaml", fmt.Sprintf(def, "chatgpt"), true)
+	if _, _, err := r.OperatorProviders(); err == nil || !strings.Contains(err.Error(), `"chatgpt"`) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("OperatorProviders(chatgpt) error = %v, want reserved error naming chatgpt", err)
+	}
+	if _, err := parseYAML([]byte(fmt.Sprintf(def, "BadSecretID"))); err == nil || strings.Contains(err.Error(), "BadSecretID") {
+		t.Fatalf("invalid provider id error = %v, want generic error not echoing id", err)
 	}
 }

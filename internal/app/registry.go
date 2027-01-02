@@ -592,8 +592,10 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		entries[providerOpenAICodex] = entry
 	}
 
+	var chatGPTUnavailableErr error
 	if entry, closer, err := newChatGPTEntry(cfg); err != nil {
-		return nil, err
+		chatGPTUnavailableErr = err
+		cfg.diag().Log(ctx, port.LevelWarn, "chatgpt provider unavailable; skipping", "provider", providerChatGPT, "err", err)
 	} else if entry.available {
 		closers = append(closers, closer)
 		entries[providerChatGPT] = entry
@@ -698,9 +700,15 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		entries[providerToolhiveAnthropic] = anthropicEntry
 	}
 
+	if cfg.DefaultProvider == providerChatGPT && chatGPTUnavailableErr != nil {
+		return nil, chatGPTUnavailableErr
+	}
 	if len(entries) == 0 {
 		if len(unavailableNative) > 0 {
 			return nil, fmt.Errorf("OIDC provider is not enrolled: run `mecatui providers` to inspect configured providers, then `mecatui providers login PROVIDER`")
+		}
+		if chatGPTUnavailableErr != nil {
+			return nil, chatGPTUnavailableErr
 		}
 		return nil, errNoProvider
 	}
