@@ -551565,6 +551565,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798843061038,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fb8cb333474486ae70933d4de47bb2cc9c4432ef",
+          "message": "feat(mecatui): add selectable on-disk config profiles (Slice 1) (#3498) (#3505)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-01T23:58:16Z",
+          "tree_id": "62be4bf169802e8d1c95e37b3cc6e719f27ddea8",
+          "url": "https://github.com/stacklok/mecatl/commit/fb8cb333474486ae70933d4de47bb2cc9c4432ef"
+        },
+        "date": 1798848722454,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13196,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12903.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -716561,6 +716600,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798848715975,
+  "lastUpdate": 1798848723195,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
