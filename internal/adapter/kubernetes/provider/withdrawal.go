@@ -130,7 +130,7 @@ func intervalTicks(interval time.Duration) func() (<-chan time.Time, func()) {
 // withdrawBelow closes calls under a revoked grant generation with the refusal
 // a new call under it receives.
 func (h *Handler) withdrawBelow(ctx context.Context, env string, generation uint64) {
-	err := backendError(errRunClaimNotCurrent)
+	err := backendError(context.Background(), errRunClaimNotCurrent)
 	if h.flights.withdrawBelow(env, generation, err) > 0 {
 		h.logWithdrawal(ctx, "revocation", err)
 	}
