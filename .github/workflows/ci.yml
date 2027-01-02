@@ -73,7 +73,6 @@ jobs:
       studio_relevant: ${{ steps.classify.outputs.studio_relevant }}
       microvm_relevant: ${{ steps.classify.outputs.microvm_relevant }}
       module_publication_relevant: ${{ steps.classify.outputs.module_publication_relevant }}
-      execution_shim_relevant: ${{ steps.classify.outputs.execution_shim_relevant }}
       server_skew_relevant: ${{ steps.classify.outputs.server_skew_relevant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,7 +106,6 @@ jobs:
           studio_relevant=true
           microvm_relevant=true
           module_publication_relevant=true
-          execution_shim_relevant=true
           server_skew_relevant=true
           case "$EVENT_NAME" in
             pull_request)
@@ -166,9 +164,6 @@ jobs:
                 studio_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" studio)" || studio_relevant=true
                 microvm_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" microvm)" || microvm_relevant=true
                 module_publication_relevant="$(git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" module_publication)" || module_publication_relevant=true
-                execution_shim_relevant="$(git diff --name-only --no-renames -z \
-                  "$compare_base" "$head" | bash "$relevant_classifier" execution_shim)" \
-                  || execution_shim_relevant=true
                 server_skew_relevant="$(git diff --name-only --no-renames -z \
                   "$compare_base" "$head" | bash "$relevant_classifier" server_skew)" \
                   || server_skew_relevant=true
@@ -187,7 +182,6 @@ jobs:
             echo "studio_relevant=$studio_relevant"
             echo "microvm_relevant=$microvm_relevant"
             echo "module_publication_relevant=$module_publication_relevant"
-            echo "execution_shim_relevant=$execution_shim_relevant"
             echo "server_skew_relevant=$server_skew_relevant"
           } >> "$GITHUB_OUTPUT"
 
@@ -1097,7 +1091,6 @@ jobs:
       # request that adds an engine or contracts API stays green. The published
       # pins are proven by the release workflows (SIBLINGS=published).
       - name: Build an execution shim host against the checkout
-        if: needs.changes.outputs.execution_shim_relevant == 'true'
         run: task test:execution-consumer
 
       # Advisory: the session server compiles against ./engine through the root

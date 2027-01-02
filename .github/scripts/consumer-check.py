@@ -37,8 +37,8 @@ MAX_SETTLE_PASSES = 5
 SIBLING_MODES = ("checkout", "published")
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
-# relevant-changes.sh execution_shim lists this closure: the root module and the
-# contracts module, whose packages used to be the root's.
+# Transitive root and contracts package closure allowed for the execution shim
+# (depguard checks only direct imports of execution/*.go).
 EXECUTION_SHIM = frozenset(
     {
         f"{PREFIX}/execution",
@@ -303,7 +303,7 @@ def _execution_policy(check: _Check) -> None:
             continue
         import_path = pkg.get("ImportPath", "")
         if import_path not in EXECUTION_SHIM:
-            check.refuse(f"execution shim closure reaches {import_path}; widen execution_shim")
+            check.refuse(f"execution shim closure reaches {import_path}; outside EXECUTION_SHIM allowlist")
 
 
 def _serverkit_policy(check: _Check) -> None:

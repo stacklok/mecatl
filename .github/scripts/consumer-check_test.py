@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().with_name("consumer-check.py")
 SPEC = importlib.util.spec_from_file_location("consumer_check", SCRIPT)
 c = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = c
 SPEC.loader.exec_module(c)
 
 P = c.PREFIX
@@ -634,7 +635,7 @@ class ExecutionTests(ConsumerCase, unittest.TestCase):
             for module, pkg in bad_deps:
                 self.fake = FakeGo("execution")
                 self.fake.deps.append((module, pkg))
-                self.refused(f"execution shim closure reaches {pkg}; widen execution_shim", mode)
+                self.refused(f"execution shim closure reaches {pkg}; outside EXECUTION_SHIM allowlist", mode)
 
     def test_closure_check_ignores_other_modules(self):
         self.fake.deps.append((ENGINE, f"{P}/engine/anything"))
