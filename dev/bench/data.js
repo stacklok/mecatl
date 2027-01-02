@@ -497622,6 +497622,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798843054827,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fb8cb333474486ae70933d4de47bb2cc9c4432ef",
+          "message": "feat(mecatui): add selectable on-disk config profiles (Slice 1) (#3498) (#3505)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-01T23:58:16Z",
+          "tree_id": "62be4bf169802e8d1c95e37b3cc6e719f27ddea8",
+          "url": "https://github.com/stacklok/mecatl/commit/fb8cb333474486ae70933d4de47bb2cc9c4432ef"
+        },
+        "date": 1798848715129,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -716527,6 +716561,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798848707931,
+  "lastUpdate": 1798848715975,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
