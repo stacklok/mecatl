@@ -182,6 +182,16 @@ jobs:
       - name: Refuse unpublished sibling module pins before tagging
         if: steps.decide.outputs.should_tag == 'true'
         run: sh .github/scripts/release-sibling-pins.sh
+      # Every pin resolves from the module proxy, as an outside host of the tagged root
+      # sees it; no sibling module is taken from the checkout.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.decide.outputs.should_tag == 'true'
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Build an execution shim host against the published sibling modules before tagging
+        if: steps.decide.outputs.should_tag == 'true'
+        run: EXECUTION_CONSUMER_SIBLINGS=published sh .github/scripts/execution-consumer.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.decide.outputs.should_tag == 'true'
         with:

@@ -1092,8 +1092,11 @@ jobs:
             sh .github/scripts/check-module-publication.sh
           fi
 
-      # Hosts compile execution/ against the published engine, not ./engine.
-      - name: Build an execution shim host against the published engine
+      # An outside host of execution/, built with every repository module taken from
+      # the checkout (task test:execution-consumer SIBLINGS=checkout), so a pull
+      # request that adds an engine or contracts API stays green. The published
+      # pins are proven by the release workflows (SIBLINGS=published).
+      - name: Build an execution shim host against the checkout
         if: needs.changes.outputs.execution_shim_relevant == 'true'
         run: task test:execution-consumer
 
@@ -1691,6 +1694,10 @@ jobs:
       # test also covers published mode, which publication uses, and the refusals.
       - name: Test the session consumer script
         run: sh .github/scripts/serverkit-consumer_test.sh
+
+      # Offline test of both modes; the release workflows run published mode.
+      - name: Test the execution consumer script
+        run: sh .github/scripts/execution-consumer_test.sh
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save

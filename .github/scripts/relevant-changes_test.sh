@@ -183,7 +183,7 @@ for path in execution/execution.go internal/adapter/kubernetes/types.go \
   contracts/gen/go/mecatl/executor/v1/executor.pb.go contracts/go.mod contracts/go.sum \
   go.mod go.sum Taskfile.yml \
   .github/workflows/ci.yml .github/scripts/execution-consumer.sh \
-  .github/scripts/relevant-changes.sh; do
+  .github/scripts/execution-consumer_test.sh .github/scripts/relevant-changes.sh; do
   run "execution shim: $path runs" execution_shim true "$path"
 done
 run "execution shim: engine source alone skips" execution_shim false engine/tool/tool.go

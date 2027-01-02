@@ -42,6 +42,7 @@ jobs:
   preflight:
     name: Validate release preconditions
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -54,6 +55,15 @@ jobs:
       # tag. Tags are read anonymously with ls-remote; this shallow checkout has none.
       - name: Refuse unpublished sibling module pins
         run: sh .github/scripts/release-sibling-pins.sh
+      # A pinned tag existing does not prove an outside host can build the tagged
+      # root: build the execution shim host with no sibling taken from the checkout,
+      # so every pin resolves from the module proxy at the version go.mod names.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Build an execution shim host against the published sibling modules
+        run: EXECUTION_CONSUMER_SIBLINGS=published sh .github/scripts/execution-consumer.sh
       # Validate the tracked defaults on main before any release write authority.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:

@@ -107,8 +107,20 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
     pins = "sh .github/scripts/release-sibling-pins.sh"
     assert preflight.index("ref: refs/heads/main") < preflight.index(pins) < preflight.index("docker/setup-buildx-action@")
     assert release_pr.count(pins) == 1
+    # The same requirements, built as an outside host of the tagged root with every
+    # sibling module from the proxy, before the release write authority exists.
+    consumer = "EXECUTION_CONSUMER_SIBLINGS=published sh .github/scripts/execution-consumer.sh"
+    setup_go = "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: 'stable'\n          cache: false\n"
+    assert "    timeout-minutes: 10\n" in release_pr.split("  preflight:\n", 1)[1].split("    steps:\n", 1)[0]
+    assert preflight.count(consumer) == 1 and preflight.count(setup_go) == 1
+    assert "        run: " + consumer in preflight
+    assert preflight.index(pins) < preflight.index(setup_go) < preflight.index(consumer) < preflight.index("docker/setup-buildx-action@") < preflight.index(validator)
     release_tag = release_tag_path.read_text(encoding="utf-8")
-    assert "timeout-minutes: 10" in release_tag
+    assert "    timeout-minutes: 10\n" in release_tag.split("  create-tag:\n", 1)[1].split("    steps:\n", 1)[0]
+    tag_setup_go = setup_go.replace("\n        with:", "\n        if: steps.decide.outputs.should_tag == 'true'\n        with:", 1)
+    assert release_tag.count(consumer) == 1 and release_tag.count(tag_setup_go) == 1
+    assert "if: steps.decide.outputs.should_tag == 'true'\n        run: " + consumer in release_tag
+    assert release_tag.index(pins) < release_tag.index(tag_setup_go) < release_tag.index(consumer) < release_tag.index("docker/setup-buildx-action@") < release_tag.index("name: Mint the release app token")
     assert release_tag.index("name: Decide whether to tag") < release_tag.index("name: Validate execution base images before tagging") < release_tag.index("name: Mint the release app token")
     assert "if: steps.decide.outputs.should_tag == 'true'\n        run: " + validator in release_tag
     assert release_tag.count(pins) == 1

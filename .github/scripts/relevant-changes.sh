@@ -151,7 +151,8 @@ irrelevant() {
         execution/*|internal/adapter/kubernetes/*|internal/executor/client/*|\
         contracts/gen/go/mecatl/execution/*|contracts/gen/go/mecatl/executor/*|\
         contracts/go.mod|contracts/go.sum|go.mod|go.sum|Taskfile.yml|.github/workflows/ci.yml|\
-        .github/scripts/execution-consumer.sh|.github/scripts/relevant-changes.sh)
+        .github/scripts/execution-consumer.sh|.github/scripts/execution-consumer_test.sh|\
+        .github/scripts/relevant-changes.sh)
           return 1 ;;
       esac
       return 0

@@ -795,9 +795,13 @@ tasks:
       - '{{if .TEST_GOWORK}}GOWORK={{.TEST_GOWORK | shellQuote}} {{end}}{{if .RACE}}{{.RACE_CGO}} {{end}}go test -mod=readonly {{if .TEST_GOWORK}}-timeout=20m {{end}}{{.RACE}} -tags=microvm_dev ./internal/adapter/microvmmanager ./cmd/mecated ./cmd/mecatui'
 
   test:execution-consumer:
-    desc: Build a host of the execution shim against the engine version the root go.mod requires.
+    desc: Build a host of the execution shim in a throwaway module outside github.com/stacklok/ with GOWORK=off (needs network). SIBLINGS=checkout (default, PR CI) takes every repository module from the checkout; SIBLINGS=published takes the versions the root go.mod pins from the proxy, as the release workflows run it. EXECUTION_CONSUMER_SIBLINGS in the environment works too.
+    vars:
+      SIBLINGS: '{{.SIBLINGS | default .EXECUTION_CONSUMER_SIBLINGS | default "checkout"}}'
     cmds:
-      - sh .github/scripts/execution-consumer.sh
+      # Inline and quoted, not an env: block: Task lets an exported
+      # EXECUTION_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
+      - EXECUTION_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/execution-consumer.sh
 
   test:server-consumer:
     desc: Build the session server's import closure in a throwaway module against the published engine and agentdef (needs network; fails on skew).
@@ -1563,6 +1567,7 @@ tasks:
       - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/server-consumer_test.sh
       - sh .github/scripts/serverkit-consumer_test.sh
+      - sh .github/scripts/execution-consumer_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py
