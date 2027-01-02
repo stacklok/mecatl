@@ -1690,14 +1690,10 @@ jobs:
       - name: Test Go cache trimming
         run: sh .github/scripts/go-cache-trim_test.sh
 
-      # The Build job runs the reference host only in checkout mode; this offline
-      # test also covers published mode, which publication uses, and the refusals.
-      - name: Test the session consumer script
-        run: sh .github/scripts/serverkit-consumer_test.sh
-
-      # Offline test of both modes; the release workflows run published mode.
-      - name: Test the execution consumer script
-        run: sh .github/scripts/execution-consumer_test.sh
+      # Offline tests for both execution and serverkit consumer checks (checkout
+      # and published sibling modes plus every refusal).
+      - name: Test the consumer check script
+        run: python3 .github/scripts/consumer-check_test.py
 
       - name: Save Go caches
         uses: ./.github/actions/go-cache-save

@@ -176,14 +176,14 @@ run "microvm: kernel module skips" microvm false kernel/session/session.go kerne
 run "microvm: mixed change runs" microvm true docs/intro.md internal/adapter/microvm/production_e2e_test.go
 run "microvm: unknown path fails closed to run" microvm true new-component/entry.go
 
-# --- execution_shim category: host build against the published engine -------
+# --- execution_shim category: host build of the execution shim -------------
 for path in execution/execution.go internal/adapter/kubernetes/types.go \
   internal/adapter/kubernetes/client/client.go internal/executor/client/runner.go \
   contracts/gen/go/mecatl/execution/v1/execution.pb.go \
   contracts/gen/go/mecatl/executor/v1/executor.pb.go contracts/go.mod contracts/go.sum \
   go.mod go.sum Taskfile.yml \
-  .github/workflows/ci.yml .github/scripts/execution-consumer.sh \
-  .github/scripts/execution-consumer_test.sh .github/scripts/relevant-changes.sh; do
+  .github/workflows/ci.yml .github/scripts/consumer-check.py \
+  .github/scripts/consumer-check_test.py .github/scripts/relevant-changes.sh; do
   run "execution shim: $path runs" execution_shim true "$path"
 done
 run "execution shim: engine source alone skips" execution_shim false engine/tool/tool.go

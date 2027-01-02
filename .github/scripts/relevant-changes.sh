@@ -46,7 +46,7 @@
 #          hypervisor jobs. It runs for that runtime's direct root integration
 #          closure and the exact workflow/scripts that execute those jobs. Other
 #          known component trees skip; unknown paths run fail-closed.
-#   execution_shim — the shim's import closure, checked by execution-consumer.sh.
+#   execution_shim — the shim's import closure, checked by consumer-check.py execution.
 #   server_skew — the session server's import closure, checked by
 #          server-consumer.sh against the PUBLISHED engine. Engine source is not
 #          relevant: the check never compiles the checkout's engine, so a PR that
@@ -151,7 +151,7 @@ irrelevant() {
         execution/*|internal/adapter/kubernetes/*|internal/executor/client/*|\
         contracts/gen/go/mecatl/execution/*|contracts/gen/go/mecatl/executor/*|\
         contracts/go.mod|contracts/go.sum|go.mod|go.sum|Taskfile.yml|.github/workflows/ci.yml|\
-        .github/scripts/execution-consumer.sh|.github/scripts/execution-consumer_test.sh|\
+        .github/scripts/consumer-check.py|.github/scripts/consumer-check_test.py|\
         .github/scripts/relevant-changes.sh)
           return 1 ;;
       esac

@@ -191,7 +191,7 @@ jobs:
           cache: false
       - name: Build an execution shim host against the published sibling modules before tagging
         if: steps.decide.outputs.should_tag == 'true'
-        run: EXECUTION_CONSUMER_SIBLINGS=published sh .github/scripts/execution-consumer.sh
+        run: python3 .github/scripts/consumer-check.py execution --siblings published
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: steps.decide.outputs.should_tag == 'true'
         with:

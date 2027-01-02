@@ -1,4 +1,4 @@
-// Command consumer is a host that execution-consumer.sh builds.
+// Command consumer is a host that .github/scripts/consumer-check.py builds.
 package main
 
 import (

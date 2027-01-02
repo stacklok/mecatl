@@ -109,7 +109,7 @@ def test_release_workflow_graph_and_contract(release_path: Path, release_pr_path
     assert release_pr.count(pins) == 1
     # The same requirements, built as an outside host of the tagged root with every
     # sibling module from the proxy, before the release write authority exists.
-    consumer = "EXECUTION_CONSUMER_SIBLINGS=published sh .github/scripts/execution-consumer.sh"
+    consumer = "python3 .github/scripts/consumer-check.py execution --siblings published"
     setup_go = "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: 'stable'\n          cache: false\n"
     assert "    timeout-minutes: 10\n" in release_pr.split("  preflight:\n", 1)[1].split("    steps:\n", 1)[0]
     assert preflight.count(consumer) == 1 and preflight.count(setup_go) == 1

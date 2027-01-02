@@ -799,9 +799,7 @@ tasks:
     vars:
       SIBLINGS: '{{.SIBLINGS | default .EXECUTION_CONSUMER_SIBLINGS | default "checkout"}}'
     cmds:
-      # Inline and quoted, not an env: block: Task lets an exported
-      # EXECUTION_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
-      - EXECUTION_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/execution-consumer.sh
+      - python3 .github/scripts/consumer-check.py execution --siblings {{shellQuote .SIBLINGS}}
 
   test:server-consumer:
     desc: Build the session server's import closure in a throwaway module against the published engine and agentdef (needs network; fails on skew).
@@ -813,9 +811,7 @@ tasks:
     vars:
       SIBLINGS: '{{.SIBLINGS | default .SERVERKIT_CONSUMER_SIBLINGS | default "checkout"}}'
     cmds:
-      # Inline and quoted, not an env: block: Task lets an exported
-      # SERVERKIT_CONSUMER_SIBLINGS override env:, which would beat an explicit SIBLINGS=.
-      - SERVERKIT_CONSUMER_SIBLINGS={{shellQuote .SIBLINGS}} sh .github/scripts/serverkit-consumer.sh
+      - python3 .github/scripts/consumer-check.py serverkit --siblings {{shellQuote .SIBLINGS}}
 
   test:server-tests-standalone:
     desc: Build the serverkit module, tests included, with GOWORK=off in a throwaway copy that takes the sibling modules from the checkout (fails on a root-module or disallowed sibling dependency).
@@ -1566,13 +1562,12 @@ tasks:
       - bash .github/scripts/microvm-ci-release_test.sh
       - sh .github/scripts/go-cache-trim_test.sh
       - sh .github/scripts/server-consumer_test.sh
-      - sh .github/scripts/serverkit-consumer_test.sh
-      - sh .github/scripts/execution-consumer_test.sh
       - sh .github/scripts/release-tag-guard_test.sh
       - sh .github/scripts/resolve-main-build_test.sh
       - python3 .github/scripts/instruction-files_test.py
       - python3 .github/scripts/playwright-ci_test.py
       - python3 .github/scripts/ci-gate_test.py
+      - python3 .github/scripts/consumer-check_test.py
 
   lint:action-templates:
     desc: |
