@@ -19,6 +19,8 @@ import (
 	"github.com/adrg/xdg"
 
 	"github.com/stacklok/mecatl/cmd/mecatui/client"
+	"github.com/stacklok/mecatl/cmd/mecatui/customization"
+	"github.com/stacklok/mecatl/cmd/mecatui/theme"
 	"github.com/stacklok/mecatl/cmd/mecatui/ui"
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/internal/adapter/clientauth"
@@ -655,6 +657,80 @@ func TestProfileWiringRestartKeepsProfile(t *testing.T) {
 	if want := "mecatui --profile work login"; dial.LoginCommand != want {
 		t.Fatalf("dial.LoginCommand = %q, want %q", dial.LoginCommand, want)
 	}
+}
+
+func TestProfileWiringMainUIAndDisconnectedRecovery(t *testing.T) {
+	t.Run("runWithOptions wires --profile into ui.Deps", func(t *testing.T) {
+		isolatedEmbeddedTestStorage(t)
+		service := &startupCompatibilityServer{major: 2}
+		target := startStartupCompatibilityServer(t, service)
+
+		ran := false
+		var rendered string
+		err := runWithOptions([]string{"mecatui", "--profile", "work", "connect", target, "--anonymous"}, runOptions{
+			runProgram: func(_ context.Context, model ui.Model) (tea.Model, error) {
+				ran = true
+				batch, ok := model.Init()().(tea.BatchMsg)
+				if !ok || len(batch) < 3 {
+					t.Fatalf("Init = %T (len %d), want batch with status-line listener", batch, len(batch))
+				}
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+				m := updated.(ui.Model)
+				// Last leaf of Init() is statusLineWaitCmd; WindowSizeMsg submitted
+				// the initial Input so it returns immediately with the rendered header.
+				msg := batch[len(batch)-1]()
+				updated, _ = m.Update(msg)
+				m = updated.(ui.Model)
+				rendered = m.View().Content
+				return m, nil
+			},
+		})
+		if err != nil || !ran {
+			t.Fatalf("runWithOptions err=%v ran=%v", err, ran)
+		}
+		if !strings.Contains(rendered, "mecatui [work]") {
+			t.Fatalf("rendered UI missing profile badge %q:\n%s", "mecatui [work]", rendered)
+		}
+	})
+
+	t.Run("runDisconnectedRecovery wires profile into ui.Deps", func(t *testing.T) {
+		paths, err := resolveForTest(selOf(t, "profile", "work"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		renderer, err := customization.NewTitleRenderer(customization.DefaultTitleTemplate())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var titleBuf bytes.Buffer
+		title := newTerminalTitleController(&titleBuf, true, renderer)
+
+		ran := false
+		err = runDisconnectedRecovery(
+			context.Background(),
+			[]string{"mecatui", "--profile", "work"},
+			paths,
+			theme.New("aztec", theme.AztecPalette()),
+			false,
+			title,
+			runOptions{
+				runProgram: func(_ context.Context, model ui.Model) (tea.Model, error) {
+					ran = true
+					_ = model.View()
+					if _, werr := title.Write([]byte("frame")); werr != nil {
+						return model, werr
+					}
+					return model, nil
+				},
+			},
+		)
+		if err != nil || !ran {
+			t.Fatalf("runDisconnectedRecovery err=%v ran=%v", err, ran)
+		}
+		if !strings.Contains(titleBuf.String(), "mecatui [work]") {
+			t.Fatalf("disconnected recovery terminal title = %q, want %q", titleBuf.String(), "mecatui [work]")
+		}
+	})
 }
 
 // rootTree records every file and directory under the fake root except the

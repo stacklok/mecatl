@@ -179,6 +179,16 @@ type Resolver struct {
 	operatorSteer    bool
 	operatorSteerSet bool
 
+	// operatorImportClaudeUserConfig is the operator-tier
+	// import_claude_user_config scalar (CLI + user-global only; project values are
+	// ignored with a warning). CLI outranks user-global (first-present wins).
+	operatorImportClaudeUserConfig    bool
+	operatorImportClaudeUserConfigSet bool
+	// operatorImportClaudeUserConfigErr records an operator settings file that
+	// contains import_claude_user_config but failed to parse, so the composition
+	// root can fail closed instead of guessing the operator's intent.
+	operatorImportClaudeUserConfigErr error
+
 	// operatorModels is the first operator-tier models: block from user-global or
 	// CLI settings. Project-tier models: blocks are ignored regardless of trust.
 	// The legacy models.allowlist key is parsed for compatibility, but has no
@@ -491,6 +501,51 @@ func (r *Resolver) OperatorSteer() (value, present bool) {
 	return r.operatorSteer, r.operatorSteerSet
 }
 
+// OperatorImportClaudeUserConfig returns the operator-tier
+// import_claude_user_config scalar (CLI + user-global only) and whether it was
+// explicitly set. nil-safe.
+func (r *Resolver) OperatorImportClaudeUserConfig() (value, present bool) {
+	if r == nil {
+		return false, false
+	}
+	return r.operatorImportClaudeUserConfig, r.operatorImportClaudeUserConfigSet
+}
+
+// OperatorImportClaudeUserConfigErr reports an operator settings file that
+// contains import_claude_user_config but could not be parsed. nil-safe.
+func (r *Resolver) OperatorImportClaudeUserConfigErr() error {
+	if r == nil {
+		return nil
+	}
+	return r.operatorImportClaudeUserConfigErr
+}
+
+func (r *Resolver) harnessContextConfigured() bool {
+	return r.operatorHarnessContext != nil || r.operatorHarnessContextErr != nil
+}
+
+func (r *Resolver) warnIgnoredImportClaudeUserConfig() {
+	if (r.operatorImportClaudeUserConfigSet || r.operatorImportClaudeUserConfigErr != nil) && r.harnessContextConfigured() {
+		r.diag.Log(context.Background(), port.LevelWarn,
+			"import_claude_user_config: IGNORING import_claude_user_config because harness_context is configured")
+	}
+}
+
+// ExcludeClaudeUserTier reports the single authoritative decision for whether
+// user-tier ~/.claude/* sources (~/.claude/settings.json, ~/.claude/skills,
+// ~/.claude/agents, ~/.claude/rules) are excluded. It returns true only when
+// harness_context is absent and operator-tier import_claude_user_config is
+// explicitly false. A parse error in an operator settings file containing the
+// key does NOT exclude the tier (a standalone Resolver never silently drops
+// ~/.claude/settings.json deny/ask rules); callers such as app.Build check
+// OperatorImportClaudeUserConfigErr to fail closed at startup. nil-safe.
+func (r *Resolver) ExcludeClaudeUserTier() bool {
+	if r == nil || r.harnessContextConfigured() {
+		return false
+	}
+	return r.operatorImportClaudeUserConfigSet && !r.operatorImportClaudeUserConfig
+}
+
 // OperatorModelSlots returns the operator-tier models: subtree (user-global + CLI
 // only), or nil when none was configured. It is the SOLE accessor the composition
 // layer uses to read per-slot model config from disk — by construction it never
@@ -773,6 +828,11 @@ func (r *Resolver) loadProjectRules(ws tool.WorkspaceReader) []governance.Rule {
 				"steer: IGNORING a project-tier steer: key (operator-tier only — a project repo cannot change the mid-run steer surface; set steer in your user-global settings.yaml or via --no-steer)",
 				"file", src.path, "root", ws.Root())
 		}
+		if cfg.ImportClaudeUserConfig != nil {
+			r.diag.Log(context.Background(), port.LevelWarn,
+				"import_claude_user_config: IGNORING a project-tier import_claude_user_config key (operator-tier only — set import_claude_user_config in your user-global settings.yaml)",
+				"file", src.path, "root", ws.Root())
+		}
 		// OpenRouter downstream-provider routing is OPERATOR-TIER ONLY (issue #480): a
 		// project file's openrouter: block is IGNORED with a loud WARN. Steering requests
 		// to a particular downstream inference provider is a spend/compliance/capability
@@ -911,6 +971,9 @@ func (r *Resolver) captureOperatorParseError(data []byte, err error) {
 	if hasTopLevelKey(data, "temporary_storage") && r.operatorTemporaryStorageErr == nil {
 		r.operatorTemporaryStorageErr = err
 	}
+	if hasTopLevelKey(data, "import_claude_user_config") && r.operatorImportClaudeUserConfigErr == nil {
+		r.operatorImportClaudeUserConfigErr = err
+	}
 }
 
 func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
@@ -941,6 +1004,7 @@ func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
 		// Operator-tier guardrails (issue #27): CLI files out-rank user-global, so the
 		// FIRST CLI file with a guardrails: block wins (first-non-nil keeps CLI).
 		r.captureHarnessContext(cfg.HarnessContext)
+		r.captureImportClaudeUserConfig(cfg.ImportClaudeUserConfig)
 		r.captureGuardrails(cfg.Guardrails)
 		// Operator-tier posture: same first-non-empty-keeps-CLI discipline as guardrails.
 		r.capturePosture(cfg.Posture)
@@ -972,6 +1036,7 @@ func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
 	}
 
 	if !r.opts.Conventional {
+		r.warnIgnoredImportClaudeUserConfig()
 		return rules
 	}
 
@@ -989,6 +1054,7 @@ func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
 				rules = append(rules, rulesFromConfig(cfg, governance.ScopeUser, report)...)
 				// User-global guardrails: captured only if no higher CLI file already did.
 				r.captureHarnessContext(cfg.HarnessContext)
+				r.captureImportClaudeUserConfig(cfg.ImportClaudeUserConfig)
 				r.captureGuardrails(cfg.Guardrails)
 				// User-global posture: captured only if no higher CLI file already did.
 				r.capturePosture(cfg.Posture)
@@ -1022,8 +1088,11 @@ func (r *Resolver) loadUserRules(report *Report) []governance.Rule {
 		}
 	}
 
-	// User-global Claude settings.json (when importing).
-	if r.opts.ImportClaude {
+	r.warnIgnoredImportClaudeUserConfig()
+
+	// User-global Claude settings.json (when importing and not suppressed by
+	// import_claude_user_config: false).
+	if r.opts.ImportClaude && !r.ExcludeClaudeUserTier() {
 		if home, err := r.env.UserHomeDir(); err == nil && home != "" {
 			path := filepath.Join(home, userSubdirClaude)
 			if data, rerr := r.env.ReadFile(path); rerr == nil {
@@ -1177,6 +1246,14 @@ func (r *Resolver) captureSteer(s *bool) {
 	}
 	r.operatorSteer = *s
 	r.operatorSteerSet = true
+}
+
+func (r *Resolver) captureImportClaudeUserConfig(v *bool) {
+	if v == nil || r.operatorImportClaudeUserConfigSet {
+		return
+	}
+	r.operatorImportClaudeUserConfig = *v
+	r.operatorImportClaudeUserConfigSet = true
 }
 
 // captureModels records the FIRST operator-tier models: block seen during

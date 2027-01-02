@@ -251,9 +251,16 @@ func TestStatusLineCommandDoesNotTrimNonASCIIOutputBoundary(t *testing.T) {
 	}
 }
 
-func TestStatusInputProtocolV7WorkspacePathNameAndContext(t *testing.T) {
+func TestStatusInputProtocolV8ProfileWorkspacePathNameAndContext(t *testing.T) {
 	input := Input{
 		Version: ProtocolVersion,
+		Profile: Profile{
+			Mode:      "named",
+			Name:      "work",
+			ConfigDir: "/cfg/profiles/work",
+			StateDir:  "/state/profiles/work",
+			DataDir:   "/data/profiles/work",
+		},
 		Session: Session{
 			ReasoningEffort:          "high",
 			RequestedReasoningEffort: "xhigh",
@@ -273,8 +280,8 @@ func TestStatusInputProtocolV7WorkspacePathNameAndContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal status input: %v", err)
 	}
-	if ProtocolVersion != 7 || !strings.Contains(string(wire), `"ReasoningEffort":"high","RequestedReasoningEffort":"xhigh"`) || !strings.Contains(string(wire), `"FooterAvailCols":80,"Emoji":true`) || !strings.Contains(string(wire), `"Model":{"ProviderID":"openai","ID":"gpt-5","ProviderLabel":"openai/gpt-5","FriendlyName":"GPT-5","Route":""`) || strings.Contains(string(wire), "DisplayName") || !strings.Contains(string(wire), `"Name":"provider label"`) || !strings.Contains(string(wire), `"Path":"/eligible/root"`) || !strings.Contains(string(wire), `"Context":{"Used":{"Raw":75,"Human":"75"},"Window":{"Raw":100,"Human":"100"},"Percent":75,"Known":true,"Estimated":true}`) || strings.Contains(string(wire), "Basename") {
-		t.Fatalf("status input v7 workspace/context/terminal projection = %s", wire)
+	if ProtocolVersion != 8 || !strings.Contains(string(wire), `"Profile":{"Mode":"named","Name":"work","ConfigDir":"/cfg/profiles/work","StateDir":"/state/profiles/work","DataDir":"/data/profiles/work"}`) || !strings.Contains(string(wire), `"ReasoningEffort":"high","RequestedReasoningEffort":"xhigh"`) || !strings.Contains(string(wire), `"FooterAvailCols":80,"Emoji":true`) || !strings.Contains(string(wire), `"Model":{"ProviderID":"openai","ID":"gpt-5","ProviderLabel":"openai/gpt-5","FriendlyName":"GPT-5","Route":""`) || strings.Contains(string(wire), "DisplayName") || !strings.Contains(string(wire), `"Name":"provider label"`) || !strings.Contains(string(wire), `"Path":"/eligible/root"`) || !strings.Contains(string(wire), `"Context":{"Used":{"Raw":75,"Human":"75"},"Window":{"Raw":100,"Human":"100"},"Percent":75,"Known":true,"Estimated":true}`) || strings.Contains(string(wire), "Basename") {
+		t.Fatalf("status input v8 profile/workspace/context/terminal projection = %s", wire)
 	}
 	templates := NewTemplateSource(TemplateSet{Footer: SurfaceTemplates{Full: `<footer><text>[{{.Workspace.Path}}]</text></footer>`}}, 0)
 	t.Cleanup(func() { _ = templates.Close(context.Background()) })
@@ -289,6 +296,51 @@ func TestStatusInputProtocolV7WorkspacePathNameAndContext(t *testing.T) {
 	waitStatusChange(t, templates)
 	if got, want := statusSurfaceText(templates.Latest().Footer), "[]"; got != want {
 		t.Fatalf("template workspace path without eligible context = %q, want %q", got, want)
+	}
+}
+
+func TestStatusCommandReceivesProfileInStdinJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want Profile
+	}{
+		{
+			name: "default mode carries ConfigDir and empty StateDir/DataDir",
+			want: Profile{Mode: "default", ConfigDir: "/xdg/config/mecatl"},
+		},
+		{
+			name: "custom mode carries all three directories",
+			want: Profile{Mode: "custom", ConfigDir: "/custom/cfg", StateDir: "/custom/state", DataDir: "/custom/data"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launch := t.TempDir()
+			observed := filepath.Join(launch, "observed-input.json")
+			command := Command{
+				Path:      "/bin/sh",
+				Args:      []string{"-c", `cat > "$1" && printf '%s' '<status><header><text>ok</text></header></status>'`, "--", observed},
+				LaunchDir: launch,
+			}
+			source := NewCommandSource(command)
+			t.Cleanup(func() { _ = source.Close(context.Background()) })
+			source.Submit(Input{
+				Version:  ProtocolVersion,
+				Profile:  tc.want,
+				Terminal: Terminal{HeaderAvailCols: 80, FooterAvailCols: 80},
+			})
+			waitStatusChange(t, source)
+			raw, err := os.ReadFile(observed)
+			if err != nil {
+				t.Fatalf("read observed input: %v", err)
+			}
+			var got Input
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatalf("unmarshal observed input %q: %v", raw, err)
+			}
+			if got.Version != ProtocolVersion || got.Profile != tc.want {
+				t.Fatalf("command stdin Version/Profile = v%d / %#v, want v%d / %#v", got.Version, got.Profile, ProtocolVersion, tc.want)
+			}
+		})
 	}
 }
 

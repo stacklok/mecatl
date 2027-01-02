@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"path"
+	"regexp"
 	"runtime"
 	"strings"
 	"unicode"
@@ -68,6 +69,7 @@ func (m Model) diagnosticsReport(serverBuild, serverImplementation, displayServe
 	report := "Mecatl diagnostics (current client state only):\n" +
 		"platform: " + runtime.GOOS + "/" + runtime.GOARCH + "\n" +
 		"client build: " + diagnosticToken(m.deps.ClientBuild) + "\n" +
+		"profile: " + m.diagnosticProfile() + "\n" +
 		"server mode: " + map[bool]string{true: "embedded", false: "remote"}[m.deps.Embedded] + "\n" +
 		"server build: " + diagnosticToken(serverBuild) + "\n" +
 		"server implementation: " + diagnosticToken(serverImplementation) + "\n" +
@@ -189,6 +191,30 @@ func diagnosticEffort(applied, requested string) string {
 		return unavailableText
 	}
 	return modeldisplay.EffortLabel(app, req)
+}
+
+// diagnosticProfileNamePattern mirrors profileNamePattern in cmd/mecatui
+// (package main, which ui cannot import).
+var diagnosticProfileNamePattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
+
+// diagnosticProfile returns the safe profile label for /diagnostics: "default",
+// the validated profile name, or "custom". Raw local filesystem paths are never
+// included because /diagnostics submits its report to the LLM and remote server.
+func (m Model) diagnosticProfile() string {
+	switch m.deps.Profile.Mode {
+	case "", "default":
+		return "default"
+	case "named":
+		name := strings.TrimSpace(m.deps.Profile.Name)
+		if !diagnosticProfileNamePattern.MatchString(name) {
+			return unavailableText
+		}
+		return name
+	case "custom":
+		return "custom"
+	default:
+		return unavailableText
+	}
 }
 
 // diagnosticToken admits only short, single-line identity tokens. This keeps a

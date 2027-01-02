@@ -369,29 +369,30 @@ func TestEveryConfigSubtreeHasAModel(t *testing.T) {
 // fails here.
 func TestSubtreeTiersAreAsPinned(t *testing.T) {
 	want := map[string]configgen.Tier{
-		"permissions":            configgen.TierProject,  // allow/ask/deny + subagent: project-settable (allows trust-gated)
-		"guardrails":             configgen.TierOperator, // operator-only: a project cannot weaken a security checker
-		"posture":                configgen.TierOperator, // operator-only: a project cannot raise the automation posture
-		"permissionMode":         configgen.TierOperator, // operator-only: a project cannot choose its own permission mode
-		"reasoning-effort":       configgen.TierOperator, // operator-only: a project cannot raise the model's reasoning spend
-		"plan-mode-auto-approve": configgen.TierOperator, // operator-only: a project cannot grant an autonomous approval capability (issue #206)
-		"providers":              configgen.TierOperator, // operator-only: a project cannot choose LLM endpoints or auth posture
-		"credential_store":       configgen.TierOperator, // operator-only: OIDC credential custody is host authority
-		"provider_overrides":     configgen.TierOperator, // operator-only: a project cannot redirect built-in provider traffic
-		"harness_context":        configgen.TierOperator, // operator-only: project content cannot register or reorder its own sources
-		"learning":               configgen.TierProject,  // project may tighten but never raise the operator ceiling
-		"retention":              configgen.TierOperator, // operator-only: project cannot enable destructive cleanup
-		"system_prompt":          configgen.TierOperator, // operator-only: project cannot weaken standard prompt guidance
-		"command_runner":         configgen.TierOperator, // operator-only: project cannot select a shell or restore ambient credentials
-		"temporary_storage":      configgen.TierOperator, // operator-only: project cannot redirect command storage or cleanup
-		"storage_management":     configgen.TierOperator, // operator-only: project cannot grant process-wide management
-		"execution":              configgen.TierOperator, // operator-only: project cannot choose host execution placement or guest egress
-		"websearch":              configgen.TierOperator, // operator-only: project cannot configure outbound search
-		"steer":                  configgen.TierOperator, // operator-only: a project cannot flip the mid-run steer surface (issue #512)
-		"models":                 configgen.TierOperator, // operator-only: projects cannot select model/provider policy
-		"openrouter":             configgen.TierOperator, // operator-only: a project cannot steer the OpenRouter downstream provider (issue #480)
-		"telemetry":              configgen.TierOperator, // operator-only: a project cannot flip a user's own telemetry choice
-		"mcp":                    configgen.TierOperator, // operator-only: endpoints, auth, credentials, and egress policy
+		"permissions":               configgen.TierProject,  // allow/ask/deny + subagent: project-settable (allows trust-gated)
+		"guardrails":                configgen.TierOperator, // operator-only: a project cannot weaken a security checker
+		"posture":                   configgen.TierOperator, // operator-only: a project cannot raise the automation posture
+		"permissionMode":            configgen.TierOperator, // operator-only: a project cannot choose its own permission mode
+		"reasoning-effort":          configgen.TierOperator, // operator-only: a project cannot raise the model's reasoning spend
+		"plan-mode-auto-approve":    configgen.TierOperator, // operator-only: a project cannot grant an autonomous approval capability (issue #206)
+		"providers":                 configgen.TierOperator, // operator-only: a project cannot choose LLM endpoints or auth posture
+		"credential_store":          configgen.TierOperator, // operator-only: OIDC credential custody is host authority
+		"provider_overrides":        configgen.TierOperator, // operator-only: a project cannot redirect built-in provider traffic
+		"harness_context":           configgen.TierOperator, // operator-only: project content cannot register or reorder its own sources
+		"import_claude_user_config": configgen.TierOperator, // operator-only: project cannot suppress or enable user-tier ~/.claude/* sources
+		"learning":                  configgen.TierProject,  // project may tighten but never raise the operator ceiling
+		"retention":                 configgen.TierOperator, // operator-only: project cannot enable destructive cleanup
+		"system_prompt":             configgen.TierOperator, // operator-only: project cannot weaken standard prompt guidance
+		"command_runner":            configgen.TierOperator, // operator-only: project cannot select a shell or restore ambient credentials
+		"temporary_storage":         configgen.TierOperator, // operator-only: project cannot redirect command storage or cleanup
+		"storage_management":        configgen.TierOperator, // operator-only: project cannot grant process-wide management
+		"execution":                 configgen.TierOperator, // operator-only: project cannot choose host execution placement or guest egress
+		"websearch":                 configgen.TierOperator, // operator-only: project cannot configure outbound search
+		"steer":                     configgen.TierOperator, // operator-only: a project cannot flip the mid-run steer surface (issue #512)
+		"models":                    configgen.TierOperator, // operator-only: projects cannot select model/provider policy
+		"openrouter":                configgen.TierOperator, // operator-only: a project cannot steer the OpenRouter downstream provider (issue #480)
+		"telemetry":                 configgen.TierOperator, // operator-only: a project cannot flip a user's own telemetry choice
+		"mcp":                       configgen.TierOperator, // operator-only: endpoints, auth, credentials, and egress policy
 	}
 	got := map[string]configgen.Tier{}
 	for _, st := range configgen.BuildModel(nil).Subtrees {

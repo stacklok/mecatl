@@ -145,6 +145,15 @@ type Config struct {
 	ProviderOverrides ProviderOverrides `yaml:"provider_overrides"`
 	// HarnessContext is the strict operator-tier harness source policy.
 	HarnessContext *HarnessContextSection `yaml:"harness_context"`
+	// ImportClaudeUserConfig controls whether user-tier Claude Code sources
+	// (~/.claude/settings.json, ~/.claude/skills, ~/.claude/agents, and
+	// ~/.claude/rules) are imported alongside the active profile's config dir.
+	// Operator-tier only; project-tier occurrences are ignored with a warning.
+	// Default true when omitted; set false to isolate a profile from global
+	// ~/.claude/* user-tier config while keeping workspace-local .claude/*
+	// governed by workspace trust. Ignored with a warning when harness_context
+	// is configured.
+	ImportClaudeUserConfig *bool `yaml:"import_claude_user_config,omitempty"`
 	// Permissions holds the allow/ask/deny rule-spec lists plus the child-scoped
 	// `subagent:` block.
 	Permissions Permissions `yaml:"permissions"`

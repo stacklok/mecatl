@@ -108,6 +108,13 @@ A few host-wide client items stay shared across all profiles:
 - Telemetry markers under `$XDG_STATE_HOME/mecatl/`
 - The local ToolHive connection and microVM manager state
 
+User-tier Claude Code sources (`~/.claude/settings.json`, `~/.claude/skills`,
+`~/.claude/agents`, and `~/.claude/rules`) are also imported by default. To
+isolate a profile from global `~/.claude/*` user config while keeping trusted
+workspace `.claude/*` files active, add `import_claude_user_config: false` to
+that profile's `settings.yaml`. (This setting is ignored with a warning when
+`harness_context` is configured.)
+
 ## Next steps
 
 - [Choose models and providers](/features/sessions/choose-models.md#set-up-a-local-provider)

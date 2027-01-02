@@ -87,7 +87,14 @@ func TestStatusLineSourceAdapterRearmsAndInstallsLatest(t *testing.T) {
 }
 func TestStatusCustomization_Scenario1_StatusInputProjectsLiveUIState(t *testing.T) {
 	s := &statusSourceFake{changed: make(chan struct{})}
-	m := New(Deps{Ctx: context.Background(), Theme: theme.New("aztec", theme.AztecPalette()), StatusSource: s, Server: "server.example", ConnectionMode: "embedded"})
+	wantProfile := customization.Profile{
+		Mode:      "named",
+		Name:      "work",
+		ConfigDir: "/cfg/profiles/work",
+		StateDir:  "/state/profiles/work",
+		DataDir:   "/data/profiles/work",
+	}
+	m := New(Deps{Ctx: context.Background(), Theme: theme.New("aztec", theme.AztecPalette()), StatusSource: s, Server: "server.example", ConnectionMode: "embedded", Profile: wantProfile})
 	m.phase = phaseRunning
 	m.sessionTitle = "Status work"
 	m.resolvedSessionModel.ProviderID = "openai"
@@ -108,8 +115,8 @@ func TestStatusCustomization_Scenario1_StatusInputProjectsLiveUIState(t *testing
 	if !ok {
 		t.Fatal("missing input")
 	}
-	if input.Version != customization.ProtocolVersion || input.Server != (customization.ServerTarget{DisplayTarget: "server.example", ConnectionMode: "embedded"}) {
-		t.Fatalf("server/version projection = %#v", input)
+	if input.Version != customization.ProtocolVersion || input.Server != (customization.ServerTarget{DisplayTarget: "server.example", ConnectionMode: "embedded"}) || input.Profile != wantProfile {
+		t.Fatalf("server/profile/version projection = %#v", input)
 	}
 	if input.Session.Title != "Status work" || input.Session.ReasoningEffort != "high" || input.Session.Mode != "default" || input.Session.Handle != "" {
 		t.Fatalf("session projection = %#v", input.Session)

@@ -230,6 +230,16 @@ Selects trusted deployment-registered instruction and customization source IDs i
 | `harness_context.kinds.agent_defs.overrides[].replaces` | `[]string` | `(absent)` | Replaces is a nonempty unique list of configured source IDs, excluding Winner. When Winner is present, remove these candidates, then choose the first remaining candidate in original source order. An earlier non-replaced source still wins. |
 | `harness_context.project_instruction_max_bytes` | `int` | `(absent)` | ProjectInstructionMaxBytes bounds retained project instruction content in bytes across selected sources; omitted uses 65536. A separate equal-sized budget bounds discovered directory and scope metadata. Must be positive when set. |
 
+## `import_claude_user_config`
+
+Tier: **operator**
+
+Operator-tier knob controlling whether user-tier Claude Code sources (`~/.claude/settings.json`, `~/.claude/skills`, `~/.claude/agents`, and `~/.claude/rules`) are loaded alongside the active profile's config directory. Default `true`. Set `false` to isolate a profile from global `~/.claude/*` user-tier config while keeping workspace-local `.claude/*` governed by workspace trust. Ignored with a warning when `harness_context` is configured or when placed in a project `.mecatl/settings.yaml`.
+
+| Value | Type | Default | Description |
+| --- | --- | --- | --- |
+| `import_claude_user_config` | `bool` | `true` | ImportClaudeUserConfig controls whether user-tier Claude Code sources (~/.claude/settings.json, ~/.claude/skills, ~/.claude/agents, and ~/.claude/rules) are imported alongside the active profile's config dir. Operator-tier only; project-tier occurrences are ignored with a warning. Default true when omitted; set false to isolate a profile from global ~/.claude/* user-tier config while keeping workspace-local .claude/* governed by workspace trust. Ignored with a warning when harness_context is configured. |
+
 ## `learning`
 
 Tier: **operator + project**

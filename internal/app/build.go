@@ -1484,6 +1484,10 @@ type Config struct {
 	// commitCoauthor is the resolved operator-only standard-prompt setting. Nil
 	// retains prompt.Config's enabled-by-default behavior.
 	commitCoauthor *bool
+	// excludeClaudeUserTier is the single composition-level decision folded from
+	// permconfig's operator-tier import_claude_user_config (false when
+	// harness_context is configured) governing ~/.claude/{skills,agents,rules}.
+	excludeClaudeUserTier bool
 	// childPermResolver is permResolver PINNED to the SERVER workspace root
 	// (issue #32): child/member/branch engines run over forked workspaces, and
 	// project permission rules must resolve from the server root, never from
@@ -1907,6 +1911,12 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		cfg.ProjectInstructionMaxBytes = 65536
 	}
 	cfg = foldOperatorCommitCoauthor(cfg)
+	var importClaudeErr error
+	// Before registerHarnessCompatibility, whose bindings capture a copy of cfg.
+	cfg, importClaudeErr = foldOperatorImportClaudeUserConfig(cfg)
+	if importClaudeErr != nil {
+		return nil, importClaudeErr
+	}
 	cfg.childPermResolver = buildChildPermResolver(cfg)
 	var executionErr error
 	cfg, executionErr = ConfigureExecution(cfg)
@@ -4994,10 +5004,11 @@ func resolveRulesSeam(ctx context.Context, cfg Config) prompt.RulesSource {
 			"workspace", cfg.Workspace, "dirs", ".mecatl/rules,.claude/rules")
 	}
 	sources := rules.ResolveSources(rules.ResolveOptions{
-		Conventional:       true,
-		Workspace:          cfg.Workspace,
-		IncludeProjectTier: projectIngestionAdmitted(cfg),
-		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
+		Conventional:          true,
+		Workspace:             cfg.Workspace,
+		IncludeProjectTier:    projectIngestionAdmitted(cfg),
+		MecatlUserDir:         configResolveEnv(cfg).ConfigDir,
+		ExcludeClaudeUserTier: cfg.excludeClaudeUserTier,
 	})
 	if len(sources) == 0 {
 		cfg.diag().Log(ctx, port.LevelInfo, "rules DISABLED (no rules dirs configured)")
@@ -6551,8 +6562,9 @@ func skillResolveOptions(cfg Config) skills.ResolveOptions {
 		// Project-tier skills are withheld when the project tier is not admitted:
 		// untrusted, or the ingestion grant withheld
 		// (projectIngestionAdmitted).
-		IncludeProjectTier: projectIngestionAdmitted(cfg),
-		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
+		IncludeProjectTier:    projectIngestionAdmitted(cfg),
+		MecatlUserDir:         configResolveEnv(cfg).ConfigDir,
+		ExcludeClaudeUserTier: cfg.excludeClaudeUserTier,
 	}
 }
 
@@ -9807,6 +9819,22 @@ func foldOperatorCommitCoauthor(cfg Config) Config {
 	}
 	cfg.commitCoauthor = res.OperatorCommitCoauthor()
 	return cfg
+}
+
+// foldOperatorImportClaudeUserConfig folds the operator import_claude_user_config
+// decision and fails closed when an operator settings file containing the key did
+// not parse. A configured harness_context ignores the key, so its own validation
+// (validateHarnessPolicy) reports any error instead.
+func foldOperatorImportClaudeUserConfig(cfg Config) (Config, error) {
+	res, ok := cfg.permResolver.(*permconfig.Resolver)
+	if !ok || res == nil {
+		return cfg, nil
+	}
+	if err := res.OperatorImportClaudeUserConfigErr(); err != nil && res.OperatorHarnessContext() == nil && res.HarnessContextError() == nil {
+		return cfg, fmt.Errorf("invalid operator import_claude_user_config config: %w", err)
+	}
+	cfg.excludeClaudeUserTier = res.ExcludeClaudeUserTier()
+	return cfg, nil
 }
 
 // foldOperatorReasoningEffort merges the OPERATOR-TIER `reasoning-effort:` YAML

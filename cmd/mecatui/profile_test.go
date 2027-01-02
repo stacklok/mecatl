@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stacklok/mecatl/cmd/mecatui/customization"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
 )
 
@@ -85,6 +86,13 @@ func TestProfileDefaultPaths(t *testing.T) {
 	if p.ResolveEnv().ConfigDir != "" {
 		t.Errorf("default ResolveEnv must not override ConfigDir")
 	}
+	wantProfile := customization.Profile{
+		Mode:      "default",
+		ConfigDir: filepath.FromSlash("/xdg/config/mecatl"),
+	}
+	if got := p.customizationProfile(); got != wantProfile {
+		t.Errorf("default customizationProfile = %#v, want %#v", got, wantProfile)
+	}
 }
 
 func TestProfileDefaultDegradedWithoutHome(t *testing.T) {
@@ -135,6 +143,16 @@ func TestProfileNamedPaths(t *testing.T) {
 	}
 	if got := xdgconfig.AppConfigDir(p.ResolveEnv()); got != filepath.FromSlash("/xdg/config/mecatl/profiles/work") {
 		t.Errorf("AppConfigDir(ResolveEnv) = %q", got)
+	}
+	wantProfile := customization.Profile{
+		Mode:      "named",
+		Name:      "work",
+		ConfigDir: filepath.FromSlash("/xdg/config/mecatl/profiles/work"),
+		StateDir:  filepath.FromSlash("/xdg/state/mecatl/profiles/work"),
+		DataDir:   filepath.FromSlash("/xdg/data/mecatl/profiles/work"),
+	}
+	if got := p.customizationProfile(); got != wantProfile {
+		t.Errorf("named customizationProfile = %#v, want %#v", got, wantProfile)
 	}
 }
 
@@ -381,6 +399,15 @@ func TestProfileCustomLayout(t *testing.T) {
 	}
 	if got, want := p.SelectorHint(), "--config-dir "+c+" --state-dir "+s+" --data-dir "+d; got != want {
 		t.Errorf("SelectorHint = %q, want %q", got, want)
+	}
+	wantProfile := customization.Profile{
+		Mode:      "custom",
+		ConfigDir: c,
+		StateDir:  s,
+		DataDir:   d,
+	}
+	if got := p.customizationProfile(); got != wantProfile {
+		t.Errorf("custom customizationProfile = %#v, want %#v", got, wantProfile)
 	}
 }
 
