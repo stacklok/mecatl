@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/gofrs/flock v0.13.2
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stacklok/mecatl/contracts/gen/go/mecatl/driver v0.1.1
@@ -12,8 +12,8 @@ require (
 	github.com/stacklok/mecatl/internal/adaptersupport v0.1.1
 	github.com/stacklok/toolhive-core/redisconn v0.0.65
 	go.uber.org/goleak v1.3.0
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/grpc v1.85.1
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 )
 

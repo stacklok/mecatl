@@ -3,15 +3,15 @@ module github.com/stacklok/mecatl/kernel
 go 1.27.3
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.21.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
 	github.com/gofrs/flock v0.13.2
-	github.com/jcalabro/atmos v0.9.1
-	github.com/openai/openai-go/v4 v4.8.0
+	github.com/jcalabro/atmos v0.9.4
+	github.com/openai/openai-go/v4 v4.17.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.uber.org/goleak v1.3.0
 	golang.org/x/tools v0.54.0
-	modernc.org/libc v1.83.1
+	modernc.org/libc v1.83.6
 	modernc.org/sqlite v1.64.0
 )
 
@@ -25,7 +25,7 @@ require (
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/coder/websocket v1.8.15 // indirect
+	github.com/coder/websocket v1.8.16 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
@@ -61,5 +61,5 @@ require (
 	google.golang.org/grpc v1.85.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 )
