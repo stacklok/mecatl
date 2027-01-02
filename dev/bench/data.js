@@ -552756,6 +552756,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798858171488,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2ec234babf74540e59ea6a12fd211ad39e66e392",
+          "message": "fix(kubernetes): return gRPC context status on expired provider RPCs (#3524)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-02T03:17:25Z",
+          "tree_id": "807f197ffe7bd30c80bd430ac5e4bc42c5da91ec",
+          "url": "https://github.com/stacklok/mecatl/commit/2ec234babf74540e59ea6a12fd211ad39e66e392"
+        },
+        "date": 1798860615173,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13198.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12910.5,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -718094,6 +718133,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798860608831,
+  "lastUpdate": 1798860615940,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
