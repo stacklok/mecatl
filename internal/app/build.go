@@ -1896,7 +1896,12 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		cfg.ProjectInstructionMaxBytes = 65536
 	}
 	cfg = foldOperatorCommitCoauthor(cfg)
-	cfg = foldOperatorImportClaudeUserConfig(cfg)
+	var importClaudeErr error
+	// Before registerHarnessCompatibility, whose bindings capture a copy of cfg.
+	cfg, importClaudeErr = foldOperatorImportClaudeUserConfig(cfg)
+	if importClaudeErr != nil {
+		return nil, importClaudeErr
+	}
 	cfg.childPermResolver = buildChildPermResolver(cfg)
 	var executionErr error
 	cfg, executionErr = ConfigureExecution(cfg)
@@ -9801,13 +9806,20 @@ func foldOperatorCommitCoauthor(cfg Config) Config {
 	return cfg
 }
 
-func foldOperatorImportClaudeUserConfig(cfg Config) Config {
+// foldOperatorImportClaudeUserConfig folds the operator import_claude_user_config
+// decision and fails closed when an operator settings file containing the key did
+// not parse. A configured harness_context ignores the key, so its own validation
+// (validateHarnessPolicy) reports any error instead.
+func foldOperatorImportClaudeUserConfig(cfg Config) (Config, error) {
 	res, ok := cfg.permResolver.(*permconfig.Resolver)
 	if !ok || res == nil {
-		return cfg
+		return cfg, nil
+	}
+	if err := res.OperatorImportClaudeUserConfigErr(); err != nil && res.OperatorHarnessContext() == nil && res.HarnessContextError() == nil {
+		return cfg, fmt.Errorf("invalid operator import_claude_user_config config: %w", err)
 	}
 	cfg.excludeClaudeUserTier = res.ExcludeClaudeUserTier()
-	return cfg
+	return cfg, nil
 }
 
 // foldOperatorReasoningEffort merges the OPERATOR-TIER `reasoning-effort:` YAML

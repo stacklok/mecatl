@@ -11,6 +11,16 @@ const modeSegmentTemplate = `{{if .Session.Mode}}<warning> · mode </warning><wa
 // Long profile names are elided to 20 cells so narrow headers stay bounded.
 const profileBadgeTemplate = `{{if and (eq .Profile.Mode "named") .Profile.Name}} [{{elide 20 .Profile.Name}}]{{else if eq .Profile.Mode "custom"}} [custom]{{end}}`
 
+// profileBadgeCompactTemplate is profileBadgeTemplate with the name elided to
+// 12 cells, for the shipped post-Minimal header fallback.
+const profileBadgeCompactTemplate = `{{if and (eq .Profile.Mode "named") .Profile.Name}} [{{elide 12 .Profile.Name}}]{{else if eq .Profile.Mode "custom"}} [custom]{{end}}`
+
+// defaultMinimalProfileFallbackTemplate is the last shipped header tier, used
+// only for non-default profiles when Minimal (with its 20-cell badge) does not
+// fit. It tops out at 22 cells, the same ceiling as the default-profile Minimal
+// header, and keeps both the product identity and the profile badge.
+const defaultMinimalProfileFallbackTemplate = "<header><primary>mecatui" + profileBadgeCompactTemplate + "</primary></header>"
+
 // defaultNarrowHeaderTemplates are intermediate shipped header fallbacks
 // between Compact and Minimal: the first sheds the permission-mode text (while
 // renderer-owned auto/yolo safety badges remain intact), and the second sheds

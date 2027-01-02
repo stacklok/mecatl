@@ -42,8 +42,8 @@ func newTemplateSource(templates TemplateSet, interval time.Duration) *statusLin
 
 func newTemplateSourceWithTicks(templates TemplateSet, ticks <-chan time.Time) *statusLineSource {
 	defaults := defaultTemplateSet()
-	header := compileVariants(templates.Header, defaults.Header, defaultNarrowHeaderTemplates)
-	footer := compileVariants(templates.Footer, defaults.Footer, nil)
+	header := compileVariants(templates.Header, defaults.Header, defaultNarrowHeaderTemplates, defaultMinimalProfileFallbackTemplate)
+	footer := compileVariants(templates.Footer, defaults.Footer, nil, "")
 	return newSource(ticks, func(ctx context.Context, input Input) Result {
 		return renderTemplates(ctx, header, footer, input)
 	})
@@ -52,13 +52,16 @@ func newTemplateSourceWithTicks(templates TemplateSet, ticks <-chan time.Time) *
 type templateVariants struct {
 	full, compact, minimal statusTemplate
 	narrow                 []statusTemplate
+	// postMinimal is the shipped non-default-profile fallback tried after
+	// minimal; it is zero when the operator supplied a custom Minimal.
+	postMinimal statusTemplate
 }
 type statusTemplate struct {
 	template *template.Template
 	fallback *template.Template
 }
 
-func compileVariants(given, defaults SurfaceTemplates, narrowFallbacks []string) templateVariants {
+func compileVariants(given, defaults SurfaceTemplates, narrowFallbacks []string, postMinimal string) templateVariants {
 	v := templateVariants{
 		full:    parseStatusTemplate("full", firstTemplate(given.Full, defaults.Full), defaults.Full),
 		compact: parseStatusTemplate("compact", firstTemplate(given.Compact, defaults.Compact), defaults.Compact),
@@ -69,6 +72,9 @@ func compileVariants(given, defaults SurfaceTemplates, narrowFallbacks []string)
 		for i, src := range narrowFallbacks {
 			v.narrow = append(v.narrow, parseStatusTemplate("narrow-"+strconv.Itoa(i), src, src))
 		}
+	}
+	if postMinimal != "" && given.Minimal == "" {
+		v.postMinimal = parseStatusTemplate("post-minimal", postMinimal, postMinimal)
 	}
 	return v
 }
@@ -130,6 +136,10 @@ func renderTemplates(ctx context.Context, header, footer templateVariants, input
 		headerCandidates = append(headerCandidates, narrow.render(ctx, projection).Header)
 	}
 	headerCandidates = append(headerCandidates, headerMinimal.Header)
+	hasProfileBadge := (input.Profile.Mode == "named" && input.Profile.Name != "") || input.Profile.Mode == "custom"
+	if header.postMinimal.fallback != nil && hasProfileBadge {
+		headerCandidates = append(headerCandidates, header.postMinimal.render(ctx, projection).Header)
+	}
 	footerFull, footerCompact, footerMinimal := footer.full.render(ctx, projection), footer.compact.render(ctx, projection), footer.minimal.render(ctx, projection)
 	return Result{
 		Header: selectTemplateSurface(input.Terminal.HeaderAvailCols, headerCandidates...),

@@ -147,7 +147,10 @@ func TestBuildImportClaudeUserConfigControlsAllFourUserSources(t *testing.T) {
 
 			// Check 3: rules via resolveRulesSeam using the folded resolver decision.
 			cfg.permResolver = buildPermResolver(cfg)
-			cfg = foldOperatorImportClaudeUserConfig(cfg)
+			cfg, err = foldOperatorImportClaudeUserConfig(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
 			rulesSrc := resolveRulesSeam(context.Background(), cfg)
 			if rulesSrc == nil {
 				t.Fatal("resolveRulesSeam returned nil")
@@ -181,6 +184,116 @@ func TestBuildImportClaudeUserConfigControlsAllFourUserSources(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestBuildImportClaudeUserConfigFailsClosedOnParseError proves a settings.yaml
+// that names import_claude_user_config but fails to parse aborts startup instead
+// of silently dropping or silently keeping ~/.claude/* user sources.
+func TestBuildImportClaudeUserConfigFailsClosedOnParseError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings string
+	}{
+		{"invalid bool type", "import_claude_user_config: \"false\"\n"},
+		{"unrelated schema error alongside true", "import_claude_user_config: true\nretention: \"bad\"\n"},
+		{"unrelated schema error alongside false", "import_claude_user_config: false\nposture: [invalid]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			profile := t.TempDir()
+			seedUserConfig(t, profile, "profile", tc.settings)
+
+			built, err := Build(context.Background(), Config{
+				Workspace:               realWS(t),
+				ConfigDir:               profile,
+				UserModelDir:            t.TempDir(),
+				Model:                   "mock",
+				UseMock:                 true,
+				PermissionsConventional: true,
+				ImportClaudePermissions: true,
+				SkillsConventional:      true,
+				AgentsConventional:      true,
+				Diagnostics:             slogdiagBuffer(t).diag,
+			})
+			if err == nil {
+				built.Close()
+				t.Fatal("Build succeeded, want fail-closed error")
+			}
+			if !strings.Contains(err.Error(), "import_claude_user_config") {
+				t.Fatalf("Build error = %v, want it to name import_claude_user_config", err)
+			}
+		})
+	}
+
+	t.Run("valid explicit harness_context ignores broken user-global import_claude_user_config", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		profile := t.TempDir()
+		seedUserConfig(t, profile, "profile", "import_claude_user_config: \"false\"\n")
+		cliPath := filepath.Join(t.TempDir(), "cli.yaml")
+		const validHarness = `
+harness_context:
+  enabled_sources: []
+  kinds:
+    instructions: {sources: [], mode: combine}
+    commands: {sources: [], mode: combine}
+    rules: {sources: [], mode: combine}
+    skills: {sources: [], mode: combine}
+    agent_defs: {sources: [], mode: combine}
+`
+		if err := os.WriteFile(cliPath, []byte(validHarness), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := slogdiagBuffer(t)
+		built, err := Build(context.Background(), Config{
+			Workspace:               realWS(t),
+			ConfigDir:               profile,
+			UserModelDir:            t.TempDir(),
+			Model:                   "mock",
+			UseMock:                 true,
+			PermissionsConventional: true,
+			PermissionConfigs:       []string{cliPath},
+			ImportClaudePermissions: true,
+			SkillsConventional:      true,
+			AgentsConventional:      true,
+			Diagnostics:             rec.diag,
+		})
+		if err != nil {
+			t.Fatalf("Build with valid explicit harness_context failed: %v", err)
+		}
+		defer built.Close()
+		warnLine := rec.lineContaining("import_claude_user_config: IGNORING import_claude_user_config because harness_context is configured")
+		if !strings.Contains(warnLine, "level=WARN") {
+			t.Fatalf("expected harness_context precedence level=WARN; matched=%q", warnLine)
+		}
+	})
+
+	t.Run("malformed harness_context alongside import_claude_user_config reports harness_context error", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		profile := t.TempDir()
+		seedUserConfig(t, profile, "profile", "import_claude_user_config: false\nharness_context: invalid\n")
+		built, err := Build(context.Background(), Config{
+			Workspace:               realWS(t),
+			ConfigDir:               profile,
+			UserModelDir:            t.TempDir(),
+			Model:                   "mock",
+			UseMock:                 true,
+			PermissionsConventional: true,
+			ImportClaudePermissions: true,
+			SkillsConventional:      true,
+			AgentsConventional:      true,
+			Diagnostics:             slogdiagBuffer(t).diag,
+		})
+		if err == nil {
+			built.Close()
+			t.Fatal("Build succeeded, want harness_context error")
+		}
+		if !strings.Contains(err.Error(), "harness_context") || strings.Contains(err.Error(), "import_claude_user_config") {
+			t.Fatalf("Build error = %v, want harness_context error (not import_claude_user_config)", err)
+		}
+	})
 }
 
 func TestBuildImportClaudeUserConfigIgnoredWithHarnessContext(t *testing.T) {
@@ -233,7 +346,10 @@ harness_context:
 	// stayed false because harness_context takes precedence and ignores
 	// import_claude_user_config.
 	cfg.permResolver = buildPermResolver(cfg)
-	cfg = foldOperatorImportClaudeUserConfig(cfg)
+	cfg, err = foldOperatorImportClaudeUserConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cfg.excludeClaudeUserTier {
 		t.Fatal("cfg.excludeClaudeUserTier = true when harness_context is set, want false")
 	}

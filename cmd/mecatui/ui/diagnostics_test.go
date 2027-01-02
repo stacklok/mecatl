@@ -398,6 +398,18 @@ func TestDiagnosticsReportsSafeProfileLabelWithoutPaths(t *testing.T) {
 			forbidSub: []string{"/etc/passwd", "passwd"},
 		},
 		{
+			name:     "underscore named value is valid",
+			profile:  customization.Profile{Mode: "named", Name: "my_work"},
+			wantLine: "profile: my_work",
+		},
+		{name: "uppercase named value rejected", profile: customization.Profile{Mode: "named", Name: "Work"}, wantLine: "profile: unavailable"},
+		{name: "dotted named value rejected", profile: customization.Profile{Mode: "named", Name: "my.work"}, wantLine: "profile: unavailable"},
+		{name: "plus named value rejected", profile: customization.Profile{Mode: "named", Name: "my+work"}, wantLine: "profile: unavailable"},
+		{name: "leading dash named value rejected", profile: customization.Profile{Mode: "named", Name: "-work"}, wantLine: "profile: unavailable"},
+		{name: "slash named value rejected", profile: customization.Profile{Mode: "named", Name: "a/b"}, wantLine: "profile: unavailable"},
+		{name: "64-char named value rejected", profile: customization.Profile{Mode: "named", Name: strings.Repeat("a", 64)}, wantLine: "profile: unavailable"},
+		{name: "63-char named value accepted", profile: customization.Profile{Mode: "named", Name: strings.Repeat("a", 63)}, wantLine: "profile: " + strings.Repeat("a", 63)},
+		{
 			name: "unknown mode sanitizes to unavailable",
 			profile: customization.Profile{
 				Mode: "bogus\nline",

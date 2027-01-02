@@ -183,6 +183,10 @@ type Resolver struct {
 	// ignored with a warning). CLI outranks user-global (first-present wins).
 	operatorImportClaudeUserConfig    bool
 	operatorImportClaudeUserConfigSet bool
+	// operatorImportClaudeUserConfigErr records an operator settings file that
+	// contains import_claude_user_config but failed to parse, so the composition
+	// root can fail closed instead of guessing the operator's intent.
+	operatorImportClaudeUserConfigErr error
 
 	// operatorModels is the first operator-tier models: block from user-global or
 	// CLI settings. Project-tier models: blocks are ignored regardless of trust.
@@ -506,12 +510,21 @@ func (r *Resolver) OperatorImportClaudeUserConfig() (value, present bool) {
 	return r.operatorImportClaudeUserConfig, r.operatorImportClaudeUserConfigSet
 }
 
+// OperatorImportClaudeUserConfigErr reports an operator settings file that
+// contains import_claude_user_config but could not be parsed. nil-safe.
+func (r *Resolver) OperatorImportClaudeUserConfigErr() error {
+	if r == nil {
+		return nil
+	}
+	return r.operatorImportClaudeUserConfigErr
+}
+
 func (r *Resolver) harnessContextConfigured() bool {
 	return r.operatorHarnessContext != nil || r.operatorHarnessContextErr != nil
 }
 
 func (r *Resolver) warnIgnoredImportClaudeUserConfig() {
-	if r.operatorImportClaudeUserConfigSet && r.harnessContextConfigured() {
+	if (r.operatorImportClaudeUserConfigSet || r.operatorImportClaudeUserConfigErr != nil) && r.harnessContextConfigured() {
 		r.diag.Log(context.Background(), port.LevelWarn,
 			"import_claude_user_config: IGNORING import_claude_user_config because harness_context is configured")
 	}
@@ -521,7 +534,10 @@ func (r *Resolver) warnIgnoredImportClaudeUserConfig() {
 // user-tier ~/.claude/* sources (~/.claude/settings.json, ~/.claude/skills,
 // ~/.claude/agents, ~/.claude/rules) are excluded. It returns true only when
 // harness_context is absent and operator-tier import_claude_user_config is
-// explicitly false (or failed to parse in an operator settings file). nil-safe.
+// explicitly false. A parse error in an operator settings file containing the
+// key does NOT exclude the tier (a standalone Resolver never silently drops
+// ~/.claude/settings.json deny/ask rules); callers such as app.Build check
+// OperatorImportClaudeUserConfigErr to fail closed at startup. nil-safe.
 func (r *Resolver) ExcludeClaudeUserTier() bool {
 	if r == nil || r.harnessContextConfigured() {
 		return false
@@ -949,9 +965,8 @@ func (r *Resolver) captureOperatorParseError(data []byte, err error) {
 	if hasTopLevelKey(data, "temporary_storage") && r.operatorTemporaryStorageErr == nil {
 		r.operatorTemporaryStorageErr = err
 	}
-	if hasTopLevelKey(data, "import_claude_user_config") && !r.operatorImportClaudeUserConfigSet {
-		r.operatorImportClaudeUserConfig = false
-		r.operatorImportClaudeUserConfigSet = true
+	if hasTopLevelKey(data, "import_claude_user_config") && r.operatorImportClaudeUserConfigErr == nil {
+		r.operatorImportClaudeUserConfigErr = err
 	}
 }
 

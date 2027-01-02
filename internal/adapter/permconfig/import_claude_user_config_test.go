@@ -182,20 +182,35 @@ func TestImportClaudeUserConfigCLIPrecedence(t *testing.T) {
 	})
 }
 
-func TestImportClaudeUserConfigMalformedOperatorYAMLRemainsClosed(t *testing.T) {
+// A parse error in an operator file naming import_claude_user_config is recorded
+// for app.Build to fail closed on; a standalone Resolver must neither drop nor
+// guess: ~/.claude/settings.json deny rules stay active.
+func TestImportClaudeUserConfigMalformedOperatorYAMLRecordsError(t *testing.T) {
 	const userClaudeJSON = `{"permissions":{"deny":["Bash(rm -rf /user-claude)"]}}`
 
 	for _, tc := range []struct {
-		name string
-		yaml string
+		name    string
+		yaml    string
+		wantErr bool
 	}{
 		{
-			name: "invalid bool type on import_claude_user_config",
-			yaml: "import_claude_user_config: \"no\"\n",
+			name:    "invalid bool type on import_claude_user_config",
+			yaml:    "import_claude_user_config: \"false\"\n",
+			wantErr: true,
 		},
 		{
-			name: "unrelated schema error alongside import_claude_user_config: false",
-			yaml: "import_claude_user_config: false\npermissions:\n  unknown_key: []\n",
+			name:    "unrelated type error alongside import_claude_user_config: true",
+			yaml:    "import_claude_user_config: true\nposture: [invalid]\n",
+			wantErr: true,
+		},
+		{
+			name:    "unrelated schema error alongside import_claude_user_config: true",
+			yaml:    "import_claude_user_config: true\nretention: \"bad\"\n",
+			wantErr: true,
+		},
+		{
+			name: "valid operator YAML has no error",
+			yaml: "import_claude_user_config: true\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,14 +221,19 @@ func TestImportClaudeUserConfigMalformedOperatorYAMLRemainsClosed(t *testing.T) 
 				"/home/u/.claude/settings.json": userClaudeJSON,
 			})
 			r := newWithEnv(Options{Conventional: true, ImportClaude: true, Diagnostics: diag}, env)
-			if !r.ExcludeClaudeUserTier() {
-				t.Fatal("ExcludeClaudeUserTier() failed open on malformed operator YAML containing import_claude_user_config")
-			}
 			rules := r.Resolve(context.Background(), nil)
-			if hasRule(rules, governance.ScopeUser, governance.Deny, "Shell", "rm -rf /user-claude") {
-				t.Fatalf("user ~/.claude/settings.json leaked on malformed operator YAML: %+v", rules)
+			if got := r.OperatorImportClaudeUserConfigErr() != nil; got != tc.wantErr {
+				t.Fatalf("OperatorImportClaudeUserConfigErr() != nil = %v, want %v", got, tc.wantErr)
 			}
-			assertWarnLine(t, buf.String(), "permission config: user YAML invalid")
+			if r.ExcludeClaudeUserTier() {
+				t.Fatal("ExcludeClaudeUserTier() = true; a parse error must not silently drop ~/.claude/settings.json rules")
+			}
+			if !hasRule(rules, governance.ScopeUser, governance.Deny, "Shell", "rm -rf /user-claude") {
+				t.Fatalf("user ~/.claude/settings.json deny rule dropped: %+v", rules)
+			}
+			if tc.wantErr {
+				assertWarnLine(t, buf.String(), "permission config: user YAML invalid")
+			}
 		})
 	}
 }

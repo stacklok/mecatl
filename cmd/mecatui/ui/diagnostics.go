@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"path"
+	"regexp"
 	"runtime"
 	"strings"
 	"unicode"
@@ -192,6 +193,10 @@ func diagnosticEffort(applied, requested string) string {
 	return modeldisplay.EffortLabel(app, req)
 }
 
+// diagnosticProfileNamePattern mirrors profileNamePattern in cmd/mecatui
+// (package main, which ui cannot import).
+var diagnosticProfileNamePattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
+
 // diagnosticProfile returns the safe profile label for /diagnostics: "default",
 // the validated profile name, or "custom". Raw local filesystem paths are never
 // included because /diagnostics submits its report to the LLM and remote server.
@@ -200,11 +205,11 @@ func (m Model) diagnosticProfile() string {
 	case "", "default":
 		return "default"
 	case "named":
-		tok := diagnosticToken(m.deps.Profile.Name)
-		if strings.ContainsRune(tok, '/') {
+		name := strings.TrimSpace(m.deps.Profile.Name)
+		if !diagnosticProfileNamePattern.MatchString(name) {
 			return unavailableText
 		}
-		return tok
+		return name
 	case "custom":
 		return "custom"
 	default:

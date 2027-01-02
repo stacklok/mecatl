@@ -385,6 +385,83 @@ func TestCustomFullOnlyRetainsShippedNarrowFallbacks(t *testing.T) {
 	}
 }
 
+func renderHeaderWith(t *testing.T, given SurfaceTemplates, input Input) Surface {
+	t.Helper()
+	defaults := defaultTemplateSet()
+	header := compileVariants(given, defaults.Header, defaultNarrowHeaderTemplates, defaultMinimalProfileFallbackTemplate)
+	footer := compileVariants(SurfaceTemplates{}, defaults.Footer, nil, "")
+	return renderTemplates(context.Background(), header, footer, input).Header
+}
+
+func TestNonDefaultProfileHeaderFallsBackPastMinimal(t *testing.T) {
+	const longName = "very-long-production-profile-name-exceeding-twenty-characters-1"
+	session := Session{Title: "Work item", Handle: "sess-1"}
+	for _, tc := range []struct {
+		name    string
+		profile Profile
+		session Session
+		width   int
+		want    string
+	}{
+		{name: "long name 22", profile: Profile{Mode: "named", Name: longName}, session: session, width: 22, want: "mecatui [very-long-p…]"},
+		{name: "long name 30", profile: Profile{Mode: "named", Name: longName}, session: session, width: 30, want: "mecatui [very-long-p…]"},
+		{name: "minimal wins over postMinimal when it fits", profile: Profile{Mode: "named", Name: longName}, session: Session{Title: "Long session title exceeding compact limit", Handle: "sess-1"}, width: 45, want: "mecatui [very-long-productio…] · Long sessio…"},
+		{name: "custom 22", profile: Profile{Mode: "custom"}, session: session, width: 22, want: "mecatui [custom]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := statusSurfaceText(renderHeaderWith(t, SurfaceTemplates{}, Input{Profile: tc.profile, Session: tc.session, Terminal: Terminal{HeaderAvailCols: tc.width}}))
+			if got != tc.want {
+				t.Fatalf("header = %q, want %q", got, tc.want)
+			}
+			if w := ansi.StringWidth(got); w > tc.width {
+				t.Fatalf("header width = %d, want <= %d: %q", w, tc.width, got)
+			}
+		})
+	}
+
+	// The real source publishes the fallback too.
+	source := NewDefaultSource(0)
+	t.Cleanup(func() { _ = source.Close(context.Background()) })
+	source.Submit(Input{Profile: Profile{Mode: "named", Name: longName}, Session: session, Terminal: Terminal{HeaderAvailCols: 22}})
+	waitStatusChange(t, source)
+	if got, want := statusSurfaceText(source.Latest().Header), "mecatui [very-long-p…]"; got != want {
+		t.Fatalf("published header = %q, want %q", got, want)
+	}
+
+	// Below the fallback's own width nothing is published.
+	if s := renderHeaderWith(t, SurfaceTemplates{}, Input{Profile: Profile{Mode: "named", Name: longName}, Session: session, Terminal: Terminal{HeaderAvailCols: 21}}); s.Present {
+		t.Fatalf("width 21 header = %q, want none", statusSurfaceText(s))
+	}
+}
+
+func TestDefaultProfileHeaderUnchangedByProfileFallback(t *testing.T) {
+	session := Session{Title: "Work item", Handle: "sess-1"}
+	for _, width := range []int{10, 18, 19, 21, 22, 30, 44} {
+		zero := renderHeaderWith(t, SurfaceTemplates{}, Input{Session: session, Terminal: Terminal{HeaderAvailCols: width}})
+		def := renderHeaderWith(t, SurfaceTemplates{}, Input{Profile: Profile{Mode: "default", ConfigDir: "/cfg"}, Session: session, Terminal: Terminal{HeaderAvailCols: width}})
+		if zero.Present != def.Present || statusSurfaceText(zero) != statusSurfaceText(def) {
+			t.Fatalf("width %d: default %q (present=%v) != zero %q (present=%v)", width, statusSurfaceText(def), def.Present, statusSurfaceText(zero), zero.Present)
+		}
+		if strings.Contains(statusSurfaceText(def), "[") {
+			t.Fatalf("width %d: default header has badge: %q", width, statusSurfaceText(def))
+		}
+	}
+	// Base Minimal ("mecatui · Work item") needs 19 cells; below that the default header is absent.
+	if s := renderHeaderWith(t, SurfaceTemplates{}, Input{Session: session, Terminal: Terminal{HeaderAvailCols: 18}}); s.Present {
+		t.Fatalf("width 18 default header = %q, want none", statusSurfaceText(s))
+	}
+}
+
+func TestCustomMinimalSuppressesShippedProfileFallback(t *testing.T) {
+	custom := SurfaceTemplates{Minimal: `<header><text>custom-minimal-wider-than-22-cells</text></header>`}
+	for _, profile := range []Profile{{Mode: "named", Name: "work"}, {Mode: "custom"}} {
+		s := renderHeaderWith(t, custom, Input{Profile: profile, Session: Session{Title: "Work item"}, Terminal: Terminal{HeaderAvailCols: 22}})
+		if s.Present {
+			t.Fatalf("profile %q header = %q, want none (custom Minimal must suppress shipped fallback)", profile.Mode, statusSurfaceText(s))
+		}
+	}
+}
+
 func TestEffortLabelAvailableToTitleRenderer(t *testing.T) {
 	renderer, err := NewTitleRenderer(`{{.Model.ProviderLabel}} ({{effortLabel .Session}})`)
 	if err != nil {
