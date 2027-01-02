@@ -432,3 +432,385 @@ func TestGrepRelaxedReadsStayConfined(t *testing.T) {
 		}
 	}
 }
+
+// grepFakeClock is a deterministic grepLimits.now. Every call advances time by
+// step; the call numbered jumpAt (1-based, the search's start is call 1)
+// additionally advances it by jump. Call numbers are pinned by the comments in
+// each test, so a reordered checkpoint shows up as a failing test.
+type grepFakeClock struct {
+	t      time.Time
+	calls  int
+	step   time.Duration
+	jumpAt int
+	jump   time.Duration
+}
+
+func (c *grepFakeClock) now() time.Time {
+	c.calls++
+	c.t = c.t.Add(c.step)
+	if c.calls == c.jumpAt {
+		c.t = c.t.Add(c.jump)
+	}
+	return c.t
+}
+
+func (c *grepFakeClock) limits(mod func(*grepLimits)) grepLimits {
+	return grepTestLimits(func(l *grepLimits) {
+		l.now = c.now
+		if mod != nil {
+			mod(l)
+		}
+	})
+}
+
+func TestFormatGrepDuration(t *testing.T) {
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{30 * time.Second, "30s"},
+		{time.Second, "1s"},
+		{24100 * time.Millisecond, "24.1s"},
+		{1500 * time.Millisecond, "1.5s"},
+		{450 * time.Millisecond, "450ms"},
+		{time.Millisecond, "1ms"},
+		{999 * time.Microsecond, "999µs"},
+		{0, "0s"},
+	} {
+		if got := formatGrepDuration(tc.d); got != tc.want {
+			t.Errorf("formatGrepDuration(%v) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
+}
+
+func TestGrepDurationBudgetErrors(t *testing.T) {
+	// A one-second step per clock call means directory elapsed time equals the
+	// number of checkpoints attributed to it. Unscoped, each single-line file
+	// costs a visit, a scan entry, a post-sniff check, and the EOF record.
+	files := map[string][]byte{
+		"adeep/a/b/c/d/e/f.txt": []byte("hit\n"),
+		"other/one.txt":         []byte("hit\n"),
+	}
+	for i := range 6 {
+		files[fmt.Sprintf("sdk/ts/node_modules/pkg/f%d.txt", i)] = []byte("hit\n")
+	}
+	tests := []struct {
+		name        string
+		glob        string
+		limits      func(*grepLimits)
+		wantSummary string
+		wantTop     string
+		wantMatches int
+	}{
+		{
+			name:        "unscoped ranks directories with depth-4 and dominant-child rollup",
+			limits:      func(l *grepLimits) { l.duration = 30 * time.Second },
+			wantSummary: "30s",
+			wantTop:     "sdk/ts/node_modules/pkg/ (10s), adeep/a/b/c/ (6s), ./ (4s), other/ (4s)",
+			wantMatches: 4,
+		},
+		{
+			name:        "glob",
+			glob:        "**/*.txt",
+			limits:      func(l *grepLimits) { l.duration = 20 * time.Second },
+			wantSummary: "20s",
+			wantTop:     "adeep/a/b/c/ (9s), other/ (3s), ./ (2s)",
+			wantMatches: 1,
+		},
+		{
+			name:        "bucket cap folds into other",
+			limits:      func(l *grepLimits) { l.duration = 20 * time.Second; l.dirBuckets = 2 },
+			wantSummary: "20s",
+			wantTop:     "(other) (15s), ./ (4s), adeep/ (1s)",
+			wantMatches: 2,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, root := newGrepWorkspace(t, files)
+			clock := &grepFakeClock{t: time.Unix(1_000_000, 0), step: time.Second}
+			got, err := ws.grepWithLimits(context.Background(), "hit", tc.glob, clock.limits(tc.limits))
+			if !errors.Is(err, tool.ErrGrepBudgetExceeded) {
+				t.Fatalf("error = %v, want ErrGrepBudgetExceeded", err)
+			}
+			want := fmt.Sprintf("grep search exceeds the workspace safety budget (%s); top directories: %s; narrow the path (for example, internal/**/*.go)", tc.wantSummary, tc.wantTop)
+			if err.Error() != want {
+				t.Fatalf("error =\n  %s\nwant\n  %s", err, want)
+			}
+			if strings.Contains(err.Error(), root) || strings.Contains(err.Error(), filepath.Dir(root)) {
+				t.Fatalf("error leaks the host root: %s", err)
+			}
+			if len(got) != tc.wantMatches {
+				t.Fatalf("partial matches = %d, want %d", len(got), tc.wantMatches)
+			}
+		})
+	}
+}
+
+func TestGrepDurationBudgetMidFile(t *testing.T) {
+	data := padTo([]byte("needle one\n"), 30<<10)
+	data = append(data, "needle two\n"...)
+	data = padTo(data, 200<<10)
+	data = append(data, "needle three\n"...)
+	ws, _ := newGrepWorkspace(t, map[string][]byte{"big/file.txt": data})
+
+	// Unscoped clock calls: 1 start, 2 visit ".", 3 visit "big", 4 visit the
+	// file, 5 scan entry, 6 after the sniff read. streamChunks then checks at the
+	// top of each read (7, 9, ...) and after each read before feeding (8, 10, ...).
+	// "needle two" sits in the first chunk, past the 8 KiB prefix.
+	for _, tc := range []struct {
+		name   string
+		jumpAt int
+		want   []string
+	}{
+		{"before the second read", 9, []string{"needle one", "needle two"}},
+		{"after the first read, before feeding it", 8, []string{"needle one"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: tc.jumpAt, jump: time.Minute}
+			got, err := ws.grepWithLimits(context.Background(), "needle", "", clock.limits(nil))
+			if !errors.Is(err, tool.ErrGrepBudgetExceeded) || !strings.Contains(err.Error(), "(30s); top directories: big/ (60s)") {
+				t.Fatalf("error = %v, want duration budget naming big/", err)
+			}
+			var texts []string
+			for _, m := range got {
+				texts = append(texts, m.Text)
+			}
+			if !reflect.DeepEqual(texts, tc.want) {
+				t.Fatalf("partial matches = %v, want %v", texts, tc.want)
+			}
+		})
+	}
+}
+
+func TestGrepDurationBudgetInsideOneChunk(t *testing.T) {
+	var data []byte
+	data = append(data, bytes.Repeat([]byte("miss\n"), 254)...)
+	data = append(data, "hit 255\nhit 256\nhit 257\n"...)
+	data = append(data, bytes.Repeat([]byte("miss\n"), 300)...)
+	ws, _ := newGrepWorkspace(t, map[string][]byte{"lines.txt": data})
+	// Calls: 1 start, 2 visit ".", 3 visit the file, 4 scan entry, 5 after the
+	// sniff read; 6 is the line-256 check inside the prefix (EOF fast path).
+	// "(?i)hit" has no literal prefix, so every line reaches match.
+	clock := &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 6, jump: time.Minute}
+	got, err := ws.grepWithLimits(context.Background(), "(?i)hit", "", clock.limits(nil))
+	wantErr := "grep search exceeds the workspace safety budget (30s); top directories: ./ (60s); narrow the path (for example, internal/**/*.go)"
+	if !errors.Is(err, tool.ErrGrepBudgetExceeded) || err.Error() != wantErr {
+		t.Fatalf("error = %v, want %q", err, wantErr)
+	}
+	want := []tool.GrepMatch{{Path: "lines.txt", Line: 255, Text: "hit 255"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("partial matches = %#v, want %#v", got, want)
+	}
+}
+
+func TestGrepDurationBudgetBoundsSlowBinarySniff(t *testing.T) {
+	ws, _ := newGrepWorkspace(t, map[string][]byte{"bins/x.bin": []byte("hit\x00")})
+	// Calls: 1 start, 2 visit ".", 3 visit "bins", 4 visit the file, 5 scan
+	// entry, 6 after the sniff read. The binary is skipped uncharged (files and
+	// bytes budgets of 1 never trip), so only the clock can stop the search.
+	clock := &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 6, jump: 45 * time.Second}
+	got, err := ws.grepWithLimits(context.Background(), "hit", "", clock.limits(func(l *grepLimits) { l.files = 1; l.bytes = 1 }))
+	want := "grep search exceeds the workspace safety budget (30s); top directories: bins/ (45s); narrow the path (for example, internal/**/*.go)"
+	if !errors.Is(err, tool.ErrGrepBudgetExceeded) || err.Error() != want || len(got) != 0 {
+		t.Fatalf("grep = %#v, %v; want no matches and %q", got, err, want)
+	}
+}
+
+func TestGrepDurationBudgetLateNULDiscardsAndStops(t *testing.T) {
+	late := padTo([]byte("needle early\n"), 20<<10)
+	late = append(late, "needle\x00late\n"...)
+	lateData := padTo(late, 100<<10)
+	// Test both when more files remain and when the late-NUL file is last, so
+	// stopping directly on the late-NUL read is pinned rather than delegated to
+	// a later walk checkpoint.
+	for _, tc := range []struct {
+		name  string
+		files map[string][]byte
+	}{
+		{
+			name: "with following file",
+			files: map[string][]byte{
+				"a-before.txt": []byte("needle before\n"),
+				"b-late.txt":   lateData,
+				"c-after.txt":  []byte("needle after\n"),
+			},
+		},
+		{
+			name: "as final file",
+			files: map[string][]byte{
+				"a-before.txt": []byte("needle before\n"),
+				"b-late.txt":   lateData,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, _ := newGrepWorkspace(t, tc.files)
+			// Calls: 1 start, 2 visit ".", 3-6 a-before.txt (visit, scan entry,
+			// sniff, EOF record), 7 visit b-late.txt, 8 scan entry, 9 sniff, 10
+			// top of the read loop, 11 after the NUL chunk is read.
+			clock := &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 11, jump: time.Minute}
+			got, err := ws.grepWithLimits(context.Background(), "needle", "", clock.limits(nil))
+			if !errors.Is(err, tool.ErrGrepBudgetExceeded) {
+				t.Fatalf("error = %v, want ErrGrepBudgetExceeded", err)
+			}
+			if want := []tool.GrepMatch{{Path: "a-before.txt", Line: 1, Text: "needle before"}}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("partial matches = %#v, want %#v", got, want)
+			}
+		})
+	}
+}
+
+func TestGrepDurationCrossedAfterFinalEOFIsComplete(t *testing.T) {
+	// Small-file (scan EOF) path:
+	// Calls: 1 start, 2 visit ".", 3 visit a.txt, 4 scan entry, 5 after the
+	// sniff read, 6 the EOF record that crosses the budget.
+	t.Run("small file", func(t *testing.T) {
+		files := map[string][]byte{"a.txt": []byte("hit\n")}
+		ws, _ := newGrepWorkspace(t, files)
+		clock := &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 6, jump: time.Minute}
+		got, err := ws.grepWithLimits(context.Background(), "(?i)hit", "", clock.limits(nil))
+		if err != nil || len(got) != 1 || clock.calls != 6 {
+			t.Fatalf("grep = %#v, %v (%d calls); want 1 match, nil error, 6 calls", got, err, clock.calls)
+		}
+
+		// The same overrun is reported by the next entry when more work remains.
+		files["b.txt"] = []byte("hit\n")
+		ws, _ = newGrepWorkspace(t, files)
+		clock = &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 6, jump: time.Minute}
+		got, err = ws.grepWithLimits(context.Background(), "(?i)hit", "", clock.limits(nil))
+		if !errors.Is(err, tool.ErrGrepBudgetExceeded) || len(got) != 1 {
+			t.Fatalf("grep = %#v, %v; want a.txt's match and ErrGrepBudgetExceeded", got, err)
+		}
+	})
+
+	// Multi-chunk (streamChunks EOF) path: 9 KiB file with 1 KiB lines (< 256
+	// lines, > 8 KiB sniff). Calls: 1 start, 2 visit ".", 3 visit "big", 4 visit
+	// big/a.txt, 5 scan entry, 6 after sniff, 7 streamChunks iter 1 top, 8 post-
+	// read (1 KiB), 9 streamChunks iter 2 top (reads 0, io.EOF), 10 EOF record.
+	t.Run("streaming file", func(t *testing.T) {
+		line := strings.Repeat("f", 1023) + "\n"
+		bigData := append([]byte("hit\n"), bytes.Repeat([]byte(line), 9)...)
+		files := map[string][]byte{"big/a.txt": bigData}
+		ws, _ := newGrepWorkspace(t, files)
+		clock := &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 10, jump: time.Minute}
+		got, err := ws.grepWithLimits(context.Background(), "(?i)hit", "", clock.limits(nil))
+		if err != nil || len(got) != 1 || clock.calls != 10 {
+			t.Fatalf("grep = %#v, %v (%d calls); want 1 match, nil error, 10 calls", got, err, clock.calls)
+		}
+
+		files["z/b.txt"] = []byte("hit\n")
+		ws, _ = newGrepWorkspace(t, files)
+		clock = &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 10, jump: time.Minute}
+		got, err = ws.grepWithLimits(context.Background(), "(?i)hit", "", clock.limits(nil))
+		wantErr := "grep search exceeds the workspace safety budget (30s); top directories: big/ (60s); narrow the path (for example, internal/**/*.go)"
+		if !errors.Is(err, tool.ErrGrepBudgetExceeded) || err.Error() != wantErr || len(got) != 1 {
+			t.Fatalf("grep = %#v, %v; want 1 match and %q", got, err, wantErr)
+		}
+	})
+}
+
+func TestGrepContextWinsOverDurationBudget(t *testing.T) {
+	ws, _ := newGrepWorkspace(t, map[string][]byte{"a.txt": []byte("hit\n")})
+	newClock := func() *grepFakeClock {
+		// Time is already past the budget at the first walk checkpoint (call 2).
+		return &grepFakeClock{t: time.Unix(1_000_000, 0), jumpAt: 2, jump: time.Hour}
+	}
+
+	// Err reports cancellation at the first checkDuration, which also sees the
+	// budget exhausted: the context error must win.
+	ctx := &grepCountingCancelContext{Context: context.Background(), cancelAt: 2}
+	got, err := ws.grepWithLimits(ctx, "hit", "", newClock().limits(nil))
+	if !errors.Is(err, context.Canceled) || got != nil {
+		t.Fatalf("unscoped = %#v, %v; want nil, context.Canceled", got, err)
+	}
+
+	// Mid-scan after collecting partial matches: cancel right before the
+	// post-read streamChunks checkpoint while the clock is past maxDuration.
+	// Context cancellation must win and discard partial matches from a.txt and
+	// b.txt's prefix.
+	line := strings.Repeat("f", 1023) + "\n"
+	streamWS, _ := newGrepWorkspace(t, map[string][]byte{
+		"a.txt": []byte("hit\n"),
+		"b.txt": append([]byte("hit\n"), bytes.Repeat([]byte(line), 9)...),
+	})
+	midCtx, midCancel := context.WithCancel(context.Background())
+	midCalls := 0
+	midClock := func() time.Time {
+		midCalls++
+		switch midCalls {
+		case 10: // streamChunks top of loop on b.txt, after a.txt and b.txt prefix matched
+			midCancel()
+			return time.Unix(1_000_000, 0)
+		case 11: // would fire at the post-read checkDuration if duration ran before ctx.Err
+			return time.Unix(1_000_000, 0).Add(time.Hour)
+		default:
+			return time.Unix(1_000_000, 0)
+		}
+	}
+	got, err = streamWS.grepWithLimits(midCtx, "(?i)hit", "", grepTestLimits(func(l *grepLimits) { l.now = midClock }))
+	if !errors.Is(err, context.Canceled) || errors.Is(err, tool.ErrGrepBudgetExceeded) || got != nil {
+		t.Fatalf("mid-scan cancel = %#v, %v; want nil, context.Canceled", got, err)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	deadline, cancelDeadline := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelDeadline()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"canceled", canceled, context.Canceled},
+		{"deadline", deadline, context.DeadlineExceeded},
+	} {
+		for _, glob := range []string{"", "*.txt"} {
+			got, err := ws.grepWithLimits(tc.ctx, "hit", glob, newClock().limits(nil))
+			if !errors.Is(err, tc.want) || errors.Is(err, tool.ErrGrepBudgetExceeded) || got != nil {
+				t.Fatalf("%s glob %q = %#v, %v; want nil, %v", tc.name, glob, got, err, tc.want)
+			}
+		}
+	}
+}
+
+func TestGrepDurationDisabled(t *testing.T) {
+	if defaultGrepLimits.duration != maxGrepDuration || defaultGrepLimits.now != nil {
+		t.Fatalf("defaultGrepLimits = (%v, %v), want (%v, nil)", defaultGrepLimits.duration, defaultGrepLimits.now != nil, maxGrepDuration)
+	}
+	ws, _ := newGrepWorkspace(t, map[string][]byte{"a.txt": []byte("hit\n")})
+	clock := &grepFakeClock{t: time.Unix(1_000_000, 0), step: time.Hour}
+	got, err := ws.grepWithLimits(context.Background(), "hit", "", clock.limits(func(l *grepLimits) { l.duration = 0 }))
+	if err != nil || len(got) != 1 || clock.calls != 0 {
+		t.Fatalf("grep = %#v, %v with %d clock calls; want one match, no error, no clock reads", got, err, clock.calls)
+	}
+}
+
+func TestGrepDurationIgnoresBackwardClock(t *testing.T) {
+	base := time.Unix(1_000_000, 0)
+	offsets := []time.Duration{0, 5 * time.Second, 2 * time.Second, 8 * time.Second, time.Second}
+	i := 0
+	s := grepSearch{ctx: context.Background(), maxDuration: 30 * time.Second, now: func() time.Time {
+		off := offsets[min(i, len(offsets)-1)]
+		i++
+		return base.Add(off)
+	}}
+	s.start = s.now()
+	s.lastCheck = s.start
+	for _, want := range []time.Duration{5 * time.Second, 5 * time.Second, 8 * time.Second, 8 * time.Second} {
+		if got := s.recordDuration("d"); got != want {
+			t.Fatalf("recordDuration = %v, want %v", got, want)
+		}
+	}
+	if got := s.dirs["d"].elapsed; got != 8*time.Second {
+		t.Fatalf("elapsed = %v, want 8s", got)
+	}
+
+	// End to end, a clock that steps backward never trips the budget or panics.
+	ws, _ := newGrepWorkspace(t, map[string][]byte{"a.txt": []byte("hit\n"), "b.txt": []byte("hit\n")})
+	clock := &grepFakeClock{t: base, step: -time.Second}
+	got, err := ws.grepWithLimits(context.Background(), "(?i)hit", "", clock.limits(nil))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("grep = %#v, %v; want two matches and no error", got, err)
+	}
+}

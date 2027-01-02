@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stacklok/mecatl/engine/tool"
@@ -21,11 +22,15 @@ import (
 
 // Grep safety budgets. Text files and bytes count only files that pass the
 // binary sniff; visited entries count every directory entry the walk touches,
-// so floods of empty directories, symlinks, or binaries still terminate.
+// so floods of empty directories, symlinks, or binaries still terminate. The
+// wall-clock budget bounds slow regexes and slow reads that no count captures;
+// it is checked at walk, file, chunk, and periodic line-match checkpoints, and
+// caller cancellation or deadlines always take precedence.
 const (
 	maxGrepFiles          = 50_000
 	maxGrepBytes          = 512 << 20 // 512 MiB
 	maxGrepVisitedEntries = 200_000
+	maxGrepDuration       = 30 * time.Second
 	maxGrepLineBytes      = 1 << 20 // longer lines are skipped, not matched
 	maxGrepDirBuckets     = 4096    // distinct breakdown keys before folding into grepOtherBucket
 	// Keep aligned with engine/adapter/fstools/grep.go (maxGrepLineOutputBytes /
@@ -35,6 +40,7 @@ const (
 
 	grepSniffBytes          = 8 << 10
 	grepChunkBytes          = 64 << 10
+	grepDurationCheckLines  = 256 // lineNo cadence for wall-clock checks in match()
 	grepBreakdownDepth      = 4
 	grepBreakdownTop        = 5
 	grepLineTruncatedMarker = "... [line truncated]"
@@ -53,6 +59,8 @@ type grepLimits struct {
 	visitedEntries int
 	lineBytes      int
 	dirBuckets     int
+	duration       time.Duration    // <= 0 disables the wall-clock budget
+	now            func() time.Time // nil uses time.Now
 }
 
 var defaultGrepLimits = grepLimits{
@@ -61,14 +69,17 @@ var defaultGrepLimits = grepLimits{
 	visitedEntries: maxGrepVisitedEntries,
 	lineBytes:      maxGrepLineBytes,
 	dirBuckets:     maxGrepDirBuckets,
+	duration:       maxGrepDuration,
 }
 
 // Grep returns the matches of a regular expression across files selected by an
 // optional path glob (relative to root), within aggregate safety budgets (see
-// tool.ErrGrepBudgetExceeded). An unscoped search skips .git directories.
-// Binary-looking files (a NUL byte anywhere) are skipped, lines longer than
-// 1 MiB are not matched, and match text is capped at 1 KiB. The search never
-// leaves the workspace root.
+// tool.ErrGrepBudgetExceeded), including a wall-clock budget. An unscoped
+// search skips .git directories. Binary-looking files are skipped: a NUL in the
+// first 8 KiB skips the file, and a NUL in any later scanned chunk discards that
+// file's matches. Lines longer than 1 MiB are not matched, and match text is
+// capped at 1 KiB. Caller cancellation or deadline returns (nil, ctx.Err()).
+// The search never leaves the workspace root.
 func (w *Workspace) Grep(ctx context.Context, pattern, pathGlob string) ([]tool.GrepMatch, error) {
 	return w.grepWithLimits(ctx, pattern, pathGlob, defaultGrepLimits)
 }
@@ -92,6 +103,15 @@ func (w *Workspace) grepWithLimits(ctx context.Context, pattern, pathGlob string
 		maxVisitedEntries: limits.visitedEntries,
 		maxLineBytes:      limits.lineBytes,
 		maxDirBuckets:     limits.dirBuckets,
+		maxDuration:       limits.duration,
+		now:               limits.now,
+	}
+	if search.now == nil {
+		search.now = time.Now
+	}
+	if search.maxDuration > 0 {
+		search.start = search.now()
+		search.lastCheck = search.start
 	}
 	if pathGlob == "" {
 		err = w.grepAll(&search)
@@ -123,6 +143,11 @@ type grepSearch struct {
 	maxVisitedEntries int
 	maxLineBytes      int
 	maxDirBuckets     int
+	// maxDuration of zero or less disables the wall-clock budget.
+	maxDuration time.Duration
+	now         func() time.Time
+	start       time.Time
+	lastCheck   time.Time
 
 	dirs map[string]*grepDirStats // breakdown keyed by directory, depth <= grepBreakdownDepth
 	buf  []byte                   // reusable sniff/chunk buffer
@@ -133,6 +158,7 @@ type grepDirStats struct {
 	files   int
 	bytes   int64
 	entries int
+	elapsed time.Duration
 }
 
 func (w *Workspace) grepGlob(pathGlob string, search *grepSearch) error {
@@ -141,7 +167,7 @@ func (w *Workspace) grepGlob(pathGlob string, search *grepSearch) error {
 		// doublestar lists each directory twice in a row for "**/<segment>"
 		// patterns; charge those entries once.
 		if dir == lastDir {
-			return nil
+			return search.checkDuration(dir)
 		}
 		lastDir = dir
 		return search.visitEntries(dir, len(entries))
@@ -201,12 +227,14 @@ func openConfinedRegular(r *os.Root, rel string) (*os.File, error) {
 // skipped uncharged; later chunks are charged as read, and a late NUL
 // discards the file's matches.
 func (s *grepSearch) scan(r *os.Root, rel string) error {
-	if err := s.ctx.Err(); err != nil {
+	dir := path.Dir(rel)
+	if err := s.checkDuration(dir); err != nil {
 		return err
 	}
 	f, err := openConfinedRegular(r, rel)
 	if err != nil {
-		return nil // vanished, unreadable, or not a regular file: skip
+		// vanished, unreadable, or not a regular file: skip unless out of time
+		return s.checkDuration(dir)
 	}
 	defer func() { _ = f.Close() }()
 	if s.buf == nil {
@@ -219,16 +247,16 @@ func (s *grepSearch) scan(r *os.Root, rel string) error {
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		eof = true
 	default:
-		return nil
+		return s.checkDuration(dir)
 	}
-	if err := s.ctx.Err(); err != nil {
+	if err := s.checkDuration(dir); err != nil {
 		return err
 	}
 	prefix := s.buf[:n]
 	if bytes.IndexByte(prefix, 0) >= 0 {
 		return nil
 	}
-	stats := s.dirStats(path.Dir(rel))
+	stats := s.dirStats(dir)
 	stats.files++
 	s.files++
 	if s.files > s.maxFiles {
@@ -238,11 +266,12 @@ func (s *grepSearch) scan(r *os.Root, rel string) error {
 		return err
 	}
 	if eof && len(s.literal) > 0 && !bytes.Contains(prefix, s.literal) {
+		s.recordDuration(dir)
 		return s.ctx.Err()
 	}
 
 	s.line = s.line[:0]
-	lines := grepLines{s: s, rel: rel, lineNo: 1, mark: len(s.matches), max: s.maxLineBytes}
+	lines := grepLines{s: s, rel: rel, dir: dir, lineNo: 1, mark: len(s.matches), max: s.maxLineBytes}
 	if lines.max <= 0 {
 		lines.max = maxGrepLineBytes
 	}
@@ -250,14 +279,20 @@ func (s *grepSearch) scan(r *os.Root, rel string) error {
 		return err
 	}
 	if eof {
-		return lines.finish()
+		// A budget crossed only by the completed final file is reported by the
+		// next entry, not by marking this finished file incomplete.
+		if err := lines.finish(); err != nil {
+			return err
+		}
+		s.recordDuration(dir)
+		return nil
 	}
 	return s.streamChunks(f, stats, &lines)
 }
 
 func (s *grepSearch) streamChunks(f *os.File, stats *grepDirStats, lines *grepLines) error {
 	for {
-		if err := s.ctx.Err(); err != nil {
+		if err := s.checkDuration(lines.dir); err != nil {
 			return err
 		}
 		n, readErr := f.Read(s.buf)
@@ -265,7 +300,10 @@ func (s *grepSearch) streamChunks(f *os.File, stats *grepDirStats, lines *grepLi
 			chunk := s.buf[:n]
 			if bytes.IndexByte(chunk, 0) >= 0 {
 				lines.discard()
-				return nil
+				return s.checkDuration(lines.dir)
+			}
+			if err := s.checkDuration(lines.dir); err != nil {
+				return err
 			}
 			// Matches from earlier, NUL-free chunks stay when the budget trips.
 			if err := s.chargeBytes(stats, n); err != nil {
@@ -276,11 +314,15 @@ func (s *grepSearch) streamChunks(f *os.File, stats *grepDirStats, lines *grepLi
 			}
 		}
 		if readErr == io.EOF {
-			return lines.finish()
+			if err := lines.finish(); err != nil {
+				return err
+			}
+			s.recordDuration(lines.dir)
+			return nil
 		}
 		if readErr != nil {
 			lines.discard()
-			return nil
+			return s.checkDuration(lines.dir)
 		}
 	}
 }
@@ -299,6 +341,7 @@ func (s *grepSearch) chargeBytes(stats *grepDirStats, n int) error {
 type grepLines struct {
 	s          *grepSearch
 	rel        string
+	dir        string // path.Dir(rel), the breakdown key for elapsed time
 	lineNo     int
 	mark       int // len(s.matches) before this file
 	max        int
@@ -391,7 +434,11 @@ func (l *grepLines) discard() {
 
 func (l *grepLines) match(lineNo int, line []byte) error {
 	s := l.s
-	if err := s.ctx.Err(); err != nil {
+	if lineNo%grepDurationCheckLines == 0 {
+		if err := s.checkDuration(l.dir); err != nil {
+			return err
+		}
+	} else if err := s.ctx.Err(); err != nil {
 		return err
 	}
 	if len(s.literal) > 0 && !bytes.Contains(line, s.literal) {
@@ -431,6 +478,33 @@ func (s *grepSearch) visitEntries(dir string, n int) error {
 	s.visited += n
 	if s.maxVisitedEntries > 0 && s.visited > s.maxVisitedEntries {
 		return s.budgetError(grepResourceEntries)
+	}
+	return s.checkDuration(dir)
+}
+
+// recordDuration charges the time since the last checkpoint to dir and returns
+// the total elapsed time. A clock stepping backward charges nothing.
+func (s *grepSearch) recordDuration(dir string) time.Duration {
+	if s.maxDuration <= 0 {
+		return 0
+	}
+	now := s.now()
+	if delta := now.Sub(s.lastCheck); delta > 0 {
+		s.dirStats(dir).elapsed += delta
+		s.lastCheck = now
+	}
+	return s.lastCheck.Sub(s.start)
+}
+
+// checkDuration returns the context error first, so caller cancellation and
+// deadlines win over the wall-clock budget, then the budget error once the
+// elapsed time reaches maxDuration.
+func (s *grepSearch) checkDuration(dir string) error {
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	if s.maxDuration > 0 && s.recordDuration(dir) >= s.maxDuration {
+		return s.budgetError(grepResourceDuration)
 	}
 	return nil
 }
@@ -475,6 +549,7 @@ const (
 	grepResourceFiles grepResource = iota
 	grepResourceBytes
 	grepResourceEntries
+	grepResourceDuration
 )
 
 func (r grepResource) value(stats *grepDirStats) int64 {
@@ -483,6 +558,8 @@ func (r grepResource) value(stats *grepDirStats) int64 {
 		return int64(stats.files)
 	case grepResourceBytes:
 		return stats.bytes
+	case grepResourceDuration:
+		return int64(stats.elapsed)
 	default:
 		return int64(stats.entries)
 	}
@@ -494,6 +571,8 @@ func (r grepResource) format(n int64) string {
 		return fmt.Sprintf("%d text files", n)
 	case grepResourceBytes:
 		return formatGrepBytes(n) + " text bytes"
+	case grepResourceDuration:
+		return formatGrepDuration(time.Duration(n))
 	default:
 		return fmt.Sprintf("%d visited entries", n)
 	}
@@ -514,6 +593,19 @@ func formatGrepBytes(n int64) string {
 	return fmt.Sprintf("%d", n)
 }
 
+func formatGrepDuration(d time.Duration) string {
+	switch {
+	case d >= time.Second:
+		if d%time.Second == 0 {
+			return fmt.Sprintf("%ds", d/time.Second)
+		}
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	case d >= time.Millisecond:
+		return fmt.Sprintf("%dms", d/time.Millisecond)
+	}
+	return d.String()
+}
+
 func (s *grepSearch) budgetError(r grepResource) error {
 	var limit int64
 	switch r {
@@ -521,6 +613,8 @@ func (s *grepSearch) budgetError(r grepResource) error {
 		limit = int64(s.maxFiles)
 	case grepResourceBytes:
 		limit = s.maxBytes
+	case grepResourceDuration:
+		limit = int64(s.maxDuration)
 	default:
 		limit = int64(s.maxVisitedEntries)
 	}
