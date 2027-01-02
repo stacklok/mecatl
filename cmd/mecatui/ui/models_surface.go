@@ -940,9 +940,13 @@ const (
 	providerStatusEmpty        = "empty"
 )
 
+func isToolHiveGateway(providerID string) bool {
+	return providerID == "toolhive" || providerID == "toolhive-anthropic"
+}
+
 func modelsEmptyCopy(caps client.Capabilities, statuses []client.ProviderStatus) string {
 	if s, ok := promotedStatus(statuses); ok {
-		if s.State == providerStatusEmpty && (s.ProviderID == "toolhive" || s.ProviderID == "toolhive-anthropic") {
+		if s.State == providerStatusEmpty && isToolHiveGateway(s.ProviderID) {
 			return modelsGatewayEmptyNote
 		}
 		return providerStatusLine(s)
@@ -976,12 +980,12 @@ var openAICodexStatusCopy = map[string]string{providerStatusUnreachable: "ChatGP
 
 func providerStatusLine(s client.ProviderStatus) string {
 	copyByState := customProviderStatusCopy
-	switch s.ProviderID {
-	case "toolhive", "toolhive-anthropic":
+	switch {
+	case isToolHiveGateway(s.ProviderID):
 		copyByState = toolhiveStatusCopy
-	case "openai-codex":
+	case s.ProviderID == "openai-codex":
 		copyByState = openAICodexStatusCopy
-	case "chatgpt":
+	case s.ProviderID == "chatgpt":
 		copyByState = chatGPTStatusCopy
 	}
 	clause := copyByState[s.State]

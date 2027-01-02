@@ -95,4 +95,16 @@ func TestHarnessFailureKnobs(t *testing.T) {
 			t.Fatalf("keyring calls = %d, authorize URLs = %d", h.Keyring.Calls(), len(h.Snapshot().AuthorizeURLs))
 		}
 	})
+	t.Run("non-loopback redirect_uri refused", func(t *testing.T) {
+		h := chatgpttest.New(t)
+		for _, bad := range []string{
+			chatgpt.AuthorizeEndpoint + "?redirect_uri=https://evil.example/auth/callback&state=s",
+			chatgpt.AuthorizeEndpoint + "?redirect_uri=http://127.0.0.1:0/auth/callback&state=s",
+			chatgpt.AuthorizeEndpoint + "?redirect_uri=http://127.0.0.1:8080/other&state=s",
+		} {
+			if err := h.CompleteAuthorizeURL(context.Background(), bad); err == nil {
+				t.Errorf("CompleteAuthorizeURL(%q) succeeded, want refusal", bad)
+			}
+		}
+	})
 }

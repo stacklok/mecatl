@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -393,15 +394,46 @@ func (h *Harness) complete(ctx context.Context, u *url.URL) error {
 		params = h.knobs.Callback(q)
 	}
 	h.mu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, q.Get("redirect_uri")+"?"+params.Encode(), nil)
+	port, err := loopbackCallbackPort(q.Get("redirect_uri"))
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	callbackURL := (&url.URL{
+		Scheme:   "http",
+		Host:     fmt.Sprintf("127.0.0.1:%d", port),
+		Path:     "/auth/callback",
+		RawQuery: params.Encode(),
+	}).String()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, callbackURL, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	return resp.Body.Close()
+}
+
+func loopbackCallbackPort(raw string) (uint16, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return 0, fmt.Errorf("chatgpttest: invalid redirect_uri %q: %w", raw, err)
+	}
+	if u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Path != "/auth/callback" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return 0, fmt.Errorf("chatgpttest: redirect_uri %q must target http://127.0.0.1:<port>/auth/callback", raw)
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 {
+		return 0, fmt.Errorf("chatgpttest: redirect_uri %q has invalid port", raw)
+	}
+	return uint16(port), nil
 }
 
 // RoundTrip serves the fake auth.openai.com and api.openai.com endpoints.
