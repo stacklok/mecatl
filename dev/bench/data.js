@@ -498338,6 +498338,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798852348962,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3dba937a1a3907b0026b254123ce4b1b71525889",
+          "message": "feat(mecatui): add profile UI visibility and import_claude_user_config (Slice 2) (#3499) (#3521)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-02T02:35:43Z",
+          "tree_id": "51e72c824d0a488a733f6959505f34c94dc9a6ed",
+          "url": "https://github.com/stacklok/mecatl/commit/3dba937a1a3907b0026b254123ce4b1b71525889"
+        },
+        "date": 1798858164602,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -717549,6 +717583,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798858158710,
+  "lastUpdate": 1798858165550,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
