@@ -100,18 +100,6 @@ require 'kernel_relevant: ${{ steps.classify.outputs.kernel_relevant }}' 'kernel
 require 'git diff --name-only --no-renames -z "$compare_base" "$head" | bash "$relevant_classifier" kernel)" || kernel_relevant=true' 'kernel relevance must use merge-base-to-head no-renames NUL paths and fail closed to RUN'
 require 'echo "kernel_relevant=$kernel_relevant"' 'kernel_relevant must be written to GITHUB_OUTPUT'
 
-require 'execution_shim_relevant=true' \
-  'execution_shim_relevant must start fail-closed to RUN'
-require 'execution_shim_relevant: ${{ steps.classify.outputs.execution_shim_relevant }}' \
-  'execution_shim_relevant must be a changes-job output'
-require 'execution_shim_relevant="$(git diff --name-only --no-renames -z \' \
-  'execution_shim relevance must use no-renames NUL paths'
-require '"$compare_base" "$head" | bash "$relevant_classifier" execution_shim)" \' \
-  'execution_shim relevance must diff merge-base to head with the trusted classifier'
-require '|| execution_shim_relevant=true' 'execution_shim relevance must fail closed to RUN'
-require 'echo "execution_shim_relevant=$execution_shim_relevant"' \
-  'execution_shim_relevant must be written to GITHUB_OUTPUT'
-
 require 'server_skew_relevant=true' \
   'server_skew_relevant must start fail-closed to RUN'
 require 'server_skew_relevant: ${{ steps.classify.outputs.server_skew_relevant }}' \
@@ -197,10 +185,12 @@ fi
 build_block="$(job_block build)"
 grep -Fq "if: needs.changes.outputs.module_publication_relevant == 'true'" <<<"$build_block" \
   || fail 'Build must gate the publication step on module_publication_relevant'
-grep -Fq "if: needs.changes.outputs.execution_shim_relevant == 'true'" <<<"$build_block" \
-  || fail 'Build must gate the execution shim host build on execution_shim_relevant'
-grep -Fq 'task test:execution-consumer' <<<"$build_block" \
-  || fail 'Build must run the execution shim host build'
+execution_step="$(awk '/- name: Build an execution shim host against the checkout/{f=1} f&&/^$/{exit} f' <<<"$build_block")"
+grep -Fq 'run: task test:execution-consumer' <<<"$execution_step" \
+  || fail 'Build must run the execution shim host build (task test:execution-consumer)'
+if grep -Eq 'continue-on-error|^        if:' <<<"$execution_step"; then
+  fail 'the execution shim host step must be unconditional and fail the Build job'
+fi
 grep -Fq "if: needs.changes.outputs.server_skew_relevant == 'true'" <<<"$build_block" \
   || fail 'Build must gate the server consumer check on server_skew_relevant'
 grep -Fq 'task test:server-consumer' <<<"$build_block" \

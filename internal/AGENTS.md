@@ -21,7 +21,9 @@
   credential names stay scrubbed even when listed.
 - The root `execution/` package re-exports `adapter/kubernetes/client` for Stacklok
   hosts, which build it against the published `engine`. Code it reaches must not use
-  unreleased `engine` APIs; `task test:execution-consumer` checks this.
+  unreleased `engine` APIs. `task test:execution-consumer SIBLINGS=published` checks
+  this and runs in the release workflows; pull-request CI runs the default
+  `SIBLINGS=checkout`, which takes every repository module from the checkout.
 - `apicheck/testdata/server_closure.txt` lists what `serverkit/server` reaches outside
   the serverkit module: third-party modules and, one by one, the packages of other
   repository modules (never the root's), but not engine's. `task server:closure`

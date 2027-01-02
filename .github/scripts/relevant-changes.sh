@@ -4,7 +4,7 @@
 # that family's runners. It answers ONE question per category: could any changed
 # path affect this category of job?
 #
-# Usage:  ... | bash relevant-changes.sh <go|kernel|sdk|site|studio|microvm|execution_shim|server_skew>
+# Usage:  ... | bash relevant-changes.sh <go|kernel|sdk|site|studio|microvm|server_skew>
 #
 #   go   — the Go build/test matrix (build, test-race-*, analysis/lint, vuln,
 #          fuzz-smoke, api-compat).
@@ -46,7 +46,6 @@
 #          hypervisor jobs. It runs for that runtime's direct root integration
 #          closure and the exact workflow/scripts that execute those jobs. Other
 #          known component trees skip; unknown paths run fail-closed.
-#   execution_shim — the shim's import closure, checked by execution-consumer.sh.
 #   server_skew — the session server's import closure, checked by
 #          server-consumer.sh against the PUBLISHED engine. Engine source is not
 #          relevant: the check never compiles the checkout's engine, so a PR that
@@ -145,16 +144,6 @@ irrelevant() {
           return 0 ;;
       esac
       return 1
-      ;;
-    execution_shim)
-      case "$1" in
-        execution/*|internal/adapter/kubernetes/*|internal/executor/client/*|\
-        contracts/gen/go/mecatl/execution/*|contracts/gen/go/mecatl/executor/*|\
-        contracts/go.mod|contracts/go.sum|go.mod|go.sum|Taskfile.yml|.github/workflows/ci.yml|\
-        .github/scripts/execution-consumer.sh|.github/scripts/relevant-changes.sh)
-          return 1 ;;
-      esac
-      return 0
       ;;
     server_skew)
       case "$1" in

@@ -4,7 +4,7 @@
 // contracts modules from the checkout (CI) or at the versions serverkit/go.mod
 // pins (publication).
 //
-// .github/scripts/serverkit-consumer.sh copies it into a throwaway module
+// .github/scripts/consumer-check.py copies it into a throwaway module
 // (example.test/sessionhost, GOWORK=off) and runs it. It serves gRPC and HTTP
 // on loopback, drives a session through every step below in order, exits
 // non-zero at the first failed assertion, and prints PASS as its last line.

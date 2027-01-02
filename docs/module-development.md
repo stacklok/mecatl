@@ -34,6 +34,18 @@ module as described in [module publication](module-publication.md) and adopt the
 new pin to fix it. The CI step is advisory and goes away when the
 serverkit module builds with `GOWORK=off` against published pins.
 
+`task test:execution-consumer` builds a host of the root `execution/` shim in a
+throwaway module whose path is not under `github.com/stacklok/`, with `GOWORK=off`,
+and fails when the shim's import closure leaves the shim packages. By default
+(`SIBLINGS=checkout`, the pull-request CI step) every repository module the root
+`go.mod` pins, and those their `go.mod` files bring in, comes from the checkout, so a
+change that adds an engine or contracts API needs no release first.
+`task test:execution-consumer SIBLINGS=published` takes them from the module proxy at
+the versions the root `go.mod` pins and also fails when a repository module the root
+pins is selected at another version, a pin is the `v0.0.0` placeholder, or a sibling is
+replaced; the release workflows (`create-release-pr.yml`, `create-release-tag.yml`) run it
+before any release write authority.
+
 `task test:serverkit-consumer` proves the serverkit module from an outside host. It
 copies `serverkit/testdata/consumer/main.go`, a reference host, into a throwaway
 module whose path is not under `github.com/stacklok/`, with `GOWORK=off`. It fails
