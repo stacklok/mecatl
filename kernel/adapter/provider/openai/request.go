@@ -2,6 +2,8 @@ package openai
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 
 	oai "github.com/openai/openai-go/v4"
@@ -10,7 +12,40 @@ import (
 
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/session"
+	"github.com/stacklok/mecatl/kernel/value"
 )
+
+// NormalizeModelBinding validates b against this adapter's constraints and
+// returns a detached copy whose Settings.Options is canonical (ModelOptions.Map:
+// zero and empty option entries omitted). It rejects a binding whose APIFlavor
+// is not APIFlavor, an empty Model, a non-positive MaxOutputTokens, an
+// unsupported ReasoningEffort, or invalid options, using the same checks as
+// Invoke. Errors never echo binding values; idempotence and non-mutation follow
+// modelexec.ModelPolicy.NormalizeBinding.
+func NormalizeModelBinding(b session.ModelBinding) (session.ModelBinding, error) {
+	if err := b.Validate(); err != nil {
+		return session.ModelBinding{}, fmt.Errorf("openai-responses invalid model binding: %w", err)
+	}
+	s := b.Settings
+	var effort string
+	if s.ReasoningEffort != nil {
+		effort = *s.ReasoningEffort
+	}
+	var maxTokens int64
+	if s.MaxOutputTokens != nil {
+		maxTokens = *s.MaxOutputTokens
+	}
+	resolved, err := validateSettings(b.APIFlavor, b.Model,
+		effort, s.ReasoningEffort != nil, maxTokens, s.MaxOutputTokens != nil, value.BorrowMap(s.Options))
+	if err != nil {
+		return session.ModelBinding{}, err
+	}
+	out := b.Clone()
+	if out.Settings.Options, err = resolved.options.Map(); err != nil {
+		return session.ModelBinding{}, err
+	}
+	return out, nil
+}
 
 // --- Package-internal caller surface ---
 
@@ -22,38 +57,27 @@ func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *sessio
 	if req.IsZero() {
 		return responses.ResponseNewParams{}, localFailure("openai-responses request is unset")
 	}
-	if req.APIFlavor() != APIFlavor {
-		return responses.ResponseNewParams{}, localFailure("openai-responses request API flavor mismatch")
-	}
-	if req.Model() == "" {
-		return responses.ResponseNewParams{}, localFailure("openai-responses request model is empty")
+	settings := req.Settings()
+	effort, hasEffort := settings.ReasoningEffort()
+	maxTokens, hasMax := settings.MaxOutputTokens()
+	resolved, err := validateSettings(req.APIFlavor(), req.Model(),
+		effort, hasEffort, maxTokens, hasMax, settings.Options())
+	if err != nil {
+		return responses.ResponseNewParams{}, localFailure(err.Error())
 	}
 
 	params := responses.ResponseNewParams{
 		Model: req.Model(),
 		Store: oai.Bool(false),
 	}
-
-	settings := req.Settings()
-	if maxTokens, ok := settings.MaxOutputTokens(); ok {
-		if maxTokens <= 0 {
-			return responses.ResponseNewParams{}, localFailure("openai-responses max output tokens must be positive")
-		}
+	if hasMax {
 		params.MaxOutputTokens = oai.Int(maxTokens)
 	}
-	if effort, ok := settings.ReasoningEffort(); ok {
-		mapped, valid := mapReasoningEffort(effort)
-		if !valid {
-			return responses.ResponseNewParams{}, localFailure("openai-responses unsupported reasoning effort")
-		}
-		params.Reasoning.Effort = mapped
+	if hasEffort {
+		params.Reasoning.Effort = resolved.effort
 	}
-	opts, err := ParseModelOptions(settings.Options())
-	if err != nil {
-		return responses.ResponseNewParams{}, localFailure("openai-responses invalid model options")
-	}
-	if opts.ReasoningSummary != "" {
-		params.Reasoning.Summary = shared.ReasoningSummary(opts.ReasoningSummary)
+	if resolved.options.ReasoningSummary != "" {
+		params.Reasoning.Summary = shared.ReasoningSummary(resolved.options.ReasoningSummary)
 	}
 
 	instructions, fail := buildInstructions(req)
@@ -80,6 +104,40 @@ func buildParams(req modelrequest.Request) (responses.ResponseNewParams, *sessio
 }
 
 // --- File-private helpers ---
+
+// resolvedSettings is the validated provider-native form of a binding's controls.
+type resolvedSettings struct {
+	effort  shared.ReasoningEffort
+	options ModelOptions
+}
+
+// validateSettings is shared by buildParams and NormalizeModelBinding so the
+// pre-commit and request-time checks cannot drift; its errors are static.
+func validateSettings(apiFlavor, model, effort string, hasEffort bool, maxTokens int64, hasMax bool, options value.MapView) (resolvedSettings, error) {
+	if apiFlavor != APIFlavor {
+		return resolvedSettings{}, errors.New("openai-responses request API flavor mismatch")
+	}
+	if model == "" {
+		return resolvedSettings{}, errors.New("openai-responses request model is empty")
+	}
+	var r resolvedSettings
+	if hasMax && maxTokens <= 0 {
+		return resolvedSettings{}, errors.New("openai-responses max output tokens must be positive")
+	}
+	if hasEffort {
+		mapped, valid := mapReasoningEffort(effort)
+		if !valid {
+			return resolvedSettings{}, errors.New("openai-responses unsupported reasoning effort")
+		}
+		r.effort = mapped
+	}
+	opts, err := ParseModelOptions(options)
+	if err != nil {
+		return resolvedSettings{}, fmt.Errorf("openai-responses invalid model options: %w", err)
+	}
+	r.options = opts
+	return r, nil
+}
 
 // mapReasoningEffort maps an explicit target-native OpenAI Responses reasoning
 // effort token verbatim without normalization or clamping. Unknown values

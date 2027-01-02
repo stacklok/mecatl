@@ -3,6 +3,7 @@ package anthropic
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
 )
 
@@ -87,8 +89,12 @@ type Invoker struct {
 	policy  wirePolicy
 }
 
-// Compile-time check that Invoker satisfies modelexec.Invoker.
-var _ modelexec.Invoker = (*Invoker)(nil)
+// Compile-time checks that Invoker satisfies modelexec.Invoker and
+// modelexec.ModelPolicy.
+var (
+	_ modelexec.Invoker     = (*Invoker)(nil)
+	_ modelexec.ModelPolicy = (*Invoker)(nil)
+)
 
 // Option configures an Invoker constructed by New.
 type Option func(*config)
@@ -320,6 +326,36 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		},
 		Usage: tr.usageReport(),
 	}, nil
+}
+
+// NormalizeBinding implements modelexec.ModelPolicy via NormalizeModelBinding.
+func (*Invoker) NormalizeBinding(b session.ModelBinding) (session.ModelBinding, error) {
+	return NormalizeModelBinding(b)
+}
+
+// ReplayParameters implements modelexec.ModelPolicy. It fails closed when target
+// is not an APIFlavor binding. Envelopes this adapter produced under exactly
+// target's route, API flavor, and model are selected for byte-exact replay;
+// any other observed envelope (another adapter, route, or model) is omitted
+// explicitly, since thinking signatures do not transfer across models. A
+// same-adapter envelope of an unknown Kind or Version under target fails closed.
+func (*Invoker) ReplayParameters(target session.ModelBindingView, observed []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
+	if target.APIFlavor() != APIFlavor {
+		return modelrequestformat.ParametersV1{}, errors.New("anthropic-messages replay target API flavor mismatch")
+	}
+	var p modelrequestformat.ParametersV1
+	for _, tuple := range observed {
+		if tuple.Adapter != Adapter || tuple.SourceRoute != target.Route() ||
+			tuple.SourceAPIFlavor != target.APIFlavor() || tuple.SourceModel != target.Model() {
+			p.OmitUnmatchedPrivate = true
+			continue
+		}
+		if (tuple.Kind != PrivateKindThinking && tuple.Kind != PrivateKindRedactedThinking) || tuple.Version != PrivateVersion {
+			return modelrequestformat.ParametersV1{}, fmt.Errorf("anthropic-messages private replay envelope kind %q version %d is unsupported", tuple.Kind, tuple.Version)
+		}
+		p.PrivateReplay = append(p.PrivateReplay, tuple)
+	}
+	return p, nil
 }
 
 // --- File-private state and helpers ---

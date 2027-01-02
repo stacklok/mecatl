@@ -88,6 +88,10 @@ func (o *ObservingInvoker) Invoke(ctx context.Context, req modelrequest.Request,
 	return out, err
 }
 
+// Unwrap returns the decorated Invoker, making o transparent to
+// modelexec.PolicyOf.
+func (o *ObservingInvoker) Unwrap() modelexec.Invoker { return o.inner }
+
 // RequestIDs returns a copy of the recorded request identities in call order.
 func (o *ObservingInvoker) RequestIDs() []session.ModelRequestID {
 	o.mu.Lock()

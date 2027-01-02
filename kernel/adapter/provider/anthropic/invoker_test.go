@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,10 +25,15 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/stacklok/mecatl/kernel/adapter/history/mem"
 	"github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp"
+	"github.com/stacklok/mecatl/kernel/history"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
+	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
 	sessionid "github.com/stacklok/mecatl/kernel/session/id"
+	"github.com/stacklok/mecatl/kernel/value"
 )
 
 const testAPIKey = "sk-ant-sentinel-never-leak-4b1d"
@@ -667,4 +673,111 @@ func TestInvokerSessionIDHeader(t *testing.T) {
 			t.Fatalf("headers = %v", h)
 		}
 	})
+}
+
+// testBindingView commits binding into a fresh Session and returns its view.
+func testBindingView(t *testing.T, binding session.ModelBinding) session.ModelBindingView {
+	t.Helper()
+	pol := runtimetest.DefaultPolicies()
+	h, err := history.New(mem.NewUnfenced(), pol.History)
+	if err != nil {
+		t.Fatalf("history.New: %v", err)
+	}
+	sid := sessionid.NewSessionID()
+	s, err := session.New(h, sid, session.Config{Policy: pol.Session, InstanceID: 1})
+	if err != nil {
+		t.Fatalf("session.New: %v", err)
+	}
+	b, err := s.BeginCommit()
+	if err != nil {
+		t.Fatalf("BeginCommit: %v", err)
+	}
+	defer b.Discard()
+	if err := b.Create(); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := b.ReplaceModelBinding(sid, binding); err != nil {
+		t.Fatalf("ReplaceModelBinding: %v", err)
+	}
+	if _, err := s.SubmitCommit(context.Background(), b); err != nil {
+		t.Fatalf("SubmitCommit: %v", err)
+	}
+	view, ok := s.Snapshot().ModelBinding()
+	if !ok {
+		t.Fatal("snapshot has no ModelBinding")
+	}
+	return view
+}
+
+func TestInvokerNormalizeBindingDelegates(t *testing.T) {
+	in := session.ModelBinding{Route: "r", APIFlavor: APIFlavor, Model: "m", Settings: session.ModelSettings{
+		MaxOutputTokens: new(int64(256)),
+		Options:         value.Map{"thinking_mode": value.String("")},
+	}}
+	want, wantErr := NormalizeModelBinding(in)
+	got, err := mustNew(t).NormalizeBinding(in)
+	if wantErr != nil || err != nil || !reflect.DeepEqual(got, want) || got.Settings.Options != nil {
+		t.Fatalf("NormalizeBinding = %+v, %v; want %+v, %v", got, err, want, wantErr)
+	}
+	in.APIFlavor = "openai-responses"
+	if _, err := mustNew(t).NormalizeBinding(in); err == nil {
+		t.Fatal("NormalizeBinding accepted a foreign APIFlavor")
+	}
+}
+
+func TestInvokerReplayParameters(t *testing.T) {
+	const route, model = "route-a", "claude-model-a"
+	target := testBindingView(t, session.ModelBinding{Route: route, APIFlavor: APIFlavor, Model: model,
+		Settings: session.ModelSettings{MaxOutputTokens: new(int64(256))}})
+	sel := func(adapter, srcRoute, srcModel, kind string, version int64) modelrequestformat.PrivateReplaySelector {
+		return modelrequestformat.PrivateReplaySelector{
+			SourceRoute: srcRoute, SourceAPIFlavor: APIFlavor, SourceModel: srcModel,
+			Adapter: adapter, Kind: kind, Version: version,
+		}
+	}
+	thinking := sel(Adapter, route, model, PrivateKindThinking, PrivateVersion)
+	redacted := sel(Adapter, route, model, PrivateKindRedactedThinking, PrivateVersion)
+
+	cases := []struct {
+		name     string
+		observed []modelrequestformat.PrivateReplaySelector
+		want     modelrequestformat.ParametersV1
+		wantErr  bool
+	}{
+		{name: "none_observed"},
+		{name: "same_target_kinds", observed: []modelrequestformat.PrivateReplaySelector{thinking, redacted},
+			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{thinking, redacted}}},
+		{name: "other_model_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, "claude-model-b", PrivateKindThinking, PrivateVersion)},
+			want: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}},
+		{name: "other_route_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, "route-b", model, PrivateKindThinking, PrivateVersion)},
+			want: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}},
+		{name: "foreign_adapter_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel("openai-responses", route, model, "reasoning", 1)},
+			want: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}},
+		{name: "mixed", observed: []modelrequestformat.PrivateReplaySelector{thinking, sel(Adapter, route, "claude-model-b", PrivateKindThinking, PrivateVersion)},
+			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{thinking}, OmitUnmatchedPrivate: true}},
+		{name: "unknown_kind_same_target_fails", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, model, "future_kind", PrivateVersion)}, wantErr: true},
+		{name: "unsupported_version_same_target_fails", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, model, PrivateKindThinking, PrivateVersion+1)}, wantErr: true},
+		{name: "unknown_kind_other_model_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, "claude-model-b", "future_kind", 9)},
+			want: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}},
+	}
+	inv := mustNew(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := inv.ReplayParameters(target, tc.observed)
+			if tc.wantErr {
+				if err == nil || !reflect.DeepEqual(got, modelrequestformat.ParametersV1{}) {
+					t.Fatalf("ReplayParameters = %+v, %v; want zero, error", got, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ReplayParameters = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+
+	foreign := testBindingView(t, session.ModelBinding{Route: route, APIFlavor: "openai-responses", Model: model})
+	if _, err := inv.ReplayParameters(foreign, nil); err == nil {
+		t.Fatal("ReplayParameters accepted a foreign APIFlavor target")
+	}
 }

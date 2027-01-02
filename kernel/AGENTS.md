@@ -24,8 +24,10 @@ production entry points unchanged unless Joe explicitly approves integration.
   share `(*Invoker, error)` constructor parity), and shared `sessionruntime`
   composition test helpers live in `kernel/internal/runtimetest`. Before adding
   a 3rd kernel provider adapter or wiring `#2667` into production hosts,
-  consolidate the remaining `#3471` items (options parity, pre-commit settings
-  validation, and adapter-owned `PrivateReplay` selection).
+  finish the remaining `#3471` item 8 (cross-provider tool-call replay and
+  removing the canonical `ProviderCallID`). Options parity, pre-commit settings
+  validation, and adapter-owned `PrivateReplay` selection landed via
+  `modelexec.ModelPolicy`.
 - **Pre-production greenfield:** no production users or persisted session data
   exist yet. Evolve APIs, schemas, and persisted formats directly in place
   (updating in-repo callers such as `kernel/adapter/provider/openai` and

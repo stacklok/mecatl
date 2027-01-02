@@ -10,7 +10,6 @@ import (
 	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
-	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/kernel/session"
 	"github.com/stacklok/mecatl/kernel/sessiongate"
@@ -87,8 +86,6 @@ type RunInput struct {
 	// authors an EffectiveInput referencing the allocated UserInputID.
 	// Authoring RunID must be zero.
 	EffectiveInput *session.EffectiveInput
-	// Parameters supplies the logical request parameters.
-	Parameters modelrequestformat.ParametersV1
 	// UsagePurpose optionally labels UsageReport records; defaults to
 	// session.UsagePurposeMain.
 	UsagePurpose string
@@ -588,10 +585,6 @@ func (in RunInput) detach(limits codec.Limits) (RunInput, error) {
 		c := in.EffectiveInput.Clone()
 		out.EffectiveInput = &c
 	}
-	if err := codec.Check(in.Parameters, limits); err != nil {
-		return RunInput{}, err
-	}
-	out.Parameters = in.Parameters.Clone()
 	return out, nil
 }
 

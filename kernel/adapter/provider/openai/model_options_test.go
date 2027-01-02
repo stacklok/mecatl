@@ -33,7 +33,8 @@ func TestModelOptionsZero(t *testing.T) {
 	if err != nil || m != nil {
 		t.Errorf("zero Map = %v, %v; want nil, nil", m, err)
 	}
-	for _, src := range []value.MapView{{}, value.BorrowMap(value.Map{})} {
+	omitted := value.Map{"reasoning_summary": value.String("")}
+	for _, src := range []value.MapView{{}, value.BorrowMap(value.Map{}), value.BorrowMap(omitted)} {
 		if got, err := ParseModelOptions(src); err != nil || got != (ModelOptions{}) {
 			t.Errorf("ParseModelOptions(empty) = %+v, %v", got, err)
 		}
@@ -57,7 +58,6 @@ func TestParseModelOptionsRejectsInvalid(t *testing.T) {
 		"null":        {"reasoning_summary": value.Null()},
 		"map":         {"reasoning_summary": value.Object(value.Map{})},
 		"array":       {"reasoning_summary": value.Array(nil)},
-		"empty":       {"reasoning_summary": value.String("")},
 		"unsupported": {"reasoning_summary": value.String("brief")},
 	}
 	for name, m := range cases {

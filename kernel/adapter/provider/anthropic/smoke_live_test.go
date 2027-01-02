@@ -289,11 +289,8 @@ func runLiveSmoke(t *testing.T, target liveTarget) {
 		<-subDone
 	}()
 
-	// Thinking is not requested, but selecting this adapter's private
-	// envelopes lets any thinking block a live model emits replay on Turn 2.
 	run, err := rt.StartRun(userRun(
-		`Call lookup_codeword with topic "kernel-smoke" and reply with the exact codeword returned.`,
-		privateReplayParams(binding), 4))
+		`Call lookup_codeword with topic "kernel-smoke" and reply with the exact codeword returned.`, 4))
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
 	}

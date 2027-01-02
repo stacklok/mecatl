@@ -98,3 +98,10 @@ func TestObservingInvokerRecordsSuccessAndError(t *testing.T) {
 		t.Fatal("returned slices aliased ObservingInvoker internal state")
 	}
 }
+
+func TestObservingInvokerUnwrap(t *testing.T) {
+	inner := &FailInvoker{}
+	if got := NewObservingInvoker(inner).Unwrap(); got != modelexec.Invoker(inner) {
+		t.Fatalf("Unwrap = %v, want inner Invoker", got)
+	}
+}

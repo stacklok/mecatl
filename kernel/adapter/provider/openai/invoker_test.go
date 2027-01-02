@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,11 +18,16 @@ import (
 
 	"github.com/openai/openai-go/v4/option"
 
+	"github.com/stacklok/mecatl/kernel/adapter/history/mem"
 	"github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp"
+	"github.com/stacklok/mecatl/kernel/history"
+	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
 	sessionid "github.com/stacklok/mecatl/kernel/session/id"
+	"github.com/stacklok/mecatl/kernel/value"
 )
 
 func newTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
@@ -1173,4 +1179,85 @@ func TestInvokerSessionIDHeader(t *testing.T) {
 			t.Fatalf("static header = %q, want static-forged (extra must not be mutated)", v)
 		}
 	})
+}
+
+// testBindingView commits binding into a fresh Session and returns its view.
+func testBindingView(t *testing.T, binding session.ModelBinding) session.ModelBindingView {
+	t.Helper()
+	pol := runtimetest.DefaultPolicies()
+	h, err := history.New(mem.NewUnfenced(), pol.History)
+	if err != nil {
+		t.Fatalf("history.New: %v", err)
+	}
+	sid := sessionid.NewSessionID()
+	s, err := session.New(h, sid, session.Config{Policy: pol.Session, InstanceID: 1})
+	if err != nil {
+		t.Fatalf("session.New: %v", err)
+	}
+	b, err := s.BeginCommit()
+	if err != nil {
+		t.Fatalf("BeginCommit: %v", err)
+	}
+	defer b.Discard()
+	if err := b.Create(); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := b.ReplaceModelBinding(sid, binding); err != nil {
+		t.Fatalf("ReplaceModelBinding: %v", err)
+	}
+	if _, err := s.SubmitCommit(context.Background(), b); err != nil {
+		t.Fatalf("SubmitCommit: %v", err)
+	}
+	view, ok := s.Snapshot().ModelBinding()
+	if !ok {
+		t.Fatal("snapshot has no ModelBinding")
+	}
+	return view
+}
+
+func TestInvokerNormalizeBindingDelegates(t *testing.T) {
+	in := session.ModelBinding{Route: "r", APIFlavor: APIFlavor, Model: "m", Settings: session.ModelSettings{
+		Options: value.Map{reasoningSummaryKey: value.String("")},
+	}}
+	want, wantErr := NormalizeModelBinding(in)
+	got, err := mustNew(t).NormalizeBinding(in)
+	if wantErr != nil || err != nil || !reflect.DeepEqual(got, want) || got.Settings.Options != nil {
+		t.Fatalf("NormalizeBinding = %+v, %v; want %+v, %v", got, err, want, wantErr)
+	}
+	in.APIFlavor = "anthropic-messages"
+	if _, err := mustNew(t).NormalizeBinding(in); err == nil {
+		t.Fatal("NormalizeBinding accepted a foreign APIFlavor")
+	}
+}
+
+func TestInvokerReplayParameters(t *testing.T) {
+	target := testBindingView(t, session.ModelBinding{Route: "r", APIFlavor: APIFlavor, Model: "gpt-test"})
+	sel := func(adapter, flavor, model string) modelrequestformat.PrivateReplaySelector {
+		return modelrequestformat.PrivateReplaySelector{
+			SourceRoute: "r", SourceAPIFlavor: flavor, SourceModel: model, Adapter: adapter, Kind: "thinking", Version: 1,
+		}
+	}
+	inv := mustNew(t)
+
+	got, err := inv.ReplayParameters(target, nil)
+	if err != nil || !reflect.DeepEqual(got, modelrequestformat.ParametersV1{}) {
+		t.Fatalf("no observed envelopes = %+v, %v; want zero parameters", got, err)
+	}
+	// This adapter never replays Private envelopes, so any observed tuple,
+	// whichever provider produced it, is omitted explicitly and none selected.
+	for name, observed := range map[string][]modelrequestformat.PrivateReplaySelector{
+		"foreign_adapter": {sel("anthropic-messages", "anthropic-messages", "claude")},
+		"same_adapter":    {sel("openai-responses", APIFlavor, "gpt-test")},
+		"several":         {sel("anthropic-messages", "anthropic-messages", "claude"), sel("other", "other", "m")},
+	} {
+		got, err := inv.ReplayParameters(target, observed)
+		if err != nil || got.PrivateReplay != nil || !got.OmitUnmatchedPrivate {
+			t.Errorf("%s = %+v, %v; want OmitUnmatchedPrivate only", name, got, err)
+		}
+	}
+
+	foreign := testBindingView(t, session.ModelBinding{Route: "r", APIFlavor: "anthropic-messages", Model: "claude"})
+	if _, err := inv.ReplayParameters(foreign, nil); err == nil {
+		t.Fatal("ReplayParameters accepted a foreign APIFlavor target")
+	}
 }

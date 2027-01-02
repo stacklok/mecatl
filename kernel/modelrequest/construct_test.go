@@ -82,8 +82,14 @@ func (f *constructionFixture) build(parameters format.ParametersV1) Construction
 }
 func (f *constructionFixture) response(items []session.ResponseItem) session.ModelResponseView {
 	f.t.Helper()
+	return f.responseWith(format.ParametersV1{}, items)
+}
+
+// responseWith records a request built with parameters, then its response.
+func (f *constructionFixture) responseWith(parameters format.ParametersV1, items []session.ResponseItem) session.ModelResponseView {
+	f.t.Helper()
 	v := f.view()
-	built, err := Construct(v, format.ParametersV1{}, testLimits())
+	built, err := Construct(v, parameters, testLimits())
 	requireConstruction(f.t, err)
 	request, err := f.b.AddModelRequest(f.run, v, session.ModelRequest{Recipe: built.Recipe()})
 	requireConstruction(f.t, err)

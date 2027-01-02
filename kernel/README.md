@@ -44,10 +44,11 @@ synchronous commit attempts with ordered `OnCommit` notification, explicit
 
 [`modelexec`](modelexec/doc.go) defines the provider-neutral streaming
 `Invoker` (`Progress` deltas, per-invocation usage snapshots, and transient
-retry/upstream trouble status behind an in-flight `emit` barrier) and
-`Observer`, and drives one synchronous model interaction through a gate: atomic
-request commitment, final admission, at-most-once invocation, and outcome
-capture with best-effort usage.
+retry/upstream trouble status behind an in-flight `emit` barrier),
+`Observer`, and the adapter-owned `ModelPolicy` (found by `PolicyOf`), and
+drives one synchronous model interaction through a gate: atomic request
+commitment, final admission, at-most-once invocation, and outcome capture with
+best-effort usage.
 
 [`modelresilience`](modelresilience/doc.go) decorates a `modelexec.Invoker`
 with clock-driven pre-emission retry (`MaxAttempts`, `RecoveryBudget`, jittered
@@ -145,9 +146,10 @@ task kernel:test:standalone
 [`adapter/provider/openai`](adapter/provider/openai/doc.go) (OpenAI Responses)
 and [`adapter/provider/anthropic`](adapter/provider/anthropic/doc.go)
 (Anthropic Messages) are provisional downstream `modelexec.Invoker` adapters over
-streaming SSE wire protocols. Their offline fixture, loopback HTTP, and
-`sessionruntime` composition + cold-reconstruction tests run under `task test`
-with zero network access or credentials.
+streaming SSE wire protocols, each also implementing `modelexec.ModelPolicy`.
+Their offline fixture, loopback HTTP, and `sessionruntime` composition +
+cold-reconstruction tests run under `task test` with zero network access or
+credentials.
 
 Explicitly opt-in bounded live smoke tests (`smoke_live_test.go`, double-gated
 by `-tags kernel_live` and `MECATL_KERNEL_LIVE=1`) exercise the same

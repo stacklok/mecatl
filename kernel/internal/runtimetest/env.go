@@ -2,6 +2,7 @@ package runtimetest
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,6 +126,22 @@ func LoadRuntime(t testing.TB, ctx context.Context, group *resourcegroup.Group, 
 		t.Fatalf("sessionruntime.Load: %v", err)
 	}
 	return rt
+}
+
+// SwitchBindingOnTurn1 returns a sessionruntime.Config option installing a
+// PrepareTurn that, before each run's first request, authors the ModelBinding
+// currently held in next; a nil next value leaves the binding alone. It
+// replaces any PrepareTurn already set on the Config.
+func SwitchBindingOnTurn1(next *atomic.Pointer[session.ModelBinding]) func(*sessionruntime.Config) {
+	return func(c *sessionruntime.Config) {
+		c.PrepareTurn = func(_ context.Context, in sessionruntime.TurnPrepareInput) (func(*sessionruntime.Authoring) error, error) {
+			b := next.Load()
+			if in.Turn != 1 || b == nil {
+				return nil, nil
+			}
+			return func(a *sessionruntime.Authoring) error { return a.ReplaceModelBinding(*b) }, nil
+		}
+	}
 }
 
 // --- File-private helpers ---

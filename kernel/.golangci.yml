@@ -419,6 +419,7 @@ linters:
             - github.com/stacklok/mecatl/kernel/id$
             - github.com/stacklok/mecatl/kernel/modelexec$
             - github.com/stacklok/mecatl/kernel/modelrequest$
+            - github.com/stacklok/mecatl/kernel/modelrequest/format$
             - github.com/stacklok/mecatl/kernel/resourcegroup$
             - github.com/stacklok/mecatl/kernel/resourcegroup/id$
             - github.com/stacklok/mecatl/kernel/session$

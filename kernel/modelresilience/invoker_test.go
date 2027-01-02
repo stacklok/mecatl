@@ -358,6 +358,18 @@ func newRequestID(t *testing.T) session.ModelRequestID {
 	return id
 }
 
+func TestUnwrapReturnsInnerWithoutModelPolicy(t *testing.T) {
+	inner := &scriptInvoker{}
+	inv := mustWrap(t, inner, Config{Clock: newFakeClock()})
+	if got := inv.Unwrap(); got != modelexec.Invoker(inner) {
+		t.Fatalf("Unwrap() = %v, want inner invoker", got)
+	}
+	var wrapped modelexec.Invoker = inv
+	if _, ok := wrapped.(modelexec.ModelPolicy); ok {
+		t.Fatal("*Invoker must not implement modelexec.ModelPolicy")
+	}
+}
+
 func TestInvokeRetriesAndRecovers(t *testing.T) {
 	clock, sig := newFakeClock(), newSignal()
 	first := failure(session.InvocationFailureUpstream, &modelexec.FailureMetadata{
