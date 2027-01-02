@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -256,7 +257,7 @@ func toAuthorizationCallDTO(call session.ToolCall) authorizationCallDTO {
 	return authorizationCallDTO{
 		ID:     call.ID,
 		Name:   call.Name,
-		Args:   append([]byte(nil), call.Args...),
+		Args:   append([]byte(nil), encodableArgs(call.Args)...), // restore matches these with the recorded calls
 		ItemID: call.ItemID,
 	}
 }
@@ -361,6 +362,7 @@ func Of(s *session.Session) (Snapshot, error) {
 	}
 	if ask, ok := s.PendingAsk(); ok {
 		a := ask
+		a.Args = encodableArgs(a.Args)
 		snap.Pending = &a
 	}
 	if pending, ok := s.PendingAuthorization(); ok {
@@ -753,7 +755,7 @@ func toDTO(m session.Message) messageDTO {
 	return messageDTO{
 		Role:                 m.Role,
 		Text:                 m.Text,
-		ToolCalls:            m.ToolCalls,
+		ToolCalls:            toolCallsToDTO(m.ToolCalls),
 		ToolResult:           m.ToolResult,
 		Reasoning:            m.Reasoning,
 		ProviderPhase:        m.ProviderPhase,
@@ -775,6 +777,42 @@ func fromDTO(dto messageDTO) session.Message {
 		Parts:                contentFromDTO(dto.Parts),
 		UserPromptProvenance: dto.UserPromptProvenance,
 	}
+}
+
+// toolCallsToDTO returns calls with Args that can be encoded. calls belongs to the
+// live session, so it is copied before any change.
+func toolCallsToDTO(calls []session.ToolCall) []session.ToolCall {
+	var out []session.ToolCall
+	for i, c := range calls {
+		if c.Args == nil || json.Valid(c.Args) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(calls)
+		}
+		out[i].Args = encodableArgs(c.Args)
+	}
+	if out == nil {
+		return calls
+	}
+	return out
+}
+
+// encodableArgs returns args as valid JSON. A model response cut off mid-call
+// leaves partial JSON, and encoding it as is would fail every later save of the
+// session. It is stored as a JSON string rather than an empty object, so a call
+// still waiting to run when the session is restored is rejected by its tool
+// instead of running without arguments. Empty args already mean an empty object
+// (see session.ParseArgs).
+func encodableArgs(args json.RawMessage) json.RawMessage {
+	if args == nil || json.Valid(args) {
+		return args
+	}
+	if len(args) == 0 {
+		return json.RawMessage("{}")
+	}
+	quoted, _ := json.Marshal(string(args)) // a string always encodes
+	return quoted
 }
 
 func contentToDTO(parts []session.Content) []contentDTO {

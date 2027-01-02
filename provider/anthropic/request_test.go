@@ -482,6 +482,50 @@ func TestBuildMessagesUserTextFastPath(t *testing.T) {
 	}
 }
 
+// TestAssistantBlocksReplayArgs: every replayed tool_use input must be an object
+// the SDK can encode, whatever was recorded. The first case comes from a stream
+// that max_tokens cut mid-call.
+func TestAssistantBlocksReplayArgs(t *testing.T) {
+	var truncated json.RawMessage
+	for _, c := range decodeFixture(t, "max_tokens_tool_turn.sse") {
+		if c.Kind == port.ChunkToolCall {
+			truncated = c.ToolCall.Args
+		}
+	}
+	if len(truncated) == 0 || json.Valid(truncated) {
+		t.Fatalf("fixture args = %q, want partial JSON", truncated)
+	}
+	for _, tc := range []struct {
+		name string
+		args json.RawMessage
+		want string
+	}{
+		{"truncated", truncated, `{}`},
+		{"truncated, restored from a snapshot", json.RawMessage(`"{\"path\":\"a.go"`), `{}`},
+		{"nil", nil, `{}`},
+		{"empty", json.RawMessage(""), `{}`},
+		{"empty object", json.RawMessage(`{}`), `{}`},
+		{"object", json.RawMessage(`{"path":"a.go","n":1.0}`), `{"path":"a.go","n":1.0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks := assistantBlocks(session.NewAssistantMessage("", "", []session.ToolCall{session.NewToolCall("toolu_1", "Write", tc.args)}))
+			raw, err := json.Marshal(blocks)
+			if err != nil {
+				t.Fatalf("encode replayed tool_use: %v", err)
+			}
+			var got []struct {
+				Input json.RawMessage `json:"input"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil || len(got) != 1 {
+				t.Fatalf("blocks = %s (%v), want one tool_use", raw, err)
+			}
+			if string(got[0].Input) != tc.want {
+				t.Errorf("input = %s, want %s", got[0].Input, tc.want)
+			}
+		})
+	}
+}
+
 // TestRequestNoOrphanedToolUseAfterInterrupt drives a session to a cancelled
 // turn (assistant tool_use with no result), recovers it via Interrupt (which
 // closes out the orphan), and asserts the built request has a matching

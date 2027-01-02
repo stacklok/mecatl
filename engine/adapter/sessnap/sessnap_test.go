@@ -121,6 +121,75 @@ func TestRoundTripRunning(t *testing.T) {
 	assertEquivalent(t, got, want)
 }
 
+// TestSnapshotEncodesUnparsableArgs: a call whose arguments the model never
+// finished must not fail the save, and must still be rejected once restored.
+func TestSnapshotEncodesUnparsableArgs(t *testing.T) {
+	const partial = `{"path":"a.go","content":"package ma`
+	quoted, err := json.Marshal(partial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		args       json.RawMessage
+		want       string
+		wantParsed bool
+	}{
+		{"partial", json.RawMessage(partial), string(quoted), false},
+		{"empty", json.RawMessage(""), `{}`, true},
+		{"nil", nil, `null`, true},
+		{"valid", json.RawMessage(`{"path":"a.go"}`), `{"path":"a.go"}`, true},
+	} {
+		check := func(t *testing.T, got json.RawMessage) {
+			t.Helper()
+			if string(got) != tc.want {
+				t.Errorf("restored args = %q, want %q", got, tc.want)
+			}
+			var dst struct{ Path string }
+			if msg, ok := session.ParseArgs(session.NewToolCall("cut", "Write", got), &dst); ok != tc.wantParsed {
+				t.Errorf("ParseArgs ok = %v (%s), want %v", ok, msg, tc.wantParsed)
+			}
+		}
+		t.Run(tc.name+"/tool call", func(t *testing.T) {
+			s := runningSession(t)
+			calls := []session.ToolCall{
+				session.NewToolCall("whole", "Read", json.RawMessage(`{"path":"b.go"}`)),
+				session.NewToolCall("cut", "Write", tc.args),
+			}
+			if err := s.RecordAssistant(session.NewAssistantMessage("", "", calls)); err != nil {
+				t.Fatalf("RecordAssistant: %v", err)
+			}
+			got, err := sessnap.Unmarshal(mustMarshal(t, s))
+			if err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			restored := got.Conversation.Messages[len(got.Conversation.Messages)-1].ToolCalls
+			if string(restored[0].Args) != `{"path":"b.go"}` {
+				t.Errorf("sibling args = %q, want them unchanged", restored[0].Args)
+			}
+			check(t, restored[1].Args)
+			if string(calls[1].Args) != string(tc.args) {
+				t.Errorf("live args = %q, want them unchanged", calls[1].Args)
+			}
+		})
+		t.Run(tc.name+"/pending ask", func(t *testing.T) {
+			s := runningSession(t)
+			if err := s.PauseForApproval(session.PendingAsk{AskID: "ask-1", Tool: "Write", Args: tc.args, Call: "cut"}); err != nil {
+				t.Fatalf("PauseForApproval: %v", err)
+			}
+			got, err := sessnap.Unmarshal(mustMarshal(t, s))
+			if err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			ask, ok := got.PendingAsk()
+			if !ok {
+				t.Fatal("restored session has no pending ask")
+			}
+			check(t, ask.Args)
+		})
+	}
+}
+
 func TestRoundTripAwaitingPreservesPendingAsk(t *testing.T) {
 	want := runningSession(t)
 	ask := session.PendingAsk{
