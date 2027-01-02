@@ -352,7 +352,7 @@ func TestHandlerWithNilBackendRejectsEveryRPCWithoutPanicking(t *testing.T) {
 }
 
 func TestWireErrorCarriesExecutorReplacing(t *testing.T) {
-	err := backendError(&kubernetes.Error{
+	err := backendError(context.Background(), &kubernetes.Error{
 		Code:      kubernetes.CodeExecutorReplacing,
 		Message:   "private-detail",
 		Retryable: true,
@@ -390,11 +390,11 @@ func TestBackendReasonClassIsBounded(t *testing.T) {
 }
 
 func TestWireErrorDoesNotExposeBackendMessage(t *testing.T) {
-	err := backendError(&kubernetes.Error{Code: kubernetes.CodeInternal, Message: "kubectl exec --token=secret"})
+	err := backendError(context.Background(), &kubernetes.Error{Code: kubernetes.CodeInternal, Message: "kubectl exec --token=secret"})
 	if got := status.Convert(err).Message(); got != "execution provider request failed" {
 		t.Fatalf("message=%q", got)
 	}
-	unknown := backendError(&kubernetes.Error{Code: kubernetes.ErrorCode("future"), Message: "sensitive path"})
+	unknown := backendError(context.Background(), &kubernetes.Error{Code: kubernetes.ErrorCode("future"), Message: "sensitive path"})
 	st := status.Convert(unknown)
 	if st.Code() != codes.Internal || st.Message() != "execution provider request failed" {
 		t.Fatalf("unknown error escaped: code=%v message=%q", st.Code(), st.Message())
@@ -402,11 +402,44 @@ func TestWireErrorDoesNotExposeBackendMessage(t *testing.T) {
 	if details := st.Details(); len(details) != 1 || details[0].(*executionv1.ErrorDetail).Code != string(kubernetes.CodeInternal) {
 		t.Fatalf("unknown error detail=%v", details)
 	}
-	fenced := status.Convert(backendError(&kubernetes.Error{Code: kubernetes.CodeFenceUnknown, Message: "/var/run/provider/private-key"}))
+	fenced := status.Convert(backendError(context.Background(), &kubernetes.Error{Code: kubernetes.CodeFenceUnknown, Message: "/var/run/provider/private-key"}))
 	if fenced.Code() != codes.FailedPrecondition || strings.Contains(fenced.Message(), "/var/") {
 		t.Fatalf("fence error leaked or mapped incorrectly: code=%v message=%q", fenced.Code(), fenced.Message())
 	}
 	if details := fenced.Details(); len(details) != 1 || details[0].(*executionv1.ErrorDetail).Code != string(kubernetes.CodeFenceUnknown) {
 		t.Fatalf("fence error detail=%v", details)
+	}
+}
+
+func TestBackendErrorMapsRPCContextEndingWithoutLeakingDetail(t *testing.T) {
+	const sentinel = "/var/run/provider/private-detail"
+
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	st := status.Convert(backendError(expired, fmt.Errorf("%s: %w", sentinel, context.DeadlineExceeded)))
+	if st.Code() != codes.DeadlineExceeded || strings.Contains(st.Message(), sentinel) || len(st.Details()) != 0 {
+		t.Fatalf("expired ctx: code=%v message=%q details=%v", st.Code(), st.Message(), st.Details())
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	st = status.Convert(backendError(canceled, fmt.Errorf("%s: %w", sentinel, context.Canceled)))
+	if st.Code() != codes.Canceled || strings.Contains(st.Message(), sentinel) || len(st.Details()) != 0 {
+		t.Fatalf("canceled ctx: code=%v message=%q details=%v", st.Code(), st.Message(), st.Details())
+	}
+
+	// An internal backend timeout while the RPC context is still live must not
+	// report the caller's deadline as exceeded.
+	st = status.Convert(backendError(context.Background(), fmt.Errorf("%s: %w", sentinel, context.DeadlineExceeded)))
+	if st.Code() != codes.Internal || strings.Contains(st.Message(), sentinel) || len(st.Details()) != 1 ||
+		st.Details()[0].(*executionv1.ErrorDetail).Code != string(kubernetes.CodeInternal) {
+		t.Fatalf("internal timeout on live ctx: code=%v message=%q details=%v", st.Code(), st.Message(), st.Details())
+	}
+
+	// A definite typed error still takes precedence over an expired RPC context.
+	st = status.Convert(backendError(expired, &kubernetes.Error{Code: kubernetes.CodeConflict, Message: sentinel}))
+	if st.Code() != codes.Aborted || strings.Contains(st.Message(), sentinel) || len(st.Details()) != 1 ||
+		st.Details()[0].(*executionv1.ErrorDetail).Code != string(kubernetes.CodeConflict) {
+		t.Fatalf("definite error on expired ctx: code=%v message=%q details=%v", st.Code(), st.Message(), st.Details())
 	}
 }

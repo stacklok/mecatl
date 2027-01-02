@@ -186,7 +186,7 @@ func (p *executorProxy) authorize(
 	}
 	route, err := router.ExecutorRoute(ctx, c.id, ownerHash(erc.Owner), erc, p.capability)
 	if err != nil {
-		return ExecutorRoute{}, backendError(err)
+		return ExecutorRoute{}, backendError(ctx, err)
 	}
 	return route, nil
 }
@@ -212,7 +212,8 @@ func (p *executorProxy) recheck(ctx context.Context, rc *executorv1.RequestConte
 		return false, wireError(kubernetes.CodeNotReady, false)
 	}
 	if err != nil {
-		return unconfirmed(err), backendError(err)
+		// ctx here is the internal recheck timeout, not the caller's RPC ctx.
+		return unconfirmed(err), backendError(context.Background(), err)
 	}
 	return false, nil
 }

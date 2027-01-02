@@ -277,6 +277,47 @@ func TestAwaitExecutorReportsDeadlineDuringCall(t *testing.T) {
 	}
 }
 
+// deadlineOnlyContext propagates a deadline on the wire without firing a local
+// cancellation timer, deterministically exercising the race where the peer
+// enforces the propagated deadline before the caller's ctx.Err() transitions.
+type deadlineOnlyContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c deadlineOnlyContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestAwaitExecutorReportsPeerDeadlineBeforeLocalContextEnds(t *testing.T) {
+	backend := &replacingBackend{code: kubernetes.CodeExecutorReplacing, refusals: -1, hangFrom: 2, attach: true}
+	logs, err := afterBind(
+		t,
+		backend,
+		time.Minute,
+		func(
+			ctx context.Context,
+			provider *Provider,
+			binding server.PlacementBinding,
+			principal *session.Principal,
+		) error {
+			peerCtx := deadlineOnlyContext{
+				Context:  context.WithoutCancel(ctx),
+				deadline: time.Now().Add(200 * time.Millisecond),
+			}
+			return provider.AwaitExecutor(peerCtx, server.ExecutorAwaitRequest{
+				Ref:       binding.Ref,
+				Principal: principal,
+				BindingID: "PRIVATE-BINDING",
+			})
+		},
+	)
+	if !errors.Is(err, server.ErrPlacementUnavailable) || backend.callCount() != 2 {
+		t.Fatalf("err=%v calls=%d, want unavailable on call 2", err, backend.callCount())
+	}
+	if !strings.Contains(logs, `"outcome":"deadline"`) {
+		t.Fatalf("peer-enforced deadline not reported: %s", logs)
+	}
+}
+
 func TestAwaitExecutorEndsOnCancellation(t *testing.T) {
 	backend := &replacingBackend{
 		code:     kubernetes.CodeExecutorReplacing,

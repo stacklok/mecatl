@@ -186,7 +186,7 @@ func (h *Handler) AttachEnvironment(ctx context.Context, q *executionv1.AttachEn
 	oh := ownerHash(rc.Owner)
 	a, err := h.backend.Attach(ctx, rc.Environment, c.id, oh, rc.BindingID)
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return attachResponse(a), nil
 }
@@ -208,7 +208,7 @@ func (h *Handler) AcquireRun(ctx context.Context, q *executionv1.AcquireRunReque
 	}
 	claim, err := lifecycle.AcquireRun(ctx, ref, c.id, ownerHash(owner), q.BindingId, q.RunId, q.OperationId, time.Duration(q.TtlMillis)*time.Millisecond)
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return runClaimResponse(claim), nil
 }
@@ -224,7 +224,7 @@ func (h *Handler) RenewRun(ctx context.Context, q *executionv1.RenewRunRequest) 
 	}
 	claim, backendErr := lifecycle.RenewRun(ctx, req.Environment, c.id, owner, req)
 	if backendErr != nil {
-		return nil, backendError(backendErr)
+		return nil, backendError(ctx, backendErr)
 	}
 	return runClaimResponse(claim), nil
 }
@@ -239,7 +239,7 @@ func (h *Handler) ReleaseRun(ctx context.Context, q *executionv1.ReleaseRunReque
 		return nil, lifecycleErr
 	}
 	if backendErr := lifecycle.ReleaseRun(ctx, req.Environment, c.id, owner, req); backendErr != nil {
-		return nil, backendError(backendErr)
+		return nil, backendError(ctx, backendErr)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -297,7 +297,7 @@ func (h *Handler) referenceMutation(ctx context.Context, q *executionv1.Referenc
 		err = &kubernetes.Error{Code: kubernetes.CodeInvalidArgument, Message: "invalid reference operation"}
 	}
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -341,7 +341,7 @@ func (h *Handler) ReserveSuccessor(ctx context.Context, q *executionv1.ReserveSu
 		q.OperationId,
 	)
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &executionv1.ReferenceReservationResponse{
 		Environment:          refToProto(ref),
@@ -371,7 +371,7 @@ func (h *Handler) ListReferenceIntents(ctx context.Context, q *executionv1.ListR
 		}
 		intent, findErr := lifecycle.FindReferenceIntent(ctx, exactRef, c.id, ownerHash(owner), q.GetBindingId())
 		if findErr != nil {
-			return nil, backendError(findErr)
+			return nil, backendError(ctx, findErr)
 		}
 		intent.Owner = owner
 		intents = []kubernetes.ReferenceIntent{intent}
@@ -390,7 +390,7 @@ func (h *Handler) ListReferenceIntents(ctx context.Context, q *executionv1.ListR
 		return nil, wireError(kubernetes.CodeNotReady, true)
 	}
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	out := &executionv1.ListReferenceIntentsResponse{}
 	for _, intent := range intents {
@@ -412,7 +412,7 @@ func (h *Handler) ReleaseReference(ctx context.Context, q *executionv1.ReleaseRe
 		return nil, wireError(kubernetes.CodeInvalidArgument, false)
 	}
 	if err := h.backend.ReleaseReference(ctx, ref, c.id, ownerHash(owner), p.GetBindingId()); err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -424,7 +424,7 @@ func (h *Handler) RetireEnvironment(ctx context.Context, q *executionv1.RetireEn
 		return nil, err
 	}
 	if err := h.adminLifecycleBackend.RetireExact(ctx, req); err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -435,7 +435,7 @@ func (h *Handler) ReplaceExecutor(ctx context.Context, q *executionv1.ReplaceExe
 		return nil, err
 	}
 	if err := h.adminLifecycleBackend.ReplaceExecutor(ctx, req); err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -450,7 +450,7 @@ func (h *Handler) RecoverEnvironment(ctx context.Context, q *executionv1.Recover
 		if errors.As(err, &controlled) && controlled.Code == kubernetes.CodeFenceUnknown {
 			return nil, wireError(kubernetes.CodeFenceUnknown, false)
 		}
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -470,7 +470,7 @@ func (h *Handler) DeleteRetiredEnvironment(ctx context.Context, q *executionv1.D
 		if h.cfg.Diagnostics != nil {
 			h.cfg.Diagnostics.Log(ctx, port.LevelWarn, "execution backend failure", "operation", "delete_retired", "reason", backendReasonClass(err))
 		}
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -491,7 +491,7 @@ func (h *Handler) RevokeEnvironment(ctx context.Context, q *executionv1.RevokeEn
 	req := adminLifecycleRequest{Environment: ref, OwnerHash: ownerHash(owner), Client: c.id, AdministratorFor: c.policy.AdministratorFor, OperationID: q.GetOperationId()}
 	generation, err := h.adminLifecycleBackend.RevokeEnvironment(ctx, req, q.GetExpectedGrantGeneration())
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	h.withdrawBelow(ctx, ref.ID, generation)
 	return &executionv1.RevokeEnvironmentResponse{GrantGeneration: generation}, nil
@@ -610,7 +610,7 @@ func backendReasonClass(err error) string {
 	}
 }
 
-func backendError(err error) error {
+func backendError(ctx context.Context, err error) error {
 	var refusal *admissionRefusal
 	if errors.As(err, &refusal) {
 		return wireErrorMessage(refusal.cause.Code, false, refusal.cause.Message)
@@ -618,6 +618,14 @@ func backendError(err error) error {
 	var e *kubernetes.Error
 	if errors.As(err, &e) && e.Code.Valid() {
 		return wireError(e.Code, e.Retryable)
+	}
+	if ctx != nil {
+		switch ctx.Err() {
+		case context.DeadlineExceeded:
+			return status.Error(codes.DeadlineExceeded, context.DeadlineExceeded.Error())
+		case context.Canceled:
+			return status.Error(codes.Canceled, context.Canceled.Error())
+		}
 	}
 	return wireError(kubernetes.CodeInternal, false)
 }

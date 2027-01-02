@@ -129,7 +129,7 @@ func (h *Handler) ValidateTemplate(ctx context.Context, q *executionv1.ValidateT
 	}
 	p, err := backend.ValidateTemplate(ctx, selector.Id, selector.Revision)
 	if err != nil {
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return &executionv1.ValidateTemplateResponse{Template: selector, Capabilities: p.Capabilities, MaxFileBytes: p.MaxFileBytes, MaxCommandBytes: p.MaxCommandBytes, MaxCommandDurationMillis: p.MaxCommandDuration.Milliseconds()}, nil
 }
@@ -171,7 +171,7 @@ func (h *Handler) EnsureTemplate(ctx context.Context, q *executionv1.EnsureTempl
 		if h.cfg.Diagnostics != nil {
 			h.cfg.Diagnostics.Log(ctx, port.LevelWarn, "execution backend failure", "operation", "ensure_template", "reason", backendReasonClass(err))
 		}
-		return nil, backendError(err)
+		return nil, backendError(ctx, err)
 	}
 	return ensureResponse(a), nil
 }
