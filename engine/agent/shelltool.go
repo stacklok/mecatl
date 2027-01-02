@@ -337,7 +337,7 @@ func (ShellTool) runForeground(ctx context.Context, callID session.ToolCallID, a
 		return session.NewToolError(callID, shellErrorMessage(body, err, args.TimeoutMS))
 	}
 
-	out := shellTruncate(shellCombinedOutput(res, true))
+	out := shellResultMessage(res)
 	if res.ExitCode != 0 {
 		return session.NewToolError(callID, out)
 	}
@@ -420,6 +420,18 @@ func shellCombinedOutput(res tool.CommandResult, includeExit bool) string {
 		fmt.Fprintf(&b, "[exit code: %d]", res.ExitCode)
 	}
 	return b.String()
+}
+
+// shellResultMessage renders a completed command's output within the output cap,
+// the fstools helper's exact contract: the "[exit code: N]" line ALWAYS survives
+// (the output is trimmed first, reserving room for the line).
+func shellResultMessage(res tool.CommandResult) string {
+	out := shellCombinedOutput(res, true)
+	if len(out) <= shellToolMaxOutputBytes {
+		return out
+	}
+	suffix := fmt.Sprintf("\n[exit code: %d]", res.ExitCode)
+	return shellTruncateBody(shellCombinedOutput(res, false), shellToolMaxOutputBytes-len(suffix)-len(shellToolTruncationMarker)) + suffix
 }
 
 // shellErrorMessage composes the model-facing message for a runner error,
