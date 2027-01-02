@@ -497980,6 +497980,40 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798848715129,
         "tool": "customBiggerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8cfaf39db30f182d7275c394d5dfa0a0b8bac377",
+          "message": "feat(chatgpt): wire SIWC error mapping, replay IDs, and app runtime (#3492) (#3513)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-02T00:59:57Z",
+          "tree_id": "2452033ae815fccab4fa8f02d893c96bf0692590",
+          "url": "https://github.com/stacklok/mecatl/commit/8cfaf39db30f182d7275c394d5dfa0a0b8bac377"
+        },
+        "date": 1798852348962,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "single_session_long/cache_hit_rate",
+            "value": 0.9,
+            "unit": "ratio"
+          },
+          {
+            "name": "team_fanout/cache_hit_rate",
+            "value": 0.75,
+            "unit": "ratio"
+          }
+        ]
       }
     ],
     "mecatl scenarios (render allocs, advisory)": [
@@ -717038,6 +717072,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798852343876,
+  "lastUpdate": 1798852349961,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
