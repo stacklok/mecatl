@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/kernel/session"
 	sessionid "github.com/stacklok/mecatl/kernel/session/id"
@@ -18,15 +19,24 @@ import (
 // session.SessionCommit addition, and a failed addition leaves earlier
 // additions unchanged.
 type Authoring struct {
-	batch *session.SessionCommit
-	scope sessionid.SessionID
+	batch  *session.SessionCommit
+	scope  sessionid.SessionID
+	policy modelexec.ModelPolicy
 }
 
 // ReplaceModelBinding adds a complete Session-scoped ModelBinding replacement.
+// With a model policy (see Config.ModelPolicy), the normalized copy from
+// ModelPolicy.NormalizeBinding is committed and its error is returned
+// unchanged, leaving the batch untouched; otherwise v is added as given.
 func (a *Authoring) ReplaceModelBinding(v session.ModelBinding) error {
 	b, err := a.live()
 	if err != nil {
 		return err
+	}
+	if a.policy != nil {
+		if v, err = a.policy.NormalizeBinding(v); err != nil {
+			return err
+		}
 	}
 	return b.ReplaceModelBinding(a.scope, v)
 }
@@ -155,7 +165,7 @@ func (r *SessionRuntime) Commit(waitCtx context.Context, fn func(*Authoring) err
 // runAuthoring runs fn synchronously against b with a scoped Authoring
 // invalidated on return or panic.
 func (r *SessionRuntime) runAuthoring(b *session.SessionCommit, fn func(*Authoring) error) error {
-	a := &Authoring{batch: b, scope: r.sessionID}
+	a := &Authoring{batch: b, scope: r.sessionID, policy: r.policy}
 	defer func() { a.batch = nil }()
 	return fn(a)
 }
@@ -178,7 +188,7 @@ func (a *Authoring) live() (*session.SessionCommit, error) {
 // panics or exits the goroutine, it aborts the gate's authoring and waits for
 // the runtime to return to idle before the panic continues.
 func (r *SessionRuntime) author(op *commitOp, b *session.SessionCommit, replies chan<- error, fn func(*Authoring) error) {
-	a := &Authoring{batch: b, scope: r.sessionID}
+	a := &Authoring{batch: b, scope: r.sessionID, policy: r.policy}
 	finished := false
 	defer func() {
 		a.batch = nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -230,7 +231,7 @@ func TestRequestCommitZeroInvocation(t *testing.T) {
 		"missing binding": {opts: []fixtureOption{withoutBinding}, input: func(*fixture) modelexec.StepInput { return stepInput() }},
 		"invalid parameters": {input: func(*fixture) modelexec.StepInput {
 			in := stepInput()
-			in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{}}}
+			in.Policy = &policyStub{params: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{}}}}
 			return in
 		}},
 		"prepare error": {input: func(*fixture) modelexec.StepInput {
@@ -1031,6 +1032,156 @@ func TestRequestCommitRetryKeepsSelectedRoute(t *testing.T) {
 	}
 	if !lastUsage(t, f.loaded(t)).Report().MutableClone().Equal(withSelectedRoute(mixedRouteUsage(), "paused-route")) {
 		t.Fatal("committed usage not attributed to the retried request's route")
+	}
+}
+
+// policyStub is a ModelPolicy recording what the Interaction hands it.
+type policyStub struct {
+	normalizeErr, replayErr error
+	params                  modelrequestformat.ParametersV1
+
+	normalized []session.ModelBinding
+	targets    []session.ModelBinding
+	observed   [][]modelrequestformat.PrivateReplaySelector
+}
+
+func (p *policyStub) NormalizeBinding(b session.ModelBinding) (session.ModelBinding, error) {
+	p.normalized = append(p.normalized, b.Clone())
+	b.Route = "mutated" // the Interaction must not observe this
+	return b, p.normalizeErr
+}
+
+func (p *policyStub) ReplayParameters(target session.ModelBindingView, observed []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
+	p.targets = append(p.targets, target.MutableClone())
+	p.observed = append(p.observed, observed)
+	return p.params, p.replayErr
+}
+
+// privateSelector matches the envelope seedPrivateRun stores under the
+// fixture's binding.
+var privateSelector = modelrequestformat.PrivateReplaySelector{
+	SourceRoute: "test", SourceAPIFlavor: "test-api", SourceModel: "test-model", Adapter: "test", Kind: "blob", Version: 1,
+}
+
+// seedPrivateRun completes one run whose response retains a private envelope,
+// so a following request has history to replay.
+func seedPrivateRun(t *testing.T, f *fixture) {
+	t.Helper()
+	resp := textResponse("earlier")
+	resp.Items[0].Private = &session.OpaqueProviderData{Adapter: "test", Kind: "blob", Version: 1, Data: []byte("private-bytes")}
+	if res, err := newInteraction(t, f, returning(modelexec.Outcome{Response: resp}), stepInput()).Execute(context.Background()); err != nil || res.Stage != modelexec.StageCompleted {
+		t.Fatalf("seed Execute() = %+v, %v", res, err)
+	}
+	if _, err := f.gate.Commit(func(b *session.SessionCommit) error { return b.EndRun(session.RunEndedCompleted) }); err != nil {
+		t.Fatalf("seed EndRun() = %v", err)
+	}
+	f.backend.appends.Store(0)
+}
+
+// replayInput returns a stepInput whose limits admit a request replaying
+// earlier history, which nests deeper than a fresh conversation.
+func replayInput() modelexec.StepInput {
+	in := stepInput()
+	in.Limits.MaxDepth, in.Limits.MaxNodes = 16, 2048
+	return in
+}
+
+// invokedPrivateItems counts private envelopes replayed in req.
+func invokedPrivateItems(req modelrequest.Request) int {
+	n := 0
+	for _, m := range req.MutableClone().Conversation {
+		if m.Assistant == nil {
+			continue
+		}
+		for _, item := range m.Assistant.Items {
+			if item.Private != nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestPolicyResolvesParametersFromHistory(t *testing.T) {
+	f := newFixture(t)
+	seedPrivateRun(t, f)
+	policy := &policyStub{params: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{privateSelector}}}
+	inv := returning(modelexec.Outcome{Response: textResponse("ok")})
+	in := replayInput()
+	in.Policy = policy
+
+	res, err := newInteraction(t, f, inv, in).Execute(context.Background())
+	if err != nil || res.Stage != modelexec.StageCompleted || inv.calls != 1 {
+		t.Fatalf("Execute() = %+v, %v (calls %d)", res, err, inv.calls)
+	}
+	want := session.ModelBinding{Route: "test", APIFlavor: "test-api", Model: "test-model"}
+	if len(policy.normalized) != 1 || !policy.normalized[0].Equal(want) {
+		t.Fatalf("NormalizeBinding inputs = %+v; want %+v", policy.normalized, want)
+	}
+	if len(policy.targets) != 1 || !policy.targets[0].Equal(want) {
+		t.Fatalf("ReplayParameters targets = %+v; want %+v", policy.targets, want)
+	}
+	if len(policy.observed) != 1 || !slices.Equal(policy.observed[0], []modelrequestformat.PrivateReplaySelector{privateSelector}) {
+		t.Fatalf("observed = %+v", policy.observed)
+	}
+	if got := invokedPrivateItems(inv.req); got != 1 {
+		t.Fatalf("replayed private envelopes = %d; want 1", got)
+	}
+	// NormalizeBinding's result is discarded: history keeps the stored binding.
+	for _, s := range []session.Snapshot{f.snapshot(t), f.loaded(t)} {
+		if b, ok := s.ModelBinding(); !ok || !b.MutableClone().Equal(want) {
+			t.Fatalf("stored binding = %+v, %v", b, ok)
+		}
+	}
+	rebuilt, err := modelrequest.Reconstruct(f.snapshot(t), res.RequestID, in.Limits)
+	if err != nil || rebuilt.CID() != inv.req.CID() {
+		t.Fatalf("Reconstruct() = %v", err)
+	}
+}
+
+func TestPolicyErrorsAbortBeforeCommit(t *testing.T) {
+	errPolicy := errors.New("policy refused")
+	for name, policy := range map[string]*policyStub{
+		"normalize": {normalizeErr: errPolicy},
+		"replay":    {replayErr: errPolicy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			seedPrivateRun(t, f)
+			before := f.snapshot(t)
+			inv := returning(modelexec.Outcome{Response: textResponse("unreachable")})
+			in := replayInput()
+			in.Policy = policy
+
+			res, err := newInteraction(t, f, inv, in).Execute(context.Background())
+			if !errors.Is(err, errPolicy) || res.Stage != modelexec.StageRequestCommit || res.Invoked || inv.calls != 0 {
+				t.Fatalf("Execute() = %+v, %v (calls %d)", res, err, inv.calls)
+			}
+			if res.RequestID != (session.ModelRequestID{}) || res.RequestCommit.Proposal != (history.CommitRef{}) {
+				t.Fatalf("pre-append failure exposed provisional identities: %+v", res)
+			}
+			after := f.snapshot(t)
+			if after.Head() != before.Head() || countRecords(after) != countRecords(before) || f.backend.appends.Load() != 0 {
+				t.Fatal("policy failure committed or appended")
+			}
+			if (name == "replay") != (len(policy.targets) == 1) {
+				t.Fatalf("ReplayParameters calls = %d", len(policy.targets))
+			}
+		})
+	}
+}
+
+func TestNilPolicyFailsClosedOnPrivateReplay(t *testing.T) {
+	f := newFixture(t)
+	seedPrivateRun(t, f)
+	before := f.snapshot(t)
+	inv := returning(modelexec.Outcome{})
+	res, err := newInteraction(t, f, inv, replayInput()).Execute(context.Background())
+	if !errors.Is(err, modelrequest.ErrIncompatiblePrivateReplay) || res.Stage != modelexec.StageRequestCommit || res.Invoked || inv.calls != 0 {
+		t.Fatalf("Execute() = %+v, %v (calls %d); want ErrIncompatiblePrivateReplay", res, err, inv.calls)
+	}
+	if f.snapshot(t).Head() != before.Head() || f.backend.appends.Load() != 0 {
+		t.Fatal("nil-policy failure committed or appended")
 	}
 }
 

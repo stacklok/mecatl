@@ -3,6 +3,8 @@ package anthropic
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -12,7 +14,41 @@ import (
 	"github.com/stacklok/mecatl/kernel/modelrequest"
 	"github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
+	"github.com/stacklok/mecatl/kernel/value"
 )
+
+// NormalizeModelBinding validates b against this adapter's constraints and
+// returns a detached copy whose Settings.Options is canonical (ModelOptions.Map:
+// zero and empty option entries omitted). It rejects a binding whose APIFlavor
+// is not APIFlavor, an empty Model, a missing or non-positive MaxOutputTokens,
+// an unsupported ReasoningEffort, invalid options, or a thinking budget not
+// below MaxOutputTokens, using the same checks as Invoke. Errors never echo
+// binding values; idempotence and non-mutation follow
+// modelexec.ModelPolicy.NormalizeBinding.
+func NormalizeModelBinding(b session.ModelBinding) (session.ModelBinding, error) {
+	if err := b.Validate(); err != nil {
+		return session.ModelBinding{}, fmt.Errorf("anthropic-messages invalid model binding: %w", err)
+	}
+	s := b.Settings
+	var effort string
+	if s.ReasoningEffort != nil {
+		effort = *s.ReasoningEffort
+	}
+	var maxTokens int64
+	if s.MaxOutputTokens != nil {
+		maxTokens = *s.MaxOutputTokens
+	}
+	resolved, err := validateSettings(b.APIFlavor, b.Model,
+		effort, s.ReasoningEffort != nil, maxTokens, s.MaxOutputTokens != nil, value.BorrowMap(s.Options))
+	if err != nil {
+		return session.ModelBinding{}, err
+	}
+	out := b.Clone()
+	if out.Settings.Options, err = resolved.options.Map(); err != nil {
+		return session.ModelBinding{}, err
+	}
+	return out, nil
+}
 
 // --- Package-internal caller surface ---
 
@@ -37,8 +73,8 @@ type builtRequest struct {
 // rejection returns a sanitized InvocationFailureLocal so Invoke can fail closed
 // before network I/O.
 func buildParams(req modelrequest.Request, policy wirePolicy) (builtRequest, *session.InvocationFailure) {
-	if fail := validateRequestHeader(req); fail != nil {
-		return builtRequest{}, fail
+	if req.IsZero() {
+		return builtRequest{}, localFailure("anthropic-messages request is unset")
 	}
 
 	params, opts, fail := buildSettingsParams(req)
@@ -94,44 +130,58 @@ func compactJSONObject(raw []byte) ([]byte, bool) {
 
 // --- File-private helpers ---
 
-func validateRequestHeader(req modelrequest.Request) *session.InvocationFailure {
-	if req.IsZero() {
-		return localFailure("anthropic-messages request is unset")
+// resolvedSettings is the validated provider-native form of a binding's controls.
+type resolvedSettings struct {
+	effort  sdk.OutputConfigEffort
+	options ModelOptions
+}
+
+// validateSettings is shared by buildParams and NormalizeModelBinding so the
+// pre-commit and request-time checks cannot drift; its errors are static.
+func validateSettings(apiFlavor, model, effort string, hasEffort bool, maxTokens int64, hasMax bool, options value.MapView) (resolvedSettings, error) {
+	if apiFlavor != APIFlavor {
+		return resolvedSettings{}, errors.New("anthropic-messages request API flavor mismatch")
 	}
-	if req.APIFlavor() != APIFlavor {
-		return localFailure("anthropic-messages request API flavor mismatch")
+	if model == "" {
+		return resolvedSettings{}, errors.New("anthropic-messages request model is empty")
 	}
-	if req.Model() == "" {
-		return localFailure("anthropic-messages request model is empty")
+	if !hasMax || maxTokens <= 0 {
+		return resolvedSettings{}, errors.New("anthropic-messages max output tokens must be set and positive")
 	}
-	return nil
+	var r resolvedSettings
+	if hasEffort {
+		mapped, valid := mapReasoningEffort(effort)
+		if !valid {
+			return resolvedSettings{}, errors.New("anthropic-messages unsupported reasoning effort")
+		}
+		r.effort = mapped
+	}
+	opts, err := ParseModelOptions(options)
+	if err != nil {
+		return resolvedSettings{}, fmt.Errorf("anthropic-messages invalid model options: %w", err)
+	}
+	if opts.ThinkingMode == ThinkingModeEnabled && opts.ThinkingBudgetTokens >= maxTokens {
+		return resolvedSettings{}, errors.New("anthropic-messages thinking budget must be less than max output tokens")
+	}
+	r.options = opts
+	return r, nil
 }
 
 func buildSettingsParams(req modelrequest.Request) (sdk.MessageNewParams, ModelOptions, *session.InvocationFailure) {
 	settings := req.Settings()
-	maxTokens, ok := settings.MaxOutputTokens()
-	if !ok || maxTokens <= 0 {
-		return sdk.MessageNewParams{}, ModelOptions{}, localFailure("anthropic-messages max output tokens must be set and positive")
+	effort, hasEffort := settings.ReasoningEffort()
+	maxTokens, hasMax := settings.MaxOutputTokens()
+	resolved, err := validateSettings(req.APIFlavor(), req.Model(),
+		effort, hasEffort, maxTokens, hasMax, settings.Options())
+	if err != nil {
+		return sdk.MessageNewParams{}, ModelOptions{}, localFailure(err.Error())
 	}
 	params := sdk.MessageNewParams{Model: req.Model(), MaxTokens: maxTokens}
-
-	if effort, ok := settings.ReasoningEffort(); ok {
-		mapped, valid := mapReasoningEffort(effort)
-		if !valid {
-			return sdk.MessageNewParams{}, ModelOptions{}, localFailure("anthropic-messages unsupported reasoning effort")
-		}
-		params.OutputConfig = sdk.OutputConfigParam{Effort: mapped}
+	if hasEffort {
+		params.OutputConfig = sdk.OutputConfigParam{Effort: resolved.effort}
 	}
-
-	opts, err := ParseModelOptions(settings.Options())
-	if err != nil {
-		return sdk.MessageNewParams{}, ModelOptions{}, localFailure("anthropic-messages invalid model options")
-	}
-	if opts.ThinkingMode == ThinkingModeEnabled && opts.ThinkingBudgetTokens >= maxTokens {
-		return sdk.MessageNewParams{}, ModelOptions{}, localFailure("anthropic-messages thinking budget must be less than max output tokens")
-	}
-	params.Thinking = buildThinking(opts)
-	return params, opts, nil
+	params.Thinking = buildThinking(resolved.options)
+	return params, resolved.options, nil
 }
 
 func prefixMismatchOpts(behavior ThinkingPrefixMismatchBehavior, mode ThinkingMode) []option.RequestOption {

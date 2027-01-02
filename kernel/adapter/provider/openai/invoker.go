@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/stacklok/mecatl/kernel/adapter/provider/providerhttp"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
 )
 
@@ -33,8 +35,12 @@ type Invoker struct {
 	clock   func() time.Time
 }
 
-// Compile-time check that Invoker satisfies modelexec.Invoker.
-var _ modelexec.Invoker = (*Invoker)(nil)
+// Compile-time checks that Invoker satisfies modelexec.Invoker and
+// modelexec.ModelPolicy.
+var (
+	_ modelexec.Invoker     = (*Invoker)(nil)
+	_ modelexec.ModelPolicy = (*Invoker)(nil)
+)
 
 // Option configures an Invoker constructed by New.
 type Option func(*config)
@@ -211,6 +217,22 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 		}, nil
 	}
 	return tr.finish(), nil
+}
+
+// NormalizeBinding implements modelexec.ModelPolicy via NormalizeModelBinding.
+func (*Invoker) NormalizeBinding(b session.ModelBinding) (session.ModelBinding, error) {
+	return NormalizeModelBinding(b)
+}
+
+// ReplayParameters implements modelexec.ModelPolicy. It fails closed when target
+// is not an APIFlavor binding. This adapter neither emits nor replays Private
+// envelopes, so every observed envelope is omitted explicitly, which lets a
+// Session that previously used another provider continue on this one.
+func (*Invoker) ReplayParameters(target session.ModelBindingView, observed []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
+	if target.APIFlavor() != APIFlavor {
+		return modelrequestformat.ParametersV1{}, errors.New("openai-responses replay target API flavor mismatch")
+	}
+	return modelrequestformat.ParametersV1{OmitUnmatchedPrivate: len(observed) > 0}, nil
 }
 
 // --- File-private state and helpers ---

@@ -2,7 +2,9 @@ package modelrequest
 
 import (
 	"errors"
+	"fmt"
 	"iter"
+	"slices"
 
 	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/modelrequest/format"
@@ -47,23 +49,53 @@ func Construct(source Source, parameters format.ParametersV1, limits codec.Limit
 	if err := codec.Check(parameters, limits); err != nil {
 		return ConstructionResult{}, err
 	}
-	if source == nil || source.SessionID() == (sessionid.SessionID{}) || source.ActiveRun() == (session.RunID{}) || source.ActiveRun().SessionID() != source.SessionID() {
-		return ConstructionResult{}, errors.New("model request requires a scoped active source")
+	if err := checkSource(source); err != nil {
+		return ConstructionResult{}, err
 	}
-	selection, err := selectChronological(source, parameters)
+	selection, err := selectChronological(source)
 	if err != nil {
 		return ConstructionResult{}, err
 	}
-	request, err := selection.project()
+	return selection.build(parameters, limits)
+}
+
+// ConstructWithPolicy is Construct with parameters chosen after a single scan of
+// source. resolve receives the active ModelBinding and the distinct
+// PrivateReplaySelector metadata tuples of retained ResponseItem.Private
+// envelopes, in first-seen order (Data is never exposed); observed is empty when
+// none exist and is owned by resolve. resolve must not retain target beyond the
+// call. Its result is detached, checked against limits like Construct's
+// parameters and recorded verbatim in the recipe, so Reconstruct needs no
+// resolver. Duplicate selectors are preserved, not canonicalized. A nil resolve
+// fails; a resolve error is returned wrapped (errors.Is/As work) with a zero
+// result. Other semantics and errors match Construct.
+func ConstructWithPolicy(
+	source Source,
+	resolve func(target session.ModelBindingView, observed []format.PrivateReplaySelector) (format.ParametersV1, error),
+	limits codec.Limits,
+) (ConstructionResult, error) {
+	if resolve == nil {
+		return ConstructionResult{}, errors.New("model request requires a private replay policy resolver")
+	}
+	if _, err := codec.NewBudget(limits); err != nil {
+		return ConstructionResult{}, err
+	}
+	if err := checkSource(source); err != nil {
+		return ConstructionResult{}, err
+	}
+	selection, err := selectChronological(source)
 	if err != nil {
 		return ConstructionResult{}, err
 	}
-	built, err := finalizeConstruction(request, parameters, limits)
+	parameters, err := resolve(selection.binding, slices.Clone(selection.observed))
 	if err != nil {
+		return ConstructionResult{}, fmt.Errorf("resolve model request policy: %w", err)
+	}
+	parameters = parameters.Clone()
+	if err := codec.Check(parameters, limits); err != nil {
 		return ConstructionResult{}, err
 	}
-	built.route = selection.binding.Route()
-	return built, nil
+	return selection.build(parameters, limits)
 }
 
 // --- Package-internal caller surface ---
@@ -82,6 +114,9 @@ type chronologicalSelection struct {
 	dispositions map[session.RequestedCallID]session.ToolDispositionView
 	invoked      map[session.RequestedCallID]bool
 	bulk         map[session.RunID]bool
+	// observed lists distinct envelope metadata tuples of all responses, in
+	// first-seen order; it is bounded by distinct bindings and kinds, not calls.
+	observed []format.PrivateReplaySelector
 }
 
 // inputParts resolves a selected whole submission without copying siblings.
@@ -129,13 +164,37 @@ func (s *chronologicalSelection) privateItem(request session.ModelRequestID, ite
 
 // --- File-private helpers ---
 
-func selectChronological(source Source, parameters format.ParametersV1) (chronologicalSelection, error) {
-	s := chronologicalSelection{source: source, parameters: parameters,
+func checkSource(source Source) error {
+	if source == nil || source.SessionID() == (sessionid.SessionID{}) || source.ActiveRun() == (session.RunID{}) || source.ActiveRun().SessionID() != source.SessionID() {
+		return errors.New("model request requires a scoped active source")
+	}
+	return nil
+}
+
+// build binds checked parameters to the selection, then projects and finalizes.
+func (s *chronologicalSelection) build(parameters format.ParametersV1, limits codec.Limits) (ConstructionResult, error) {
+	s.parameters = parameters
+	request, err := s.project()
+	if err != nil {
+		return ConstructionResult{}, err
+	}
+	built, err := finalizeConstruction(request, parameters, limits)
+	if err != nil {
+		return ConstructionResult{}, err
+	}
+	built.route = s.binding.Route()
+	return built, nil
+}
+
+// selectChronological scans source once. Parameters are bound later by build.
+func selectChronological(source Source) (chronologicalSelection, error) {
+	s := chronologicalSelection{source: source,
 		inputs:       make(map[session.UserInputID]session.UserInputView),
 		origins:      make(map[session.ModelRequestID]session.ModelBindingView),
 		dispositions: make(map[session.RequestedCallID]session.ToolDispositionView),
 		invoked:      make(map[session.RequestedCallID]bool), bulk: make(map[session.RunID]bool)}
 	pending := make(map[session.ModelRequestID]bool)
+	var seen map[format.PrivateReplaySelector]struct{}
 	for r := range source.Records() {
 		switch r.Kind() {
 		case sessionformat.KindRootInstructions:
@@ -156,6 +215,7 @@ func selectChronological(source Source, parameters format.ParametersV1) (chronol
 		case sessionformat.KindModelResponse:
 			v, _ := r.ModelResponse()
 			delete(pending, v.RequestID())
+			observeResponsePrivate(s.origins[v.RequestID()], v, &seen, &s.observed)
 		case sessionformat.KindInvocationFailure:
 			v, _ := r.InvocationFailure()
 			delete(pending, v.RequestID())
@@ -179,4 +239,31 @@ func selectChronological(source Source, parameters format.ParametersV1) (chronol
 		return chronologicalSelection{}, errors.New("model request source is pending or has no binding")
 	}
 	return s, nil
+}
+
+// observeResponsePrivate appends v's unseen envelope metadata tuples to
+// observed, never reading Data.
+func observeResponsePrivate(origin session.ModelBindingView, v session.ModelResponseView, seen *map[format.PrivateReplaySelector]struct{}, observed *[]format.PrivateReplaySelector) {
+	for i := 0; i < v.Items().Len(); i++ {
+		p, ok := v.Items().At(i).Private()
+		if !ok {
+			continue
+		}
+		tuple := format.PrivateReplaySelector{
+			SourceRoute:     origin.Route(),
+			SourceAPIFlavor: origin.APIFlavor(),
+			SourceModel:     origin.Model(),
+			Adapter:         p.Adapter(),
+			Kind:            p.Kind(),
+			Version:         p.Version(),
+		}
+		if _, dup := (*seen)[tuple]; dup {
+			continue
+		}
+		if *seen == nil {
+			*seen = make(map[format.PrivateReplaySelector]struct{})
+		}
+		(*seen)[tuple] = struct{}{}
+		*observed = append(*observed, tuple)
+	}
 }

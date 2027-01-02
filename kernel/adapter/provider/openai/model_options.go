@@ -33,8 +33,9 @@ type ModelOptions struct {
 }
 
 // ParseModelOptions strictly decodes adapter-owned options. Unknown keys,
-// non-string values, and unsupported tokens return an error; a zero or empty m
-// returns zero ModelOptions.
+// non-string values, and unsupported non-empty tokens return an error. An
+// explicit empty reasoning_summary is equivalent to a missing key; a zero or
+// empty m returns zero ModelOptions.
 func ParseModelOptions(m value.MapView) (ModelOptions, error) {
 	var o ModelOptions
 	for key, v := range m.All() {
@@ -45,7 +46,7 @@ func ParseModelOptions(m value.MapView) (ModelOptions, error) {
 				return ModelOptions{}, fmt.Errorf("openai-responses option %s must be a string", reasoningSummaryKey)
 			}
 			summary := ReasoningSummary(s)
-			if !validReasoningSummary(summary) {
+			if summary != "" && !validReasoningSummary(summary) {
 				return ModelOptions{}, fmt.Errorf("openai-responses option %s has unsupported value", reasoningSummaryKey)
 			}
 			o.ReasoningSummary = summary

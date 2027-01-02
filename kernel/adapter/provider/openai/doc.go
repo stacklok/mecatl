@@ -14,7 +14,8 @@
 // function_call items are retained; truncated calls are omitted.
 //
 // Adapter-owned ModelSettings.Options are authored and read through
-// ModelOptions.
+// ModelOptions. Invoker implements modelexec.ModelPolicy; NormalizeModelBinding
+// applies Invoke's binding checks before commit.
 //
 // Provisional: isolated kernel-experiment adapter (#2896), not wired into
 // agent.Engine or provider/openai's port.LLMProvider. Revisit during

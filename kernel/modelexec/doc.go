@@ -4,8 +4,8 @@
 // An Interaction runs three phases in order, each at most once:
 //
 //  1. Request commit: atomically authors optional preparation records, builds
-//     the logical request through modelrequest.Construct, and commits the
-//     ModelRequest.
+//     the logical request through modelrequest.Construct (or, with a
+//     ModelPolicy, ConstructWithPolicy), and commits the ModelRequest.
 //  2. Admission and invocation: after clean acceptance without reload, wins
 //     final gate admission and calls the Invoker once as a single logical
 //     invocation.
@@ -16,8 +16,8 @@
 // While invoked, an Invoker may stream display-only Progress (content/call
 // deltas, usage snapshots, and transient InvocationStatus) through its emit
 // callback; Progress is never persisted and is superseded by the committed
-// outcome. See Interaction, Invoker, Outcome, Progress, InvocationStatus, and
-// FailureMetadata for per-symbol contracts.
+// outcome. See Interaction, Invoker, ModelPolicy, PolicyOf, Outcome, Progress,
+// InvocationStatus, and FailureMetadata for per-symbol contracts.
 //
 // Boundaries: Interaction is synchronous and caller-serialized; it starts no
 // goroutines and owns no subscribers. It never retries storage (pausing for

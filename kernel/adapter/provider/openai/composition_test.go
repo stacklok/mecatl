@@ -538,8 +538,10 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 			WithHTTPClient(srv.Client()),
 			WithRequestOption(option.WithUnsafeAllowHTTP()),
 		)
+		// bareInvoker hides the ModelPolicy that would refuse the binding before
+		// commit, so this exercises Invoke's own validation as a safety net.
 		rt, _ := runtimetest.CreateRuntime(t, ctx, group, sessionruntime.Config{
-			Invoker: inv,
+			Invoker: bareInvoker{inv},
 		})
 		setupSession(ctx, t, rt, session.ModelBinding{
 			Route:     "wrong-api",

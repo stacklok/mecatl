@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/stacklok/mecatl/kernel/history"
+	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
 	groupid "github.com/stacklok/mecatl/kernel/resourcegroup/id"
 	"github.com/stacklok/mecatl/kernel/session"
@@ -32,7 +33,9 @@ type SessionRuntime struct {
 	handle    *resourcegroup.Handle
 	sessionID sessionid.SessionID
 	cfg       Config
-	gate      *sessiongate.Gate
+	// policy is cfg.modelPolicy() resolved once at construction.
+	policy modelexec.ModelPolicy
+	gate   *sessiongate.Gate
 
 	// mu is a short control lock guarding the fields below and each Run's
 	// shared state. It is never held across authoring, storage I/O, Reload, or
@@ -422,7 +425,7 @@ func (r *SessionRuntime) claimLocked() error {
 // Create's root commit.
 func newRuntime(h *resourcegroup.Handle, id sessionid.SessionID, cfg Config, hist *history.History, sess *session.Session) (*SessionRuntime, error) {
 	r := &SessionRuntime{
-		handle: h, sessionID: id, cfg: cfg,
+		handle: h, sessionID: id, cfg: cfg, policy: cfg.modelPolicy(),
 		published:    sess.Snapshot(),
 		subs:         map[*Subscription]struct{}{},
 		stateChanged: make(chan struct{}),

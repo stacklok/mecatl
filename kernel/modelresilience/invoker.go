@@ -87,6 +87,10 @@ func (inv *Invoker) Invoke(ctx context.Context, req modelrequest.Request, emit f
 	return r.run(ctx, req)
 }
 
+// Unwrap returns the decorated inner Invoker, making the decorator transparent
+// to modelexec.PolicyOf. The receiver must come from Wrap.
+func (inv *Invoker) Unwrap() modelexec.Invoker { return inv.inner }
+
 // --- Package-internal caller surface ---
 
 // newStatus wraps s as an emittable Progress populated with its disclosure-safe

@@ -22,7 +22,6 @@ import (
 	"github.com/stacklok/mecatl/kernel/internal/runtimetest"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
-	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/modelresilience"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
 	groupid "github.com/stacklok/mecatl/kernel/resourcegroup/id"
@@ -97,6 +96,9 @@ func (e *codewordExecutor) Execute(context.Context, toolexec.ExecuteInput) (tool
 	}, nil
 }
 
+// bareInvoker exposes only Invoke, hiding the adapter's ModelPolicy and Unwrap.
+type bareInvoker struct{ modelexec.Invoker }
+
 // wireLog captures every HTTP request the loopback server receives.
 type wireLog struct {
 	mu      sync.Mutex
@@ -153,11 +155,13 @@ type compositionEnv struct {
 	gid   groupid.GroupID
 	group *resourcegroup.Group
 	pol   runtimetest.Policies
+	// instance is the last Session InstanceID handed to a runtime.
+	instance uint64
 }
 
 func newCompositionEnv(ctx context.Context, t *testing.T) *compositionEnv {
 	t.Helper()
-	env := &compositionEnv{rec: runtimetest.NewRecordingStore(nil), gid: groupid.NewGroupID(), pol: runtimetest.DefaultPolicies()}
+	env := &compositionEnv{rec: runtimetest.NewRecordingStore(nil), gid: groupid.NewGroupID(), pol: runtimetest.DefaultPolicies(), instance: 1}
 	env.mgr = runtimetest.NewManager(t, env.rec, nil)
 	group, err := env.mgr.Load(ctx, env.gid)
 	if err != nil {
@@ -168,15 +172,19 @@ func newCompositionEnv(ctx context.Context, t *testing.T) *compositionEnv {
 }
 
 // newRuntime creates a Session in env with binding, tools, and root
-// instructions authored before any run.
-func (env *compositionEnv) newRuntime(ctx context.Context, t *testing.T, inv modelexec.Invoker, exec toolexec.Executor, binding session.ModelBinding, tools []session.ToolDefinition) (*sessionruntime.SessionRuntime, sessionid.SessionID) {
+// instructions authored before any run. cfgOpts adjust the runtime Config.
+func (env *compositionEnv) newRuntime(ctx context.Context, t *testing.T, inv modelexec.Invoker, exec toolexec.Executor, binding session.ModelBinding, tools []session.ToolDefinition, cfgOpts ...func(*sessionruntime.Config)) (*sessionruntime.SessionRuntime, sessionid.SessionID) {
 	t.Helper()
-	rt, sid := runtimetest.CreateRuntime(t, ctx, env.group, sessionruntime.Config{
+	cfg := sessionruntime.Config{
 		Session:      session.Config{Policy: env.pol.Session, InstanceID: 1},
 		History:      env.pol.History,
 		Invoker:      inv,
 		ToolExecutor: exec,
-	})
+	}
+	for _, o := range cfgOpts {
+		o(&cfg)
+	}
+	rt, sid := runtimetest.CreateRuntime(t, ctx, env.group, cfg)
 	if _, err := rt.Commit(ctx, func(a *sessionruntime.Authoring) error {
 		if err := a.ReplaceModelBinding(binding); err != nil {
 			return err
@@ -220,28 +228,10 @@ func thinkingBinding(t *testing.T, route, model string) session.ModelBinding {
 	}
 }
 
-// privateReplayParams selects this adapter's thinking and redacted_thinking
-// envelopes produced under binding.
-func privateReplayParams(binding session.ModelBinding) modelrequestformat.ParametersV1 {
-	var p modelrequestformat.ParametersV1
-	for _, kind := range []string{PrivateKindThinking, PrivateKindRedactedThinking} {
-		p.PrivateReplay = append(p.PrivateReplay, modelrequestformat.PrivateReplaySelector{
-			SourceRoute:     binding.Route,
-			SourceAPIFlavor: binding.APIFlavor,
-			SourceModel:     binding.Model,
-			Adapter:         Adapter,
-			Kind:            kind,
-			Version:         PrivateVersion,
-		})
-	}
-	return p
-}
-
-func userRun(text string, params modelrequestformat.ParametersV1, maxTurns int) sessionruntime.RunInput {
+func userRun(text string, maxTurns int) sessionruntime.RunInput {
 	return sessionruntime.RunInput{
-		UserInput:  &session.UserInput{Parts: []session.ContentPart{{Text: new(text)}}},
-		Parameters: params,
-		MaxTurns:   maxTurns,
+		UserInput: &session.UserInput{Parts: []session.ContentPart{{Text: new(text)}}},
+		MaxTurns:  maxTurns,
 	}
 }
 
@@ -410,7 +400,7 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 			}
 		}()
 
-		res, err := runToEnd(ctx, t, rt, userRun("Look up topic kernel-smoke.", privateReplayParams(binding), 4))
+		res, err := runToEnd(ctx, t, rt, userRun("Look up topic kernel-smoke.", 4))
 		<-subDone
 		sub.Close()
 		if err != nil {
@@ -653,7 +643,7 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 		}
 	})
 
-	t.Run("missing_private_replay_selectors_fails_closed", func(t *testing.T) {
+	t.Run("runtime_without_model_policy_fails_closed", func(t *testing.T) {
 		var hits atomic.Int32
 		srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			if hits.Add(1) == 1 {
@@ -665,10 +655,11 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 		ctx := context.Background()
 		env := newCompositionEnv(ctx, t)
 		exec := &codewordExecutor{nonce: nonce}
-		rt, _ := env.newRuntime(ctx, t, mustNew(t, WithAPIKey(apiKey), WithBaseURL(srv.URL), WithHTTPClient(srv.Client())),
+		// bareInvoker hides the adapter's ModelPolicy, so the runtime has none.
+		rt, _ := env.newRuntime(ctx, t, bareInvoker{mustNew(t, WithAPIKey(apiKey), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))},
 			exec, thinkingBinding(t, route, testModel), lookupTools())
 
-		res, err := runToEnd(ctx, t, rt, userRun("Look up topic kernel-smoke.", modelrequestformat.ParametersV1{}, 4))
+		res, err := runToEnd(ctx, t, rt, userRun("Look up topic kernel-smoke.", 4))
 		if !errors.Is(err, modelrequest.ErrIncompatiblePrivateReplay) {
 			t.Fatalf("run.Wait err = %v, want ErrIncompatiblePrivateReplay", err)
 		}
@@ -703,7 +694,7 @@ func TestCompositionToolResultWireShapes(t *testing.T) {
 		exec := &codewordExecutor{nonce: "ERR", status: session.ToolReturnError}
 		rt, _ := env.newRuntime(ctx, t, mustNew(t, WithAPIKey("sk-test"), WithBaseURL(srv.URL), WithHTTPClient(srv.Client())), exec, binding, lookupTools())
 
-		res, err := runToEnd(ctx, t, rt, userRun("Look it up.", privateReplayParams(binding), 4))
+		res, err := runToEnd(ctx, t, rt, userRun("Look it up.", 4))
 		if err != nil || res.EndReason != session.RunEndedCompleted || res.Turns != 2 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -747,11 +738,11 @@ func TestCompositionToolResultWireShapes(t *testing.T) {
 		rt, _ := env.newRuntime(ctx, t, mustNew(t, WithAPIKey("sk-test"), WithBaseURL(srv.URL), WithHTTPClient(srv.Client())), exec, binding, lookupTools())
 
 		// MaxTurns 1 closes the requested call without invoking it.
-		res, err := runToEnd(ctx, t, rt, userRun("First.", modelrequestformat.ParametersV1{}, 1))
+		res, err := runToEnd(ctx, t, rt, userRun("First.", 1))
 		if err != nil || res.EndReason != session.RunEndedLimit || exec.execCount.Load() != 0 {
 			t.Fatalf("first run = %+v, %v (exec=%d)", res, err, exec.execCount.Load())
 		}
-		res, err = runToEnd(ctx, t, rt, userRun("Continue please.", modelrequestformat.ParametersV1{}, 1))
+		res, err = runToEnd(ctx, t, rt, userRun("Continue please.", 1))
 		if err != nil || res.EndReason != session.RunEndedCompleted {
 			t.Fatalf("follow-up run = %+v, %v", res, err)
 		}
@@ -801,7 +792,7 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 	t.Run("limit_drops_unclosed_blocks_and_keeps_usage", func(t *testing.T) {
 		srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { writeSSE(w, loadFixture(t, "limit_truncation.sse")) })
 		_, rt := newRT(t, srv.URL, srv.Client())
-		res, err := runToEnd(context.Background(), t, rt, userRun("hi", modelrequestformat.ParametersV1{}, 4))
+		res, err := runToEnd(context.Background(), t, rt, userRun("hi", 4))
 		if err != nil || res.EndReason != session.RunEndedLimit || res.ResponseTerminal != session.ResponseTerminalLimit || len(res.RequestedCalls) != 0 {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -836,11 +827,10 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 		})
 		_, rt := newRT(t, srv.URL, srv.Client())
 		ctx := context.Background()
-		params := privateReplayParams(thinkingBinding(t, "outcome-route", testModel))
-		if res, err := runToEnd(ctx, t, rt, userRun("first", params, 4)); err != nil || res.EndReason != session.RunEndedLimit {
+		if res, err := runToEnd(ctx, t, rt, userRun("first", 4)); err != nil || res.EndReason != session.RunEndedLimit {
 			t.Fatalf("first run = %+v, %v", res, err)
 		}
-		if res, err := runToEnd(ctx, t, rt, userRun("second", params, 4)); err != nil || res.EndReason != session.RunEndedCompleted {
+		if res, err := runToEnd(ctx, t, rt, userRun("second", 4)); err != nil || res.EndReason != session.RunEndedCompleted {
 			t.Fatalf("second run = %+v, %v", res, err)
 		}
 
@@ -872,7 +862,7 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 			writeSSE(w, msgStart("msg_refuse", `{"input_tokens":4}`), msgDelta(`"refusal"`, `{"output_tokens":0}`), msgStopFrame)
 		})
 		_, rt := newRT(t, srv.URL, srv.Client())
-		res, err := runToEnd(context.Background(), t, rt, userRun("hi", modelrequestformat.ParametersV1{}, 4))
+		res, err := runToEnd(context.Background(), t, rt, userRun("hi", 4))
 		if err != nil || res.EndReason != session.RunEndedRefusal || res.ResponseTerminal != session.ResponseTerminalRefusal {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -885,7 +875,7 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 	t.Run("mid_stream_error_keeps_partial_usage", func(t *testing.T) {
 		srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) { writeSSE(w, loadFixture(t, "midstream_error.sse")) })
 		env, rt := newRT(t, srv.URL, srv.Client())
-		res, err := runToEnd(context.Background(), t, rt, userRun("hi", modelrequestformat.ParametersV1{}, 4))
+		res, err := runToEnd(context.Background(), t, rt, userRun("hi", 4))
 		if err != nil || res.EndReason != session.RunEndedError || res.FailureClass != session.InvocationFailureUpstream {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -923,7 +913,7 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: The block is bound to a different conversation `+prose+`"}}`)
 		})
 		env, rt := newRT(t, srv.URL, srv.Client())
-		res, err := runToEnd(context.Background(), t, rt, userRun("hi", modelrequestformat.ParametersV1{}, 4))
+		res, err := runToEnd(context.Background(), t, rt, userRun("hi", 4))
 		if err != nil || res.EndReason != session.RunEndedError || res.FailureClass != session.InvocationFailureInvalidRequest {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -953,7 +943,7 @@ func TestCompositionTerminalAndFailureOutcomes(t *testing.T) {
 			)
 		})
 		env, rt := newRT(t, srv.URL, srv.Client(), WithThinkingPrefixMismatch(ThinkingPrefixMismatchDropBlock))
-		res, err := runToEnd(context.Background(), t, rt, userRun("hi", modelrequestformat.ParametersV1{}, 4))
+		res, err := runToEnd(context.Background(), t, rt, userRun("hi", 4))
 		if err != nil || res.EndReason != session.RunEndedCompleted {
 			t.Fatalf("run = %+v, %v", res, err)
 		}
@@ -1010,7 +1000,7 @@ func TestCompositionSharedResilientInvokerFollowsBinding(t *testing.T) {
 	// Interleave sessions over the one shared Invoker.
 	for range 2 {
 		for i, rt := range runtimes {
-			if res, err := runToEnd(ctx, t, rt, userRun("hi", modelrequestformat.ParametersV1{}, 1)); err != nil || res.EndReason != session.RunEndedCompleted {
+			if res, err := runToEnd(ctx, t, rt, userRun("hi", 1)); err != nil || res.EndReason != session.RunEndedCompleted {
 				t.Fatalf("session %d run = %+v, %v", i, res, err)
 			}
 		}
@@ -1147,7 +1137,7 @@ func TestCompositionResilientRetryStampsSessionIDAndHidesTransientFailure(t *tes
 		}
 	}()
 
-	res, err := runToEnd(opCtx, t, rt, userRun("hello", modelrequestformat.ParametersV1{}, 1))
+	res, err := runToEnd(opCtx, t, rt, userRun("hello", 1))
 	<-subDone
 	sub.Close()
 	if err != nil || res.EndReason != session.RunEndedCompleted {

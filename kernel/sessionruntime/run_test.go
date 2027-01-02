@@ -140,12 +140,10 @@ func TestRunInvocationFailureWithUsage(t *testing.T) {
 }
 
 func TestRunRejectsBeforeAnyWork(t *testing.T) {
-	invalidSelector := modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{}}}
 	cases := map[string]struct {
 		in   sessionruntime.RunInput
 		want error
 	}{
-		"invalid parameters":     {in: sessionruntime.RunInput{Parameters: invalidSelector}},
 		"user input identity":    {in: sessionruntime.RunInput{UserInput: &session.UserInput{ID: 1}}, want: codec.ErrInvalidData},
 		"effective run identity": {in: sessionruntime.RunInput{EffectiveInput: &session.EffectiveInput{RunID: 1}}, want: codec.ErrInvalidData},
 		"oversized user input":   {in: userRun(strings.Repeat("x", 1000)), want: codec.ErrLimitExceeded},
@@ -588,10 +586,8 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 		}
 		return modelexec.Outcome{Response: textResponse("done")}, nil
 	}
-	p := newPrepared(t, inv, nil) // Config.ToolExecutor is nil
-	in := userRun("hello")
-	in.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
-	res, err := runWait(p.rt, in)
+	p := newPrepared(t, inv, withOmitPrivate) // Config.ToolExecutor is nil
+	res, err := runWait(p.rt, userRun("hello"))
 	if err != nil || res.EndReason != session.RunEndedCompleted || res.Stage != sessionruntime.RunStageCompleted ||
 		res.Turns != 2 || res.ToolCalls != 3 || len(res.RequestedCalls) != 0 || inv.calls.Load() != 2 {
 		t.Fatalf("run = %+v, %v", res, err)
@@ -624,9 +620,7 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 		}
 	}
 	// The Session is idle: the next run proceeds normally.
-	nextIn := userRun("next")
-	nextIn.Parameters = modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
-	if res, err := runWait(p.rt, nextIn); err != nil || res.EndReason != session.RunEndedCompleted {
+	if res, err := runWait(p.rt, userRun("next")); err != nil || res.EndReason != session.RunEndedCompleted {
 		t.Fatalf("next Run() = %+v, %v", res, err)
 	}
 }
@@ -769,7 +763,6 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	p := newPrepared(t, inv, nil)
 	in := userRun("original")
 	in.EffectiveInput = &session.EffectiveInput{Inputs: []session.InputItem{{UserInputID: new(uint64(1))}, inlineInput("inline")}}
-	in.Parameters = modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{{SourceRoute: "r", SourceAPIFlavor: "a", SourceModel: "m", Adapter: "d", Kind: "k", Version: 1}}}
 	wantUser, wantEffective := in.UserInput.Clone(), in.EffectiveInput.Clone()
 	run := startRun(t, p.rt, in)
 	b.await(t)
@@ -777,7 +770,6 @@ func TestRunInputDetachedFromCaller(t *testing.T) {
 	in.UserInput.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[1].Inline.Parts[0].Text = new("mutated")
 	in.EffectiveInput.Inputs[0].UserInputID = new(uint64(9))
-	in.Parameters.PrivateReplay[0].SourceAPIFlavor = "mutated"
 	b.open()
 	res, err := run.Wait(context.Background())
 	requireCompleted(t, p, inv, res, err)
@@ -1057,7 +1049,10 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		// MaxRecordsPerCommit = 3 admits RunInput{}'s 2-record request commit
 		// (StartRun + ModelRequest) and 1-record response, but rejects closeRun's
 		// 4-record batch (3 ToolDispositions + 1 RunEnded), triggering bulk fallback.
-		p = newPrepared(t, inv, func(c *sessionruntime.Config) { c.Session.Policy.MaxRecordsPerCommit = 3 })
+		p = newPrepared(t, inv, func(c *sessionruntime.Config) {
+			withOmitPrivate(c)
+			c.Session.Policy.MaxRecordsPerCommit = 3
+		})
 		beforeAppends := p.store.appends.Load()
 		res, err := runWait(p.rt, sessionruntime.RunInput{})
 		if !errors.Is(err, context.Canceled) || res.Stage != sessionruntime.RunStageCompleted || inv.calls.Load() != 1 ||
@@ -1077,7 +1072,7 @@ func TestRunOrdinaryCloseoutFallsBackToBulkLimitEnding(t *testing.T) {
 		}
 		// Because the run closed cleanly, a subsequent Run succeeds rather than
 		// failing with session.ErrTransition.
-		next, err := runWait(p.rt, sessionruntime.RunInput{Parameters: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}})
+		next, err := runWait(p.rt, sessionruntime.RunInput{})
 		if err != nil || next.EndReason != session.RunEndedCompleted {
 			t.Fatalf("follow-up Run() = %+v, %v", next, err)
 		}

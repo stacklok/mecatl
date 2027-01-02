@@ -95,7 +95,7 @@ func (run *Run) absorb(m modelexec.Result) {
 func (r *SessionRuntime) newInteraction(run *Run, prepare func(*session.SessionCommit) error) (*modelexec.Interaction, error) {
 	return modelexec.New(run.gate, newSettlementInvoker(r, run, r.cfg.Invoker), modelexec.StepInput{
 		Prepare:      prepare,
-		Parameters:   run.input.Parameters,
+		Policy:       r.policy,
 		Limits:       r.cfg.Session.Policy.PayloadLimits,
 		UsagePurpose: run.input.UsagePurpose,
 		Observer: modelexec.Observer{

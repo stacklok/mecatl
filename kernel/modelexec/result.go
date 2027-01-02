@@ -6,13 +6,12 @@ import (
 
 	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
-	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
 )
 
 var (
 	// ErrInvalid reports a nil or zero receiver, a nil gate or invoker, invalid
-	// Limits, a nil opCtx, or otherwise invalid StepInput.
+	// Limits, or a nil opCtx.
 	ErrInvalid = errors.New("invalid model execution argument")
 	// ErrCaptureFailed reports that an invoked outcome could not be captured as
 	// an admissible ModelResponse or InvocationFailure: an invalid Outcome shape,
@@ -97,18 +96,21 @@ func (k OutcomeKind) String() string {
 	return "OutcomeKind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// StepInput configures one Interaction. New copies it; Prepare and Parameters'
-// backing remain caller-owned and must stay unmodified until the request
-// commit has been authored.
+// StepInput configures one Interaction. New copies it; Prepare stays
+// caller-owned until the request commit has been authored.
 type StepInput struct {
 	// Prepare optionally authors preceding same-batch records (for example
-	// StartRun, AddUserInput, AddEffectiveInput) before b.View() and
-	// modelrequest.Construct run. Must not call AddModelRequest or Discard.
-	// Its error aborts the request commit without storage I/O.
+	// StartRun, AddUserInput, AddEffectiveInput) before b.View() and request
+	// construction run. Must not call AddModelRequest or Discard. Its error
+	// aborts the request commit without storage I/O.
 	Prepare func(*session.SessionCommit) error
-	// Parameters supplies the logical request parameters encoded into the
-	// construction recipe.
-	Parameters modelrequestformat.ParametersV1
+	// Policy optionally validates the active ModelBinding through
+	// NormalizeBinding and derives request parameters via
+	// modelrequest.ConstructWithPolicy; the request is built from the stored
+	// binding. When nil, zero parameters are used (failing closed on any
+	// Private envelope). A Policy error fails the request commit without storage
+	// I/O or invocation.
+	Policy ModelPolicy
 	// Limits bounds request construction and capture validation. Required;
 	// New rejects invalid limits.
 	Limits codec.Limits

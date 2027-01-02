@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -511,6 +512,7 @@ func TestBuildParamsOptions(t *testing.T) {
 		for _, s := range []session.ModelSettings{
 			withOptions(t, ModelOptions{}, nil),
 			{Options: value.Map{}},
+			{Options: value.Map{reasoningSummaryKey: value.String("")}},
 		} {
 			if r, ok := reasoningBody(t, s); ok {
 				t.Errorf("reasoning = %v, want omitted", r)
@@ -526,7 +528,6 @@ func TestBuildParamsOptions(t *testing.T) {
 		"null":              {reasoningSummaryKey: value.Null()},
 		"map":               {reasoningSummaryKey: value.Object(value.Map{"mode": value.String("auto")})},
 		"array":             {reasoningSummaryKey: value.Array([]value.Value{value.String("auto")})},
-		"empty":             {reasoningSummaryKey: value.String("")},
 		"unsupported":       {reasoningSummaryKey: value.String("verbose")},
 		"wrong_case":        {reasoningSummaryKey: value.String("AUTO")},
 	}
@@ -775,5 +776,128 @@ func assertLocalFailure(t *testing.T, fail *session.InvocationFailure) {
 	}
 	if fail.Explanation == nil || *fail.Explanation == "" {
 		t.Errorf("expected non-empty Explanation, got %v", fail.Explanation)
+	}
+}
+
+func TestNormalizeModelBinding(t *testing.T) {
+	binding := func(settings session.ModelSettings) session.ModelBinding {
+		return session.ModelBinding{Route: "r", APIFlavor: APIFlavor, Model: "gpt-test", Settings: settings}
+	}
+
+	t.Run("canonicalizes_blank_options_without_mutating_input", func(t *testing.T) {
+		in := binding(session.ModelSettings{
+			ReasoningEffort: new("high"),
+			MaxOutputTokens: new(int64(256)),
+			Options:         value.Map{reasoningSummaryKey: value.String("")},
+		})
+		before := in.Clone()
+		out, err := NormalizeModelBinding(in)
+		if err != nil {
+			t.Fatalf("NormalizeModelBinding: %v", err)
+		}
+		if !reflect.DeepEqual(in, before) {
+			t.Fatalf("input mutated: %+v, want %+v", in, before)
+		}
+		if out.Settings.Options != nil {
+			t.Errorf("Options = %v, want nil", out.Settings.Options)
+		}
+		out.Settings.Options, in.Settings.Options = nil, nil
+		if !reflect.DeepEqual(out, in) {
+			t.Errorf("out = %+v, want %+v apart from Options", out, in)
+		}
+		if out.Settings.MaxOutputTokens == in.Settings.MaxOutputTokens || out.Settings.ReasoningEffort == in.Settings.ReasoningEffort {
+			t.Error("out shares Settings pointers with input")
+		}
+	})
+
+	t.Run("idempotent_and_detached", func(t *testing.T) {
+		in := binding(session.ModelSettings{
+			ReasoningEffort: new("high"),
+			MaxOutputTokens: new(int64(256)),
+			Options:         value.Map{reasoningSummaryKey: value.String("auto")},
+		})
+		before := in.Clone()
+		once, err := NormalizeModelBinding(in)
+		if err != nil {
+			t.Fatalf("first: %v", err)
+		}
+		twice, err := NormalizeModelBinding(once)
+		if err != nil || !reflect.DeepEqual(once, twice) || !reflect.DeepEqual(once, before) {
+			t.Fatalf("second = %+v, %v; want %+v", twice, err, once)
+		}
+		// Mutate every shared-by-reference field of the first result: an
+		// implementation returning an uncloned binding would alias in and twice.
+		once.Settings.Options[reasoningSummaryKey] = value.String("detailed")
+		*once.Settings.MaxOutputTokens = 1
+		*once.Settings.ReasoningEffort = "low"
+		if !reflect.DeepEqual(in, before) {
+			t.Errorf("mutating the result changed the input: %+v, want %+v", in, before)
+		}
+		if !reflect.DeepEqual(twice, before) {
+			t.Errorf("mutating the result changed a sibling result: %+v, want %+v", twice, before)
+		}
+	})
+
+	t.Run("never_injects_controls", func(t *testing.T) {
+		out, err := NormalizeModelBinding(binding(session.ModelSettings{}))
+		if err != nil || !reflect.DeepEqual(out, binding(session.ModelSettings{})) {
+			t.Fatalf("out = %+v, %v; want the empty settings unchanged", out.Settings, err)
+		}
+	})
+
+	const secret = "SECRET-effort-token"
+	rejected := map[string]session.ModelBinding{
+		"foreign_flavor":   {Route: "r", APIFlavor: "anthropic-messages", Model: "m"},
+		"empty_model":      {Route: "r", APIFlavor: APIFlavor},
+		"zero_binding":     {},
+		"non_positive_max": binding(session.ModelSettings{MaxOutputTokens: new(int64(0))}),
+		"effort_unknown":   binding(session.ModelSettings{ReasoningEffort: new(secret)}),
+		"effort_auto":      binding(session.ModelSettings{ReasoningEffort: new("auto")}),
+		"unknown_option":   binding(session.ModelSettings{Options: value.Map{"service_tier": value.String("flex")}}),
+		"bad_summary":      binding(session.ModelSettings{Options: value.Map{reasoningSummaryKey: value.String("verbose")}}),
+		"summary_type":     binding(session.ModelSettings{Options: value.Map{reasoningSummaryKey: value.Int64(1)}}),
+	}
+	for name, in := range rejected {
+		t.Run("rejects_"+name, func(t *testing.T) {
+			out, err := NormalizeModelBinding(in)
+			if err == nil || !reflect.DeepEqual(out, session.ModelBinding{}) {
+				t.Fatalf("NormalizeModelBinding = %+v, %v; want zero, error", out, err)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q echoes a binding value", err)
+			}
+		})
+	}
+}
+
+// TestNormalizeModelBindingMatchesBuildParams pins the shared validation: a
+// binding is accepted before commit exactly when Invoke would accept it, with
+// the same explanation.
+func TestNormalizeModelBindingMatchesBuildParams(t *testing.T) {
+	cases := map[string]requestFixtureConfig{
+		"valid":           {settings: session.ModelSettings{ReasoningEffort: new("high"), MaxOutputTokens: new(int64(64))}},
+		"valid_summary":   {settings: session.ModelSettings{Options: value.Map{reasoningSummaryKey: value.String("concise")}}},
+		"blank_summary":   {settings: session.ModelSettings{Options: value.Map{reasoningSummaryKey: value.String("")}}},
+		"foreign_flavor":  {api: "anthropic-messages"},
+		"effort_unknown":  {settings: session.ModelSettings{ReasoningEffort: new("bogus")}},
+		"unknown_option":  {settings: session.ModelSettings{Options: value.Map{"bogus": value.Int64(1)}}},
+		"unsupported_opt": {settings: session.ModelSettings{Options: value.Map{reasoningSummaryKey: value.String("verbose")}}},
+	}
+	for name, cfg := range cases {
+		t.Run(name, func(t *testing.T) {
+			req := buildTestRequest(t, cfg)
+			_, fail := buildParams(req)
+			_, err := NormalizeModelBinding(session.ModelBinding{
+				Route: "test-route", APIFlavor: req.APIFlavor(), Model: req.Model(), Settings: req.Settings().MutableClone(),
+			})
+			switch {
+			case fail == nil && err != nil:
+				t.Fatalf("Normalize rejected what Invoke accepts: %v", err)
+			case fail != nil && err == nil:
+				t.Fatalf("Normalize accepted what Invoke rejects: %s", *fail.Explanation)
+			case fail != nil && *fail.Explanation != err.Error():
+				t.Errorf("Normalize error = %q, Invoke explanation = %q", err, *fail.Explanation)
+			}
+		})
 	}
 }

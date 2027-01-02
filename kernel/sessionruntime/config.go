@@ -70,6 +70,17 @@ type Config struct {
 	// Shutdown (resourcegroup.ErrGroupShuttingDown) or lease loss (plain
 	// context.Canceled).
 	Invoker modelexec.Invoker
+	// ModelPolicy optionally supplies the adapter-owned policy that normalizes
+	// each ModelBinding authored through Authoring.ReplaceModelBinding and
+	// computes each turn's private-replay parameters. When nil, it is
+	// discovered from Invoker (see modelexec.PolicyOf); an explicit
+	// ModelPolicy overrides discovery.
+	//
+	// A runtime whose Sessions switch providers mid-run needs a routing policy
+	// (see modelexec.ModelPolicy). With no policy, bindings pass through
+	// unchanged and requests use zero parameters, which fail closed on any
+	// Private envelope (see modelrequest.Construct).
+	ModelPolicy modelexec.ModelPolicy
 	// ToolExecutor optionally classifies, prepares, and executes requested tool
 	// calls via toolexec.Batch. Execute may be called concurrently for parallel
 	// read waves; panics are not recovered, and ctx cancellation carries the
@@ -112,6 +123,14 @@ func (c Config) Validate() error {
 }
 
 // --- Package-internal caller surface ---
+
+// modelPolicy resolves ModelPolicy, falling back to discovery from Invoker.
+func (c Config) modelPolicy() modelexec.ModelPolicy {
+	if c.ModelPolicy != nil {
+		return c.ModelPolicy
+	}
+	return modelexec.PolicyOf(c.Invoker)
+}
 
 // gateConfig derives the Session gate's configuration.
 func (c Config) gateConfig(reload func(context.Context) (*session.Session, error), onCommit func(prev, next session.Snapshot, res session.CommitResult)) sessiongate.Config {

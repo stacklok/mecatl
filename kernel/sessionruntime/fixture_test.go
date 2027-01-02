@@ -15,6 +15,7 @@ import (
 	resourceid "github.com/stacklok/mecatl/kernel/id"
 	"github.com/stacklok/mecatl/kernel/modelexec"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/resourcegroup"
 	"github.com/stacklok/mecatl/kernel/session"
 	sessionid "github.com/stacklok/mecatl/kernel/session/id"
@@ -237,6 +238,21 @@ func (i *invoker) last() (modelrequest.Request, context.Context) {
 func returning(out modelexec.Outcome) *invoker {
 	return &invoker{fn: func(context.Context, modelrequest.Request) (modelexec.Outcome, error) { return out, nil }}
 }
+
+// omitPrivate is a ModelPolicy that accepts every binding unchanged and drops
+// private replay data no selector matches.
+type omitPrivate struct{}
+
+func (omitPrivate) NormalizeBinding(b session.ModelBinding) (session.ModelBinding, error) {
+	return b, nil
+}
+
+func (omitPrivate) ReplayParameters(session.ModelBindingView, []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
+	return modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}, nil
+}
+
+// withOmitPrivate is a newPrepared tweak installing omitPrivate.
+func withOmitPrivate(c *sessionruntime.Config) { c.ModelPolicy = omitPrivate{} }
 
 // binding is the test model binding.
 func binding() session.ModelBinding {

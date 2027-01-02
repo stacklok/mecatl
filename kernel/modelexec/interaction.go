@@ -3,12 +3,14 @@ package modelexec
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 
 	"github.com/stacklok/mecatl/kernel/codec"
 	"github.com/stacklok/mecatl/kernel/history"
 	"github.com/stacklok/mecatl/kernel/modelrequest"
+	modelrequestformat "github.com/stacklok/mecatl/kernel/modelrequest/format"
 	"github.com/stacklok/mecatl/kernel/session"
 	"github.com/stacklok/mecatl/kernel/sessiongate"
 )
@@ -194,7 +196,18 @@ func (it *Interaction) authorRequest(b *session.SessionCommit) error {
 	if err != nil {
 		return err
 	}
-	built, err := modelrequest.Construct(src, it.input.Parameters, it.input.Limits)
+	var built modelrequest.ConstructionResult
+	if p := it.input.Policy; p != nil {
+		built, err = modelrequest.ConstructWithPolicy(src, func(target session.ModelBindingView, observed []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
+			// Validation only: the request is built from the stored binding.
+			if _, err := p.NormalizeBinding(target.MutableClone()); err != nil {
+				return modelrequestformat.ParametersV1{}, fmt.Errorf("normalize model binding: %w", err)
+			}
+			return p.ReplayParameters(target, observed)
+		}, it.input.Limits)
+	} else {
+		built, err = modelrequest.Construct(src, modelrequestformat.ParametersV1{}, it.input.Limits)
+	}
 	if err != nil {
 		return err
 	}

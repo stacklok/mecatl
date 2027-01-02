@@ -20,6 +20,9 @@
 // thinking with text is kept as display-only reasoning without Private and is
 // never replayed.
 //
+// Invoker implements modelexec.ModelPolicy; NormalizeModelBinding applies
+// Invoke's binding checks before commit.
+//
 // Provisional: isolated kernel-experiment adapter (#3366), not wired into
 // agent.Engine or provider/anthropic's port.LLMProvider. Revisit during
 // multi-provider integration (#2667): requests containing Media content parts
