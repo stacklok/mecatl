@@ -2,11 +2,22 @@ package fstools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/engine/tool"
+)
+
+const (
+	// maxGrepLineOutputBytes caps each rendered match line. It matches the
+	// osfs cap so a line osfs already truncated is not marked a second time.
+	maxGrepLineOutputBytes = 1024
+	// grepLineTruncatedMarker ends a match line cut to maxGrepLineOutputBytes.
+	grepLineTruncatedMarker = "... [line truncated]"
+	// maxGrepIncompleteReasonBytes bounds workspace error text echoed to the model.
+	maxGrepIncompleteReasonBytes = 2048
 )
 
 // grepDescription is the model-facing documentation for the Grep tool.
@@ -22,16 +33,20 @@ When NOT to use:
 Arguments:
 - pattern (required): a regular expression (RE2 syntax) to match per line.
 - path    (optional): a glob restricting which files are searched; empty means
-  search all files. A leading "/" is stripped (the glob is root-relative, not an
-  absolute path).
+  search all files except .git/ directories, which an explicit glob such as
+  ".git/**" can still search. A leading "/" is stripped (the glob is
+  root-relative, not an absolute path).
 
 Example:
   {"pattern": "func New[A-Z]", "path": "internal/**/*.go"}
 
 Limits:
 - Returns at most 200 matches per call; beyond that the result is truncated with
-  a marker — narrow the pattern or path. Broad unscoped searches also have a
-  safety budget and may require a narrower path. Binary files are skipped.`
+  a marker — narrow the pattern or path. Matching lines are truncated at 1,024
+  bytes. Binary files and lines over 1 MiB are skipped.
+- Broad searches also have a safety budget. If one is hit, the matches found so
+  far may be returned with a "search incomplete" note and a directory
+  breakdown; narrow path and search again.`
 
 // GrepTool searches file contents for a regular expression. It does not mutate
 // state, so ReadOnly is true.
@@ -79,8 +94,12 @@ func (GrepTool) Execute(ctx context.Context, in session.ToolCall, env tool.Envir
 	}
 
 	matches, err := ws.Grep(ctx, args.Pattern, args.Path)
-	if err != nil {
-		return session.NewToolError(in.ID, fmt.Sprintf("grep failed: %v", err)), nil
+	// Only matches with tool.ErrGrepBudgetExceeded are a partial result, and
+	// cancellation or deadline still wins; see tool.Workspace.Grep.
+	partial := errors.Is(err, tool.ErrGrepBudgetExceeded) && len(matches) > 0 &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+	if err != nil && !partial {
+		return session.NewToolError(in.ID, fmt.Sprintf("grep failed: %s", boundGrepReason(err.Error()))), nil
 	}
 	if len(matches) == 0 {
 		return session.NewToolResult(in.ID, "no matches"), nil
@@ -94,10 +113,38 @@ func (GrepTool) Execute(ctx context.Context, in session.ToolCall, env tool.Envir
 
 	var b strings.Builder
 	for _, m := range matches {
-		fmt.Fprintf(&b, "%s:%d:%s\n", m.Path, m.Line, m.Text)
+		fmt.Fprintf(&b, "%s:%d:%s\n", m.Path, m.Line, truncateGrepLine(m.Text))
 	}
+	var notice string
 	if truncated {
-		fmt.Fprintf(&b, "... [output truncated: showing first %d matches; narrow the pattern or path]\n", maxGrepMatches)
+		notice = fmt.Sprintf("... [output truncated: showing first %d matches; narrow the pattern or path]\n", maxGrepMatches)
 	}
-	return session.NewToolResult(in.ID, truncateBytes(b.String())), nil
+	if !partial {
+		return session.NewToolResult(in.ID, truncateBytes(b.String()+notice)), nil
+	}
+
+	// Trim the matches, not the trailer, reserving room for the notice, trailer,
+	// and the marker truncate appends.
+	trailer := "\n... [search incomplete: " + boundGrepReason(err.Error()) + "]\n"
+	budget := max(MaxOutputBytes-len(notice)-len(trailer)-len(TruncationMarker), 0)
+	return session.NewToolResult(in.ID, truncate(b.String(), budget)+notice+trailer), nil
+}
+
+// truncateGrepLine caps a matched line at maxGrepLineOutputBytes on a rune
+// boundary, leaving an already-capped line unchanged.
+func truncateGrepLine(s string) string {
+	if len(s) <= maxGrepLineOutputBytes {
+		return s
+	}
+	return cutOnRune(s, maxGrepLineOutputBytes-len(grepLineTruncatedMarker)) + grepLineTruncatedMarker
+}
+
+// boundGrepReason makes a workspace error safe to echo to the model: valid
+// UTF-8 and at most maxGrepIncompleteReasonBytes.
+func boundGrepReason(s string) string {
+	s = strings.ToValidUTF8(s, "?")
+	if len(s) <= maxGrepIncompleteReasonBytes {
+		return s
+	}
+	return cutOnRune(s, maxGrepIncompleteReasonBytes-len("...")) + "..."
 }

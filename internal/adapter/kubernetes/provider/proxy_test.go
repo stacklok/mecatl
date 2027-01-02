@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +32,7 @@ import (
 	executorv1 "github.com/stacklok/mecatl/contracts/gen/go/mecatl/executor/v1"
 	"github.com/stacklok/mecatl/engine/adapter/fsconformance"
 	"github.com/stacklok/mecatl/engine/adapter/memfs"
+	"github.com/stacklok/mecatl/engine/tool"
 	"github.com/stacklok/mecatl/internal/adapter/kubernetes"
 	execclient "github.com/stacklok/mecatl/internal/executor/client"
 	"github.com/stacklok/mecatl/internal/executor/conformance/commands"
@@ -860,6 +863,115 @@ func TestCommandProxyRelaysAnUnservedCommandServiceAsNotStarted(t *testing.T) {
 	if status.Code(err) != codes.Unimplemented || errors.Is(err, execclient.ErrOutcomeUnknown) {
 		t.Fatalf("Run = %v, want Unimplemented and not started", err)
 	}
+}
+
+var errProxyGrepBudget = fmt.Errorf("%w; top directories: vendor/ (9 files)", tool.ErrGrepBudgetExceeded)
+
+// grepBackend wraps a FileServiceServer to record incoming Grep requests.
+type grepBackend struct {
+	executorv1.FileServiceServer
+	mu   sync.Mutex
+	reqs []*executorv1.GrepRequest
+}
+
+type budgetWorkspace struct {
+	*memfs.Workspace
+	matches []tool.GrepMatch
+}
+
+func (b *budgetWorkspace) Grep(context.Context, string, string) ([]tool.GrepMatch, error) {
+	return b.matches, errProxyGrepBudget
+}
+
+func (g *grepBackend) Grep(
+	ctx context.Context,
+	req *executorv1.GrepRequest,
+) (*executorv1.GrepResponse, error) {
+	g.mu.Lock()
+	g.reqs = append(g.reqs, proto.CloneOf(req))
+	g.mu.Unlock()
+	return g.FileServiceServer.Grep(ctx, req)
+}
+
+func TestFileProxyForwardsPartialGrepResults(t *testing.T) {
+	f := newProxyFixture(t, proxyOptions{})
+	found := []tool.GrepMatch{{Path: "a.go", Line: 3, Text: "alpha"}}
+	newBackend := func(matches []tool.GrepMatch) *grepBackend {
+		srv, err := filesserver.New(&budgetWorkspace{Workspace: memfs.NewWorkspace(proxyRoot), matches: matches})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &grepBackend{FileServiceServer: srv}
+		f.connect.conn = filesconformance.NewClient(t, b)
+		return b
+	}
+	grep := func(allow bool) (*executorv1.GrepResponse, error) {
+		return executorv1.NewFileServiceClient(f.conn).Grep(t.Context(), &executorv1.GrepRequest{
+			Context:             proxyRequestContext(),
+			Pattern:             "alpha",
+			AllowPartialResults: allow,
+		})
+	}
+
+	t.Run("client opt-in reaches the executor and the partial response returns", func(t *testing.T) {
+		backend := newBackend(found)
+		ws := execclient.NewWorkspace(f.conn, proxyRoot,
+			func(context.Context) (*executorv1.RequestContext, error) { return proxyRequestContext(), nil })
+		got, err := ws.Grep(t.Context(), "alpha", "")
+		if !errors.Is(err, tool.ErrGrepBudgetExceeded) || err.Error() != errProxyGrepBudget.Error() {
+			t.Fatalf("err = %v, want the incomplete reason", err)
+		}
+		if len(got) != 1 || got[0] != found[0] {
+			t.Fatalf("matches = %v", got)
+		}
+		if len(backend.reqs) != 1 || !backend.reqs[0].GetAllowPartialResults() {
+			t.Fatalf("backend requests = %v, want allow_partial_results", backend.reqs)
+		}
+	})
+
+	t.Run("response fields pass through unchanged", func(t *testing.T) {
+		newBackend(found)
+		resp, err := grep(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.GetMatches()) != 1 || resp.GetMatches()[0].GetPath() != "a.go" ||
+			resp.GetIncompleteReason() != errProxyGrepBudget.Error() {
+			t.Fatalf("response = %v", resp)
+		}
+	})
+
+	t.Run("without opt-in the limit error is relayed", func(t *testing.T) {
+		newBackend(found)
+		resp, err := grep(false)
+		if resp != nil || status.Code(err) != codes.ResourceExhausted ||
+			reasonOf(err) != executorv1.ErrorReason_ERROR_REASON_LIMIT_EXCEEDED {
+			t.Fatalf("resp = %v, err = %v", resp, err)
+		}
+		if msg := status.Convert(err).Message(); msg != errProxyGrepBudget.Error() {
+			t.Fatalf("message = %q", msg)
+		}
+	})
+
+	t.Run("opt-in without matches returns the incomplete reason", func(t *testing.T) {
+		newBackend(nil)
+		resp, err := grep(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.GetMatches()) != 0 || resp.GetIncompleteReason() != errProxyGrepBudget.Error() {
+			t.Fatalf("response = %v", resp)
+		}
+	})
+
+	t.Run("without opt-in or matches the limit error is relayed", func(t *testing.T) {
+		newBackend(nil)
+		resp, err := grep(false)
+		if resp != nil || status.Code(err) != codes.ResourceExhausted ||
+			reasonOf(err) != executorv1.ErrorReason_ERROR_REASON_LIMIT_EXCEEDED {
+			t.Fatalf("resp = %v, err = %v", resp, err)
+		}
+	})
 }
 
 func TestLimiterRefusalsOfExecutorCallsAreNotForwarded(t *testing.T) {

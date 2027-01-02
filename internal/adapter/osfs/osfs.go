@@ -44,7 +44,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -502,6 +501,9 @@ func (f *FileSystem) Glob(ctx context.Context, pattern string) ([]string, error)
 type globWalkFS struct {
 	ctx  context.Context
 	base fs.FS
+	// onReadDir, when set, accounts every entry of a successfully read
+	// directory; a non-nil return aborts the walk with that error.
+	onReadDir func(dir string, entries []fs.DirEntry) error
 }
 
 // Open satisfies fs.FS. doublestar v4.10.0 uses ReadDir and Stat for GlobWalk.
@@ -519,6 +521,11 @@ func (g globWalkFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	}
 	if err != nil {
 		return nil, nil
+	}
+	if g.onReadDir != nil {
+		if err := g.onReadDir(name, entries); err != nil {
+			return nil, err
+		}
 	}
 	return entries, nil
 }
@@ -552,6 +559,12 @@ func (f *FileSystem) globWalk(ctx context.Context, pattern string, visit func(st
 // walkGlob contains the production traversal options while allowing tests to
 // supply deterministic filesystems.
 func walkGlob(ctx context.Context, base fs.FS, pattern string, visit func(string, fs.DirEntry) error) error {
+	return walkGlobAccounted(ctx, base, pattern, nil, visit)
+}
+
+// walkGlobAccounted is walkGlob with an optional onReadDir hook that sees
+// every directory listing the traversal reads, matching or not.
+func walkGlobAccounted(ctx context.Context, base fs.FS, pattern string, onReadDir func(string, []fs.DirEntry) error, visit func(string, fs.DirEntry) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -570,7 +583,7 @@ func walkGlob(ctx context.Context, base fs.FS, pattern string, visit func(string
 	// root, so escaping intermediate-directory components are rejected by
 	// construction — closing the filename-enumeration leak filepath.Glob had.
 	// WithNoFollow keeps the walk from descending into symlinked directories.
-	err := doublestar.GlobWalk(globWalkFS{ctx: ctx, base: base}, pat, func(path string, entry fs.DirEntry) error {
+	err := doublestar.GlobWalk(globWalkFS{ctx: ctx, base: base, onReadDir: onReadDir}, pat, func(path string, entry fs.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -617,19 +630,6 @@ func normalizeGlobPattern(pattern string) string {
 		return ""
 	}
 	return pat
-}
-
-// toRel converts an absolute path under root into a slash-separated
-// session-relative path, rejecting anything outside root.
-func (f *FileSystem) toRel(abs string) (string, error) {
-	rel, err := filepath.Rel(f.root, abs)
-	if err != nil {
-		return "", err
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", ErrPathEscape
-	}
-	return filepath.ToSlash(rel), nil
 }
 
 // toFileInfo maps an fs.FileInfo onto the domain tool.FileInfo.
@@ -1370,144 +1370,6 @@ func (w *Workspace) Stat(ctx context.Context, path string) (tool.FileInfo, error
 // Glob returns session-relative paths matching the shell-style pattern.
 func (w *Workspace) Glob(ctx context.Context, pattern string) ([]string, error) {
 	return w.fs.Glob(ctx, pattern)
-}
-
-// maxGrepFiles and maxGrepBytes bound every search before a broad path glob can
-// turn a workspace root into an unbounded traversal.
-const (
-	maxGrepFiles   = 10_000
-	maxGrepBytes   = 64 << 20 // 64 MiB
-	grepMatchLimit = 201      // GrepTool renders 200 matches plus its truncation marker.
-)
-
-var errGrepMatchLimit = errors.New("osfs: grep match limit reached")
-
-const grepSafetyBudgetMessage = "grep search exceeds the workspace safety budget; narrow the path (for example, internal/**/*.go)"
-
-// Grep returns the matches of a regular expression across files selected by an
-// optional path glob (relative to root), within an aggregate safety budget.
-// Binary-looking files (those containing a NUL byte) are skipped. The search
-// honors ctx cancellation.
-func (w *Workspace) Grep(ctx context.Context, pattern, pathGlob string) ([]tool.GrepMatch, error) {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil, fmt.Errorf("osfs: invalid grep pattern: %w", err)
-	}
-	prefix, _ := re.LiteralPrefix()
-	var literal []byte
-	if prefix != "" && utf8.ValidString(prefix) && !strings.ContainsRune(prefix, utf8.RuneError) {
-		literal = []byte(prefix)
-	}
-	search := grepSearch{
-		ctx:      ctx,
-		re:       re,
-		literal:  literal,
-		maxFiles: maxGrepFiles,
-		maxBytes: maxGrepBytes,
-	}
-	if pathGlob == "" {
-		err = w.grepAll(&search)
-	} else {
-		err = w.grepGlob(pathGlob, &search)
-	}
-	if errors.Is(err, errGrepMatchLimit) {
-		return search.matches, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return search.matches, nil
-}
-
-type grepSearch struct {
-	ctx       context.Context
-	re        *regexp.Regexp
-	literal   []byte
-	matches   []tool.GrepMatch
-	files     int
-	readBytes int64
-	maxFiles  int
-	maxBytes  int64
-}
-
-func (s *grepSearch) scan(w *Workspace, rel string, info fs.FileInfo) error {
-	if err := s.ctx.Err(); err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return nil
-	}
-	s.files++
-	if s.files > s.maxFiles || info.Size() > s.maxBytes-s.readBytes {
-		return errors.New(grepSafetyBudgetMessage)
-	}
-	s.readBytes += info.Size()
-	data, err := w.fs.Read(s.ctx, rel)
-	if err != nil {
-		return nil // unreadable / vanished file: skip
-	}
-	if bytes.IndexByte(data, 0) >= 0 {
-		return nil // binary file
-	}
-	if len(s.literal) > 0 && !bytes.Contains(data, s.literal) {
-		return s.ctx.Err()
-	}
-	for lineNo, start := 1, 0; ; lineNo++ {
-		if err := s.ctx.Err(); err != nil {
-			return err
-		}
-		end := bytes.IndexByte(data[start:], '\n')
-		var line []byte
-		if end < 0 {
-			line = data[start:]
-		} else {
-			line = data[start : start+end]
-		}
-		if s.re.Match(line) {
-			s.matches = append(s.matches, tool.GrepMatch{Path: rel, Line: lineNo, Text: string(line)})
-			if len(s.matches) == grepMatchLimit {
-				return errGrepMatchLimit
-			}
-		}
-		if end < 0 {
-			break
-		}
-		start += end + 1
-	}
-	return nil
-}
-
-func (w *Workspace) grepGlob(pathGlob string, search *grepSearch) error {
-	return w.fs.globWalk(search.ctx, pathGlob, func(rel string, entry fs.DirEntry) error {
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		return search.scan(w, rel, info)
-	})
-}
-
-func (w *Workspace) grepAll(search *grepSearch) error {
-	return filepath.WalkDir(w.fs.root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := search.ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		rel, err := w.fs.toRel(path)
-		if err != nil {
-			return nil
-		}
-		return search.scan(w, rel, info)
-	})
 }
 
 // CommandRunner runs shell commands via /bin/sh -c with a fixed working

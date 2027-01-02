@@ -451,13 +451,21 @@ func TestGrepSearchSafetyBudget(t *testing.T) {
 			if err := os.WriteFile(large, nil, 0o600); err != nil {
 				t.Fatalf("create large file: %v", err)
 			}
-			if err := os.Truncate(large, 64<<20+1); err != nil {
+			// A sparse file reads as NUL bytes: it is skipped as binary by the
+			// 8 KiB sniff and never charged against the text budgets.
+			if err := os.Truncate(large, 1<<30); err != nil {
 				t.Fatalf("make large sparse file: %v", err)
 			}
+			if err := ws.Write(ctx, "text.txt", []byte("needle\n")); err != nil {
+				t.Fatalf("Write text.txt: %v", err)
+			}
 
-			_, err = ws.Grep(ctx, "needle", test.pathGlob)
-			if err == nil || !strings.Contains(err.Error(), "grep search exceeds the workspace safety budget; narrow the path") {
-				t.Fatalf("Grep budget error = %v, want actionable safety-budget error", err)
+			got, err := ws.Grep(ctx, "needle", test.pathGlob)
+			if err != nil {
+				t.Fatalf("Grep: %v", err)
+			}
+			if want := []tool.GrepMatch{{Path: "text.txt", Line: 1, Text: "needle"}}; !slices.Equal(got, want) {
+				t.Fatalf("Grep = %#v, want %#v", got, want)
 			}
 		})
 	}

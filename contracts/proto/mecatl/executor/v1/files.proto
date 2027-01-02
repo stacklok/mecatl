@@ -141,6 +141,11 @@ message GrepRequest {
   // Optional.
   string path_glob = 3;
   uint32 max_results = 4;
+  // Opt-in: when the search exceeds a workspace safety budget, return the
+  // matches found so far (possibly none) with incomplete_reason instead of
+  // failing with LIMIT_EXCEEDED. A server that ignores this field, or a
+  // request that leaves it false, fails the call with LIMIT_EXCEEDED.
+  bool allow_partial_results = 5;
 }
 
 message GrepMatch {
@@ -153,6 +158,10 @@ message GrepMatch {
 
 message GrepResponse {
   repeated GrepMatch matches = 1;
+  // Non-empty only when allow_partial_results was set and the search stopped
+  // at a safety budget: matches, possibly empty, are then incomplete. It is
+  // bounded, valid UTF-8, and names only workspace-relative paths.
+  string incomplete_reason = 2;
 }
 
 message ResolveAuthorityPathRequest {

@@ -247,9 +247,10 @@ func (w *Workspace) Grep(ctx context.Context, pattern, pathGlob string) ([]tool.
 	ctx, cancel := w.bound(ctx)
 	defer cancel()
 	resp, err := w.files.Grep(ctx, &executorv1.GrepRequest{
-		Context:  rc,
-		Pattern:  pattern,
-		PathGlob: pathGlob,
+		Context:             rc,
+		Pattern:             pattern,
+		PathGlob:            pathGlob,
+		AllowPartialResults: true,
 	})
 	if err != nil {
 		return nil, fileError(ctx, pathGlob, err)
@@ -258,8 +259,18 @@ func (w *Workspace) Grep(ctx context.Context, pattern, pathGlob string) ([]tool.
 	for i, m := range resp.GetMatches() {
 		out[i] = tool.GrepMatch{Path: m.GetPath(), Line: int(m.GetLine()), Text: m.GetText()}
 	}
+	if reason := resp.GetIncompleteReason(); reason != "" {
+		return out, &grepBudgetError{reason: reason}
+	}
 	return out, nil
 }
+
+// grepBudgetError preserves the server's incomplete_reason verbatim while
+// matching tool.ErrGrepBudgetExceeded via errors.Is.
+type grepBudgetError struct{ reason string }
+
+func (e *grepBudgetError) Error() string { return e.reason }
+func (*grepBudgetError) Unwrap() error   { return tool.ErrGrepBudgetExceeded }
 
 // ReadDir implements tool.WorkspaceNamespace.
 func (w *Workspace) ReadDir(ctx context.Context, path string) ([]tool.FileInfo, error) {

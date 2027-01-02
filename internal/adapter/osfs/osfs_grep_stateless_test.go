@@ -24,6 +24,9 @@ func TestGrepPreservesLineAndRegexpSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	longLine := append(bytes.Repeat([]byte("x"), 128<<10), []byte(" needle")...)
+	// The needle sits past the 1 KiB text bound: it still matches, and the
+	// reported text is truncated.
+	longText := strings.Repeat("x", maxGrepMatchTextBytes-len(grepLineTruncatedMarker)) + grepLineTruncatedMarker
 	files := map[string][]byte{
 		"01-literals.txt": []byte("alpha needle omega\nALPHA NEEDLE\nclass7\nleft-or-right\n"),
 		"02-unicode.txt":  []byte("valid replacement rune: �\ninvalid replacement rune: \xff\n雪 needle\n"),
@@ -40,13 +43,13 @@ func TestGrepPreservesLineAndRegexpSemantics(t *testing.T) {
 		pattern string
 		want    []tool.GrepMatch
 	}{
-		{name: "literal hit", pattern: "needle", want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}, {Path: "02-unicode.txt", Line: 3, Text: "雪 needle"}, {Path: "06-long.txt", Line: 1, Text: string(longLine)}}},
+		{name: "literal hit", pattern: "needle", want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}, {Path: "02-unicode.txt", Line: 3, Text: "雪 needle"}, {Path: "06-long.txt", Line: 1, Text: longText}}},
 		{name: "literal miss", pattern: "definitely absent"},
 		{name: "anchored", pattern: "^alpha", want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}}},
-		{name: "case folded", pattern: "(?i)needle", want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}, {Path: "01-literals.txt", Line: 2, Text: "ALPHA NEEDLE"}, {Path: "02-unicode.txt", Line: 3, Text: "雪 needle"}, {Path: "06-long.txt", Line: 1, Text: string(longLine)}}},
+		{name: "case folded", pattern: "(?i)needle", want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}, {Path: "01-literals.txt", Line: 2, Text: "ALPHA NEEDLE"}, {Path: "02-unicode.txt", Line: 3, Text: "雪 needle"}, {Path: "06-long.txt", Line: 1, Text: longText}}},
 		{name: "character class", pattern: `class[0-9]`, want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 3, Text: "class7"}}},
 		{name: "alternation", pattern: `left|right`, want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 4, Text: "left-or-right"}}},
-		{name: "non-prefix", pattern: `[a-z]+ needle`, want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}, {Path: "06-long.txt", Line: 1, Text: string(longLine)}}},
+		{name: "non-prefix", pattern: `[a-z]+ needle`, want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 1, Text: "alpha needle omega"}, {Path: "06-long.txt", Line: 1, Text: longText}}},
 		{name: "valid and invalid RuneError", pattern: "�", want: []tool.GrepMatch{{Path: "02-unicode.txt", Line: 1, Text: "valid replacement rune: �"}, {Path: "02-unicode.txt", Line: 2, Text: "invalid replacement rune: \xff"}}},
 		{name: "empty and trailing lines", pattern: `^$`, want: []tool.GrepMatch{{Path: "01-literals.txt", Line: 5, Text: ""}, {Path: "02-unicode.txt", Line: 4, Text: ""}, {Path: "03-empty.txt", Line: 1, Text: ""}, {Path: "04-trailing.txt", Line: 2, Text: ""}, {Path: "05-crlf.txt", Line: 3, Text: ""}, {Path: "06-long.txt", Line: 2, Text: ""}}},
 		{name: "CRLF preserves CR", pattern: `\r$`, want: []tool.GrepMatch{{Path: "05-crlf.txt", Line: 1, Text: "carriage\r"}, {Path: "05-crlf.txt", Line: 2, Text: "next\r"}}},
@@ -168,10 +171,6 @@ func TestGrepNegativeLiteralPrefilterHonorsCancellation(t *testing.T) {
 	if err := ws.Write(context.Background(), "haystack.txt", []byte(strings.Repeat("haystack\n", 1_000))); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(filepath.Join(root, "haystack.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := &grepCountingCancelContext{Context: context.Background(), cancelAt: 2}
 	search := grepSearch{
 		ctx:      ctx,
@@ -180,7 +179,7 @@ func TestGrepNegativeLiteralPrefilterHonorsCancellation(t *testing.T) {
 		maxFiles: maxGrepFiles,
 		maxBytes: maxGrepBytes,
 	}
-	if err := search.scan(ws, "haystack.txt", info); !errors.Is(err, context.Canceled) {
+	if err := search.scan(ws.fs.r, "haystack.txt"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("scan error = %v, want cancellation checked after the whole-file prefilter", err)
 	}
 }
