@@ -552359,6 +552359,45 @@ window.BENCHMARK_DATA = {
         },
         "date": 1798852355341,
         "tool": "customSmallerIsBetter"
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "joe@stacklok.com",
+            "name": "Joe Beda",
+            "username": "jbeda"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3dba937a1a3907b0026b254123ce4b1b71525889",
+          "message": "feat(mecatui): add profile UI visibility and import_claude_user_config (Slice 2) (#3499) (#3521)\n\nSigned-off-by: Joe Beda <joe@stacklok.com>\nCo-authored-by: Mecatl <noreply@mecatl.dev>",
+          "timestamp": "2027-01-02T02:35:43Z",
+          "tree_id": "51e72c824d0a488a733f6959505f34c94dc9a6ed",
+          "url": "https://github.com/stacklok/mecatl/commit/3dba937a1a3907b0026b254123ce4b1b71525889"
+        },
+        "date": 1798858171488,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "tui_scrollback_view/allocs_per_op",
+            "value": 13180,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_scrollback_view_steady/allocs_per_op",
+            "value": 12889,
+            "unit": "allocs/op"
+          },
+          {
+            "name": "tui_spinner_tick_vpview/allocs_per_op",
+            "value": 680,
+            "unit": "allocs/op"
+          }
+        ]
       }
     ],
     "mecatl scenarios (smaller-is-better)": [
@@ -717583,6 +717622,6 @@ window.BENCHMARK_DATA = {
       }
     ]
   },
-  "lastUpdate": 1798858165550,
+  "lastUpdate": 1798858172421,
   "repoUrl": "https://github.com/stacklok/mecatl"
 }
