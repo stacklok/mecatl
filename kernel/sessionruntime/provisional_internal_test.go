@@ -23,8 +23,8 @@ func output(item, part int, text string) modelexec.Progress {
 	return content(item, part, session.ResponseContentOutput, text)
 }
 
-func call(item int, id, name, args string) modelexec.Progress {
-	d := &modelexec.RequestedCallDelta{ItemIndex: item, ProviderCallID: id, Name: name}
+func call(item int, name, args string) modelexec.Progress {
+	d := &modelexec.RequestedCallDelta{ItemIndex: item, Name: name}
 	if args != "" {
 		d.Arguments = []byte(args)
 	}
@@ -83,28 +83,27 @@ func TestProvisionalCoalescesContentOutOfOrder(t *testing.T) {
 
 func TestProvisionalCoalescesCalls(t *testing.T) {
 	b := build(roomyLimits(),
-		call(3, "p1", "", `{"a"`),
+		call(3, "", `{"a"`),
 		output(0, 0, "text"),
-		call(3, "", "read", `:1`),
-		call(1, "q", "list", ""),
-		call(3, "", "", `}`),
-		call(3, "p2", "", ""),
+		call(3, "read", `:1`),
+		call(1, "list", ""),
+		call(3, "", `}`),
 	)
 	got := b.snapshot()
 	if got.Truncated || len(got.Items) != 3 || got.Items[0].ItemIndex != 0 || got.Items[1].ItemIndex != 1 || got.Items[2].ItemIndex != 3 {
 		t.Fatalf("snapshot = %+v", got)
 	}
 	for i, want := range map[int]ProvisionalCall{
-		1: {ProviderCallID: "q", Name: "list"},
-		2: {ProviderCallID: "p2", Name: "read", Arguments: []byte(`{"a":1}`)},
+		1: {Name: "list"},
+		2: {Name: "read", Arguments: []byte(`{"a":1}`)},
 	} {
 		c := got.Items[i].Call
-		if c == nil || got.Items[i].Content != nil || c.ProviderCallID != want.ProviderCallID || c.Name != want.Name || string(c.Arguments) != string(want.Arguments) {
+		if c == nil || got.Items[i].Content != nil || c.Name != want.Name || string(c.Arguments) != string(want.Arguments) {
 			t.Fatalf("call item %d = %+v, want %+v", i, c, want)
 		}
 	}
-	// Accounting covers every retained byte: text, IDs, names, and arguments.
-	if want := len("text") + len("q") + len("list") + len("p2") + len("read") + len(`{"a":1}`); b.bytes != want || b.elements != 4 {
+	// Accounting covers every retained byte: text, names, and arguments.
+	if want := len("text") + len("list") + len("read") + len(`{"a":1}`); b.bytes != want || b.elements != 4 {
 		t.Fatalf("bytes = %d, elements = %d; want %d, 4", b.bytes, b.elements, want)
 	}
 }
@@ -135,26 +134,26 @@ func TestProvisionalUsageReplacesAndDetaches(t *testing.T) {
 func TestProvisionalCallReplacementAccounting(t *testing.T) {
 	l := roomyLimits()
 	l.MaxBytes = 10
-	b := build(l, call(0, "abcd", "ef", "1234")) // 10 bytes
-	requireCall := func(id, name, args string, bytes int, truncated bool) {
+	b := build(l, call(0, "abcd", "123456")) // 10 bytes
+	requireCall := func(name, args string, bytes int, truncated bool) {
 		t.Helper()
 		got := b.snapshot()
 		c := got.Items[0].Call
-		if c.ProviderCallID != id || c.Name != name || string(c.Arguments) != args || b.bytes != bytes || got.Truncated != truncated {
-			t.Fatalf("call = %+v (bytes %d, truncated %v); want %q %q %q (%d, %v)", c, b.bytes, got.Truncated, id, name, args, bytes, truncated)
+		if c.Name != name || string(c.Arguments) != args || b.bytes != bytes || got.Truncated != truncated {
+			t.Fatalf("call = %+v (bytes %d, truncated %v); want %q %q (%d, %v)", c, b.bytes, got.Truncated, name, args, bytes, truncated)
 		}
 	}
-	requireCall("abcd", "ef", "1234", 10, false)
-	// Replacing the identifier frees its previous bytes: 10-4+1+2 = 9.
-	b.apply(call(0, "z", "", "55"))
-	requireCall("z", "ef", "123455", 9, false)
-	// Replacing the name likewise: 9-2+2+1 = 10.
-	b.apply(call(0, "", "gh", "x"))
-	requireCall("z", "gh", "123455x", 10, false)
-	// 10-1+1+2 = 12 overflows; the update is refused atomically, so the
-	// identifier is not replaced even though it alone would fit.
-	b.apply(call(0, "Q", "", "yy"))
-	requireCall("z", "gh", "123455x", 10, true)
+	requireCall("abcd", "123456", 10, false)
+	// Replacing the name frees its previous bytes: 10-4+1+2 = 9.
+	b.apply(call(0, "z", "55"))
+	requireCall("z", "12345655", 9, false)
+	// Likewise a longer name: 9-1+2+0 = 10.
+	b.apply(call(0, "gh", ""))
+	requireCall("gh", "12345655", 10, false)
+	// 10-2+1+3 = 12 overflows; the update is refused atomically, so the
+	// name is not replaced even though it alone would fit.
+	b.apply(call(0, "Q", "yyy"))
+	requireCall("gh", "12345655", 10, true)
 }
 
 func TestProvisionalLimitsTruncate(t *testing.T) {
@@ -174,11 +173,11 @@ func TestProvisionalLimitsTruncate(t *testing.T) {
 		},
 		"MaxBytes new call": {
 			with(func(l *codec.Limits) { l.MaxBytes = 10 }),
-			[]modelexec.Progress{output(0, 0, "12345678")}, call(1, "id", "n", ""),
+			[]modelexec.Progress{output(0, 0, "12345678")}, call(1, "nnn", ""),
 		},
 		"MaxBytes call arguments": {
 			with(func(l *codec.Limits) { l.MaxBytes = 10 }),
-			[]modelexec.Progress{output(0, 0, "12345"), call(1, "", "", "1234")}, call(1, "", "", "56"),
+			[]modelexec.Progress{output(0, 0, "12345"), call(1, "", "1234")}, call(1, "", "56"),
 		},
 		"MaxStringBytes concatenated text": {
 			with(func(l *codec.Limits) { l.MaxStringBytes = 5 }),
@@ -186,19 +185,19 @@ func TestProvisionalLimitsTruncate(t *testing.T) {
 		},
 		"MaxStringBytes call name": {
 			with(func(l *codec.Limits) { l.MaxStringBytes = 3 }),
-			[]modelexec.Progress{call(0, "abc", "def", "")}, call(0, "", "ghij", ""),
+			[]modelexec.Progress{call(0, "def", "")}, call(0, "ghij", ""),
 		},
 		"MaxByteStringBytes concatenated arguments": {
 			with(func(l *codec.Limits) { l.MaxByteStringBytes = 4 }),
-			[]modelexec.Progress{call(0, "", "", "12"), call(0, "", "", "34")}, call(0, "", "", "5"),
+			[]modelexec.Progress{call(0, "", "12"), call(0, "", "34")}, call(0, "", "5"),
 		},
 		"MaxArrayElements content items": {
 			with(func(l *codec.Limits) { l.MaxArrayElements = 2 }),
-			[]modelexec.Progress{output(0, 0, "a"), call(5, "", "", "")}, output(3, 0, "b"),
+			[]modelexec.Progress{output(0, 0, "a"), call(5, "", "")}, output(3, 0, "b"),
 		},
 		"MaxArrayElements call items": {
 			with(func(l *codec.Limits) { l.MaxArrayElements = 2 }),
-			[]modelexec.Progress{output(0, 0, "a"), call(5, "", "", "")}, call(1, "", "", ""),
+			[]modelexec.Progress{output(0, 0, "a"), call(5, "", "")}, call(1, "", ""),
 		},
 		"MaxArrayElements parts": {
 			with(func(l *codec.Limits) { l.MaxArrayElements = 2 }),
@@ -210,15 +209,15 @@ func TestProvisionalLimitsTruncate(t *testing.T) {
 		},
 		"MaxCollectionElements call item": {
 			with(func(l *codec.Limits) { l.MaxCollectionElements = 2 }),
-			[]modelexec.Progress{output(0, 0, "a")}, call(1, "", "", ""),
+			[]modelexec.Progress{output(0, 0, "a")}, call(1, "", ""),
 		},
 		"content on call item": {
 			roomyLimits(),
-			[]modelexec.Progress{call(0, "id", "n", "{}")}, output(0, 0, "x"),
+			[]modelexec.Progress{call(0, "n", "{}")}, output(0, 0, "x"),
 		},
 		"call on content item": {
 			roomyLimits(),
-			[]modelexec.Progress{output(0, 0, "x")}, call(0, "id", "", ""),
+			[]modelexec.Progress{output(0, 0, "x")}, call(0, "n", ""),
 		},
 		"kind conflict": {
 			roomyLimits(),
@@ -247,7 +246,7 @@ func TestProvisionalLimitsTruncate(t *testing.T) {
 			if got := b.apply(output(0, 0, "z")); got != progressDrop {
 				t.Fatalf("post-truncation content apply() = %v, want progressDrop", got)
 			}
-			if got := b.apply(call(9, "", "", "z")); got != progressDrop {
+			if got := b.apply(call(9, "", "z")); got != progressDrop {
 				t.Fatalf("post-truncation call apply() = %v, want progressDrop", got)
 			}
 			if got := b.apply(modelexec.Progress{UsageSnapshot: usage(5)}); got != progressForward {
@@ -286,7 +285,7 @@ func requireSameProvisional(t *testing.T, got, want *ProvisionalInvocation) {
 		if g.Content != nil && (g.Content.Kind != w.Content.Kind || !slices.Equal(g.Content.Parts, w.Content.Parts)) {
 			t.Fatalf("item %d content = %+v, want %+v", i, g.Content, w.Content)
 		}
-		if g.Call != nil && (g.Call.ProviderCallID != w.Call.ProviderCallID || g.Call.Name != w.Call.Name || string(g.Call.Arguments) != string(w.Call.Arguments)) {
+		if g.Call != nil && (g.Call.Name != w.Call.Name || string(g.Call.Arguments) != string(w.Call.Arguments)) {
 			t.Fatalf("item %d call = %+v, want %+v", i, g.Call, w.Call)
 		}
 	}
@@ -361,7 +360,7 @@ func TestProvisionalStatusLifecycleAndEmptySnapshot(t *testing.T) {
 		t.Fatalf("content did not clear status: %+v", snap)
 	}
 	b.apply(statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
-	if got := b.apply(call(1, "c1", "read", "{}")); got != progressForward {
+	if got := b.apply(call(1, "read", "{}")); got != progressForward {
 		t.Fatalf("call apply() = %v, want progressForward", got)
 	}
 	if snap := b.snapshot(); snap == nil || snap.Status != nil {
@@ -397,7 +396,7 @@ func TestProvisionalStatusAcrossTruncationTransitions(t *testing.T) {
 	if snap := b.snapshot(); snap == nil || !snap.Truncated || snap.Status != nil {
 		t.Fatalf("after post-truncation clear: %+v", snap)
 	}
-	if got := b.apply(call(2, "c2", "fn", "{}")); got != progressDrop {
+	if got := b.apply(call(2, "fn", "{}")); got != progressDrop {
 		t.Fatalf("post-truncation call apply() without status = %v, want progressDrop", got)
 	}
 	// Post-truncation explicit clear also forwards when status is active.
@@ -411,19 +410,19 @@ func TestProvisionalStatusAcrossTruncationTransitions(t *testing.T) {
 
 	// CallDelta triggering truncation while status is active clears status and truncates,
 	// and a suppressed post-truncation CallDelta clears an active status once.
-	bc := build(l, call(0, "ab", "cd", ""))
+	bc := build(l, call(0, "abcd", ""))
 	bc.apply(statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "call stall"))
-	if got := bc.apply(call(0, "", "", "e")); got != progressClearAndTruncated {
+	if got := bc.apply(call(0, "", "e")); got != progressClearAndTruncated {
 		t.Fatalf("call overflow apply() = %v, want progressClearAndTruncated", got)
 	}
 	if snap := bc.snapshot(); snap == nil || !snap.Truncated || snap.Status != nil {
 		t.Fatalf("after call clear+truncate: %+v", snap)
 	}
 	bc.apply(stall)
-	if got := bc.apply(call(0, "", "", "more")); got != progressClearStatus {
+	if got := bc.apply(call(0, "", "more")); got != progressClearStatus {
 		t.Fatalf("post-truncation call apply() with status = %v, want progressClearStatus", got)
 	}
-	if got := bc.apply(call(0, "", "", "again")); got != progressDrop {
+	if got := bc.apply(call(0, "", "again")); got != progressDrop {
 		t.Fatalf("post-truncation call apply() without status = %v, want progressDrop", got)
 	}
 }

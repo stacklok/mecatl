@@ -143,9 +143,9 @@ func newFixture(t testing.TB) fixture {
 		must(t, b.AddModelResponse(second, session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop"),
 			Items: []session.ResponseItem{reasoning, content(session.ResponseContentOutput, sentModelText),
 				content(session.ResponseContentRefusal, sentRefusal),
-				{Call: &session.RequestedCall{ProviderCallID: "call-1", Name: "read_file", Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}, Private: private()},
-				{Call: &session.RequestedCall{ProviderCallID: "call-2", Name: "exec", Arguments: []byte(`{}`)}},
-				{Call: &session.RequestedCall{ProviderCallID: "call-3", Name: "skip", Arguments: []byte(`{}`)}}}}))
+				{Call: &session.RequestedCall{Name: "read_file", Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}, Private: private()},
+				{Call: &session.RequestedCall{Name: "exec", Arguments: []byte(`{}`)}},
+				{Call: &session.RequestedCall{Name: "skip", Arguments: []byte(`{}`)}}}}))
 	})
 	response, _ := s.Snapshot().RecordAt(s.Snapshot().RecordCount() - 1).ModelResponse()
 	var calls []session.RequestedCallID

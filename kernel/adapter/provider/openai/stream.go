@@ -142,14 +142,14 @@ func emitCallItemAdded(ev responses.ResponseStreamEventUnion, emit func(modelexe
 	if !ok {
 		return
 	}
-	if (ev.Item.CallID == "" && ev.Item.Name == "") || !utf8.ValidString(ev.Item.CallID) || !utf8.ValidString(ev.Item.Name) {
+	// The wire call_id is not display data; an unnamed start carries nothing.
+	if ev.Item.Name == "" || !utf8.ValidString(ev.Item.Name) {
 		return
 	}
 	emitProgress(emit, modelexec.Progress{
 		CallDelta: &modelexec.RequestedCallDelta{
-			ItemIndex:      itemIdx,
-			ProviderCallID: strings.Clone(ev.Item.CallID),
-			Name:           strings.Clone(ev.Item.Name),
+			ItemIndex: itemIdx,
+			Name:      strings.Clone(ev.Item.Name),
 		},
 	})
 }

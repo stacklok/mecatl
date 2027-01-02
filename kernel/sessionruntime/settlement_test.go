@@ -89,7 +89,7 @@ func readsParallel(in toolexec.ClassifyInput) toolexec.Concurrency {
 
 // readWave requests two parallel reads and one serial write.
 func readWave() *session.ModelResponse {
-	return callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`), requested("c3", "write", `{}`))
+	return callsResponse(requested("read", `{}`), requested("read", `{}`), requested("write", `{}`))
 }
 
 // observedWork is one Observer callback.
@@ -805,7 +805,7 @@ func pausedParallelRuntime(t *testing.T, obs *observerLog, tweak func(*sessionru
 	t.Helper()
 	z := newStuckCall()
 	var p *prepared
-	inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+	inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 	exec := newClassifyingToolExec(readsParallel)
 	exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
 		if in.Invocation.CallID().RequestRelative() == 1 {
@@ -1372,7 +1372,7 @@ func TestSettlementShutdownRace(t *testing.T) {
 func TestSettlementParallelWaveAbandonsEachCall(t *testing.T) {
 	obs := newObserverLog()
 	z1, z2 := newStuckCall(), newStuckCall()
-	inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+	inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 	exec := newClassifyingToolExec(readsParallel)
 	exec.execute = func(ctx context.Context, in toolexec.ExecuteInput) (toolexec.Outcome, error) {
 		z := z1

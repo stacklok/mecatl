@@ -1739,11 +1739,6 @@ func (h dtogen) equal21(v, w AssistantMessage) bool {
 	return true
 }
 func (h dtogen) check21(v AssistantMessage, b *dtogenCodec.Budget, d, cap int) (err error) {
-	defer func() {
-		if err == nil && v.validateLocal() != nil {
-			err = dtogenCodec.ErrInvalidData
-		}
-	}()
 	count := 1
 	if err := b.CheckMap(count, d, cap); err != nil {
 		return err
@@ -1764,11 +1759,6 @@ func (h dtogen) append21(out []byte, v AssistantMessage) []byte {
 	return out
 }
 func (h dtogen) read21(r *dtogenCodec.Reader, d, cap int) (v AssistantMessage, err error) {
-	defer func() {
-		if err == nil && v.validateLocal() != nil {
-			err = dtogenCodec.ErrInvalidData
-		}
-	}()
 	count, err := r.Map(d, cap)
 	if err != nil {
 		return v, err
@@ -2179,15 +2169,11 @@ func (h dtogen) read27(r *dtogenCodec.Reader, d, cap int) (v *ToolCall, err erro
 // Helpers 28: ToolCall.
 func (h dtogen) clone28(v ToolCall) ToolCall {
 	out := v
-	out.ProviderCallID = h.clone4(v.ProviderCallID)
 	out.Name = h.clone4(v.Name)
 	out.Arguments = h.clone29(v.Arguments)
 	return out
 }
 func (h dtogen) equal28(v, w ToolCall) bool {
-	if !h.equal4(v.ProviderCallID, w.ProviderCallID) {
-		return false
-	}
 	if !h.equal4(v.Name, w.Name) {
 		return false
 	}
@@ -2202,7 +2188,7 @@ func (h dtogen) check28(v ToolCall, b *dtogenCodec.Budget, d, cap int) (err erro
 			err = dtogenCodec.ErrInvalidData
 		}
 	}()
-	count := 3
+	count := 2
 	if err := b.CheckMap(count, d, cap); err != nil {
 		return err
 	}
@@ -2211,12 +2197,6 @@ func (h dtogen) check28(v ToolCall, b *dtogenCodec.Budget, d, cap int) (err erro
 	}
 	if err := h.check29(v.Arguments, b, d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Arguments: %w", err)
-	}
-	if err := b.CheckString("i", d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("ProviderCallID: %w", err)
-	}
-	if err := h.check4(v.ProviderCallID, b, d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("ProviderCallID: %w", err)
 	}
 	if err := b.CheckString("n", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Name: %w", err)
@@ -2227,12 +2207,10 @@ func (h dtogen) check28(v ToolCall, b *dtogenCodec.Budget, d, cap int) (err erro
 	return nil
 }
 func (h dtogen) append28(out []byte, v ToolCall) []byte {
-	count := 3
+	count := 2
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
 	out = dtogenCBOR.AppendText(out, "a")
 	out = h.append29(out, v.Arguments)
-	out = dtogenCBOR.AppendText(out, "i")
-	out = h.append4(out, v.ProviderCallID)
 	out = dtogenCBOR.AppendText(out, "n")
 	out = h.append4(out, v.Name)
 	return out
@@ -2248,7 +2226,7 @@ func (h dtogen) read28(r *dtogenCodec.Reader, d, cap int) (v ToolCall, err error
 		return v, err
 	}
 	previous := ""
-	var seen [3]bool
+	var seen [2]bool
 	for i := 0; i < count; i++ {
 		key, err := r.String(d+1, int(^uint(0)>>1))
 		if err != nil {
@@ -2266,14 +2244,8 @@ func (h dtogen) read28(r *dtogenCodec.Reader, d, cap int) (v ToolCall, err error
 			if err != nil {
 				return v, dtogenFmt.Errorf("Arguments: %w", err)
 			}
-		case "i":
-			seen[1] = true
-			v.ProviderCallID, err = h.read4(r, d+1, int(^uint(0)>>1))
-			if err != nil {
-				return v, dtogenFmt.Errorf("ProviderCallID: %w", err)
-			}
 		case "n":
-			seen[2] = true
+			seen[1] = true
 			v.Name, err = h.read4(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Name: %w", err)
@@ -2286,9 +2258,6 @@ func (h dtogen) read28(r *dtogenCodec.Reader, d, cap int) (v ToolCall, err error
 		return v, dtogenCodec.ErrInvalidData
 	}
 	if !seen[1] {
-		return v, dtogenCodec.ErrInvalidData
-	}
-	if !seen[2] {
 		return v, dtogenCodec.ErrInvalidData
 	}
 	return v, nil
@@ -2445,15 +2414,11 @@ func (h dtogen) read33(r *dtogenCodec.Reader, d, cap int) (v *ToolResult, err er
 // Helpers 34: ToolResult.
 func (h dtogen) clone34(v ToolResult) ToolResult {
 	out := v
-	out.ProviderCallID = h.clone4(v.ProviderCallID)
 	out.Outcome = h.clone35(v.Outcome)
 	out.Parts = h.clone36(v.Parts)
 	return out
 }
 func (h dtogen) equal34(v, w ToolResult) bool {
-	if !h.equal4(v.ProviderCallID, w.ProviderCallID) {
-		return false
-	}
 	if !h.equal35(v.Outcome, w.Outcome) {
 		return false
 	}
@@ -2468,15 +2433,9 @@ func (h dtogen) check34(v ToolResult, b *dtogenCodec.Budget, d, cap int) (err er
 			err = dtogenCodec.ErrInvalidData
 		}
 	}()
-	count := 3
+	count := 2
 	if err := b.CheckMap(count, d, cap); err != nil {
 		return err
-	}
-	if err := b.CheckString("i", d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("ProviderCallID: %w", err)
-	}
-	if err := h.check4(v.ProviderCallID, b, d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("ProviderCallID: %w", err)
 	}
 	if err := b.CheckString("o", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Outcome: %w", err)
@@ -2493,10 +2452,8 @@ func (h dtogen) check34(v ToolResult, b *dtogenCodec.Budget, d, cap int) (err er
 	return nil
 }
 func (h dtogen) append34(out []byte, v ToolResult) []byte {
-	count := 3
+	count := 2
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
-	out = dtogenCBOR.AppendText(out, "i")
-	out = h.append4(out, v.ProviderCallID)
 	out = dtogenCBOR.AppendText(out, "o")
 	out = h.append35(out, v.Outcome)
 	out = dtogenCBOR.AppendText(out, "p")
@@ -2514,7 +2471,7 @@ func (h dtogen) read34(r *dtogenCodec.Reader, d, cap int) (v ToolResult, err err
 		return v, err
 	}
 	previous := ""
-	var seen [3]bool
+	var seen [2]bool
 	for i := 0; i < count; i++ {
 		key, err := r.String(d+1, int(^uint(0)>>1))
 		if err != nil {
@@ -2526,20 +2483,14 @@ func (h dtogen) read34(r *dtogenCodec.Reader, d, cap int) (v ToolResult, err err
 		}
 		previous = key
 		switch key {
-		case "i":
-			seen[0] = true
-			v.ProviderCallID, err = h.read4(r, d+1, int(^uint(0)>>1))
-			if err != nil {
-				return v, dtogenFmt.Errorf("ProviderCallID: %w", err)
-			}
 		case "o":
-			seen[1] = true
+			seen[0] = true
 			v.Outcome, err = h.read35(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Outcome: %w", err)
 			}
 		case "p":
-			seen[2] = true
+			seen[1] = true
 			v.Parts, err = h.read36(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Parts: %w", err)
@@ -2552,9 +2503,6 @@ func (h dtogen) read34(r *dtogenCodec.Reader, d, cap int) (v ToolResult, err err
 		return v, dtogenCodec.ErrInvalidData
 	}
 	if !seen[1] {
-		return v, dtogenCodec.ErrInvalidData
-	}
-	if !seen[2] {
 		return v, dtogenCodec.ErrInvalidData
 	}
 	return v, nil

@@ -99,8 +99,6 @@ type ProvisionalTextPart struct {
 // ProvisionalCall is a coalesced, strictly display-only requested call. It
 // grants no tool-execution authority and names no session.RequestedCallID.
 type ProvisionalCall struct {
-	// ProviderCallID is the latest non-empty provider call identifier.
-	ProviderCallID string
 	// Name is the latest non-empty tool name.
 	Name string
 	// Arguments are the concatenated argument bytes in arrival order.
@@ -125,7 +123,7 @@ type provisionalBuilder struct {
 	// stable across inserts.
 	items []*provisionalItem
 	// elements counts items plus parts against MaxCollectionElements; bytes
-	// counts text, call identifier, name, and argument bytes against MaxBytes.
+	// counts text, call name, and argument bytes against MaxBytes.
 	elements, bytes int
 	usage           *session.UsageReport
 	status          *modelexec.InvocationStatus
@@ -222,7 +220,7 @@ func (b *provisionalBuilder) snapshot() *ProvisionalInvocation {
 				}
 				item.Content = &ProvisionalContent{Kind: it.content.kind, Parts: parts}
 			} else {
-				item.Call = &ProvisionalCall{ProviderCallID: it.call.providerCallID, Name: it.call.name, Arguments: bytes.Clone(it.call.args)}
+				item.Call = &ProvisionalCall{Name: it.call.name, Arguments: bytes.Clone(it.call.args)}
 			}
 			out.Items[i] = item
 		}
@@ -272,8 +270,8 @@ type provisionalPart struct {
 }
 
 type provisionalCall struct {
-	providerCallID, name string
-	args                 []byte
+	name string
+	args []byte
 }
 
 func compareItem(it *provisionalItem, index int) int { return cmp.Compare(it.index, index) }
@@ -359,20 +357,17 @@ func (b *provisionalBuilder) applyCall(d modelexec.RequestedCallDelta) {
 	currentArgs, replaced := 0, 0
 	if c != nil {
 		currentArgs = len(c.args)
-		if d.ProviderCallID != "" {
-			replaced += len(c.providerCallID)
-		}
 		if d.Name != "" {
 			replaced += len(c.name)
 		}
 	}
-	if len(d.ProviderCallID) > l.MaxStringBytes || len(d.Name) > l.MaxStringBytes || len(d.Arguments) > l.MaxByteStringBytes-currentArgs {
+	if len(d.Name) > l.MaxStringBytes || len(d.Arguments) > l.MaxByteStringBytes-currentArgs {
 		b.truncated = true
 		return
 	}
 	// Overflow-safe aggregate check: avail never goes negative.
 	avail := l.MaxBytes - (b.bytes - replaced)
-	for _, n := range []int{len(d.ProviderCallID), len(d.Name), len(d.Arguments)} {
+	for _, n := range []int{len(d.Name), len(d.Arguments)} {
 		if n > avail {
 			b.truncated = true
 			return
@@ -382,9 +377,6 @@ func (b *provisionalBuilder) applyCall(d modelexec.RequestedCallDelta) {
 	if c == nil {
 		c = &provisionalCall{}
 		b.items = slices.Insert(b.items, i, &provisionalItem{index: d.ItemIndex, call: c})
-	}
-	if d.ProviderCallID != "" {
-		c.providerCallID = d.ProviderCallID
 	}
 	if d.Name != "" {
 		c.name = d.Name

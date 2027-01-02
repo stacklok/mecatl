@@ -822,11 +822,11 @@ func TestProgressTailCoalescing(t *testing.T) {
 			delta(1),
 			{UsageSnapshot: u1},
 			{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 1, Kind: session.ResponseContentOutput, Text: "p1a"}},
-			{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "write", Arguments: []byte(`{"k":`)}},
+			{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "write", Arguments: []byte(`{"k":`)}},
 			delta(2),
 			delta(3),
 			{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 1, Kind: session.ResponseContentOutput, Text: "p1b"}},
-			{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1b", Arguments: []byte(`"v"}`)}},
+			{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Arguments: []byte(`"v"}`)}},
 			{UsageSnapshot: u2},
 		} {
 			sc.emit(t, u)
@@ -843,7 +843,7 @@ func TestProgressTailCoalescing(t *testing.T) {
 		if got := evs[2].ModelProgress.Progress.ContentDelta; got == nil || got.PartIndex != 1 || got.Text != "p1ap1b" {
 			t.Fatalf("slot 2 = %+v", got)
 		}
-		if got := evs[3].ModelProgress.Progress.CallDelta; got == nil || got.ProviderCallID != "call-1b" || got.Name != "write" || string(got.Arguments) != `{"k":"v"}` {
+		if got := evs[3].ModelProgress.Progress.CallDelta; got == nil || got.Name != "write" || string(got.Arguments) != `{"k":"v"}` {
 			t.Fatalf("slot 3 = %+v", got)
 		}
 		requireNoEvent(t, sub)
@@ -1005,13 +1005,13 @@ func TestSubscribersDoNotAlias(t *testing.T) {
 		requireEvents(t, s, runStart...)
 	}
 
-	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "read", Arguments: []byte(`{"p":`)}})
+	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "read", Arguments: []byte(`{"p":`)}})
 	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Arguments: []byte(`1}`)}})
 	sc.emit(t, modelexec.Progress{UsageSnapshot: usageReport()})
-	wantCall := modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "read", Arguments: []byte(`{"p":1}`)}}
+	wantCall := modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "read", Arguments: []byte(`{"p":1}`)}}
 	evA := requireEvents(t, a, progress, progress)
 	ca, ua := evA[0].ModelProgress.Progress.CallDelta, evA[1].ModelProgress.Progress.UsageSnapshot
-	ca.Arguments[0], ca.ProviderCallID = 'X', "mutated"
+	ca.Arguments[0], ca.Name = 'X', "mutated"
 	*ua.Buckets[0].Counters.Input, *ua.Buckets[0].SelectedModel, ua.Buckets[0].SelectedRoute = 999, "mutated", nil
 	evB := requireEvents(t, b, progress, progress)
 	if got := evB[0].ModelProgress.Progress; !reflect.DeepEqual(got, wantCall) {

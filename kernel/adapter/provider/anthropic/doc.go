@@ -15,10 +15,10 @@
 // valid.
 //
 // Adapter-owned ModelSettings.Options are authored and read through
-// ModelOptions. Signed thinking and redacted_thinking blocks replay through
-// ResponseItem.Private under Adapter and PrivateVersion. Closed unsigned
-// thinking with text is kept as display-only reasoning without Private and is
-// never replayed.
+// ModelOptions. Signed thinking and redacted_thinking blocks, and conforming
+// tool_use IDs (see PrivateKindToolUse), replay through ResponseItem.Private
+// under Adapter and PrivateVersion. Closed unsigned thinking with text is kept
+// as display-only reasoning without Private and is never replayed.
 //
 // Invoker implements modelexec.ModelPolicy; NormalizeModelBinding applies
 // Invoke's binding checks before commit.

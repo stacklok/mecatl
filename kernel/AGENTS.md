@@ -14,20 +14,16 @@ production entry points unchanged unless Joe explicitly approves integration.
   `internal/apicheck/kernel_module_contract_test.go` enforce this.
 - Keep provider SDKs out of kernel core packages, and keep host, learning, and
   delegation out of `kernel/`.
-  The model seam is `modelexec.Invoker`; the provisional OpenAI Responses and
-  Anthropic Messages adapters live in `kernel/adapter/provider/openai` and
+  The model seam is `modelexec.Invoker` and `modelexec.ModelPolicy`; the
+  provisional OpenAI Responses and Anthropic Messages adapters live in
+  `kernel/adapter/provider/openai` and
   `kernel/adapter/provider/anthropic`, so a breaking `kernel/*` change must update
   them in the same PR.
   Shared HTTP client guards, base-URL validation, response-body caps, and
   sanitized failure-classification helpers live in
   `kernel/adapter/provider/providerhttp` (and `kernel/adapter/provider/{openai,anthropic}.New`
   share `(*Invoker, error)` constructor parity), and shared `sessionruntime`
-  composition test helpers live in `kernel/internal/runtimetest`. Before adding
-  a 3rd kernel provider adapter or wiring `#2667` into production hosts,
-  finish the remaining `#3471` item 8 (cross-provider tool-call replay and
-  removing the canonical `ProviderCallID`). Options parity, pre-commit settings
-  validation, and adapter-owned `PrivateReplay` selection landed via
-  `modelexec.ModelPolicy`.
+  composition test helpers live in `kernel/internal/runtimetest`.
 - **Pre-production greenfield:** no production users or persisted session data
   exist yet. Evolve APIs, schemas, and persisted formats directly in place
   (updating in-repo callers such as `kernel/adapter/provider/openai` and

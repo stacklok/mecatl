@@ -1231,32 +1231,53 @@ func TestInvokerNormalizeBindingDelegates(t *testing.T) {
 }
 
 func TestInvokerReplayParameters(t *testing.T) {
-	target := testBindingView(t, session.ModelBinding{Route: "r", APIFlavor: APIFlavor, Model: "gpt-test"})
-	sel := func(adapter, flavor, model string) modelrequestformat.PrivateReplaySelector {
+	const route, model = "route-a", "gpt-model-a"
+	target := testBindingView(t, session.ModelBinding{Route: route, APIFlavor: APIFlavor, Model: model})
+	sel := func(adapter, srcRoute, srcFlavor, srcModel, kind string, version int64) modelrequestformat.PrivateReplaySelector {
 		return modelrequestformat.PrivateReplaySelector{
-			SourceRoute: "r", SourceAPIFlavor: flavor, SourceModel: model, Adapter: adapter, Kind: "thinking", Version: 1,
+			SourceRoute: srcRoute, SourceAPIFlavor: srcFlavor, SourceModel: srcModel,
+			Adapter: adapter, Kind: kind, Version: version,
 		}
+	}
+	fnCall := sel(Adapter, route, APIFlavor, model, PrivateKindFunctionCall, PrivateVersion)
+	omit := modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}
+
+	cases := []struct {
+		name     string
+		observed []modelrequestformat.PrivateReplaySelector
+		want     modelrequestformat.ParametersV1
+		wantErr  bool
+	}{
+		{name: "none_observed"},
+		{name: "function_call_selected_for_same_target", observed: []modelrequestformat.PrivateReplaySelector{fnCall},
+			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{fnCall}}},
+		{name: "other_model_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, APIFlavor, "gpt-model-b", PrivateKindFunctionCall, PrivateVersion)}, want: omit},
+		{name: "other_route_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, "route-b", APIFlavor, model, PrivateKindFunctionCall, PrivateVersion)}, want: omit},
+		{name: "other_api_flavor_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, "other-flavor", model, PrivateKindFunctionCall, PrivateVersion)}, want: omit},
+		{name: "foreign_adapter_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel("anthropic-messages", route, "anthropic-messages", model, "tool_use", 1)}, want: omit},
+		{name: "mixed", observed: []modelrequestformat.PrivateReplaySelector{fnCall, sel("anthropic-messages", route, "anthropic-messages", "claude", "tool_use", 1)},
+			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{fnCall}, OmitUnmatchedPrivate: true}},
+		{name: "unknown_kind_same_target_fails", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, APIFlavor, model, "future_kind", PrivateVersion)}, wantErr: true},
+		{name: "unsupported_version_same_target_fails", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, APIFlavor, model, PrivateKindFunctionCall, PrivateVersion+1)}, wantErr: true},
+		{name: "unknown_kind_other_model_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, APIFlavor, "gpt-model-b", "future_kind", 9)}, want: omit},
 	}
 	inv := mustNew(t)
-
-	got, err := inv.ReplayParameters(target, nil)
-	if err != nil || !reflect.DeepEqual(got, modelrequestformat.ParametersV1{}) {
-		t.Fatalf("no observed envelopes = %+v, %v; want zero parameters", got, err)
-	}
-	// This adapter never replays Private envelopes, so any observed tuple,
-	// whichever provider produced it, is omitted explicitly and none selected.
-	for name, observed := range map[string][]modelrequestformat.PrivateReplaySelector{
-		"foreign_adapter": {sel("anthropic-messages", "anthropic-messages", "claude")},
-		"same_adapter":    {sel("openai-responses", APIFlavor, "gpt-test")},
-		"several":         {sel("anthropic-messages", "anthropic-messages", "claude"), sel("other", "other", "m")},
-	} {
-		got, err := inv.ReplayParameters(target, observed)
-		if err != nil || got.PrivateReplay != nil || !got.OmitUnmatchedPrivate {
-			t.Errorf("%s = %+v, %v; want OmitUnmatchedPrivate only", name, got, err)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := inv.ReplayParameters(target, tc.observed)
+			if tc.wantErr {
+				if err == nil || !reflect.DeepEqual(got, modelrequestformat.ParametersV1{}) {
+					t.Fatalf("ReplayParameters = %+v, %v; want zero, error", got, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ReplayParameters = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
 	}
 
-	foreign := testBindingView(t, session.ModelBinding{Route: "r", APIFlavor: "anthropic-messages", Model: "claude"})
+	foreign := testBindingView(t, session.ModelBinding{Route: route, APIFlavor: "anthropic-messages", Model: "claude"})
 	if _, err := inv.ReplayParameters(foreign, nil); err == nil {
 		t.Fatal("ReplayParameters accepted a foreign APIFlavor target")
 	}

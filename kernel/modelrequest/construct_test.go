@@ -224,11 +224,11 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	f.submit()
 	requireConstruction(t, f.b.AddModelResponse(originID, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
 		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("", "output")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
-		{Call: &session.RequestedCall{ProviderCallID: "provider/一", Name: "tool", Arguments: []byte{0xff, '{', 0}}},
+		{Call: &session.RequestedCall{Name: "tool", Arguments: []byte{0xff, '{', 0}}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("private ", "", "reasoning")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: textParts("display only")}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: textParts("refusal")}},
-		{Call: &session.RequestedCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
+		{Call: &session.RequestedCall{Name: "unknown", Arguments: []byte("not JSON")}},
 	}, Evidence: &session.ObservedEvidence{Detail: new(evidenceSentinel), Correlation: new(evidenceSentinel)}}))
 	f.submit()
 	response, _ := f.s.Snapshot().RecordAt(f.s.Snapshot().RecordCount() - 1).ModelResponse()
@@ -258,13 +258,13 @@ func TestConstructChronologicalCaptureSubmitLoad(t *testing.T) {
 	want.Conversation = append(want.Conversation,
 		format.ConversationItem{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
 			{Output: &format.ContentBlock{Parts: textParts("output")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "provider/一", Arguments: []byte{0xff, '{', 0}}},
+			{Call: &format.ToolCall{Name: "tool", Arguments: []byte{0xff, '{', 0}}},
 			{Reasoning: &format.ContentBlock{Parts: textParts("private ", "", "reasoning")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 3, Data: privateData}},
 			{Refusal: &format.ContentBlock{Parts: textParts("refusal")}},
-			{Call: &format.ToolCall{ProviderCallID: "provider/two", Name: "unknown", Arguments: []byte("not JSON")}},
+			{Call: &format.ToolCall{Name: "unknown", Arguments: []byte("not JSON")}},
 		}}},
-		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/一", Outcome: format.ToolOutcomeReturnedError, Parts: textParts("Tool returned an error.Tool output is incomplete. {\"x\": 1} \n")}},
-		format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: "provider/two", Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},
+		format.ConversationItem{ToolResult: &format.ToolResult{Outcome: format.ToolOutcomeReturnedError, Parts: textParts("Tool returned an error.Tool output is incomplete. {\"x\": 1} \n")}},
+		format.ConversationItem{ToolResult: &format.ToolResult{Outcome: format.ToolOutcomeNotInvoked, Parts: textParts("User denied tool execution")}},
 	)
 	if !built.Request().MutableClone().Equal(want) {
 		t.Fatalf("complete projection mismatch: %#v", built.Request().MutableClone())
@@ -437,21 +437,20 @@ func TestConstructPrivateReplaySelectionAndEmptyMessages(t *testing.T) {
 	requireConstruction(t, f.b.Discard())
 }
 
-func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T) {
+func TestConstructPositionalPairingIndependentOfOpaqueArguments(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		ids  []string
+		name  string
+		names []string
 	}{
-		{"empty-single", []string{""}},
-		{"empty-multiple", []string{"", ""}},
-		{"mixed-empty-and-nonempty", []string{"", "valid one", "", "valid two"}},
-		{"valid", []string{"valid one", "valid two"}},
+		{"single", []string{"tool"}},
+		{"repeated-identical", []string{"tool", "tool"}},
+		{"mixed", []string{"tool", "other", "tool", "third"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newConstructionFixture(t)
 			var items []session.ResponseItem
-			for _, id := range tc.ids {
-				items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "tool", Arguments: []byte{0xff, '{'}}})
+			for _, name := range tc.names {
+				items = append(items, session.ResponseItem{Call: &session.RequestedCall{Name: name, Arguments: []byte{0xff, '{'}}})
 			}
 			response := f.response(items)
 			for call := range response.Calls() {
@@ -459,15 +458,15 @@ func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T)
 			}
 			built := f.build(format.ParametersV1{})
 			got := built.Request().MutableClone()
-			if !bytes.Equal(got.Conversation[0].Assistant.Items[0].Call.Arguments, []byte{0xff, '{'}) || got.Conversation[0].Assistant.Items[0].Call.Name != "tool" {
+			if !bytes.Equal(got.Conversation[0].Assistant.Items[0].Call.Arguments, []byte{0xff, '{'}) {
 				t.Fatal("opaque call was normalized")
 			}
-			for i, wantID := range tc.ids {
-				if gotID := got.Conversation[0].Assistant.Items[i].Call.ProviderCallID; gotID != wantID {
-					t.Fatalf("call[%d] ProviderCallID = %q; want %q", i, gotID, wantID)
+			for i, wantName := range tc.names {
+				if gotName := got.Conversation[0].Assistant.Items[i].Call.Name; gotName != wantName {
+					t.Fatalf("call[%d] Name = %q; want %q", i, gotName, wantName)
 				}
-				if gotResultID := got.Conversation[1+i].ToolResult.ProviderCallID; gotResultID != wantID {
-					t.Fatalf("result[%d] ProviderCallID = %q; want %q", i, gotResultID, wantID)
+				if got.Conversation[1+i].ToolResult == nil {
+					t.Fatalf("result[%d] missing; results pair with calls by position", i)
 				}
 			}
 			target, err := f.b.AddModelRequest(f.run, f.view(), session.ModelRequest{Recipe: built.Recipe()})
@@ -478,16 +477,16 @@ func TestConstructProviderIDValidationIndependentOfOpaqueArguments(t *testing.T)
 			if reconstructed.CID() != built.Request().CID() {
 				t.Fatal("reconstructed pairing CID mismatch")
 			}
-			// Cross-response reuse (both nonempty and empty IDs) remains valid.
-			requireConstruction(t, f.b.AddModelResponse(target, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: tc.ids[0]}}}}))
+			// A later response repeating an earlier call remains a distinct occurrence.
+			requireConstruction(t, f.b.AddModelResponse(target, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: tc.names[0]}}}}))
 			f.submit()
 			v := f.s.Snapshot()
 			lastResp, _ := v.RecordAt(v.RecordCount() - 1).ModelResponse()
 			requireConstruction(t, f.b.AddToolDisposition(lastResp.CallAt(0).ID(), session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedOther}}))
 			next := f.build(format.ParametersV1{}).Request().MutableClone()
-			wantConvLen := 1 + len(tc.ids) + 2
+			wantConvLen := 1 + len(tc.names) + 2
 			if len(next.Conversation) != wantConvLen {
-				t.Fatalf("cross-response provider ID reuse conversation len = %d; want %d", len(next.Conversation), wantConvLen)
+				t.Fatalf("repeated call conversation len = %d; want %d", len(next.Conversation), wantConvLen)
 			}
 			requireConstruction(t, f.b.Discard())
 		})
@@ -566,7 +565,7 @@ func TestConstructInvalidParametersAndLimits(t *testing.T) {
 
 // TestConstructChronologicalV1GoldenCID pins the exact RequestV1 CID produced
 // by chronological v1 over wrapper framing (<supplemental-instructions>,
-// <supplemental-context>), retained nonempty and empty ProviderCallIDs, and all
+// <supplemental-context>), retained repeated call names, and all
 // per-call ToolNotInvoked, ToolIndeterminate, returned-error, and
 // incomplete/omitted output notice strings. Any incidental wording or framing
 // change breaks Reconstruct on stored history and must fail this test
@@ -584,8 +583,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 		inline(session.PromptContext, "branch main"),
 	}}))
 
-	// Cover retained nonempty ID, multiple empty IDs, and every tool-result
-	// notice/capture path.
+	// Cover repeated identical calls and every tool-result notice/capture path.
 	notInvokedReasons := []session.ToolNotInvokedReason{
 		session.ToolNotInvokedUserDenied,
 		session.ToolNotInvokedPolicyRejected,
@@ -598,13 +596,13 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 	}
 	items := []session.ResponseItem{
 		{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: textParts("working")}, Private: &session.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte("opaque")}},
-		{Call: &session.RequestedCall{ProviderCallID: "kept", Name: "read", Arguments: []byte(`{"p":"a"}`)}},
-		{Call: &session.RequestedCall{ProviderCallID: "", Name: "read", Arguments: []byte(`{"p":"b"}`)}},
-		{Call: &session.RequestedCall{ProviderCallID: "", Name: "read", Arguments: []byte(`{"p":"c"}`)}},
+		{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{"p":"a"}`)}},
+		{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{"p":"b"}`)}},
+		{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{"p":"c"}`)}},
 		{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: textParts("nope")}},
 	}
-	for i := range notInvokedReasons {
-		items = append(items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "ni-" + string(rune('a'+i)), Name: "read", Arguments: []byte(`{}`)}})
+	for range notInvokedReasons {
+		items = append(items, session.ResponseItem{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{}`)}})
 	}
 	resp := f.response(items)
 	// Invoke the first three calls so Returned and Indeterminate are legal.
@@ -638,7 +636,7 @@ func TestConstructChronologicalV1GoldenCID(t *testing.T) {
 		SourceRoute: "route", SourceAPIFlavor: "api", SourceModel: "model", Adapter: "adapter", Kind: "kind", Version: 1,
 	}}}
 	built := f.build(params)
-	const wantCID = "bafyreieifzgmxoy2o7uurd6je4zb5twvw6y7fa6nr336y7la47tlz6yvye"
+	const wantCID = "bafyreigrxx4g5zsgh35kjzkujimfz3fe3hqr4yu5rbpnglva4jhq36vh3e"
 	if got := built.Request().CID().String(); got != wantCID {
 		t.Fatalf("chronological v1 golden CID = %q; want %q", got, wantCID)
 	}

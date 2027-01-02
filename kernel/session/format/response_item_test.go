@@ -18,7 +18,7 @@ func privateItems() []format.ResponseItem {
 		{Content: &format.ResponseContent{Kind: format.ResponseContentOutput, Parts: []format.ContentPart{{Text: new("out")}}}, Private: private(1)},
 		{Content: &format.ResponseContent{Kind: format.ResponseContentReasoning}, Private: private(2)},
 		{Content: &format.ResponseContent{Kind: format.ResponseContentRefusal, Parts: []format.ContentPart{{Text: new("no")}}}, Private: private(3)},
-		{Call: &format.RequestedCall{ProviderCallID: "id", Name: "tool", Arguments: []byte("{")}, Private: private(4)},
+		{Call: &format.RequestedCall{Name: "tool", Arguments: []byte("{")}, Private: private(4)},
 		{Call: &format.RequestedCall{Name: "bare"}},
 	}
 }

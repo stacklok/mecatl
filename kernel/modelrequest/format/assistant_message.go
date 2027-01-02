@@ -7,23 +7,21 @@ import (
 )
 
 // AssistantMessage preserves one response's interleaved items. Zero is valid
-// empty content. Assignment shares storage; Clone detaches it. Nonempty provider
-// call IDs must be unique within this message; multiple empty IDs are allowed.
-//
-//dtogen:validate validateLocal
+// empty content. Assignment shares storage; Clone detaches it. RequestV1 pairs
+// its calls positionally with following results.
 type AssistantMessage struct {
 	// Items preserves reasoning/output/refusal/call order. Nil and empty are equivalent.
 	Items []AssistantItem `cbor:"i"`
 }
 
-// Validate checks children and response-local nonempty provider-ID uniqueness.
+// Validate checks every item.
 func (v AssistantMessage) Validate() error {
 	for _, item := range v.Items {
 		if err := item.Validate(); err != nil {
 			return err
 		}
 	}
-	return v.validateLocal()
+	return nil
 }
 
 // AssistantItem requires exactly one typed output, reasoning, refusal, or
@@ -74,24 +72,6 @@ func (v AssistantItem) Validate() error {
 }
 
 // --- Package-internal caller surface ---
-
-// validateLocal allocates the response-local set only after bounded child checks.
-func (v AssistantMessage) validateLocal() error {
-	var seen map[string]struct{}
-	for _, item := range v.Items {
-		if item.Call == nil || item.Call.ProviderCallID == "" {
-			continue
-		}
-		if seen == nil {
-			seen = make(map[string]struct{})
-		}
-		if _, ok := seen[item.Call.ProviderCallID]; ok {
-			return errors.New("duplicate response provider call ID")
-		}
-		seen[item.Call.ProviderCallID] = struct{}{}
-	}
-	return nil
-}
 
 // validateLocal checks the union after bounded child traversal.
 func (v AssistantItem) validateLocal() error {

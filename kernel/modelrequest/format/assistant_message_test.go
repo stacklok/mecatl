@@ -111,17 +111,11 @@ func TestAssistantItemReasoningAndPrivate(t *testing.T) {
 	}
 }
 
-func TestAssistantMessageProviderCallIDUniqueness(t *testing.T) {
-	valid := format.AssistantMessage{
-		Items: []format.AssistantItem{
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: ""}},
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "id-a"}},
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: ""}},
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "id-b"}},
-		},
-	}
+func TestAssistantMessageRepeatedCallsRoundTrip(t *testing.T) {
+	call := &format.ToolCall{Name: "tool", Arguments: []byte("{}")}
+	valid := format.AssistantMessage{Items: []format.AssistantItem{{Call: call}, {Call: call}, {Call: &format.ToolCall{Name: "other"}}}}
 	if err := valid.Validate(); err != nil {
-		t.Fatalf("valid assistant message: %v", err)
+		t.Fatalf("identical calls are distinct occurrences: %v", err)
 	}
 	wire, err := codec.Encode(valid, limits())
 	if err != nil {
@@ -131,26 +125,10 @@ func TestAssistantMessageProviderCallIDUniqueness(t *testing.T) {
 	if err != nil || !decoded.Equal(valid) {
 		t.Fatalf("roundtrip valid: %v", err)
 	}
-
-	dup := format.AssistantMessage{
-		Items: []format.AssistantItem{
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "dup"}},
-			{Call: &format.ToolCall{Name: "tool", ProviderCallID: "dup"}},
-		},
-	}
-	if err := dup.Validate(); err == nil {
-		t.Fatal("Validate accepted duplicate nonempty provider call ID")
-	}
-	if wire, err := codec.Encode(dup, limits()); wire != nil || !errors.Is(err, codec.ErrInvalidData) {
-		t.Fatalf("encode duplicate: %v", err)
-	}
-	if _, err := codec.Decode[format.AssistantMessage](dup.AppendCBOR(nil), limits()); !errors.Is(err, codec.ErrInvalidData) {
-		t.Fatalf("decode duplicate: %v", err)
-	}
 }
 
 func TestToolCallNameRequired(t *testing.T) {
-	empty := format.ToolCall{ProviderCallID: "id", Arguments: []byte("{")}
+	empty := format.ToolCall{Arguments: []byte("{")}
 	if err := empty.Validate(); err == nil {
 		t.Fatal("Validate accepted empty name")
 	}
@@ -167,7 +145,7 @@ func TestToolCallNameRequired(t *testing.T) {
 		{Name: "tool", Arguments: []byte("not JSON \xff")},
 	} {
 		if err := call.Validate(); err != nil {
-			t.Fatalf("empty provider ID or opaque arguments rejected: %v", err)
+			t.Fatalf("empty or opaque arguments rejected: %v", err)
 		}
 	}
 }

@@ -142,7 +142,7 @@ func (s *chronologicalSelection) assistant(v session.ModelResponseView) (*format
 			owned = &clone
 		}
 		if call, ok := item.Call(); ok {
-			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{ProviderCallID: call.ProviderCallID(), Name: call.Name(), Arguments: call.Arguments().Copy()}, Private: owned})
+			out.Items = append(out.Items, format.AssistantItem{Call: &format.ToolCall{Name: call.Name(), Arguments: call.Arguments().Copy()}, Private: owned})
 			continue
 		}
 		content, ok := item.Content()

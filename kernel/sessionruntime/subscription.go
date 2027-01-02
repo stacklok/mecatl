@@ -457,9 +457,6 @@ func (s *Subscription) coalesceTailLocked(key progressKey, mp *ModelProgressEven
 	case progressCall:
 		d := mp.Progress.CallDelta
 		c := slot.ev.ModelProgress.Progress.CallDelta
-		if d.ProviderCallID != "" {
-			c.ProviderCallID = d.ProviderCallID
-		}
 		if d.Name != "" {
 			c.Name = d.Name
 		}

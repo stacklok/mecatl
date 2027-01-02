@@ -162,14 +162,14 @@ func TestRuntimeDynamicCatalogEndToEnd(t *testing.T) {
 
 	inv := script(
 		callsResp(
-			[3]string{"r1", "read_file", `{"mode":"read-only","path":"a.txt"}`},
-			[3]string{"r2", "read_file", `{"mode":"read-only","path":"b.txt"}`},
-			[3]string{"r3", "read_file", `{"mode":"serial","path":"c.txt"}`},
-			[3]string{"s1", "tool_search", `{"query":"database"}`},
+			[2]string{"read_file", `{"mode":"read-only","path":"a.txt"}`},
+			[2]string{"read_file", `{"mode":"read-only","path":"b.txt"}`},
+			[2]string{"read_file", `{"mode":"serial","path":"c.txt"}`},
+			[2]string{"tool_search", `{"query":"database"}`},
 		),
 		callsResp(
-			[3]string{"m1", "mcp_query", `{"sql":"select 1"}`},
-			[3]string{"d1", "read_file", `{"path":"../etc/passwd"}`},
+			[2]string{"mcp_query", `{"sql":"select 1"}`},
+			[2]string{"read_file", `{"path":"../etc/passwd"}`},
 		),
 		textResp("all done"),
 	)
@@ -221,16 +221,17 @@ func TestRuntimeDynamicCatalogEndToEnd(t *testing.T) {
 		requireSameToolDefinitions(t, i+1, reqs[i], r)
 	}
 
-	disps := dispositionsByProviderID(cold)
-	for _, id := range []string{"r1", "r2", "r3", "s1"} {
-		if d := disps[id]; d.Returned == nil {
-			t.Fatalf("%s disposition = %+v; want Returned", id, d)
+	// Call order: read_file x3, tool_search, mcp_query, denied read_file.
+	disps := dispositionsInCallOrder(cold)
+	for i := range 4 {
+		if d := disps[i]; d.Returned == nil {
+			t.Fatalf("call %d disposition = %+v; want Returned", i, d)
 		}
 	}
-	if got := dispositionText(t, disps["m1"]); got != "rows: [REDACTED] tail" {
+	if got := dispositionText(t, disps[4]); got != "rows: [REDACTED] tail" {
 		t.Fatalf("mcp_query output = %q; want scrubbed", got)
 	}
-	if d := disps["d1"]; d.NotInvoked == nil || d.NotInvoked.Reason != session.ToolNotInvokedPolicyRejected {
+	if d := disps[5]; d.NotInvoked == nil || d.NotInvoked.Reason != session.ToolNotInvokedPolicyRejected {
 		t.Fatalf("denied read_file disposition = %+v; want NotInvoked %q", d, session.ToolNotInvokedPolicyRejected)
 	}
 	if store.ContainsAttempted("RAW_SECRET_TOKEN") {
@@ -268,7 +269,7 @@ func TestRuntimeRequestSyncSurvivesLimitCloseout(t *testing.T) {
 	scfg.Policy.PayloadLimits.MaxStringBytes = 8192
 	scfg.Policy.PayloadLimits.MaxBytes = 4096
 	inv := script(
-		callsResp([3]string{"c1", "refresh", `{}`}),
+		callsResp([2]string{"refresh", `{}`}),
 		textResp("run 2"),
 		textResp("run 3"),
 	)
@@ -349,7 +350,7 @@ func TestRuntimeRequestSyncDuringToolBatchNotSwallowed(t *testing.T) {
 	}
 	inv := script(
 		textResp("run 1"),
-		callsResp([3]string{"c1", "refresh", `{}`}),
+		callsResp([2]string{"refresh", `{}`}),
 		textResp("run 2 done"),
 		textResp("run 3"),
 	)
@@ -561,10 +562,10 @@ func TestRuntimeCanaryErrorsNeverEscape(t *testing.T) {
 		{"interceptor failure", 1, toolcatalog.ErrPrepareFailed},
 	}
 	inv := script(
-		callsResp([3]string{"k1", "ok", `{}`}),
-		callsResp([3]string{"p1", "bad_prepare", `{}`}),
-		callsResp([3]string{"e1", "bad_execute", `{}`}),
-		callsResp([3]string{"i1", "bad_policy", `{}`}),
+		callsResp([2]string{"ok", `{}`}),
+		callsResp([2]string{"bad_prepare", `{}`}),
+		callsResp([2]string{"bad_execute", `{}`}),
+		callsResp([2]string{"bad_policy", `{}`}),
 	)
 	store := runtimetest.NewRecordingStore(testClock().Now)
 	g := newGroup(t, store)
@@ -615,17 +616,18 @@ func TestRuntimeCanaryErrorsNeverEscape(t *testing.T) {
 		}
 	}
 
-	disps := dispositionsByProviderID(coldSnapshot(t, store, rt))
-	for id, wantReason := range map[string]session.ToolNotInvokedReason{
-		"p1": session.ToolNotInvokedInfrastructureFailed,
-		"i1": session.ToolNotInvokedInfrastructureFailed,
+	// Call order: ok, bad_prepare, bad_execute, bad_policy.
+	disps := dispositionsInCallOrder(coldSnapshot(t, store, rt))
+	for id, wantReason := range map[int]session.ToolNotInvokedReason{
+		1: session.ToolNotInvokedInfrastructureFailed,
+		3: session.ToolNotInvokedInfrastructureFailed,
 	} {
 		if d := disps[id]; d.NotInvoked == nil || d.NotInvoked.Reason != wantReason {
-			t.Fatalf("%s disposition = %+v; want NotInvoked %q", id, d, wantReason)
+			t.Fatalf("call %d disposition = %+v; want NotInvoked %q", id, d, wantReason)
 		}
 	}
-	if d := disps["e1"]; d.Indeterminate == nil {
-		t.Fatalf("e1 disposition = %+v; want Indeterminate", d)
+	if d := disps[2]; d.Indeterminate == nil {
+		t.Fatalf("bad_execute disposition = %+v; want Indeterminate", d)
 	}
 	if store.ContainsAttempted(canary) {
 		t.Fatalf("committed history contains %s", canary)
@@ -664,12 +666,12 @@ func (s *scriptedInvoker) all() []modelrequest.Request {
 	return slices.Clone(s.reqs)
 }
 
-// callsResp builds a normal response requesting calls given as provider call
-// ID, tool name, and raw JSON arguments.
-func callsResp(calls ...[3]string) *session.ModelResponse {
+// callsResp builds a normal response requesting calls given as tool name and
+// raw JSON arguments.
+func callsResp(calls ...[2]string) *session.ModelResponse {
 	resp := &session.ModelResponse{Terminal: session.ResponseTerminalNormal}
 	for _, c := range calls {
-		resp.Items = append(resp.Items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: c[0], Name: c[1], Arguments: []byte(c[2])}})
+		resp.Items = append(resp.Items, session.ResponseItem{Call: &session.RequestedCall{Name: c[0], Arguments: []byte(c[1])}})
 	}
 	return resp
 }
@@ -879,19 +881,19 @@ func requireCatalogsAtomicWithRequests(t *testing.T, s session.Snapshot, want in
 	}
 }
 
-// dispositionsByProviderID maps each settled call's provider call ID to its
-// accepted disposition.
-func dispositionsByProviderID(s session.Snapshot) map[string]session.ToolDisposition {
-	ids := map[session.RequestedCallID]string{}
-	out := map[string]session.ToolDisposition{}
+// dispositionsInCallOrder maps each settled call's zero-based position across
+// all accepted responses, in response order, to its accepted disposition.
+func dispositionsInCallOrder(s session.Snapshot) map[int]session.ToolDisposition {
+	pos := map[session.RequestedCallID]int{}
+	out := map[int]session.ToolDisposition{}
 	for r := range s.Records() {
 		if resp, ok := r.ModelResponse(); ok {
 			for c := range resp.Calls() {
-				ids[c.ID()] = c.ProviderCallID()
+				pos[c.ID()] = len(pos)
 			}
 		}
 		if d, ok := r.ToolDisposition(); ok {
-			out[ids[d.CallID()]] = d.MutableClone()
+			out[pos[d.CallID()]] = d.MutableClone()
 		}
 	}
 	return out

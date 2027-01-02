@@ -366,9 +366,9 @@ func TestCloseUnsettledToolBatchSettlement(t *testing.T) {
 			if err := b.AddModelResponse(reqID, session.ModelResponse{
 				Terminal: session.ResponseTerminalNormal,
 				Items: []session.ResponseItem{
-					{Call: &session.RequestedCall{ProviderCallID: "c1", Name: "t1", Arguments: []byte(`{}`)}},
-					{Call: &session.RequestedCall{ProviderCallID: "c2", Name: "t2", Arguments: []byte(`{}`)}},
-					{Call: &session.RequestedCall{ProviderCallID: "c3", Name: "t3", Arguments: []byte(`{}`)}},
+					{Call: &session.RequestedCall{Name: "t1", Arguments: []byte(`{}`)}},
+					{Call: &session.RequestedCall{Name: "t2", Arguments: []byte(`{}`)}},
+					{Call: &session.RequestedCall{Name: "t3", Arguments: []byte(`{}`)}},
 				},
 			}); err != nil {
 				return err
@@ -650,8 +650,8 @@ func newToolCallRuntime(t *testing.T, invoked bool) (*SessionRuntime, session.Ru
 		if err := b.AddModelResponse(reqID, session.ModelResponse{
 			Terminal: session.ResponseTerminalNormal,
 			Items: []session.ResponseItem{
-				{Call: &session.RequestedCall{ProviderCallID: "c1", Name: "t1", Arguments: []byte(`{}`)}},
-				{Call: &session.RequestedCall{ProviderCallID: "c2", Name: "t2", Arguments: []byte(`{}`)}},
+				{Call: &session.RequestedCall{Name: "t1", Arguments: []byte(`{}`)}},
+				{Call: &session.RequestedCall{Name: "t2", Arguments: []byte(`{}`)}},
 			},
 		}); err != nil {
 			return err

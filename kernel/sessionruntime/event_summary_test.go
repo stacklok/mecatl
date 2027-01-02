@@ -144,7 +144,7 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	live = append(live, requireEvents(t, sub, runStart...)...)
 	for _, d := range []modelexec.Progress{
 		{ContentDelta: &modelexec.ContentDelta{Kind: session.ResponseContentReasoning, Text: evDelta}},
-		{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "c1", Name: "read", Arguments: []byte(evDeltaArgs)}},
+		{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "read", Arguments: []byte(evDeltaArgs)}},
 		{UsageSnapshot: &session.UsageReport{State: session.UsageReportActive, Buckets: []session.UsageBucket{{Counters: session.UsageCounters{Input: new(int64(4))}}}}},
 		{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingUpstream, Summary: evStatusText}},
 	} {
@@ -153,7 +153,7 @@ func TestEventSummaryAllKinds(t *testing.T) {
 	}
 	for i, want := range []string{
 		"model-progress content-delta item=0 part=0 kind=reasoning bytes=" + fmt.Sprint(len(evDelta)) + " request=" + req1,
-		"model-progress call-delta item=1 provider-call-id=\"c1\" name=\"read\" arg-bytes=" + fmt.Sprint(len(evDeltaArgs)) + " request=" + req1,
+		"model-progress call-delta item=1 name=\"read\" arg-bytes=" + fmt.Sprint(len(evDeltaArgs)) + " request=" + req1,
 		// The Interaction defaults the unlabeled bucket to the binding route.
 		"model-progress usage-snapshot state=active [route=\"test\" in=4] request=" + req1,
 		"model-progress status phase=waiting-upstream request=" + req1,

@@ -20,10 +20,8 @@ import (
 func terminalResponse(class session.ResponseTerminalClass, n int) *session.ModelResponse {
 	resp := textResponse("answer")
 	resp.Terminal = class
-	for i := range n {
-		resp.Items = append(resp.Items, session.ResponseItem{Call: &session.RequestedCall{
-			ProviderCallID: fmt.Sprintf("call-%d", i+1), Name: "read", Arguments: []byte(`{}`),
-		}})
+	for range n {
+		resp.Items = append(resp.Items, session.ResponseItem{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{}`)}})
 	}
 	return resp
 }

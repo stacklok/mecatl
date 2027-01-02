@@ -41,11 +41,9 @@ const (
 	ResponseTerminalOther ResponseTerminalClass = sessionformat.ResponseTerminalOther
 )
 
-// RequestedCall retains an exact provider call ID, nonempty name and opaque
-// arguments, not necessarily JSON. Empty provider IDs remain valid observations, while
-// duplicate nonempty IDs within one response are rejected; cross-response reuse
-// remains valid, and kernel occurrence IDs still govern membership and settlement.
-// Assignment borrows arguments; Clone detaches them.
+// RequestedCall retains a nonempty name and opaque arguments, not necessarily
+// JSON. Kernel occurrence IDs govern membership and settlement. Assignment
+// borrows arguments; Clone detaches them.
 type RequestedCall = sessionformat.RequestedCall
 
 // ResponseContent retains ordered output, reasoning, or refusal parts, including

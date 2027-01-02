@@ -213,8 +213,8 @@ func assertColdReconstruct(ctx context.Context, t *testing.T, env *compositionEn
 	}
 }
 
-// wantReplay asserts p selects exactly the thinking and redacted_thinking
-// envelopes of src, with OmitUnmatchedPrivate == omit.
+// wantReplay asserts p selects exactly this adapter's envelopes of the given
+// kinds produced under src, with OmitUnmatchedPrivate == omit.
 func wantReplay(t *testing.T, label string, p modelrequestformat.ParametersV1, src session.ModelBinding, kinds []string, omit bool) {
 	t.Helper()
 	var want []modelrequestformat.PrivateReplaySelector
@@ -267,7 +267,12 @@ func TestCompositionAutoDiscoveredReplayThroughResilientWrapper(t *testing.T) {
 		t.Fatalf("recorded recipes = %d, want 2", len(params))
 	}
 	wantReplay(t, "turn 1", params[0], binding, nil, false)
-	wantReplay(t, "turn 2", params[1], binding, allThinkingKinds, false)
+	// Turn 1's tool_use envelope (its wire ID) replays alongside the thinking
+	// blocks.
+	wantReplay(t, "turn 2", params[1], binding, append(slices.Clone(allThinkingKinds), PrivateKindToolUse), false)
+	if !bytes.Contains(raws[1], []byte(`"id":"`+lookupCallID+`"`)) || !bytes.Contains(raws[1], []byte(`"tool_use_id":"`+lookupCallID+`"`)) {
+		t.Errorf("turn 2 lacks replayed tool_use ID %q", lookupCallID)
+	}
 
 	assertColdReconstruct(ctx, t, env, sid, obs.RequestIDs(), obs.Requests())
 }

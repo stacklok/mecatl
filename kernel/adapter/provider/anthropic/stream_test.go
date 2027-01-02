@@ -255,8 +255,8 @@ func TestStreamFullTurnFixture(t *testing.T) {
 		t.Errorf("item 3 = %s %q private=%v", k, partText(t, resp.Items[3]), resp.Items[3].Private)
 	}
 	wantCalls := []session.RequestedCall{
-		{ProviderCallID: "toolu_01Weather", Name: "get_weather", Arguments: []byte(`{"city":"Paris"}`)},
-		{ProviderCallID: "toolu_02Noop", Name: "noop", Arguments: []byte(`{}`)},
+		{Name: "get_weather", Arguments: []byte(`{"city":"Paris"}`)},
+		{Name: "noop", Arguments: []byte(`{}`)},
 	}
 	for i, want := range wantCalls {
 		got := resp.Items[4+i].Call
@@ -264,6 +264,8 @@ func TestStreamFullTurnFixture(t *testing.T) {
 			t.Errorf("item %d call = %+v, want %+v", 4+i, got, want)
 		}
 	}
+	assertPrivate(t, resp.Items[4], PrivateKindToolUse, "toolu_01Weather")
+	assertPrivate(t, resp.Items[5], PrivateKindToolUse, "toolu_02Noop")
 
 	if resp.Evidence == nil || deref(resp.Evidence.Detail) != "anthropic-messages input_transformations: thinking_dropped=1, thinking_mismatch_allowed=2" {
 		t.Errorf("Evidence.Detail = %v", resp.Evidence)
@@ -326,7 +328,7 @@ func TestStreamFullTurnFixture(t *testing.T) {
 	if callArgs != `{"city":"Paris"}` {
 		t.Errorf("call arg deltas = %q", callArgs)
 	}
-	if len(calls) < 2 || calls[0].ItemIndex != 4 || calls[0].ProviderCallID != "toolu_01Weather" || calls[0].Name != "get_weather" {
+	if len(calls) < 2 || calls[0].ItemIndex != 4 || calls[0].Name != "get_weather" {
 		t.Errorf("first call delta = %+v", calls)
 	}
 	if len(snaps) != 2 {
@@ -683,6 +685,46 @@ func TestStreamProtocolViolations(t *testing.T) {
 			t.Fatalf("Outcome = %+v, want limit response keeping only text block", out)
 		}
 	})
+}
+
+// TestStreamToolUseIDCapture pins which wire IDs ingress stamps into the
+// tool_use envelope: only IDs Anthropic would accept back on replay. A
+// non-conforming gateway ID is not captured (replay synthesizes one) so it
+// cannot brick the session.
+func TestStreamToolUseIDCapture(t *testing.T) {
+	cases := []struct {
+		name, id string
+		captured bool
+	}{
+		{"anthropic_style", "toolu_01Weather", true},
+		{"charset_edges", "aZ09_-", true},
+		{"max_length", strings.Repeat("a", 64), true},
+		{"over_max_length", strings.Repeat("a", 65), false},
+		{"dot", "call.1", false},
+		{"space", "call 1", false},
+		{"colon", "call:1", false},
+		{"non_ascii", "toolu_é", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sse := msgStart("msg_id", `{}`) +
+				blockStart(0, fmt.Sprintf(`{"type":"tool_use","id":%s,"name":"a","input":{}}`, jsonString(tc.id))) +
+				blockStop(0) + endTurn()
+			out := invokeSSE(t, sse, nil)
+			if out.Failure != nil || out.Response == nil || len(out.Response.Items) != 1 || out.Response.Items[0].Call == nil {
+				t.Fatalf("Outcome = %+v, want one call item", out)
+			}
+			item := out.Response.Items[0]
+			if err := item.Validate(); err != nil {
+				t.Errorf("Validate: %v", err)
+			}
+			if tc.captured {
+				assertPrivate(t, item, PrivateKindToolUse, tc.id)
+			} else if item.Private != nil {
+				t.Errorf("Private = %+v, want nil for non-conforming wire ID", item.Private)
+			}
+		})
+	}
 }
 
 // TestTranslatorDetachment proves emitted Progress and returned Outcomes share

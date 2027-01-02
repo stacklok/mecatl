@@ -35,6 +35,11 @@ const (
 	// PrivateKindRedactedThinking labels a redacted_thinking block envelope:
 	// Data is the opaque redacted payload and the item carries no parts.
 	PrivateKindRedactedThinking = "redacted_thinking"
+	// PrivateKindToolUse labels a tool_use block envelope: Data is the upstream
+	// tool_use.id, replayed on the tool_use and its tool_result while it is
+	// unique in the request and matches Anthropic's ID constraints. Otherwise
+	// (including a call with no envelope) replay synthesizes a deterministic ID.
+	PrivateKindToolUse = "tool_use"
 
 	// PrivateVersion is the only private envelope version this adapter emits
 	// and accepts.
@@ -337,8 +342,9 @@ func (*Invoker) NormalizeBinding(b session.ModelBinding) (session.ModelBinding, 
 // is not an APIFlavor binding. Envelopes this adapter produced under exactly
 // target's route, API flavor, and model are selected for byte-exact replay;
 // any other observed envelope (another adapter, route, or model) is omitted
-// explicitly, since thinking signatures do not transfer across models. A
-// same-adapter envelope of an unknown Kind or Version under target fails closed.
+// explicitly, since thinking signatures and tool_use IDs do not transfer across
+// models. A same-adapter envelope of an unknown Kind or Version under target
+// fails closed.
 func (*Invoker) ReplayParameters(target session.ModelBindingView, observed []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
 	if target.APIFlavor() != APIFlavor {
 		return modelrequestformat.ParametersV1{}, errors.New("anthropic-messages replay target API flavor mismatch")
@@ -350,7 +356,7 @@ func (*Invoker) ReplayParameters(target session.ModelBindingView, observed []mod
 			p.OmitUnmatchedPrivate = true
 			continue
 		}
-		if (tuple.Kind != PrivateKindThinking && tuple.Kind != PrivateKindRedactedThinking) || tuple.Version != PrivateVersion {
+		if (tuple.Kind != PrivateKindThinking && tuple.Kind != PrivateKindRedactedThinking && tuple.Kind != PrivateKindToolUse) || tuple.Version != PrivateVersion {
 			return modelrequestformat.ParametersV1{}, fmt.Errorf("anthropic-messages private replay envelope kind %q version %d is unsupported", tuple.Kind, tuple.Version)
 		}
 		p.PrivateReplay = append(p.PrivateReplay, tuple)

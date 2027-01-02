@@ -139,9 +139,9 @@ func TestRecordJSONArgumentsAndFallback(t *testing.T) {
 		must(t, b.AddModelResponse(req, session.ModelResponse{
 			Terminal: session.ResponseTerminalNormal,
 			Items: []session.ResponseItem{
-				{Call: &session.RequestedCall{ProviderCallID: "c1", Name: "pretty", Arguments: []byte("{\n  \"a\": 1,\n  \"b\": \"x\\ny\"\n}")}},
-				{Call: &session.RequestedCall{ProviderCallID: "c2", Name: "broken", Arguments: []byte("{not\njson")}},
-				{Call: &session.RequestedCall{ProviderCallID: "c3", Name: "sep", Arguments: []byte("{\"s\":\"a\u2028b\"}")}},
+				{Call: &session.RequestedCall{Name: "pretty", Arguments: []byte("{\n  \"a\": 1,\n  \"b\": \"x\\ny\"\n}")}},
+				{Call: &session.RequestedCall{Name: "broken", Arguments: []byte("{not\njson")}},
+				{Call: &session.RequestedCall{Name: "sep", Arguments: []byte("{\"s\":\"a\u2028b\"}")}},
 			},
 		}))
 	})
@@ -149,9 +149,9 @@ func TestRecordJSONArgumentsAndFallback(t *testing.T) {
 	rv := snap.RecordAt(snap.RecordCount() - 1)
 	got := sessiondebug.Renderer{}.Record(rv)
 	for _, want := range []string{
-		`item[0] call id="c1" name="pretty" arguments={"a":1,"b":"x\ny"}`,
-		`item[1] call id="c2" name="broken" arguments="{not\njson"`,
-		`item[2] call id="c3" name="sep" arguments="{\"s\":\"a\u2028b\"}"`,
+		`item[0] call name="pretty" arguments={"a":1,"b":"x\ny"}`,
+		`item[1] call name="broken" arguments="{not\njson"`,
+		`item[2] call name="sep" arguments="{\"s\":\"a\u2028b\"}"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Record missing %q in:\n%s", want, got)
@@ -163,7 +163,7 @@ func TestRecordJSONArgumentsAndFallback(t *testing.T) {
 	}
 	// MaxTextBytes truncates compact JSON safely.
 	trunc := sessiondebug.Renderer{MaxTextBytes: 8}.Record(rv)
-	if !strings.Contains(trunc, `item[0] call id="c1" name="pretty" arguments="{\"a\":1,\""...`) {
+	if !strings.Contains(trunc, `item[0] call name="pretty" arguments="{\"a\":1,\""...`) {
 		t.Errorf("truncated Record = \n%s", trunc)
 	}
 }

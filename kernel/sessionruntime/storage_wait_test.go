@@ -276,7 +276,7 @@ func TestStorageWaitCancellationSignalsRunningWorker(t *testing.T) {
 			t.Run(hold+"/"+signal, func(t *testing.T) {
 				r1Entered, r2Entered, sawCancel := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var cause error
-				inv, _ := turns(callsResponse(requested("c1", "read", `{"n":1}`), requested("c2", "read", `{"n":2}`)))
+				inv, _ := turns(callsResponse(requested("read", `{"n":1}`), requested("read", `{"n":2}`)))
 				exec := readExec(func(ctx context.Context, rel uint64) (toolexec.Outcome, error) {
 					switch rel {
 					case 1:
@@ -373,7 +373,7 @@ func TestStorageWaitCollectsSiblingOutcomeWithoutAdvancing(t *testing.T) {
 				proceed := newLatch()
 				returned := make(chan context.Context, 1)
 				inv, _ := turns(
-					callsResponse(requested("c1", "read", `{"n":1}`), requested("c2", "read", `{"n":2}`), requested("c3", "write", `{}`)),
+					callsResponse(requested("read", `{"n":1}`), requested("read", `{"n":2}`), requested("write", `{}`)),
 					textResponse("done"),
 				)
 				exec := readExec(func(ctx context.Context, rel uint64) (toolexec.Outcome, error) {
@@ -598,7 +598,7 @@ func TestStorageWaitCancelLosesFinalAdmission(t *testing.T) {
 	t.Run("tool invocation after sibling returned", func(t *testing.T) {
 		proceed := newLatch()
 		returned := make(chan context.Context, 1)
-		inv, _ := turns(callsResponse(requested("c1", "read", `{"n":1}`), requested("c2", "read", `{"n":2}`)))
+		inv, _ := turns(callsResponse(requested("read", `{"n":1}`), requested("read", `{"n":2}`)))
 		exec := readExec(func(ctx context.Context, rel uint64) (toolexec.Outcome, error) {
 			if rel == 1 {
 				<-proceed.ch
@@ -637,7 +637,7 @@ func TestStorageWaitShutdownBoundsUncooperativeWorker(t *testing.T) {
 	r1Entered := make(chan struct{})
 	release := newLatch()
 	admitted := make(chan context.Context, 1)
-	inv, _ := turns(callsResponse(requested("c1", "read", `{"n":1}`), requested("c2", "read", `{"n":2}`)))
+	inv, _ := turns(callsResponse(requested("read", `{"n":1}`), requested("read", `{"n":2}`)))
 	exec := readExec(func(ctx context.Context, rel uint64) (toolexec.Outcome, error) {
 		if rel == 1 {
 			close(r1Entered)
@@ -700,9 +700,9 @@ func TestStorageWaitSiblingFailureStopsHeldInvocation(t *testing.T) {
 			r1Entered, r2Entered, r2Canceled := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			fail := newLatch()
 			inv, _ := turns(callsResponse(
-				requested("c1", "read", `{"n":1}`),
-				requested("c2", "read", `{"n":2}`),
-				requested("c3", "read", `{"n":3}`),
+				requested("read", `{"n":1}`),
+				requested("read", `{"n":2}`),
+				requested("read", `{"n":3}`),
 			))
 			exec := readExec(func(ctx context.Context, rel uint64) (toolexec.Outcome, error) {
 				switch rel {

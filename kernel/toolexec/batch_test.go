@@ -103,9 +103,8 @@ func newBatchFixture(t *testing.T, specs []callSpec, opts ...fixtureOption) *fix
 			args = `{}`
 		}
 		items[i] = session.ResponseItem{Call: &session.RequestedCall{
-			ProviderCallID: "call-" + string(rune('a'+i)),
-			Name:           s.name,
-			Arguments:      []byte(args),
+			Name:      s.name,
+			Arguments: []byte(args),
 		}}
 	}
 	f.calls = f.respond(t, prepareRun, &session.ModelResponse{

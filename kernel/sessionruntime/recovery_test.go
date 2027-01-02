@@ -179,7 +179,7 @@ func requireCloseout(t *testing.T, s session.Snapshot, prev int, run session.Run
 
 // threeCalls requests call-a (read), call-b (write), then call-c (list).
 func threeCalls() *session.ModelResponse {
-	return callsResponse(requested("call-a", "read", `{}`), requested("call-b", "write", `{}`), requested("call-c", "list", `{}`))
+	return callsResponse(requested("read", `{}`), requested("write", `{}`), requested("list", `{}`))
 }
 
 // strandMixed strands a run whose first turn settled one call and whose

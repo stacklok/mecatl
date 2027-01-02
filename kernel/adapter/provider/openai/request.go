@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	oai "github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/responses"
@@ -210,9 +212,23 @@ func buildTools(req modelrequest.Request) ([]responses.ToolUnionParam, *session.
 	return out, nil
 }
 
+// inputBuilder translates the conversation into Responses input items and owns
+// the request-wide call_id bookkeeping.
+type inputBuilder struct {
+	// usedIDs holds every call_id emitted so far in the request: OpenAI
+	// correlates function_call_output by call_id, so ids must stay unique
+	// across the whole conversation.
+	usedIDs map[string]struct{}
+	// pendingCallIDs are the ids emitted for the latest assistant message's
+	// calls; tool results pair with them positionally via resultIdx.
+	pendingCallIDs []string
+	resultIdx      int
+}
+
 func buildInput(req modelrequest.Request) (responses.ResponseInputParam, *session.InvocationFailure) {
 	conv := req.Conversation()
 	items := make(responses.ResponseInputParam, 0, conv.Len())
+	b := inputBuilder{usedIDs: make(map[string]struct{})}
 	for i := range conv.Len() {
 		entry := conv.At(i)
 		if u, ok := entry.User(); ok {
@@ -224,21 +240,25 @@ func buildInput(req modelrequest.Request) (responses.ResponseInputParam, *sessio
 				text, responses.EasyInputMessageRoleUser,
 			))
 		} else if a, ok := entry.Assistant(); ok {
-			aItems, fail := buildAssistantItems(a)
+			// Logical index i (not an emitted-item index) keeps synthesized IDs stable.
+			b.pendingCallIDs, b.resultIdx = b.pendingCallIDs[:0], 0
+			aItems, fail := b.buildAssistantItems(a, i)
 			if fail != nil {
 				return nil, fail
 			}
 			items = append(items, aItems...)
 		} else if tr, ok := entry.ToolResult(); ok {
-			if tr.ProviderCallID() == "" {
-				return nil, localFailure("openai-responses replayed tool result missing provider call ID")
+			if b.resultIdx >= len(b.pendingCallIDs) {
+				return nil, localFailure("openai-responses replayed tool result has no matching tool call")
 			}
+			id := b.pendingCallIDs[b.resultIdx]
+			b.resultIdx++
 			text, fail := renderToolOutput(tr.Parts())
 			if fail != nil {
 				return nil, fail
 			}
 			fcOut := responses.ResponseInputItemParamOfFunctionCallOutput(text)
-			fcOut.OfFunctionCallOutput.CallID = oai.String(tr.ProviderCallID())
+			fcOut.OfFunctionCallOutput.CallID = oai.String(id)
 			items = append(items, fcOut)
 		} else {
 			return nil, localFailure("openai-responses conversation item has no branch")
@@ -247,24 +267,27 @@ func buildInput(req modelrequest.Request) (responses.ResponseInputParam, *sessio
 	return items, nil
 }
 
-func buildAssistantItems(a modelrequest.AssistantMessageView) (responses.ResponseInputParam, *session.InvocationFailure) {
+func (b *inputBuilder) buildAssistantItems(a modelrequest.AssistantMessageView, msgIdx int) (responses.ResponseInputParam, *session.InvocationFailure) {
 	src := a.Items()
 	out := make(responses.ResponseInputParam, 0, src.Len())
+	var turnIDs map[string]struct{}
+	callIdx := 0
 	for i := range src.Len() {
 		item := src.At(i)
-		// Reasoning and private replay are deferred until this adapter captures
-		// them; dropping either would silently break provider replay contracts.
+		// Reasoning replay is deferred until this adapter captures it; dropping
+		// it would silently break provider replay contracts.
 		if _, ok := item.Reasoning(); ok {
 			return nil, localFailure("openai-responses reasoning replay is not supported")
 		}
-		if _, ok := item.Private(); ok {
-			return nil, localFailure("openai-responses private replay data is not supported")
-		}
+		private, hasPrivate := item.Private()
 		block, ok := item.Output()
 		if !ok {
 			block, ok = item.Refusal()
 		}
 		if ok {
+			if hasPrivate {
+				return nil, localFailure("openai-responses unexpected private replay data")
+			}
 			text, fail := extractTextParts(block.Parts())
 			if fail != nil {
 				return nil, fail
@@ -277,20 +300,62 @@ func buildAssistantItems(a modelrequest.AssistantMessageView) (responses.Respons
 			continue
 		}
 		if call, ok := item.Call(); ok {
-			if call.ProviderCallID() == "" {
-				return nil, localFailure("openai-responses replayed tool call missing provider call ID")
+			if turnIDs == nil {
+				turnIDs = make(map[string]struct{})
 			}
-			fc := responses.ResponseInputItemParamOfFunctionCall(
+			id, fail := b.replayCallID(private, hasPrivate, turnIDs, msgIdx, callIdx)
+			if fail != nil {
+				return nil, fail
+			}
+			callIdx++
+			b.pendingCallIDs = append(b.pendingCallIDs, id)
+			out = append(out, responses.ResponseInputItemParamOfFunctionCall(
 				string(call.Arguments().Copy()),
-				call.ProviderCallID(),
+				id,
 				call.Name(),
-			)
-			out = append(out, fc)
+			))
 			continue
+		}
+		if hasPrivate {
+			return nil, localFailure("openai-responses unexpected private replay data")
 		}
 		return nil, localFailure("openai-responses assistant item has no branch")
 	}
 	return out, nil
+}
+
+// replayCallID reuses the captured wire ID while unique in the request, else
+// synthesizes call_mctl_<msgIdx>_<callIdx> (suffixed on collision). A malformed
+// envelope, or a wire ID repeated within one assistant message, fails closed.
+func (b *inputBuilder) replayCallID(private modelrequest.OpaqueProviderDataView, hasPrivate bool, turnIDs map[string]struct{}, msgIdx, callIdx int) (string, *session.InvocationFailure) {
+	if hasPrivate {
+		if private.Adapter() != Adapter || private.Kind() != PrivateKindFunctionCall || private.Version() != PrivateVersion {
+			return "", localFailure("openai-responses tool call replay requires matching private data")
+		}
+		data := private.Data().Copy()
+		if len(data) == 0 || !utf8.Valid(data) {
+			return "", localFailure("openai-responses tool call private data is invalid")
+		}
+		wire := string(data)
+		if _, dup := turnIDs[wire]; dup {
+			return "", localFailure("openai-responses tool call private data repeats a call ID")
+		}
+		turnIDs[wire] = struct{}{}
+		if _, used := b.usedIDs[wire]; !used {
+			b.usedIDs[wire] = struct{}{}
+			return wire, nil
+		}
+	}
+	base := "call_mctl_" + strconv.Itoa(msgIdx) + "_" + strconv.Itoa(callIdx)
+	id := base
+	for n := 1; ; n++ {
+		if _, used := b.usedIDs[id]; !used {
+			break
+		}
+		id = base + "_" + strconv.Itoa(n)
+	}
+	b.usedIDs[id] = struct{}{}
+	return id, nil
 }
 
 // renderToolOutput fails closed on empty output: modelrequest guarantees

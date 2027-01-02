@@ -306,7 +306,7 @@ func (r Renderer) modelResponse(l *lines, v session.ModelResponseView) {
 			r.parts(l, "item["+n+"] "+string(content.Kind()), content.Parts())
 		}
 		if call, ok := item.Call(); ok {
-			l.add(1, "item[", n, "] call id=", r.quote(call.ProviderCallID()), " name=", r.quote(call.Name()),
+			l.add(1, "item[", n, "] call name=", r.quote(call.Name()),
 				" arguments=", r.jsonOrQuote(call.Arguments().Copy()))
 		}
 	}

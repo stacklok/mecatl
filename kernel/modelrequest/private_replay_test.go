@@ -71,14 +71,14 @@ func TestPrivateReplayInterleavedProviderShapesRoundTrip(t *testing.T) {
 				content(session.ResponseContentOutput, nil, "he", "llo"),
 				content(session.ResponseContentReasoning, anthropicEmptyText, ""),
 				content(session.ResponseContentReasoning, anthropicRedacted),
-				{Call: &session.RequestedCall{ProviderCallID: "toolu_1", Name: "tool", Arguments: []byte("{}")}},
+				{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("{}")}},
 			},
 			want: []format.AssistantItem{
 				{Reasoning: &format.ContentBlock{Parts: []session.ContentPart{text("thinking")}}, Private: anthropicThinking},
 				{Output: &format.ContentBlock{Parts: []session.ContentPart{text("hello")}}},
 				{Reasoning: &format.ContentBlock{Parts: []session.ContentPart{text("")}}, Private: anthropicEmptyText},
 				{Reasoning: &format.ContentBlock{}, Private: anthropicRedacted},
-				{Call: &format.ToolCall{ProviderCallID: "toolu_1", Name: "tool", Arguments: []byte("{}")}},
+				{Call: &format.ToolCall{Name: "tool", Arguments: []byte("{}")}},
 			},
 			selectors: []*session.OpaqueProviderData{anthropicThinking, anthropicEmptyText, anthropicRedacted},
 		},
@@ -86,18 +86,18 @@ func TestPrivateReplayInterleavedProviderShapesRoundTrip(t *testing.T) {
 			name: "openai", route: "openai-route", api: "openai.responses", model: "gpt",
 			items: []session.ResponseItem{
 				content(session.ResponseContentReasoning, openaiSummary, "first ", "", "second", "second"),
-				{Call: &session.RequestedCall{ProviderCallID: "call_1", Name: "tool", Arguments: []byte("{}")}, Private: openaiCall1},
+				{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("{}")}, Private: openaiCall1},
 				content(session.ResponseContentOutput, openaiPhase, "answer"),
 				content(session.ResponseContentReasoning, openaiEmpty),
-				{Call: &session.RequestedCall{ProviderCallID: "call_2", Name: "tool", Arguments: []byte("{}")}, Private: openaiCall2},
+				{Call: &session.RequestedCall{Name: "tool", Arguments: []byte("{}")}, Private: openaiCall2},
 			},
 			want: []format.AssistantItem{
 				// Provider part boundaries and empty parts survive without coalescing.
 				{Reasoning: &format.ContentBlock{Parts: []session.ContentPart{text("first "), text(""), text("second"), text("second")}}, Private: openaiSummary},
-				{Call: &format.ToolCall{ProviderCallID: "call_1", Name: "tool", Arguments: []byte("{}")}, Private: openaiCall1},
+				{Call: &format.ToolCall{Name: "tool", Arguments: []byte("{}")}, Private: openaiCall1},
 				{Output: &format.ContentBlock{Parts: []session.ContentPart{text("answer")}}, Private: openaiPhase},
 				{Reasoning: &format.ContentBlock{}, Private: openaiEmpty},
-				{Call: &format.ToolCall{ProviderCallID: "call_2", Name: "tool", Arguments: []byte("{}")}, Private: openaiCall2},
+				{Call: &format.ToolCall{Name: "tool", Arguments: []byte("{}")}, Private: openaiCall2},
 			},
 			selectors: []*session.OpaqueProviderData{openaiSummary, openaiEmpty, openaiCall1, openaiCall2, openaiPhase},
 		},
@@ -143,7 +143,7 @@ func TestPrivateReplayRouteIsolation(t *testing.T) {
 		content(session.ResponseContentReasoning, reasoning, "think"),
 		content(session.ResponseContentOutput, output, "out"),
 		content(session.ResponseContentRefusal, refusal, "no"),
-		{Call: &session.RequestedCall{ProviderCallID: "id", Name: "tool"}, Private: call},
+		{Call: &session.RequestedCall{Name: "tool"}, Private: call},
 	})
 	settleCalls(t, f, response)
 	var other, same format.ParametersV1
@@ -160,7 +160,7 @@ func TestPrivateReplayRouteIsolation(t *testing.T) {
 	want := []format.AssistantItem{
 		{Output: &format.ContentBlock{Parts: textParts("out")}},
 		{Refusal: &format.ContentBlock{Parts: textParts("no")}},
-		{Call: &format.ToolCall{ProviderCallID: "id", Name: "tool"}},
+		{Call: &format.ToolCall{Name: "tool"}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("items = %#v; want reasoning omitted and private stripped", got)

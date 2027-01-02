@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -22,6 +23,22 @@ import (
 //
 // Provisional: revisit naming and multi-provider registration during #2667.
 const APIFlavor = "openai-responses"
+
+const (
+	// Adapter is the owner label stamped into OpaqueProviderData.Adapter for
+	// private replay envelopes this adapter produces and accepts.
+	Adapter = "openai-responses"
+
+	// PrivateKindFunctionCall labels a function_call envelope: Data is the
+	// upstream call_id, replayed on the function_call and its
+	// function_call_output while it is unique in the request. Otherwise
+	// (including a call with no envelope) replay synthesizes a deterministic ID.
+	PrivateKindFunctionCall = "function_call"
+
+	// PrivateVersion is the only private envelope version this adapter emits
+	// and accepts.
+	PrivateVersion int64 = 1
+)
 
 // Invoker implements modelexec.Invoker over the OpenAI Responses streaming SSE
 // wire protocol. Construct it with New; a zero Invoker is not usable. Invoker
@@ -225,14 +242,29 @@ func (*Invoker) NormalizeBinding(b session.ModelBinding) (session.ModelBinding, 
 }
 
 // ReplayParameters implements modelexec.ModelPolicy. It fails closed when target
-// is not an APIFlavor binding. This adapter neither emits nor replays Private
-// envelopes, so every observed envelope is omitted explicitly, which lets a
-// Session that previously used another provider continue on this one.
+// is not an APIFlavor binding. Function-call envelopes this adapter produced
+// under exactly target's route, API flavor, and model are selected for
+// byte-exact replay; any other observed envelope (another adapter, route, API
+// flavor, or model) is omitted explicitly, which lets a Session that previously
+// used another provider continue on this one. A same-adapter envelope of an
+// unknown Kind or Version under target fails closed.
 func (*Invoker) ReplayParameters(target session.ModelBindingView, observed []modelrequestformat.PrivateReplaySelector) (modelrequestformat.ParametersV1, error) {
 	if target.APIFlavor() != APIFlavor {
 		return modelrequestformat.ParametersV1{}, errors.New("openai-responses replay target API flavor mismatch")
 	}
-	return modelrequestformat.ParametersV1{OmitUnmatchedPrivate: len(observed) > 0}, nil
+	var p modelrequestformat.ParametersV1
+	for _, tuple := range observed {
+		if tuple.Adapter != Adapter || tuple.SourceRoute != target.Route() ||
+			tuple.SourceAPIFlavor != target.APIFlavor() || tuple.SourceModel != target.Model() {
+			p.OmitUnmatchedPrivate = true
+			continue
+		}
+		if tuple.Kind != PrivateKindFunctionCall || tuple.Version != PrivateVersion {
+			return modelrequestformat.ParametersV1{}, fmt.Errorf("openai-responses private replay envelope kind %q version %d is unsupported", tuple.Kind, tuple.Version)
+		}
+		p.PrivateReplay = append(p.PrivateReplay, tuple)
+	}
+	return p, nil
 }
 
 // --- File-private state and helpers ---

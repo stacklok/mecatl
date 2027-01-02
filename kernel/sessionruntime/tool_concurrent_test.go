@@ -107,8 +107,8 @@ func TestToolConcurrentReadOverlapIndependentPublicationAndCanonicalProjection(t
 	log := &requestLog{}
 	resps := []*session.ModelResponse{
 		callsResponse(
-			requested("call-1", "read_a", `{"path":"./raw-1"}`),
-			requested("call-2", "read_b", `{"path":"./raw-2"}`),
+			requested("read_a", `{"path":"./raw-1"}`),
+			requested("read_b", `{"path":"./raw-2"}`),
 		),
 		{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("done")}}}},
@@ -226,11 +226,11 @@ func TestToolConcurrentReadOverlapIndependentPublicationAndCanonicalProjection(t
 	if len(results) != 2 {
 		t.Fatalf("Turn 2 tool results = %d, want 2", len(results))
 	}
-	if results[0].ProviderCallID != "call-1" || results[0].Outcome != modelrequestformat.ToolOutcomeReturnedSuccess || partsText(results[0].Parts) != "OUT_R1" {
-		t.Errorf("results[0] = %+v, want call-1 / OUT_R1", results[0])
+	if results[0].Outcome != modelrequestformat.ToolOutcomeReturnedSuccess || partsText(results[0].Parts) != "OUT_R1" {
+		t.Errorf("results[0] = %+v, want OUT_R1", results[0])
 	}
-	if results[1].ProviderCallID != "call-2" || results[1].Outcome != modelrequestformat.ToolOutcomeReturnedSuccess || partsText(results[1].Parts) != "OUT_R2" {
-		t.Errorf("results[1] = %+v, want call-2 / OUT_R2", results[1])
+	if results[1].Outcome != modelrequestformat.ToolOutcomeReturnedSuccess || partsText(results[1].Parts) != "OUT_R2" {
+		t.Errorf("results[1] = %+v, want OUT_R2", results[1])
 	}
 
 	// Verify reconstruction from fresh storage-backed Session matches Turn 2 CID.
@@ -255,11 +255,11 @@ func TestToolConcurrentMixedWavesBarriersAndArgClassification(t *testing.T) {
 
 	inv, log := turns(
 		callsResponse(
-			requested("c1", "op", `{"mode":"read","n":1}`),
-			requested("c2", "op", `{"mode":"read","n":2}`),
-			requested("c3", "op", `{"mode":"write","n":3}`),
-			requested("c4", "op", `{"mode":"read","n":4}`),
-			requested("c5", "op", `{"mode":"read","n":5}`),
+			requested("op", `{"mode":"read","n":1}`),
+			requested("op", `{"mode":"read","n":2}`),
+			requested("op", `{"mode":"write","n":3}`),
+			requested("op", `{"mode":"read","n":4}`),
+			requested("op", `{"mode":"read","n":5}`),
 		),
 		&session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("all done")}}}},
@@ -343,9 +343,8 @@ func TestToolConcurrentMixedWavesBarriersAndArgClassification(t *testing.T) {
 		t.Fatalf("Turn 2 tool results = %d, want 5", len(results))
 	}
 	for i, r := range results {
-		wantID := "c" + string(rune('1'+i))
-		if r.ProviderCallID != wantID {
-			t.Errorf("results[%d].ProviderCallID = %q, want %q", i, r.ProviderCallID, wantID)
+		if want := "res-" + string(rune('1'+i)); partsText(r.Parts) != want {
+			t.Errorf("results[%d] text = %q, want %q", i, partsText(r.Parts), want)
 		}
 	}
 }
@@ -354,9 +353,9 @@ func TestToolConcurrentErrorsCaptureFailedAndReload(t *testing.T) {
 	t.Run("fatal sibling execute error", func(t *testing.T) {
 		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
 		inv, log := turns(callsResponse(
-			requested("c1", "read", `{}`),
-			requested("c2", "read", `{}`),
-			requested("c3", "write", `{}`),
+			requested("read", `{}`),
+			requested("read", `{}`),
+			requested("write", `{}`),
 		))
 		exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
 			if in.Call.Name() == "read" {
@@ -402,9 +401,9 @@ func TestToolConcurrentErrorsCaptureFailedAndReload(t *testing.T) {
 	t.Run("capture failed bulk closeout", func(t *testing.T) {
 		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
 		inv, _ := turns(callsResponse(
-			requested("c1", "read", `{}`),
-			requested("c2", "read", `{}`),
-			requested("c3", "write", `{}`),
+			requested("read", `{}`),
+			requested("read", `{}`),
+			requested("write", `{}`),
 		))
 		exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
 			if in.Call.Name() == "read" {
@@ -450,7 +449,7 @@ func TestToolConcurrentErrorsCaptureFailedAndReload(t *testing.T) {
 	})
 
 	t.Run("invalid concurrency fails closed with zero tool commits", func(t *testing.T) {
-		inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+		inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 		exec := newClassifyingToolExec(func(toolexec.ClassifyInput) toolexec.Concurrency {
 			return toolexec.Concurrency(77)
 		})
@@ -471,7 +470,7 @@ func TestToolConcurrentErrorsCaptureFailedAndReload(t *testing.T) {
 
 	t.Run("reload required drains sibling admissions for immediate Reload", func(t *testing.T) {
 		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
-		inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+		inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 		var p *prepared
 		exec := newClassifyingToolExec(func(toolexec.ClassifyInput) toolexec.Concurrency {
 			return toolexec.ConcurrencyParallelRead
@@ -518,9 +517,9 @@ func TestToolConcurrentCancelRunningAndWhilePaused(t *testing.T) {
 			r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
 			var r2Cause error
 			inv, log := turns(callsResponse(
-				requested("c1", "read", `{}`),
-				requested("c2", "read", `{}`),
-				requested("c3", "write", `{}`),
+				requested("read", `{}`),
+				requested("read", `{}`),
+				requested("write", `{}`),
 			))
 			exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
 				if in.Call.Name() == "read" {
@@ -588,7 +587,7 @@ func TestToolConcurrentCancelRunningAndWhilePaused(t *testing.T) {
 		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
 		r2Canceled := make(chan struct{})
 		var p *prepared
-		inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+		inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 		exec := newClassifyingToolExec(func(toolexec.ClassifyInput) toolexec.Concurrency {
 			return toolexec.ConcurrencyParallelRead
 		})
@@ -648,9 +647,9 @@ func TestToolConcurrentPauseRetryStoppingAndShutdown(t *testing.T) {
 		var p *prepared
 		inv, _ := turns(
 			callsResponse(
-				requested("c1", "read", `{}`),
-				requested("c2", "read", `{}`),
-				requested("c3", "write", `{}`),
+				requested("read", `{}`),
+				requested("read", `{}`),
+				requested("write", `{}`),
 			),
 			&session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
 				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("finished")}}}},
@@ -717,9 +716,9 @@ func TestToolConcurrentPauseRetryStoppingAndShutdown(t *testing.T) {
 		r1Settled := make(chan struct{})
 		var p *prepared
 		inv, log := turns(callsResponse(
-			requested("c1", "read", `{}`),
-			requested("c2", "read", `{}`),
-			requested("c3", "write", `{}`),
+			requested("read", `{}`),
+			requested("read", `{}`),
+			requested("write", `{}`),
 		))
 		exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
 			if in.Call.Name() == "read" {
@@ -804,7 +803,7 @@ func TestToolConcurrentPauseRetryStoppingAndShutdown(t *testing.T) {
 		r1Entered, r2Entered := make(chan struct{}), make(chan struct{})
 		r2Exited := make(chan struct{})
 		var p *prepared
-		inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+		inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 		exec := newClassifyingToolExec(func(toolexec.ClassifyInput) toolexec.Concurrency {
 			return toolexec.ConcurrencyParallelRead
 		})
@@ -851,7 +850,7 @@ func TestToolConcurrentPauseRetryStoppingAndShutdown(t *testing.T) {
 		t.Cleanup(func() { releaseOnce.Do(func() { close(releaseR2) }) })
 
 		var p *prepared
-		inv, _ := turns(callsResponse(requested("c1", "read", `{}`), requested("c2", "read", `{}`)))
+		inv, _ := turns(callsResponse(requested("read", `{}`), requested("read", `{}`)))
 		exec := newClassifyingToolExec(func(toolexec.ClassifyInput) toolexec.Concurrency {
 			return toolexec.ConcurrencyParallelRead
 		})

@@ -67,7 +67,7 @@ func requireProgress(t *testing.T, got, want modelexec.Progress) {
 		}
 	case want.CallDelta != nil:
 		g, w := got.CallDelta, want.CallDelta
-		if g == nil || got.ContentDelta != nil || got.UsageSnapshot != nil || got.Status != nil || g.ItemIndex != w.ItemIndex || g.ProviderCallID != w.ProviderCallID || g.Name != w.Name || !bytes.Equal(g.Arguments, w.Arguments) {
+		if g == nil || got.ContentDelta != nil || got.UsageSnapshot != nil || got.Status != nil || g.ItemIndex != w.ItemIndex || g.Name != w.Name || !bytes.Equal(g.Arguments, w.Arguments) {
 			t.Fatalf("progress = %+v; want call %+v", got, *w)
 		}
 	case want.UsageSnapshot != nil:
@@ -95,7 +95,7 @@ func TestProgressStreamsDetachedDisplayOnlyUpdates(t *testing.T) {
 		{ContentDelta: &modelexec.ContentDelta{ItemIndex: 1, PartIndex: 0, Kind: session.ResponseContentOutput, Text: "hel"}},
 		{ContentDelta: &modelexec.ContentDelta{ItemIndex: 1, PartIndex: 0, Kind: session.ResponseContentOutput, Text: "lo"}},
 		{ContentDelta: &modelexec.ContentDelta{ItemIndex: 2, PartIndex: 1, Kind: session.ResponseContentRefusal, Text: ""}},
-		{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 3, ProviderCallID: "call-a", Name: "read", Arguments: bytes.Clone(args)}},
+		{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 3, Name: "read", Arguments: bytes.Clone(args)}},
 		{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 3, Arguments: []byte(`th"}`)}},
 		{UsageSnapshot: new(usage1.Clone())},
 		{UsageSnapshot: new(usage2.Clone())},
@@ -105,7 +105,7 @@ func TestProgressStreamsDetachedDisplayOnlyUpdates(t *testing.T) {
 			emit(p)
 		}
 		// Reuse the Invoker's buffers after each emit.
-		call := modelexec.RequestedCallDelta{ItemIndex: 3, ProviderCallID: "call-a", Name: "read", Arguments: args}
+		call := modelexec.RequestedCallDelta{ItemIndex: 3, Name: "read", Arguments: args}
 		emit(modelexec.Progress{CallDelta: &call})
 		copy(args, "XXXX")
 		call.Name = "mutated"
@@ -204,7 +204,7 @@ func TestProgressClone(t *testing.T) {
 	}
 	orig := modelexec.Progress{
 		ContentDelta:  &modelexec.ContentDelta{ItemIndex: 1, PartIndex: 2, Kind: session.ResponseContentOutput, Text: "x"},
-		CallDelta:     &modelexec.RequestedCallDelta{ItemIndex: 3, ProviderCallID: "id", Name: "n", Arguments: []byte("args")},
+		CallDelta:     &modelexec.RequestedCallDelta{ItemIndex: 3, Name: "n", Arguments: []byte("args")},
 		UsageSnapshot: usageReport(),
 		Status:        &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingRetry, Attempt: 1, Summary: "retry"},
 	}
@@ -250,9 +250,7 @@ func TestProgressInvalidUpdatesDropped(t *testing.T) {
 		"invalid UTF-8 text":            content(modelexec.ContentDelta{Kind: output, Text: "\xff"}),
 		"text over limit":               content(modelexec.ContentDelta{Kind: output, Text: long(limits.MaxStringBytes + 1)}),
 		"negative call item":            call(modelexec.RequestedCallDelta{ItemIndex: -1}),
-		"invalid UTF-8 call id":         call(modelexec.RequestedCallDelta{ProviderCallID: "\xc3"}),
 		"invalid UTF-8 name":            call(modelexec.RequestedCallDelta{Name: "\xc3"}),
-		"call id over limit":            call(modelexec.RequestedCallDelta{ProviderCallID: long(limits.MaxStringBytes + 1)}),
 		"name over limit":               call(modelexec.RequestedCallDelta{Name: long(limits.MaxStringBytes + 1)}),
 		"arguments over limit":          call(modelexec.RequestedCallDelta{Arguments: make([]byte, limits.MaxByteStringBytes+1)}),
 		"withdrawn usage":               {UsageSnapshot: &session.UsageReport{State: session.UsageReportWithdrawn}},

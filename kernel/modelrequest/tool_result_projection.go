@@ -59,7 +59,7 @@ func (s *chronologicalSelection) toolResult(call session.RequestedCallView) (*fo
 			capture = "Tool output is incomplete."
 		}
 	}
-	out := &format.ToolResult{ProviderCallID: call.ProviderCallID(), Outcome: outcome}
+	out := &format.ToolResult{Outcome: outcome}
 	for _, notice := range []string{status, capture} {
 		if notice != "" {
 			out.Parts = append(out.Parts, textPart(notice))

@@ -119,10 +119,10 @@ func TestEventModelProgress(t *testing.T) {
 			`model-progress content-delta item=1 part=2 kind=reasoning text="he\nllo"`},
 		{"content delta empty", modelexec.Progress{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 0, Kind: session.ResponseContentOutput}},
 			`model-progress content-delta item=0 part=0 kind=output`},
-		{"call delta", modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 3, ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a"`)}},
-			`model-progress call-delta item=3 provider-call-id="c1" name="read" arguments="{\"a\""`},
-		{"call delta empty args", modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 0, ProviderCallID: "c1", Name: "read"}},
-			`model-progress call-delta item=0 provider-call-id="c1" name="read"`},
+		{"call delta", modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 3, Name: "read", Arguments: []byte(`{"a"`)}},
+			`model-progress call-delta item=3 name="read" arguments="{\"a\""`},
+		{"call delta empty args", modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 0, Name: "read"}},
+			`model-progress call-delta item=0 name="read"`},
 		{"usage snapshot", modelexec.Progress{UsageSnapshot: &usage},
 			`model-progress usage-snapshot state=active [in=3]`},
 		{"status", modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingRetry, Attempt: 1, MaxAttempts: 3,
@@ -141,9 +141,9 @@ func TestEventModelProgress(t *testing.T) {
 	}
 	t.Run("call delta truncated includes arg-bytes", func(t *testing.T) {
 		ev := progressEvent(modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{
-			ItemIndex: 1, ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"topic":"kernel-smoke"}`),
+			ItemIndex: 1, Name: "read", Arguments: []byte(`{"topic":"kernel-smoke"}`),
 		}})
-		want := `model-progress call-delta item=1 provider-call-id="c1" name="read" arg-bytes=24 arguments="{\"topic\":\""...`
+		want := `model-progress call-delta item=1 name="read" arg-bytes=24 arguments="{\"topic\":\""...`
 		if got := (sessiondebug.Renderer{MaxTextBytes: 10}).Event(ev); got != want {
 			t.Errorf("Event = %q; want %q", got, want)
 		}

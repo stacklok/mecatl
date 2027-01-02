@@ -37,7 +37,7 @@ func TestRichConstructorsBudgetBeforeEncoding(t *testing.T) {
 	nestedInstructions := RootInstructions{Blocks: []InstructionBlock{{Key: "harness/core", Parts: []ContentPart{{Text: new(oversizeText)}}}}}
 	oversizePrefix := UserInstructions{Blocks: blocks}
 	nestedPrefix := UserInstructions(nestedInstructions)
-	oversizeCallID := ModelResponse{Items: []ResponseItem{{Call: &RequestedCall{Name: "tool", ProviderCallID: oversizeText}}}}
+	oversizeCallName := ModelResponse{Items: []ResponseItem{{Call: &RequestedCall{Name: oversizeText}}}}
 	nestedCatalog := ToolCatalog{Tools: []ToolDefinition{{Name: "tool", ArgumentSchema: settings}}}
 	nestedEffective := EffectiveInput{Inputs: []InputItem{{Inline: &AttributedInput{Parts: parts}}}}
 	requestID := ModelRequestID{runID: input.runID, requestOrdinal: 1}
@@ -74,7 +74,9 @@ func TestRichConstructorsBudgetBeforeEncoding(t *testing.T) {
 		},
 		func() (*materializedRecord, error) { return newUserInstructionsRecord(oversizePrefix, limits) },
 		func() (*materializedRecord, error) { return newUserInstructionsRecord(nestedPrefix, limits) },
-		func() (*materializedRecord, error) { return newModelResponseRecord(oversizeCallID, requestID, limits) },
+		func() (*materializedRecord, error) {
+			return newModelResponseRecord(oversizeCallName, requestID, limits)
+		},
 		func() (*materializedRecord, error) { return makeInputRecord(nestedInput, limits) },
 		func() (*materializedRecord, error) { return makeInputRecord(nestedMedia, limits) },
 		func() (*materializedRecord, error) { return newRootInstructionsRecord(nestedInstructions, limits) },

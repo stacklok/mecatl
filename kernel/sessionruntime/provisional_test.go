@@ -23,7 +23,7 @@ func TestProvisionalInvocationClone(t *testing.T) {
 		Run: run,
 		Items: []sessionruntime.ProvisionalItem{
 			{ItemIndex: 0, Content: &sessionruntime.ProvisionalContent{Kind: session.ResponseContentOutput, Parts: []sessionruntime.ProvisionalTextPart{{PartIndex: 0, Text: "hello"}}}},
-			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a":1}`)}},
+			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{Name: "read", Arguments: []byte(`{"a":1}`)}},
 		},
 		Usage: usageReport(),
 		Status: &modelexec.InvocationStatus{
@@ -42,7 +42,7 @@ func TestProvisionalInvocationClone(t *testing.T) {
 		Run: run,
 		Items: []sessionruntime.ProvisionalItem{
 			{ItemIndex: 0, Content: &sessionruntime.ProvisionalContent{Kind: session.ResponseContentOutput, Parts: []sessionruntime.ProvisionalTextPart{{PartIndex: 0, Text: "hello"}}}},
-			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{ProviderCallID: "c1", Name: "read", Arguments: []byte(`{"a":1}`)}},
+			{ItemIndex: 2, Call: &sessionruntime.ProvisionalCall{Name: "read", Arguments: []byte(`{"a":1}`)}},
 		},
 		Usage: usageReport(),
 		Status: &modelexec.InvocationStatus{
@@ -118,13 +118,13 @@ func TestCallDeltaIsDisplayOnly(t *testing.T) {
 	sc := newScripted()
 	p := newPrepared(t, sc, nil)
 	run := startRun(t, p.rt, userRun("hello"))
-	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-1", Name: "write", Arguments: []byte(`{"path":`)}})
+	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "write", Arguments: []byte(`{"path":`)}})
 	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Arguments: []byte(`"a"}`)}})
 	st, _ := subscribe(t, p.rt, sessionruntime.SubscribeOptions{})
 	if st.Provisional == nil || len(st.Provisional.Items) != 1 {
 		t.Fatalf("Provisional = %+v", st.Provisional)
 	}
-	if c := st.Provisional.Items[0].Call; c == nil || c.ProviderCallID != "call-1" || c.Name != "write" || string(c.Arguments) != `{"path":"a"}` {
+	if c := st.Provisional.Items[0].Call; c == nil || c.Name != "write" || string(c.Arguments) != `{"path":"a"}` {
 		t.Fatalf("provisional call = %+v", c)
 	}
 	// The committed response has no calls: streamed calls grant nothing.

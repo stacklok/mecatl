@@ -169,9 +169,15 @@ func extractFunctionCallItem(outItem responses.ResponseOutputItemUnion, respID s
 	}
 	return session.ResponseItem{
 		Call: &session.RequestedCall{
-			ProviderCallID: strings.Clone(outItem.CallID),
-			Name:           strings.Clone(outItem.Name),
-			Arguments:      args,
+			Name:      strings.Clone(outItem.Name),
+			Arguments: args,
+		},
+		// Only call_id is captured; fc_* item IDs are unnecessary under Store:false.
+		Private: &session.OpaqueProviderData{
+			Adapter: Adapter,
+			Kind:    PrivateKindFunctionCall,
+			Version: PrivateVersion,
+			Data:    []byte(strings.Clone(outItem.CallID)),
 		},
 	}, true, nil
 }

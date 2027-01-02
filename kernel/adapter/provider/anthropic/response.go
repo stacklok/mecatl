@@ -256,11 +256,18 @@ func buildResponseItem(b *wireBlock, limit bool, messageID string) (session.Resp
 			}
 			args = bytes.Clone(b.content)
 		}
-		return session.ResponseItem{Call: &session.RequestedCall{
-			ProviderCallID: b.callID,
-			Name:           b.name,
-			Arguments:      args,
-		}}, true, nil
+		item := session.ResponseItem{Call: &session.RequestedCall{Name: b.name, Arguments: args}}
+		// An ID that upstream would reject on replay (for example from a gateway)
+		// is not captured; replay synthesizes a valid one instead.
+		if validWireCallID(b.callID) {
+			item.Private = &session.OpaqueProviderData{
+				Adapter: Adapter,
+				Kind:    PrivateKindToolUse,
+				Version: PrivateVersion,
+				Data:    []byte(b.callID),
+			}
+		}
+		return item, true, nil
 
 	default:
 		return session.ResponseItem{}, false, nil
