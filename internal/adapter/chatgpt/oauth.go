@@ -48,6 +48,10 @@ type LoginOptions struct {
 	Keyring credentialbackend.Keyring
 	// Now overrides the clock; nil uses time.Now.
 	Now func() time.Time
+	// OnBackendSelected, when set, receives the resolved custody backend
+	// after the store is prepared and before the browser interaction. It runs
+	// outside .chatgpt-store.lock and fires even if authorization then fails.
+	OnBackendSelected func(credentialbackend.Selection)
 }
 
 // LoginResult is the secret-free outcome of Login.
@@ -86,6 +90,9 @@ func Login(ctx context.Context, opts LoginOptions) (LoginResult, error) {
 		return a.prepare(ctx, canonical, root)
 	}); err != nil {
 		return LoginResult{}, err
+	}
+	if opts.OnBackendSelected != nil {
+		opts.OnBackendSelected(a.selection)
 	}
 	if err := a.authorize(ctx, runtime); err != nil {
 		return LoginResult{}, err

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stacklok/mecatl/internal/adapter/chatgpt"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 )
 
@@ -93,6 +94,8 @@ func providerSetupCandidates(statuses []providerStatus) []providerStatus {
 
 func providerSetupCapability(status providerStatus) string {
 	switch status.Name {
+	case chatGPTEndpointID:
+		return "ChatGPT subscription OAuth"
 	case toolHiveEndpointID:
 		return "external lifecycle"
 	case openAICodexEndpointID:
@@ -124,6 +127,9 @@ func (c providerCommands) runNamedSetup(ctx context.Context, provider string, st
 				return err
 			}
 			return c.offerSetupDefault(ctx, provider, "", stdout, stderr)
+		}
+		if provider == chatGPTEndpointID {
+			return c.setupChatGPT(ctx, stdout, stderr)
 		}
 		if status.AuthMethod == providerAuthNone {
 			return c.offerSetupDefault(ctx, provider, "", stdout, stderr)
@@ -166,6 +172,32 @@ func (c providerCommands) runNamedSetup(ctx context.Context, provider string, st
 		return c.offerSetupDefault(ctx, provider, "API key remains saved", stdout, stderr)
 	}
 	return c.setupCustomProvider(ctx, provider, stdout, stderr)
+}
+
+// setupChatGPT offers to reuse an active saved registration without touching
+// the credential store; otherwise it signs in before offering a default.
+func (c providerCommands) setupChatGPT(ctx context.Context, stdout, stderr io.Writer) error {
+	status, err := c.backend.chatGPTInspect(c.paths.ChatGPTRoot())
+	if err == nil && status.State == chatgpt.StateActive {
+		who := ""
+		if email := providerDisplay(status.Email); email != "" {
+			who = email + "; "
+		}
+		reuse, err := c.confirmProviderAction(ctx, "Reuse the saved ChatGPT registration ("+who+"credentials not verified)? [y/N; no signs in again]")
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return providerCredentialCancellation(stderr)
+			}
+			return err
+		}
+		if reuse {
+			return c.offerSetupDefault(ctx, chatGPTEndpointID, "", stdout, stderr)
+		}
+	}
+	if err := c.runChatGPTLogin(ctx, providerLoginOptions{}, stdout, stderr); err != nil {
+		return err
+	}
+	return c.offerSetupDefault(ctx, chatGPTEndpointID, "Completed ChatGPT sign-in remains saved", stdout, stderr)
 }
 
 func (c providerCommands) setupCustomProvider(ctx context.Context, provider string, stdout, stderr io.Writer) error {

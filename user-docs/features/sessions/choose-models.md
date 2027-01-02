@@ -126,6 +126,48 @@ Custom OIDC login can use `--no-browser` on a headless host. ToolHive
 credentials and lifecycle are external: use `thv llm` tooling, not these
 provider commands.
 
+### Sign in with a ChatGPT subscription
+
+The built-in `chatgpt` provider authenticates with your ChatGPT subscription
+through browser-based OAuth instead of an API key. Requests use your ChatGPT
+plan usage.
+
+`chatgpt` and `openai` are separate billing identities. `OPENAI_API_KEY` never
+authenticates `chatgpt`, and a ChatGPT sign-in never enables `openai`.
+
+Manage the sign-in from the command line:
+
+```sh
+mecatui providers login chatgpt
+mecatui providers status chatgpt
+mecatui providers logout chatgpt
+```
+
+`mecatui providers setup chatgpt` runs the same sign-in and then offers to set
+the provider as the embedded deployment default. Approve ChatGPT plan usage in
+the browser; without that consent the sign-in is saved but `chatgpt` stays out
+of automatic default selection until you run `login` again.
+
+`login chatgpt` accepts these flags:
+
+|Flag|Effect|
+|-|-|
+|`--no-browser`|Print the sign-in URL instead of opening a browser.|
+|`--callback-port <PORT>`|Listen on a fixed loopback port from 1024 to 65535 for SSH port forwarding. The default, `0`, picks a free port.|
+|`--credential-store <MODE>`|Choose where tokens are stored: `auto` (the default), `keyring`, or `file`.|
+
+Run sign-in from the command line, not from the TUI. It stores credentials on
+the host of the embedded server and does not change a remote server reached
+with `mecatui connect`. `logout` clears the local tokens, asks ChatGPT to revoke
+them, and keeps the registration so a later `login` is quick. For a headless
+host, see [Troubleshoot mecatui](/mecatui/troubleshooting.md#sign-in-with-chatgpt-fails).
+For where the server keeps the credentials, see
+[ChatGPT subscription credentials](/operating/mecated/configure-providers-and-storage.md#chatgpt-subscription-credentials).
+
+`chatgpt` has no built-in default model. Select a model from `/models`, which
+lists the models your account can use, or run
+`mecatui providers set-default chatgpt <MODEL_ID>`.
+
 ### Endpoint overrides
 
 The built-in provider endpoint flags (`--openai-base-url`,
@@ -167,7 +209,7 @@ model.
 `mecatui` accepts these flags for its embedded server. They do not reconfigure a
 server used through `mecatui connect`. `mecak8s` exposes the corresponding
 server configuration. See the
-[operator provider and model reference](/operating/mecated/configure-providers-and-storage.md#manual-codex-subscription-token)
+[operator provider and model reference](/operating/mecated/configure-providers-and-storage.md#configure-providers)
 for credential sources and deployment options.
 
 ### Operator-defined gateways
@@ -281,8 +323,8 @@ gets no effort field. The server logs a warning once per session and model when
 a request carries a different level than the session asked for.
 
 When no source knows the model's levels, Mecatl sends the requested level and
-the provider can reject it. On the `openai`, `openai-codex`, `openrouter`, and
-`toolhive` providers, such a model gets at most `high`, because these providers
+the provider can reject it. On the `openai`, `openai-codex`, `chatgpt`,
+`openrouter`, and `toolhive` providers, such a model gets at most `high`, because these providers
 serve models that don't accept `xhigh` or `max`. An OpenRouter reasoning model
 that lists no levels counts as unknown, because OpenRouter converts the level
 into the model's own reasoning control, such as a thinking budget. On Chat

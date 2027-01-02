@@ -24,6 +24,16 @@ const (
 	ModeFile    Mode = "file"
 )
 
+// ParseMode validates a credential-store selector ("auto", "keyring", or "file").
+func ParseMode(raw string) (Mode, error) {
+	switch mode := Mode(raw); mode {
+	case ModeAuto, ModeKeyring, ModeFile:
+		return mode, nil
+	default:
+		return "", errors.New("credential-store must be auto, keyring, or file")
+	}
+}
+
 // Backend is the durable, closed backend vocabulary.
 type Backend string
 

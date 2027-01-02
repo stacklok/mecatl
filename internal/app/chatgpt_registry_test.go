@@ -3,366 +3,43 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/zalando/go-keyring"
-
 	"github.com/stacklok/mecatl/engine/port"
 	"github.com/stacklok/mecatl/engine/session"
 	"github.com/stacklok/mecatl/internal/adapter/chatgpt"
-	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/llmresilience"
+	"github.com/stacklok/mecatl/internal/testutil/chatgpttest"
 	"github.com/stacklok/mecatl/provider/openai"
 )
 
-// --- Offline Sign in with ChatGPT fixture -----------------------------------
-
-const (
-	chatGPTTestClientID = "app_chatgpt_registry_test"
-	chatGPTTestSubject  = "user-chatgpt-registry"
-	chatGPTTestJWKSURI  = "https://auth.openai.com/.well-known/jwks.json"
-)
-
-var chatGPTTestEpoch = time.Date(2036, time.March, 4, 5, 6, 7, 0, time.UTC)
-
-var (
-	chatGPTKeyOnce sync.Once
-	chatGPTKey     *rsa.PrivateKey
-)
-
-func chatGPTSigningKey(t testing.TB) *rsa.PrivateKey {
-	t.Helper()
-	chatGPTKeyOnce.Do(func() {
-		var err error
-		if chatGPTKey, err = rsa.GenerateKey(rand.Reader, 2048); err != nil {
-			panic(err)
-		}
-	})
-	return chatGPTKey
-}
-
-// chatGPTClock is the shared mutable test clock for the TokenSource and login.
-type chatGPTClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *chatGPTClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *chatGPTClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
-// chatGPTMemKeyring is an in-memory OS keyring. fail makes every call error;
-// calls counts every Get/Set so tests can prove the keyring was never reached.
-type chatGPTMemKeyring struct {
-	mu     sync.Mutex
-	values map[string]string
-	fail   bool
-	calls  atomic.Int32
-}
-
-func (k *chatGPTMemKeyring) Get(_, account string) (string, error) {
-	k.calls.Add(1)
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.fail {
-		return "", errors.New("spy keyring must not be reached")
-	}
-	v, ok := k.values[account]
-	if !ok {
-		return "", keyring.ErrNotFound
-	}
-	return v, nil
-}
-
-func (k *chatGPTMemKeyring) Set(_, account, value string) error {
-	k.calls.Add(1)
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.fail {
-		return errors.New("spy keyring must not be reached")
-	}
-	if k.values == nil {
-		k.values = map[string]string{}
-	}
-	k.values[account] = value
-	return nil
-}
-
-type chatGPTCapturedRequest struct {
-	method string
-	url    string
-	header http.Header
-	body   []byte
-}
-
-// chatGPTBackend serves auth.openai.com (discovery, JWKS, token) and the two
-// allow-listed api.openai.com endpoints fully offline.
-type chatGPTBackend struct {
-	t     testing.TB
-	clock *chatGPTClock
-
-	mu          sync.Mutex
-	nonce       string
-	scope       string
-	issued      int
-	accessToken string
-	// refreshFn, when set, answers refresh_token grants.
-	refreshFn     func(n int) (int, string)
-	refreshes     int
-	modelsBody    string
-	modelsStatus  int
-	responsesFn   func(n int) (int, http.Header, string)
-	responseCalls int
-	models        []chatGPTCapturedRequest
-	responses     []chatGPTCapturedRequest
-}
-
-func newChatGPTBackend(t testing.TB, clock *chatGPTClock) *chatGPTBackend {
-	return &chatGPTBackend{t: t, clock: clock, scope: strings.Join(chatgpt.DefaultScopes, " "),
-		modelsBody: `{"models":[{"slug":"gpt-5.4","visibility":"list"}]}`}
-}
-
-func (b *chatGPTBackend) set(fn func(*chatGPTBackend)) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	fn(b)
-}
-
-func (b *chatGPTBackend) snapshot() (models, responses []chatGPTCapturedRequest, refreshes int, token string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]chatGPTCapturedRequest(nil), b.models...), append([]chatGPTCapturedRequest(nil), b.responses...), b.refreshes, b.accessToken
-}
-
-func chatGPTJSON(t testing.TB, v any) string {
-	t.Helper()
-	data, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
-func chatGPTHTTP(req *http.Request, status int, header http.Header, body string) *http.Response {
-	if header == nil {
-		header = http.Header{}
-	}
-	if header.Get("Content-Type") == "" {
-		header.Set("Content-Type", "application/json")
-	}
-	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}
-}
-
-const chatGPTCompletedStream = "event: response.output_text.delta\n" +
-	`data: {"type":"response.output_text.delta","sequence_number":0,"item_id":"msg","output_index":0,"content_index":0,"delta":"CHATGPT-DONE"}` + "\n\n" +
-	"event: response.output_item.done\n" +
-	`data: {"type":"response.output_item.done","sequence_number":1,"output_index":0,"item":{"id":"msg","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"CHATGPT-DONE","annotations":[]}]}}` + "\n\n" +
-	"event: response.completed\n" +
-	`data: {"type":"response.completed","sequence_number":2,"response":{"status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}` + "\n\n"
-
-func (b *chatGPTBackend) RoundTrip(req *http.Request) (*http.Response, error) {
-	var body []byte
-	if req.Body != nil {
-		var err error
-		if body, err = io.ReadAll(req.Body); err != nil {
-			return nil, err
-		}
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	captured := chatGPTCapturedRequest{method: req.Method, url: req.URL.String(), header: req.Header.Clone(), body: body}
-	key := chatGPTSigningKey(b.t)
-	switch {
-	case captured.url == chatgpt.DiscoveryURL:
-		return chatGPTHTTP(req, http.StatusOK, nil, chatGPTJSON(b.t, map[string]any{
-			"issuer": chatgpt.Issuer, "jwks_uri": chatGPTTestJWKSURI, "revocation_endpoint": "https://auth.openai.com/oauth/revoke",
-		})), nil
-	case captured.url == chatGPTTestJWKSURI:
-		return chatGPTHTTP(req, http.StatusOK, nil, chatGPTJSON(b.t, map[string]any{"keys": []map[string]any{{
-			"kty": "RSA", "kid": "k1", "use": "sig",
-			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
-			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
-		}}})), nil
-	case captured.url == "https://auth.openai.com/oauth/revoke":
-		return chatGPTHTTP(req, http.StatusOK, nil, `{}`), nil
-	case captured.url == chatgpt.TokenEndpoint:
-		form, err := url.ParseQuery(string(body))
-		if err != nil {
-			return nil, err
-		}
-		return b.token(req, form, key), nil
-	case req.Method == http.MethodGet && captured.url == chatgpt.APIBaseURL+"/models":
-		b.models = append(b.models, captured)
-		status := b.modelsStatus
-		if status == 0 {
-			status = http.StatusOK
-		}
-		return chatGPTHTTP(req, status, nil, b.modelsBody), nil
-	case req.Method == http.MethodPost && captured.url == chatgpt.APIBaseURL+"/responses":
-		b.responses = append(b.responses, captured)
-		b.responseCalls++
-		if b.responsesFn != nil {
-			status, header, payload := b.responsesFn(b.responseCalls)
-			return chatGPTHTTP(req, status, header, payload), nil
-		}
-		return chatGPTHTTP(req, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}}, chatGPTCompletedStream), nil
-	default:
-		b.t.Errorf("unexpected chatgpt backend request %s %s", req.Method, captured.url)
-		return chatGPTHTTP(req, http.StatusNotFound, nil, `{}`), nil
-	}
-}
-
-// token answers a grant; the caller holds b.mu.
-func (b *chatGPTBackend) token(req *http.Request, form url.Values, key *rsa.PrivateKey) *http.Response {
-	now := b.clock.Now()
-	b.issued++
-	access := fmt.Sprintf("chatgpt-access-%d", b.issued)
-	switch form.Get("grant_type") {
-	case "authorization_code":
-		claims := jwt.MapClaims{
-			"iss": chatgpt.Issuer, "aud": form.Get("client_id"), "sub": chatGPTTestSubject,
-			"exp": now.Add(10 * time.Minute).Unix(), "iat": now.Unix(), "nonce": b.nonce, "email": "user@example.com",
-		}
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-		tok.Header["kid"] = "k1"
-		idToken, err := tok.SignedString(key)
-		if err != nil {
-			b.t.Fatal(err)
-		}
-		b.accessToken = access
-		return chatGPTHTTP(req, http.StatusOK, nil, chatGPTJSON(b.t, map[string]any{
-			"access_token": access, "refresh_token": fmt.Sprintf("chatgpt-refresh-%d", b.issued), "id_token": idToken,
-			"token_type": "bearer", "expires_in": 3600, "scope": b.scope,
-		}))
-	case "refresh_token":
-		b.refreshes++
-		if b.refreshFn != nil {
-			if status, payload := b.refreshFn(b.refreshes); status != http.StatusOK {
-				return chatGPTHTTP(req, status, nil, payload)
-			}
-		}
-		b.accessToken = access
-		return chatGPTHTTP(req, http.StatusOK, nil, chatGPTJSON(b.t, map[string]any{
-			"access_token": access, "token_type": "bearer", "expires_in": 3600,
-		}))
-	default:
-		b.t.Errorf("unexpected grant %q", form.Get("grant_type"))
-		return chatGPTHTTP(req, http.StatusBadRequest, nil, `{"error":"unsupported_grant_type"}`)
-	}
-}
-
-// chatGPTLauncher plays the browser against the real loopback callback.
-type chatGPTLauncher struct{ backend *chatGPTBackend }
-
-func (l chatGPTLauncher) Open(ctx context.Context, raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return err
-	}
-	q := u.Query()
-	l.backend.set(func(b *chatGPTBackend) { b.nonce = q.Get("nonce") })
-	params := url.Values{"state": {q.Get("state")}, "code": {"auth-code"}, "iss": {chatgpt.Issuer}, "client_id": {chatGPTTestClientID}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, q.Get("redirect_uri")+"?"+params.Encode(), nil)
-	if err != nil {
-		return err
-	}
-	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
-	if err != nil {
-		return err
-	}
-	return resp.Body.Close()
-}
-
-// chatGPTFixture is one isolated SIWC store root plus its offline backend.
-type chatGPTFixture struct {
-	t       testing.TB
-	root    string
-	clock   *chatGPTClock
-	keyring *chatGPTMemKeyring
-	backend *chatGPTBackend
-}
-
-func newChatGPTFixture(t testing.TB) *chatGPTFixture {
-	t.Helper()
-	clock := &chatGPTClock{now: chatGPTTestEpoch}
-	return &chatGPTFixture{t: t, root: filepath.Join(t.TempDir(), "mecatl", "chatgpt"), clock: clock,
-		keyring: &chatGPTMemKeyring{}, backend: newChatGPTBackend(t, clock)}
-}
-
-// login runs the real chatgpt.Login into the fixture root. A grant without the
-// plan-usage scope returns ErrPlanUsageNotEnabled and is tolerated when
-// allowPlanDisabled is set.
-func (f *chatGPTFixture) login(allowPlanDisabled bool) {
-	f.t.Helper()
-	_, err := chatgpt.Login(context.Background(), chatgpt.LoginOptions{
-		Root: f.root, CredentialStoreMode: credentialbackend.ModeKeyring, Launcher: chatGPTLauncher{backend: f.backend},
-		Transport: f.backend, Keyring: f.keyring, Now: f.clock.Now,
-	})
-	if err != nil && (!allowPlanDisabled || !errors.Is(err, chatgpt.ErrPlanUsageNotEnabled)) {
-		f.t.Fatalf("chatgpt.Login: %v", err)
-	}
-}
-
-func (f *chatGPTFixture) logout() {
-	f.t.Helper()
-	if _, err := chatgpt.Logout(context.Background(), chatgpt.LogoutOptions{
-		Root: f.root, Transport: f.backend, Keyring: f.keyring, Now: f.clock.Now,
-	}); err != nil {
-		f.t.Fatalf("chatgpt.Logout: %v", err)
-	}
-}
-
-// enroll puts the root in state: "active", "signed_out", or "plan_disabled".
-func (f *chatGPTFixture) enroll(state string) {
-	f.t.Helper()
-	switch state {
-	case "active":
-		f.login(false)
-	case "signed_out":
-		f.login(false)
-		f.logout()
-	case "plan_disabled":
-		f.backend.set(func(b *chatGPTBackend) { b.scope = "openid profile email offline_access resource.invoke" })
-		f.login(true)
-		f.backend.set(func(b *chatGPTBackend) { b.scope = strings.Join(chatgpt.DefaultScopes, " ") })
-	default:
-		f.t.Fatalf("unknown state %q", state)
-	}
-}
-
-func (f *chatGPTFixture) config(cfg Config) Config {
-	cfg.ChatGPTRoot = f.root
-	cfg.chatGPTTransport = f.backend
-	cfg.chatGPTKeyring = f.keyring
-	cfg.chatGPTNow = f.clock.Now
+// chatGPTConfig points cfg at the harness root, transport, keyring, and clock.
+func chatGPTConfig(f *chatgpttest.Harness, cfg Config) Config {
+	cfg.ChatGPTRoot = f.Root
+	cfg.chatGPTTransport = f
+	cfg.chatGPTKeyring = f.Keyring
+	cfg.chatGPTNow = f.Clock.Now
 	return cfg
 }
+
+const (
+	// testChatGPTServerHostRunCmd is the default (empty ChatGPTLoginCommand) remedy.
+	testChatGPTServerHostRunCmd = "run `mecatui providers login chatgpt` on the server host"
+	// testChatGPTProfileLoginCommand is a profile-scoped ChatGPTLoginCommand.
+	testChatGPTProfileLoginCommand = "mecatui --profile work providers login chatgpt"
+	testChatGPTProfileRunCmd       = "run `" + testChatGPTProfileLoginCommand + "`"
+)
 
 // --- Registry tests ---------------------------------------------------------
 
@@ -370,9 +47,9 @@ func (f *chatGPTFixture) config(cfg Config) Config {
 // and a root without registrations.json register nothing and never reach the
 // keyring, even with a real registration planted elsewhere.
 func TestChatGPTUnconfiguredRootOmitsEntry(t *testing.T) {
-	planted := newChatGPTFixture(t)
-	planted.enroll("active")
-	spy := &chatGPTMemKeyring{fail: true}
+	planted := chatgpttest.New(t)
+	planted.Enroll(chatgpt.StateActive)
+	spy := &chatgpttest.MemKeyring{Fail: true}
 	emptyRoot := filepath.Join(t.TempDir(), "chatgpt")
 	if err := os.Mkdir(emptyRoot, 0o700); err != nil {
 		t.Fatal(err)
@@ -383,7 +60,7 @@ func TestChatGPTUnconfiguredRootOmitsEntry(t *testing.T) {
 		"empty root":   emptyRoot,
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg := Config{Model: "gpt-5.4", ChatGPTRoot: root, chatGPTKeyring: spy, chatGPTTransport: planted.backend}
+			cfg := Config{Model: "gpt-5.4", ChatGPTRoot: root, chatGPTKeyring: spy, chatGPTTransport: planted}
 			if ChatGPTAvailable(cfg) {
 				t.Fatal("ChatGPTAvailable = true without a registration")
 			}
@@ -397,7 +74,7 @@ func TestChatGPTUnconfiguredRootOmitsEntry(t *testing.T) {
 			}
 		})
 	}
-	if got := spy.calls.Load(); got != 0 {
+	if got := spy.Calls(); got != 0 {
 		t.Fatalf("spy keyring calls = %d, want 0", got)
 	}
 }
@@ -405,24 +82,24 @@ func TestChatGPTUnconfiguredRootOmitsEntry(t *testing.T) {
 func TestChatGPTUnreadableRegistrationDegradesUnlessForcedOrSole(t *testing.T) {
 	cases := []struct {
 		name    string
-		corrupt func(t *testing.T, f *chatGPTFixture)
+		corrupt func(t *testing.T, f *chatgpttest.Harness)
 	}{
 		{
 			name: "corrupt registrations.json",
-			corrupt: func(t *testing.T, f *chatGPTFixture) {
-				f.enroll("active")
-				if err := os.WriteFile(filepath.Join(f.root, "registrations.json"), []byte("{not json"), 0o600); err != nil {
+			corrupt: func(t *testing.T, f *chatgpttest.Harness) {
+				f.Enroll(chatgpt.StateActive)
+				if err := os.WriteFile(filepath.Join(f.Root, "registrations.json"), []byte("{not json"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			},
 		},
 		{
 			name: "unsafe root permissions",
-			corrupt: func(t *testing.T, f *chatGPTFixture) {
-				if err := os.MkdirAll(f.root, 0o755); err != nil {
+			corrupt: func(t *testing.T, f *chatgpttest.Harness) {
+				if err := os.MkdirAll(f.Root, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(f.root, 0o755); err != nil {
+				if err := os.Chmod(f.Root, 0o755); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -430,14 +107,14 @@ func TestChatGPTUnreadableRegistrationDegradesUnlessForcedOrSole(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newChatGPTFixture(t)
+			f := chatgpttest.New(t)
 			tc.corrupt(t, f)
-			if ChatGPTAvailable(f.config(Config{})) {
+			if ChatGPTAvailable(chatGPTConfig(f, Config{})) {
 				t.Fatal("ChatGPTAvailable = true for unreadable root")
 			}
 
 			diag := &toolhiveLevelDiag{}
-			reg, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4", Diagnostics: diag}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}))
+			reg, err := buildProviderRegistry(chatGPTConfig(f, Config{Model: "gpt-5.4", Diagnostics: diag}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}))
 			if err != nil {
 				t.Fatalf("beside API key: buildProviderRegistry failed: %v", err)
 			}
@@ -460,11 +137,11 @@ func TestChatGPTUnreadableRegistrationDegradesUnlessForcedOrSole(t *testing.T) {
 				if name == "forced" {
 					cfg.DefaultProvider = providerChatGPT
 				}
-				_, err := buildProviderRegistry(f.config(cfg), fakeEnv(env))
+				_, err := buildProviderRegistry(chatGPTConfig(f, cfg), fakeEnv(env))
 				if err == nil || !strings.Contains(err.Error(), "chatgpt") {
 					t.Fatalf("%s: error = %v, want chatgpt inspection failure", name, err)
 				}
-				resolveCfg := f.config(cfg)
+				resolveCfg := chatGPTConfig(f, cfg)
 				resolveCfg.Model = ""
 				resolveCfg.DefaultModel = "gpt-5.4"
 				resolveCfg.envDetector = fakeEnv(env)
@@ -480,9 +157,9 @@ func TestChatGPTUnreadableRegistrationDegradesUnlessForcedOrSole(t *testing.T) {
 // every API-key provider, above an intent-driven gateway, and never chosen
 // automatically while excluded.
 func TestChatGPTDefaultPrecedence(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	if !ChatGPTAvailable(f.config(Config{})) {
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	if !ChatGPTAvailable(chatGPTConfig(f, Config{})) {
 		t.Fatal("ChatGPTAvailable = false for an active registration")
 	}
 	for _, tc := range []struct {
@@ -494,7 +171,7 @@ func TestChatGPTDefaultPrecedence(t *testing.T) {
 		{map[string]string{"ANTHROPIC_API_KEY": "sk"}, providerAnthropic},
 		{map[string]string{"OPENROUTER_API_KEY": "sk"}, providerOpenRouter},
 	} {
-		reg, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4"}), fakeEnv(tc.env))
+		reg, err := buildProviderRegistry(chatGPTConfig(f, Config{Model: "gpt-5.4"}), fakeEnv(tc.env))
 		if err != nil {
 			t.Fatalf("buildProviderRegistry(%v): %v", tc.env, err)
 		}
@@ -525,13 +202,13 @@ func TestChatGPTDefaultPrecedence(t *testing.T) {
 // actionable when forced or sole, with startup inspection never reaching the
 // keyring.
 func TestChatGPTExcludedStates(t *testing.T) {
-	for _, state := range []string{"signed_out", "plan_disabled"} {
-		t.Run(state, func(t *testing.T) {
-			f := newChatGPTFixture(t)
-			f.enroll(state)
-			f.keyring.calls.Store(0)
+	for _, state := range []chatgpt.EnrollmentState{chatgpt.StateSignedOut, chatgpt.StatePlanUsageDisabled} {
+		t.Run(string(state), func(t *testing.T) {
+			f := chatgpttest.New(t)
+			f.Enroll(state)
+			f.Keyring.ResetCalls()
 
-			reg, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4"}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
+			reg, err := buildProviderRegistry(chatGPTConfig(f, Config{Model: "gpt-5.4"}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
 			if err != nil {
 				t.Fatalf("beside API key: %v", err)
 			}
@@ -549,19 +226,19 @@ func TestChatGPTExcludedStates(t *testing.T) {
 				if name == "sole" {
 					env = nil
 				}
-				_, err := buildProviderRegistry(f.config(cfg), fakeEnv(env))
-				if err == nil || !strings.Contains(err.Error(), chatGPTLoginHint) {
-					t.Fatalf("%s: error = %v, want %q", name, err, chatGPTLoginHint)
+				_, err := buildProviderRegistry(chatGPTConfig(f, cfg), fakeEnv(env))
+				if err == nil || !strings.Contains(err.Error(), testChatGPTServerHostRunCmd) {
+					t.Fatalf("%s: error = %v, want %q", name, err, testChatGPTServerHostRunCmd)
 				}
-				resolveCfg := f.config(cfg)
+				resolveCfg := chatGPTConfig(f, cfg)
 				resolveCfg.Model = ""
 				resolveCfg.DefaultModel = "gpt-5.4"
 				resolveCfg.envDetector = fakeEnv(env)
-				if _, _, err := ResolveDeploymentDefault(context.Background(), resolveCfg); err == nil || !strings.Contains(err.Error(), chatGPTLoginHint) {
-					t.Fatalf("%s: ResolveDeploymentDefault error = %v, want %q", name, err, chatGPTLoginHint)
+				if _, _, err := ResolveDeploymentDefault(context.Background(), resolveCfg); err == nil || !strings.Contains(err.Error(), testChatGPTServerHostRunCmd) {
+					t.Fatalf("%s: ResolveDeploymentDefault error = %v, want %q", name, err, testChatGPTServerHostRunCmd)
 				}
 			}
-			if got := f.keyring.calls.Load(); got != 0 {
+			if got := f.Keyring.Calls(); got != 0 {
 				t.Fatalf("startup inspection reached the keyring %d times", got)
 			}
 		})
@@ -571,9 +248,9 @@ func TestChatGPTExcludedStates(t *testing.T) {
 // TestChatGPTPromptCacheDisabled pins the one-source breakpoint suppression:
 // construction and projection agree, and openai is unaffected.
 func TestChatGPTPromptCacheDisabled(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	cfg := f.config(Config{Model: "gpt-5.4"})
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	cfg := chatGPTConfig(f, Config{Model: "gpt-5.4"})
 	reg, err := buildProviderRegistry(cfg, fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
 	if err != nil {
 		t.Fatal(err)
@@ -601,6 +278,7 @@ func (chatGPTNetErr) Timeout() bool   { return false }
 func (chatGPTNetErr) Temporary() bool { return true }
 
 func TestChatGPTRemediationClassification(t *testing.T) {
+	hints := newChatGPTLoginHints(Config{})
 	wrap := func(err error) error { return &url.Error{Op: "Post", URL: chatgpt.APIBaseURL + "/responses", Err: err} }
 	for _, err := range []error{
 		chatgpt.ErrNotEnrolled, chatgpt.ErrSignedOut, chatgpt.ErrPlanUsageNotEnabled, chatgpt.ErrInvalidClient,
@@ -609,7 +287,7 @@ func TestChatGPTRemediationClassification(t *testing.T) {
 		chatgpt.ErrRefusedRequest, chatgpt.ErrRedirectRefused,
 		&chatgpt.StatusError{Code: http.StatusUnauthorized}, &chatgpt.StatusError{Code: http.StatusForbidden},
 	} {
-		got := classifyChatGPTError(wrap(err))
+		got := classifyChatGPTError(wrap(err), hints)
 		if !errors.Is(got, llmresilience.ErrCredentials) || !errors.Is(got, err) || !chatgpt.ClassifyError(wrap(err)).IsAuth() {
 			t.Errorf("%v: classified %v, want ErrCredentials wrapping the cause", err, got)
 		}
@@ -620,15 +298,15 @@ func TestChatGPTRemediationClassification(t *testing.T) {
 			t.Errorf("%v: disposition not permanent", err)
 		}
 	}
-	if got := classifyChatGPTError(wrap(chatgpt.ErrKeyUnavailable)); !strings.Contains(got.Error(), "--credential-store=file") {
+	if got := classifyChatGPTError(wrap(chatgpt.ErrKeyUnavailable), hints); !strings.Contains(got.Error(), "--credential-store=file") {
 		t.Errorf("key-unavailable guidance = %q", got.Error())
 	}
-	transient := classifyChatGPTError(wrap(fmt.Errorf("%w: %w", chatgpt.ErrTransientRefresh, &chatgpt.StatusError{Code: http.StatusUnauthorized})))
+	transient := classifyChatGPTError(wrap(fmt.Errorf("%w: %w", chatgpt.ErrTransientRefresh, &chatgpt.StatusError{Code: http.StatusUnauthorized})), hints)
 	if llmresilience.DefaultDisposition(transient) != session.RetryDispositionRetryable || errors.Is(transient, llmresilience.ErrCredentials) {
 		t.Errorf("transient refresh classified %v", transient)
 	}
 	for _, err := range []error{wrap(chatGPTNetErr{}), &chatgpt.StatusError{Code: http.StatusInternalServerError}, errors.New("other")} {
-		if got := classifyChatGPTError(err); got != err || chatgpt.ClassifyError(err).IsAuth() {
+		if got := classifyChatGPTError(err, hints); got != err || chatgpt.ClassifyError(err).IsAuth() {
 			t.Errorf("%v: rewritten to %v, want untouched", err, got)
 		}
 	}
@@ -641,17 +319,17 @@ func TestChatGPTRemediationClassification(t *testing.T) {
 func TestChatGPTListerTransientRefreshStatusErrorIsUnreachable(t *testing.T) {
 	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
-			f := newChatGPTFixture(t)
-			f.enroll("active")
+			f := chatgpttest.New(t)
+			f.Enroll(chatgpt.StateActive)
 			// Expire the access token so ListModels must refresh first.
-			f.clock.advance(2 * time.Hour)
-			f.backend.set(func(b *chatGPTBackend) {
-				b.refreshFn = func(int) (int, string) {
+			f.Clock.Advance(2 * time.Hour)
+			f.Set(func(k *chatgpttest.Knobs) {
+				k.Refresh = func(int) (int, string) {
 					return code, "<html>waf challenge</html>"
 				}
 			})
 
-			reg, err := buildProviderRegistry(f.config(Config{Model: "gpt-5.4"}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
+			reg, err := buildProviderRegistry(chatGPTConfig(f, Config{Model: "gpt-5.4"}), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
 			if err != nil {
 				t.Fatalf("buildProviderRegistry: %v", err)
 			}
@@ -671,7 +349,7 @@ func TestChatGPTListerTransientRefreshStatusErrorIsUnreachable(t *testing.T) {
 
 			// When chatgpt is the default with no explicit model, bootstrap must
 			// report unreachable, not unauthorized / re-login.
-			_, err = buildProviderRegistry(f.config(Config{}), fakeEnv(nil))
+			_, err = buildProviderRegistry(chatGPTConfig(f, Config{}), fakeEnv(nil))
 			if err == nil || !strings.Contains(err.Error(), "unreachable") || strings.Contains(err.Error(), "unauthorized") {
 				t.Fatalf("bootstrap error = %v, want unreachable (not unauthorized)", err)
 			}
@@ -681,10 +359,10 @@ func TestChatGPTListerTransientRefreshStatusErrorIsUnreachable(t *testing.T) {
 
 // chatGPTProvider returns the registered chatgpt provider over an active
 // fixture with the given retry budget.
-func chatGPTProvider(t *testing.T, f *chatGPTFixture, cfg Config) (*providerRegistry, port.LLMProvider) {
+func chatGPTProvider(t *testing.T, f *chatgpttest.Harness, cfg Config) (*providerRegistry, port.LLMProvider) {
 	t.Helper()
 	cfg.Model = "gpt-5.4"
-	reg, err := buildProviderRegistry(f.config(cfg), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
+	reg, err := buildProviderRegistry(chatGPTConfig(f, cfg), fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
 	if err != nil {
 		t.Fatalf("buildProviderRegistry: %v", err)
 	}
@@ -737,31 +415,31 @@ func assertPermanentChatGPTFailure(t *testing.T, provider port.LLMProvider, call
 // the real http.Client.Do path: one attempt, ErrCredentials, breaker-neutral,
 // and the real lister projects unauthorized rather than unreachable.
 func TestChatGPTPolicyRefusalFailsOnce(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	cfg := f.config(Config{LLMMaxAttempts: 3, LLMBreakerThreshold: 2})
-	source, err := chatgpt.NewTokenSource(chatgpt.TokenSourceOptions{Root: f.root, Transport: f.backend, Keyring: f.keyring, Now: f.clock.Now})
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	cfg := chatGPTConfig(f, Config{LLMMaxAttempts: 3, LLMBreakerThreshold: 2})
+	source, err := chatgpt.NewTokenSource(chatgpt.TokenSourceOptions{Root: f.Root, Transport: f, Keyring: f.Keyring, Now: f.Clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = source.Close() }()
-	policy, err := chatgpt.NewRequestPolicy(source, f.backend)
+	policy, err := chatgpt.NewRequestPolicy(source, f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := newOpenAICompatEntryWith(cfg, providerChatGPT, "policy-owned", "https://api.openai.com/v2", chatGPTCompatOptions,
+	refused := newOpenAICompatEntryWith(cfg, providerChatGPT, "policy-owned", "https://api.openai.com/v2", newChatGPTCompatOptions(cfg),
 		openai.WithHTTPClient(policy.HTTPClientWithFinalTransport(withSessionCorrelationTransport)))
 	assertPermanentChatGPTFailure(t, refused.provider, 3, "refused")
 
-	f.backend.set(func(b *chatGPTBackend) {
-		b.responsesFn = func(int) (int, http.Header, string) {
+	f.Set(func(k *chatgpttest.Knobs) {
+		k.Responses = func(int) (int, http.Header, string) {
 			return http.StatusTemporaryRedirect, http.Header{"Location": {"https://evil.example/v1/responses"}}, ""
 		}
-		b.modelsStatus = http.StatusFound
+		k.ModelsStatus = http.StatusFound
 	})
 	reg, provider := chatGPTProvider(t, f, Config{LLMMaxAttempts: 3, LLMBreakerThreshold: 2})
 	assertPermanentChatGPTFailure(t, provider, 3, "refused")
-	_, responses, _, _ := f.backend.snapshot()
+	responses := f.Snapshot().Responses
 	if len(responses) != 3 {
 		t.Fatalf("redirected /v1/responses calls = %d, want 3 (one per request, no retries)", len(responses))
 	}
@@ -772,10 +450,10 @@ func TestChatGPTPolicyRefusalFailsOnce(t *testing.T) {
 }
 
 func TestChatGPTTransientRefreshRetries(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	f.backend.set(func(b *chatGPTBackend) {
-		b.refreshFn = func(n int) (int, string) {
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	f.Set(func(k *chatgpttest.Knobs) {
+		k.Refresh = func(n int) (int, string) {
 			if n == 1 {
 				return http.StatusInternalServerError, `{"error":"server_error"}`
 			}
@@ -783,36 +461,36 @@ func TestChatGPTTransientRefreshRetries(t *testing.T) {
 		}
 	})
 	_, provider := chatGPTProvider(t, f, Config{LLMMaxAttempts: 3})
-	f.clock.advance(2 * time.Hour) // access token expired, refresh token valid
+	f.Clock.Advance(2 * time.Hour) // access token expired, refresh token valid
 	text, failed, err := streamChatGPT(t, provider)
 	if err != nil || text != "CHATGPT-DONE" {
 		t.Fatalf("stream = %q, %v; want success after a transient refresh failure", text, err)
 	}
-	_, responses, refreshes, token := f.backend.snapshot()
-	if failed != 1 || refreshes != 2 || len(responses) != 1 {
-		t.Fatalf("failed attempts=%d refreshes=%d responses=%d, want 1/2/1", failed, refreshes, len(responses))
+	seen := f.Snapshot()
+	if failed != 1 || seen.Refreshes != 2 || len(seen.Responses) != 1 {
+		t.Fatalf("failed attempts=%d refreshes=%d responses=%d, want 1/2/1", failed, seen.Refreshes, len(seen.Responses))
 	}
-	if got := responses[0].header.Get("Authorization"); got != "Bearer "+token {
+	if got := seen.Responses[0].Header.Get("Authorization"); got != "Bearer "+seen.AccessToken {
 		t.Fatalf("Authorization = %q, want the refreshed token", got)
 	}
 }
 
 func TestChatGPTTerminalRefreshSignsOut(t *testing.T) {
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	f.backend.set(func(b *chatGPTBackend) {
-		b.refreshFn = func(int) (int, string) { return http.StatusBadRequest, `{"error":"invalid_grant"}` }
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	f.Set(func(k *chatgpttest.Knobs) {
+		k.Refresh = func(int) (int, string) { return http.StatusBadRequest, `{"error":"invalid_grant"}` }
 	})
 	reg, provider := chatGPTProvider(t, f, Config{LLMMaxAttempts: 3, LLMBreakerThreshold: 1})
-	f.clock.advance(2 * time.Hour)
-	assertPermanentChatGPTFailure(t, provider, 1, chatGPTLoginHint)
+	f.Clock.Advance(2 * time.Hour)
+	assertPermanentChatGPTFailure(t, provider, 1, testChatGPTServerHostRunCmd)
 	// The registration is now signed out: later calls fail locally, still once
 	// and breaker-neutral, without another refresh.
 	assertPermanentChatGPTFailure(t, provider, 2, "signed out")
-	if _, responses, refreshes, _ := f.backend.snapshot(); refreshes != 1 || len(responses) != 0 {
-		t.Fatalf("refreshes=%d responses=%d, want 1/0", refreshes, len(responses))
+	if seen := f.Snapshot(); seen.Refreshes != 1 || len(seen.Responses) != 0 {
+		t.Fatalf("refreshes=%d responses=%d, want 1/0", seen.Refreshes, len(seen.Responses))
 	}
-	status, err := chatgpt.InspectStatus(f.root)
+	status, err := chatgpt.InspectStatus(f.Root)
 	if err != nil || status.State != chatgpt.StateSignedOut {
 		t.Fatalf("InspectStatus = %+v, %v; want signed out", status, err)
 	}
@@ -821,7 +499,7 @@ func TestChatGPTTerminalRefreshSignsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := findProviderStatus(providerStatusProto(reg, view), providerChatGPT)
-	if got == nil || got.GetState() != statusUnauthorized || !strings.Contains(got.GetHint(), chatGPTLoginHint) {
+	if got == nil || got.GetState() != statusUnauthorized || !strings.Contains(got.GetHint(), testChatGPTServerHostRunCmd) {
 		t.Fatalf("provider_status = %v, want unauthorized with login hint", got)
 	}
 }
@@ -856,17 +534,17 @@ func TestChatGPTRegistryClosesOnError(t *testing.T) {
 	}
 	(*providerRegistry)(nil).Close()
 
-	f := newChatGPTFixture(t)
-	f.enroll("active")
-	f.backend.set(func(b *chatGPTBackend) { b.modelsBody = `{"models":[]}` })
-	_, err := buildProviderRegistry(f.config(Config{}), fakeEnv(nil))
+	f := chatgpttest.New(t)
+	f.Enroll(chatgpt.StateActive)
+	f.Set(func(k *chatgpttest.Knobs) { k.ModelsBody = `{"models":[]}` })
+	_, err := buildProviderRegistry(chatGPTConfig(f, Config{}), fakeEnv(nil))
 	if err == nil || !strings.Contains(err.Error(), "no picker-visible models") {
 		t.Fatalf("bootstrap error = %v, want empty-inventory failure", err)
 	}
-	if models, _, _, _ := f.backend.snapshot(); len(models) != 1 {
+	if models := f.Snapshot().Models; len(models) != 1 {
 		t.Fatalf("bootstrap /v1/models calls = %d, want 1 (store opened)", len(models))
 	}
-	if n := openFDsUnder(t, f.root); n != 0 {
+	if n := openFDsUnder(t, f.Root); n != 0 {
 		t.Fatalf("open store descriptors after failed build = %d, want 0 (TokenSource leaked)", n)
 	}
 }
@@ -891,4 +569,164 @@ func chatGPTBody(t *testing.T, raw []byte) map[string]any {
 		t.Fatalf("decode request body: %v", err)
 	}
 	return body
+}
+
+// chatGPTLoginCases are the two login-command resolutions every hint surface
+// must honor: the server-host default and a profile-scoped override.
+var chatGPTLoginCases = []struct {
+	name       string
+	cfg        Config
+	runCmd     string // "run `<cmd>`" plus host suffix
+	fileCmd    string // file-store command plus host suffix
+	wantSuffix bool
+}{
+	{
+		name:       "server host default",
+		cfg:        Config{},
+		runCmd:     testChatGPTServerHostRunCmd,
+		fileCmd:    "`mecatui providers login chatgpt --credential-store=file` on the server host",
+		wantSuffix: true,
+	},
+	{
+		name:    "profile scoped",
+		cfg:     Config{ChatGPTLoginCommand: "  " + testChatGPTProfileLoginCommand + " \n"},
+		runCmd:  testChatGPTProfileRunCmd,
+		fileCmd: "`" + testChatGPTProfileLoginCommand + " --credential-store=file`",
+	},
+}
+
+func TestChatGPTLoginCommands(t *testing.T) {
+	for _, tc := range chatGPTLoginCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bare, suffix := chatGPTLoginCommands(tc.cfg)
+			if bare != strings.TrimSpace(bare) || strings.HasPrefix(bare, "run ") || strings.Contains(bare, "`") {
+				t.Errorf("bareCmd = %q, want an unwrapped command", bare)
+			}
+			if (suffix != "") != tc.wantSuffix {
+				t.Errorf("hostSuffix = %q, wantSuffix=%v", suffix, tc.wantSuffix)
+			}
+			h := newChatGPTLoginHints(tc.cfg)
+			if h.runCmd != tc.runCmd || h.fileStoreCmd != tc.fileCmd {
+				t.Errorf("hints = %+v, want run=%q file=%q", h, tc.runCmd, tc.fileCmd)
+			}
+		})
+	}
+	// Whitespace-only is the unset default.
+	if bare, suffix := chatGPTLoginCommands(Config{ChatGPTLoginCommand: " \t"}); bare != "mecatui providers login chatgpt" || suffix != " on the server host" {
+		t.Errorf("blank command resolved to %q, %q; want the server-host default", bare, suffix)
+	}
+}
+
+// TestChatGPTAuthGuidanceEveryKind pins the copy for every permanent ErrorKind
+// under both login-command resolutions.
+func TestChatGPTAuthGuidanceEveryKind(t *testing.T) {
+	for _, tc := range chatGPTLoginCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newChatGPTLoginHints(tc.cfg)
+			want := map[chatgpt.ErrorKind]string{
+				chatgpt.ErrorKeyUnavailable:    "chatgpt credential store key is unavailable: unlock the OS keyring (to switch a keyring-pinned store to owner-only plaintext file storage instead, remove the local chatgpt store directory and re-run " + tc.fileCmd + ")",
+				chatgpt.ErrorIdentityMismatch:  "chatgpt signed-in identity changed and was signed out: " + tc.runCmd,
+				chatgpt.ErrorPlanUsageDisabled: "chatgpt plan usage is not enabled: " + tc.runCmd + " and approve ChatGPT plan usage",
+				chatgpt.ErrorSignedOut:         "chatgpt is signed out: " + tc.runCmd,
+				chatgpt.ErrorInvalidClient:     "chatgpt OAuth client was rejected: " + tc.runCmd,
+				chatgpt.ErrorStateInvalid:      "chatgpt local credential state is unusable: " + tc.runCmd,
+				chatgpt.ErrorPolicyRefused:     "chatgpt request refused by the ChatGPT request policy (non-allow-listed endpoint or redirect)",
+				chatgpt.ErrorUnauthorized:      "chatgpt rejected the credentials: " + tc.runCmd,
+				chatgpt.ErrorOther:             "chatgpt authentication failed: " + tc.runCmd,
+				chatgpt.ErrorTransientRefresh:  "chatgpt authentication failed: " + tc.runCmd,
+				chatgpt.ErrorKind(99):          "chatgpt authentication failed: " + tc.runCmd,
+			}
+			for kind, msg := range want {
+				if got := chatGPTAuthGuidance(kind, h); got != msg {
+					t.Errorf("kind %d guidance = %q, want %q", kind, got, msg)
+				}
+			}
+			key := chatGPTAuthGuidance(chatgpt.ErrorKeyUnavailable, h)
+			for _, dead := range []string{"or run `", "unlock the OS keyring, or"} {
+				if strings.Contains(key, dead) {
+					t.Errorf("key-unavailable guidance %q still carries the dead-end wording %q", key, dead)
+				}
+			}
+			if !tc.wantSuffix {
+				for kind := range want {
+					if strings.Contains(chatGPTAuthGuidance(kind, h), "server host") {
+						t.Errorf("kind %d guidance mentions the server host under a configured command", kind)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestChatGPTStatusHintsAndExcludeReasons covers provider_status hints and the
+// registry entry's exclusion copy per login-command resolution.
+func TestChatGPTStatusHintsAndExcludeReasons(t *testing.T) {
+	for _, tc := range chatGPTLoginCases {
+		t.Run(tc.name, func(t *testing.T) {
+			hints := newChatGPTStatusHints(tc.cfg)
+			for state, want := range map[string]string{
+				statusUnreachable:  "check connectivity to api.openai.com and retry",
+				statusUnauthorized: tc.runCmd + " to sign in again or enable ChatGPT plan usage",
+				statusEmpty:        "check the subscription or " + tc.runCmd,
+			} {
+				if hints[state] != want {
+					t.Errorf("hint[%s] = %q, want %q", state, hints[state], want)
+				}
+			}
+			for state, want := range map[chatgpt.EnrollmentState]string{
+				chatgpt.StatePlanUsageDisabled: "chatgpt plan usage is not enabled: " + tc.runCmd + " and approve ChatGPT plan usage",
+				chatgpt.StateSignedOut:         "chatgpt is signed out: " + tc.runCmd,
+			} {
+				f := chatgpttest.New(t)
+				f.Enroll(state)
+				cfg := chatGPTConfig(f, tc.cfg)
+				cfg.Model = "gpt-5.4"
+				reg, err := buildProviderRegistry(cfg, fakeEnv(map[string]string{"OPENAI_API_KEY": "sk"}))
+				if err != nil {
+					t.Fatalf("%s: buildProviderRegistry: %v", state, err)
+				}
+				entry, ok := reg.Lookup(providerChatGPT)
+				if !ok || !entry.excludeFromAutoDefault || entry.excludeReason != want {
+					t.Errorf("%s: registered=%t excluded=%t reason=%q, want %q", state, ok, entry.excludeFromAutoDefault, entry.excludeReason, want)
+				}
+				if entry.statusHints[statusUnauthorized] != hints[statusUnauthorized] {
+					t.Errorf("%s: entry statusHints[unauthorized] = %q, want %q", state, entry.statusHints[statusUnauthorized], hints[statusUnauthorized])
+				}
+				reg.Close()
+			}
+		})
+	}
+}
+
+// TestChatGPTStreamRemediationUsesConfiguredLoginCommand drives the real
+// provider: the terminal-refresh failure and the follow-on signed-out failure
+// both carry the configured command, and provider_status projects it.
+func TestChatGPTStreamRemediationUsesConfiguredLoginCommand(t *testing.T) {
+	for _, tc := range chatGPTLoginCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := chatgpttest.New(t)
+			f.Enroll(chatgpt.StateActive)
+			f.Set(func(k *chatgpttest.Knobs) {
+				k.Refresh = func(int) (int, string) { return http.StatusBadRequest, `{"error":"invalid_grant"}` }
+			})
+			cfg := tc.cfg
+			cfg.LLMMaxAttempts, cfg.LLMBreakerThreshold = 3, 1
+			reg, provider := chatGPTProvider(t, f, cfg)
+			f.Clock.Advance(2 * time.Hour)
+			assertPermanentChatGPTFailure(t, provider, 1, tc.runCmd)
+			assertPermanentChatGPTFailure(t, provider, 1, "chatgpt is signed out: "+tc.runCmd)
+			_, _, err := streamChatGPT(t, provider)
+			if err == nil || strings.Contains(err.Error(), "server host") != tc.wantSuffix {
+				t.Errorf("stream error %v: server-host suffix presence should be %v", err, tc.wantSuffix)
+			}
+			view, err := reg.discovery.request(context.Background(), providerChatGPT, discoveryPicker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := findProviderStatus(providerStatusProto(reg, view), providerChatGPT)
+			if want := tc.runCmd + " to sign in again or enable ChatGPT plan usage"; got == nil || got.GetState() != statusUnauthorized || got.GetHint() != want {
+				t.Fatalf("provider_status = %v, want unauthorized with hint %q", got, want)
+			}
+		})
+	}
 }

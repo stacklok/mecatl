@@ -14,20 +14,20 @@ func writeProviderHelp(out io.Writer, action string) error {
 	var text string
 	switch action {
 	case "":
-		text = `Usage: mecatui providers [status [PROVIDER] | setup [PROVIDER] | add PROVIDER [--no-login] | login PROVIDER [--no-browser] | logout PROVIDER | set-default PROVIDER [MODEL] | remove PROVIDER]
+		text = `Usage: mecatui providers [status [PROVIDER] | setup [PROVIDER] | add PROVIDER [--no-login] | ` + providerLoginUsage + ` | logout PROVIDER | set-default PROVIDER [MODEL] | remove PROVIDER]
 
-Manage providers and credentials used by the embedded server. These commands do not change a remote mecated server.
+Manage providers and credentials used by the embedded server. These commands are host-local and do not change a remote mecated server.
 
 Commands:
   status [PROVIDER]              show provider readiness
   setup [PROVIDER]               configure a provider interactively
   add PROVIDER [--no-login]      add a custom provider
-  login PROVIDER [--no-browser]  save an API key or sign in with OIDC
+  login PROVIDER [FLAGS]         save an API key, sign in with OIDC, or sign in with ChatGPT (chatgpt)
   logout PROVIDER                remove saved credentials
   set-default PROVIDER [MODEL]   set the embedded deployment default
   remove PROVIDER                remove a custom provider and its credentials
 
-API keys and OIDC credentials are stored locally and are never printed. Environment credentials may take precedence. Manage ToolHive providers with ` + "`thv llm`" + `.
+API keys, OIDC credentials, and ChatGPT subscription OAuth credentials are stored locally and are never printed. Environment credentials may take precedence. Manage ToolHive providers with ` + "`thv llm`" + `.
 
 Start with ` + "`mecatui providers status`" + ` or ` + "`mecatui providers setup`" + `.
 `
@@ -51,16 +51,22 @@ Add a custom provider to local settings, then collect its credentials. Use --no-
 This command does not change a remote mecated server.
 `
 	case providerActionLogin:
-		text = `Usage: mecatui providers login PROVIDER [--no-browser]
+		text = `Usage: mecatui providers ` + providerLoginUsage + `
 
-Save an API key or sign in with OIDC for PROVIDER. Use --no-browser to print the OIDC URL instead of opening it.
+Save an API key, sign in with OIDC, or sign in with a ChatGPT subscription (ChatGPT subscription OAuth, PROVIDER chatgpt). Use --no-browser to print the sign-in URL instead of opening it (OIDC, ToolHive, and chatgpt).
 
-Credentials are stored locally and never printed. Manage ToolHive credentials with ` + "`thv llm`" + `.
+ChatGPT-only flags:
+  --callback-port PORT                  fixed loopback callback port (0 picks one; otherwise 1024-65535), for SSH port forwarding with --no-browser
+  --credential-store auto|keyring|file  token custody; file is an owner-only plaintext file readable by same-UID processes
+
+Credentials are stored on this host for the embedded server and never printed. This command does not change a remote mecated server. Manage ToolHive credentials with ` + "`thv llm`" + `.
 `
 	case providerActionLogout:
 		text = `Usage: mecatui providers logout PROVIDER
 
-Remove locally stored credentials for PROVIDER. The provider configuration and default selection are unchanged. Environment credentials are not removed.
+Remove locally stored credentials for PROVIDER. The provider configuration and default selection are unchanged. Environment credentials are not removed. For chatgpt, local tokens are cleared, remote revocation is attempted, and the registration is kept for re-login.
+
+This is host-local for the embedded server and does not change a remote mecated server.
 `
 	case providerActionSetDefault:
 		text = `Usage: mecatui providers set-default PROVIDER [MODEL]

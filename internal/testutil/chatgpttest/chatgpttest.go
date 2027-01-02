@@ -1,5 +1,7 @@
-// Package chatgpttest plants offline Sign in with ChatGPT registration state
-// for command-root tests that only need the filesystem-only inspection seam.
+// Package chatgpttest provides offline Sign in with ChatGPT fixtures:
+// PlantRegistration for tests that only need the filesystem-only inspection
+// seam, and Harness, a fake OpenAI backend driving the real login, logout,
+// and token flows.
 package chatgpttest
 
 import (

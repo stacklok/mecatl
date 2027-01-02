@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stacklok/mecatl/internal/adapter/authfile"
+	"github.com/stacklok/mecatl/internal/adapter/chatgpt"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 )
 
@@ -13,7 +15,19 @@ func testProviderCommands() providerCommands {
 	commands.backend.prepareOIDCRoot = nil
 	commands.backend.toolHiveAvailable = func() bool { return false }
 	commands.backend.inspect = providerInspectionLoader(providerInspection{})
+	commands.backend.chatGPTInspect = chatGPTNotEnrolled
+	commands.backend.chatGPTLogin = func(context.Context, chatgpt.LoginOptions) (chatgpt.LoginResult, error) {
+		return chatgpt.LoginResult{}, errors.New("unexpected ChatGPT login")
+	}
+	commands.backend.chatGPTLogout = func(context.Context, chatgpt.LogoutOptions) (chatgpt.LogoutResult, error) {
+		return chatgpt.LogoutResult{}, errors.New("unexpected ChatGPT logout")
+	}
 	return commands
+}
+
+// chatGPTNotEnrolled is a passive ChatGPT inspection that never reads the host.
+func chatGPTNotEnrolled(string) (chatgpt.Status, error) {
+	return chatgpt.Status{State: chatgpt.StateNotEnrolled}, nil
 }
 
 func providerInput(t *testing.T, values ...string) func(context.Context, string) (string, error) {

@@ -75,6 +75,7 @@ func TestProviderCommandsProfileAwareHints(t *testing.T) {
 			backend: providerBackend{
 				inspect:           func() (providerInspection, error) { return providerInspection{}, nil },
 				toolHiveAvailable: func() bool { return false },
+				chatGPTInspect:    chatGPTNotEnrolled,
 			},
 		}
 		var out bytes.Buffer
@@ -99,6 +100,7 @@ func TestProviderCommandsProfileAwareHints(t *testing.T) {
 			paths: work,
 			backend: providerBackend{
 				toolHiveAvailable: func() bool { return false },
+				chatGPTInspect:    chatGPTNotEnrolled,
 				inspect: func() (providerInspection, error) {
 					return providerInspection{
 						credentials:      cliconfig.ResolvedCredentials{OpenAI: "sk-work"},

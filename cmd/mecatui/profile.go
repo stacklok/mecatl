@@ -54,6 +54,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/authfile"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
+	"github.com/stacklok/mecatl/internal/cliconfig"
 )
 
 // profileMode is the layout selected by the profile flags.
@@ -266,6 +267,12 @@ func (p profilePaths) ProviderOIDCDir() string {
 		return joinIfSet(p.defaultStateBase, "mecatl", "provider-oidc")
 	}
 	return joinIfSet(p.StateDir, "provider-oidc")
+}
+
+// ChatGPTRoot is the Sign in with ChatGPT store root, the same location
+// provider inspection and embedded composition use.
+func (p profilePaths) ChatGPTRoot() string {
+	return cliconfig.DefaultChatGPTRoot(p.ResolveEnv())
 }
 
 func (p profilePaths) DiagLogPath() string {

@@ -124,6 +124,67 @@ process and restart the daemon. The provider setup wizard can reuse a valid
 local token for default selection, but never requests, writes, refreshes,
 imports, or removes it.
 
+### ChatGPT subscription credentials
+
+The built-in `chatgpt` provider signs in with a ChatGPT subscription through
+OAuth instead of an API key. It is a separate billing identity from `openai`:
+`OPENAI_API_KEY` never enables or authenticates it. See
+[Sign in with a ChatGPT subscription](/features/sessions/choose-models.md#sign-in-with-a-chatgpt-subscription)
+for the user-facing commands.
+
+Enroll on the server host. Run `mecatui providers login chatgpt` under the OS
+account that runs `mecated`, with the same `XDG_CONFIG_HOME`. Enrollment is
+host-local: it never runs in the TUI or over a remote client connection, and
+`mecated` never opens a browser. On a host without a browser, use `--no-browser`
+as described in
+[Troubleshoot mecatui](/mecatui/troubleshooting.md#sign-in-with-chatgpt-fails).
+
+`mecated` reads the store at `$XDG_CONFIG_HOME/mecatl/chatgpt`, normally
+`~/.config/mecatl/chatgpt`. A `mecatui` profile keeps its own `chatgpt/`
+directory in its config directory, so a profile enrollment does not reach
+`mecated`. The directory holds the non-secret client registration
+(`registrations.json`), the host identity (`host.json`), the credential-backend
+pin, and the stored tokens.
+
+At startup, `mecated` registers `chatgpt` only when `registrations.json` exists.
+It checks that file alone and never touches the OS keyring when nothing is
+enrolled, so servers without a ChatGPT sign-in are unaffected. After startup,
+every request reads the current sign-in state. Logout, token refresh, and
+re-login take effect without restarting `mecated`. The first enrollment needs a
+restart, as adding an API key does. A signed-out registration, or one without
+ChatGPT plan usage approval, stays registered but is not chosen as the automatic
+default. Forcing it with `--default-provider chatgpt` fails startup and names
+the login command to run on the server host.
+
+#### Choose where tokens are stored
+
+`login` pins a credential backend for the store on first use, with
+`--credential-store auto|keyring|file`. `mecatui login` for remote servers uses
+the same choices:
+
+- `keyring` stores an encryption key in the OS keyring and keeps encrypted
+  tokens on disk.
+- `file` stores tokens in an owner-only plaintext file.
+- `auto` selects `keyring`. On Linux, `auto` first checks for a Secret Service.
+  If none is present, as on a headless host, it selects `file`. If the check
+  cannot decide, login fails and asks you to choose a store explicitly.
+
+A `file` store is not encrypted. Another process under the same OS account can
+read it, including a permitted agent Shell command. Login prints a notice when
+it selects `file`. Use a dedicated service account or a stronger sandbox when
+that access must be isolated. Custom `credential_store.oidc` providers always
+use encrypted storage.
+
+A pinned backend cannot change in place, and a conflicting `--credential-store`
+value is refused. To switch between `keyring` and `file`, run
+`mecatui providers logout chatgpt` if you can so ChatGPT revokes the token, then
+remove the local `chatgpt/` store directory and run
+`mecatui providers login chatgpt --credential-store=<BACKEND>`. Removing the
+directory deletes the registration, host identity, and tokens.
+
+`mecak8s` does not support `chatgpt`. See
+[Differences from mecated](/operating/mecak8s.md#differences-from-mecated).
+
 ## Operator-defined providers
 
 Custom provider IDs persist with sessions. Removing or renaming a provider makes
@@ -136,6 +197,7 @@ If a self-hosted endpoint lacks required Responses API features, use the
 
 Responses providers request a protocol-native prompt-cache breakpoint on every
 endpoint, including overridden base URLs, unless `--no-prompt-cache` is set.
+The `chatgpt` provider does not request it.
 Endpoint-specific cache fields depend on the provider and URL. See
 [prompt caching](/features/runtime/observability-and-resilience.md#prompt-caching)
 for cache controls and Messages-provider behavior.

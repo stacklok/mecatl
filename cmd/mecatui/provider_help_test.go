@@ -18,7 +18,7 @@ func TestProviderHelpCommandsSucceedWithoutProviderOrSideEffects(t *testing.T) {
 		{
 			name: "providers",
 			args: []string{"mecatui", "providers", "--help"},
-			want: []string{"Usage: mecatui providers", "embedded server", "remote mecated server", "never printed", "providers setup"},
+			want: []string{"Usage: mecatui providers", "embedded server", "remote mecated server", "never printed", "providers setup", "ChatGPT subscription OAuth", "--credential-store auto|keyring|file"},
 		},
 		{
 			name: "status",
@@ -38,12 +38,17 @@ func TestProviderHelpCommandsSucceedWithoutProviderOrSideEffects(t *testing.T) {
 		{
 			name: "login",
 			args: []string{"mecatui", "providers", "login", "--help"},
-			want: []string{"Usage: mecatui providers login PROVIDER [--no-browser]", "API key", "OIDC", "never printed"},
+			want: []string{"Usage: mecatui providers login PROVIDER [--no-browser] [--callback-port PORT] [--credential-store auto|keyring|file]", "API key", "OIDC", "ChatGPT subscription OAuth", "chatgpt", "ChatGPT-only flags", "never printed", "does not change a remote mecated"},
+		},
+		{
+			name: "login provider",
+			args: []string{"mecatui", "providers", "login", "chatgpt", "--help"},
+			want: []string{"Usage: mecatui providers login PROVIDER", "--callback-port PORT", "--credential-store auto|keyring|file"},
 		},
 		{
 			name: "logout",
 			args: []string{"mecatui", "providers", "logout", "--help"},
-			want: []string{"Usage: mecatui providers logout PROVIDER", "locally stored credentials", "configuration", "Environment credentials are not removed"},
+			want: []string{"Usage: mecatui providers logout PROVIDER", "locally stored credentials", "configuration", "Environment credentials are not removed", "chatgpt", "does not change a remote mecated"},
 		},
 		{
 			name: "set default",

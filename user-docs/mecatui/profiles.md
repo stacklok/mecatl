@@ -95,12 +95,17 @@ unset):
 
 |Directory|Named profile location|Stored files|
 |-|-|-|
-|Config|`$XDG_CONFIG_HOME/mecatl/profiles/<NAME>`|`settings.yaml`, `auth.yaml`, `soul.md`, `trust.yaml`, `usermodel/`, `skills/`, `agents/`, `rules/`, `agents-memory/`, and saved remote logins (`clientauth-*.json`).|
+|Config|`$XDG_CONFIG_HOME/mecatl/profiles/<NAME>`|`settings.yaml`, `auth.yaml`, `soul.md`, `trust.yaml`, `usermodel/`, `skills/`, `agents/`, `rules/`, `agents-memory/`, saved remote logins (`clientauth-*.json`), and `chatgpt/`.|
 |State|`$XDG_STATE_HOME/mecatl/profiles/<NAME>`|`models.yaml`, `sessions/`, `provider-oidc/`, and `mecatui.log`.|
 |Data|`$XDG_DATA_HOME/mecatl/profiles/<NAME>`|Per-project memory (`memory/`).|
 
 Custom profiles use the same file layout rooted directly at your `--config-dir`,
 `--state-dir`, and `--data-dir` paths.
+
+The `chatgpt/` directory holds a profile's ChatGPT subscription sign-in: its
+client registration, tokens, host identity (`host.json`), and credential-backend
+pin. Each profile signs in, and pins its credential store, independently. See
+[Sign in with a ChatGPT subscription](/features/sessions/choose-models.md#sign-in-with-a-chatgpt-subscription).
 
 A few host-wide client items stay shared across all profiles:
 

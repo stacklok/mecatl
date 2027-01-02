@@ -51,7 +51,13 @@ func (c providerCommands) runCredential(ctx context.Context, res invocationResol
 	if len(res.remaining) == 1 && isHelpMetaFlag(res.remaining[0]) {
 		return providerHelpResult(stderr, res.providerAction)
 	}
+	if res.providerName == chatGPTEndpointID {
+		return c.runChatGPTCredential(ctx, res, stdout, stderr)
+	}
 	if res.providerName == toolHiveEndpointID {
+		if err := rejectLoopbackCustodyFlags(res.loginOpts); err != nil {
+			return err
+		}
 		return c.runToolHiveCredential(ctx, res, stderr)
 	}
 	cfg, err := c.backend.loadCredentials()
@@ -59,8 +65,8 @@ func (c providerCommands) runCredential(ctx context.Context, res invocationResol
 		return fmt.Errorf("providers %s: load configured providers: %w", res.providerAction, err)
 	}
 	if isBuiltinAPIKeyProvider(res.providerName) {
-		if len(res.remaining) != 0 {
-			return errors.New("providers login: --no-browser is available only for auth.method oidc")
+		if err := rejectBrowserLoginFlags(res.loginOpts); err != nil {
+			return err
 		}
 		return c.runAPIKey(ctx, res, cfg.authPath, stdout, stderr)
 	}
@@ -70,15 +76,38 @@ func (c providerCommands) runCredential(ctx context.Context, res invocationResol
 	}
 	switch definition.Auth.Method {
 	case providerAuthAPIKey:
-		if len(res.remaining) != 0 {
-			return errors.New("providers login: --no-browser is available only for auth.method oidc")
+		if err := rejectBrowserLoginFlags(res.loginOpts); err != nil {
+			return err
 		}
 		return c.runAPIKey(ctx, res, cfg.authPath, stdout, stderr)
 	case providerAuthOIDC:
+		if err := rejectLoopbackCustodyFlags(res.loginOpts); err != nil {
+			return err
+		}
 		return c.runOIDC(ctx, res, definition, stdout, stderr)
 	default:
 		return fmt.Errorf("provider %q uses auth.method %q; login and logout require locally managed credentials", res.providerName, definition.Auth.Method)
 	}
+}
+
+// rejectLoopbackCustodyFlags refuses the fixed callback-port and credential-store
+// flags for providers that do not support them, even when set to default values.
+func rejectLoopbackCustodyFlags(opts providerLoginOptions) error {
+	switch {
+	case opts.callbackPortSet:
+		return errors.New("providers login: --callback-port is available only for chatgpt")
+	case opts.credentialStoreSet:
+		return errors.New("providers login: --credential-store is available only for chatgpt")
+	}
+	return nil
+}
+
+// rejectBrowserLoginFlags refuses every browser-login flag for API-key providers.
+func rejectBrowserLoginFlags(opts providerLoginOptions) error {
+	if opts.noBrowser {
+		return errors.New("providers login: --no-browser is available only for auth.method oidc, toolhive, and chatgpt")
+	}
+	return rejectLoopbackCustodyFlags(opts)
 }
 
 func isBuiltinAPIKeyProvider(provider string) bool {
@@ -174,7 +203,7 @@ func validateProviderAPIKey(key string) error {
 func (c providerCommands) runOIDC(ctx context.Context, res invocationResolution, definition permconfig.ProviderDefinition, stdout, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, nativeLLMEnrollmentTimeout)
 	defer cancel()
-	noBrowser := len(res.remaining) == 1 && res.remaining[0] == "--no-browser"
+	noBrowser := res.loginOpts.noBrowser
 	rootWasAbsent := false
 	if res.providerAction == providerActionLogin && c.backend.prepareOIDCRoot != nil {
 		if definition.Auth.OIDC == nil || definition.Auth.OIDC.CredentialStore == nil {
@@ -261,7 +290,7 @@ func (c providerCommands) runToolHiveCredential(ctx context.Context, res invocat
 	}
 	ctx, cancel := context.WithTimeout(ctx, nativeLLMEnrollmentTimeout)
 	defer cancel()
-	if err := c.backend.toolHiveLogin(ctx, len(res.remaining) == 1 && res.remaining[0] == "--no-browser"); err != nil {
+	if err := c.backend.toolHiveLogin(ctx, res.loginOpts.noBrowser); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return c.credentialCancellation(stderr)
 		}

@@ -218,8 +218,12 @@ default, and exposes `--redis-url`. It does not include the `config`,
 `skills promote`, `perf-mcp`, or ACP operator commands.
 
 `mecak8s` does not support the local ChatGPT Codex subscription entry at
-`providers.openai-codex.oauth`. API-key entries in `auth.yaml` remain supported.
-Use an API-key provider instead of mounting a local Codex OAuth credential.
+`providers.openai-codex.oauth`. It also does not support the `chatgpt`
+subscription provider: that sign-in is host-local and interactive, and
+`mecak8s` ignores any local `chatgpt` state and rejects
+`--default-provider chatgpt`. API-key entries in `auth.yaml` remain supported.
+Use an API-key or operator-configured provider instead of mounting a local
+Codex or ChatGPT credential.
 
 ## Find an operational task
 

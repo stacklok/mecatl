@@ -82,7 +82,7 @@ func TestProviderCredentialOIDCLifecycleUsesConfiguredDefinition(t *testing.T) {
 		return fake, nil
 	}
 	res := providerCredentialResolution(providerActionLogin, "oidc")
-	res.remaining = []string{"--no-browser"}
+	res.loginOpts.noBrowser = true
 	if err := commands.runCredential(context.Background(), res, io.Discard, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestProviderCredentialToolHiveHandoff(t *testing.T) {
 	var noBrowser bool
 	commands.backend.toolHiveLogin = func(_ context.Context, got bool) error { noBrowser = got; return nil }
 	res := providerCredentialResolution(providerActionLogin, toolHiveEndpointID)
-	res.remaining = []string{"--no-browser"}
+	res.loginOpts.noBrowser = true
 	if err := commands.runCredential(context.Background(), res, io.Discard, io.Discard); err != nil || !noBrowser {
 		t.Fatalf("ToolHive handoff err=%v noBrowser=%t", err, noBrowser)
 	}
@@ -197,7 +197,7 @@ func TestProviderCredentialRejectsNoBrowserForBuiltinAPIKey(t *testing.T) {
 		return "", nil
 	})
 	res := providerCredentialResolution(providerActionLogin, "openai")
-	res.remaining = []string{"--no-browser"}
+	res.loginOpts.noBrowser = true
 	if err := commands.runCredential(context.Background(), res, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "available only for auth.method oidc") {
 		t.Fatalf("built-in --no-browser error = %v", err)
 	}

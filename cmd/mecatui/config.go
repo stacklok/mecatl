@@ -912,10 +912,7 @@ func conventionalAuthFileWarning(c config, keys cliconfig.ResolvedKeys) string {
 	if !c.mayEmbed() || c.listThemes || c.mock || keys.Any() {
 		return ""
 	}
-	var probe app.Config
-	c.toolhiveLLMFlags.Apply(&probe)
-	c.providerFlags.ApplyResolved(&probe, keys)
-	if app.ToolhiveAvailable(probe) || app.ChatGPTAvailable(probe) {
+	if probe := embeddedProviderProbe(c, keys); app.ToolhiveAvailable(probe) || app.ChatGPTAvailable(probe) {
 		return ""
 	}
 	path, explicit := c.providerFlags.AuthFilePath()
@@ -1065,6 +1062,15 @@ func validateEmbeddedRecovery(c config) error {
 	return nil
 }
 
+// embeddedProviderProbe projects the ToolHive and ChatGPT inputs app.Build uses
+// to decide those provider paths' availability.
+func embeddedProviderProbe(c config, keys cliconfig.ResolvedKeys) app.Config {
+	var probe app.Config
+	c.toolhiveLLMFlags.Apply(&probe)
+	c.providerFlags.ApplyResolved(&probe, keys)
+	return probe
+}
+
 // validateEmbeddedProvider ensures an embedded server has a provider path before the TUI
 // takes over the terminal. It mirrors app.Build's provider availability rules.
 func validateEmbeddedProvider(c config) error {
@@ -1079,19 +1085,18 @@ func validateEmbeddedProvider(c config) error {
 	if hasCustom {
 		return nil
 	}
-	var probe app.Config
-	c.toolhiveLLMFlags.Apply(&probe)
-	c.providerFlags.ApplyResolved(&probe, c.providerKeys)
-	if app.ToolhiveAvailable(probe) || app.ChatGPTAvailable(probe) {
+	if probe := embeddedProviderProbe(c, c.providerKeys); app.ToolhiveAvailable(probe) || app.ChatGPTAvailable(probe) {
 		return nil
 	}
 	setup := paths.ProvidersCommand("setup")
+	chatGPTLogin := paths.ProvidersCommand("login chatgpt")
 	return errors.New(`no LLM provider configured for the embedded server. Choose one:
   1. Run ` + "`" + setup + "`" + ` to configure a direct provider.
-  2. Set a provider API key in the environment or use ` + "`--api-key-file PATH`" + `.
-  3. Enable a ToolHive LLM gateway.
-  4. Start with ` + "`--mock`" + ` for offline testing.
-  5. Connect to an existing remote server with ` + "`mecatui connect ADDRESS`" + `.
+  2. Run ` + "`" + chatGPTLogin + "`" + ` to sign in with a ChatGPT subscription.
+  3. Set a provider API key in the environment or use ` + "`--api-key-file PATH`" + `.
+  4. Enable a ToolHive LLM gateway.
+  5. Start with ` + "`--mock`" + ` for offline testing.
+  6. Connect to an existing remote server with ` + "`mecatui connect ADDRESS`" + `.
 
 These options configure only the embedded server; a remote mecated's provider configuration is managed by its operator.
 See https://mecatl.dev/docs/features/choose-models`)
