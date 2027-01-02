@@ -724,6 +724,9 @@ func parseFlags(argv []string) (config, error) {
 	if cfg.driverAuthToken == "" {
 		cfg.driverAuthToken = os.Getenv("MECATL_DRIVER_AUTH_TOKEN")
 	}
+	if cfg.defaultProvider == "chatgpt" {
+		return config{}, errors.New("mecak8s: chatgpt OAuth is unsupported; use an API-key provider or mecated/mecatui")
+	}
 	cfg.providerCredentials = cfg.providerFlags.Resolve()
 	if cfg.providerCredentials.HasOpenAICodex() {
 		return config{}, errors.New("mecak8s: openai-codex OAuth is unsupported; use an API-key provider or mecated/mecatui")

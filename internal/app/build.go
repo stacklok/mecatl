@@ -67,6 +67,7 @@ import (
 	"github.com/stacklok/mecatl/internal/adapter/apiaudit"
 	"github.com/stacklok/mecatl/internal/adapter/attemptstore"
 	"github.com/stacklok/mecatl/internal/adapter/automaticstore"
+	"github.com/stacklok/mecatl/internal/adapter/credentialbackend"
 	"github.com/stacklok/mecatl/internal/adapter/dream"
 	"github.com/stacklok/mecatl/internal/adapter/flocklease"
 	"github.com/stacklok/mecatl/internal/adapter/forker"
@@ -205,7 +206,11 @@ type Config struct {
 	// OpenAICodexCredential is the validated, immutable manual ChatGPT token
 	// snapshot consumed only by the distinct openai-codex registry entry.
 	OpenAICodexCredential openaicodex.Credential
-	UseMock               bool
+	// ChatGPTRoot is the Sign in with ChatGPT store root (absolute, clean).
+	// Empty disables the chatgpt entry; Build never derives a default. The
+	// command root resolves it (see ChatGPTAvailable for startup inspection).
+	ChatGPTRoot string
+	UseMock     bool
 	// MockProvider, when non-nil, REPLACES the canned UseMock turn with this
 	// scripted provider — the test-only seam for driving a full Build offline
 	// with scripted tool calls (UseMock scripts a single fixed text turn, which
@@ -631,7 +636,8 @@ type Config struct {
 	// (conventionally <xdg>/mecatl): settings.yaml, soul.md, trust.yaml,
 	// usermodel/, skills/, agents/, rules/, and agents-memory/ resolve directly
 	// under it and $XDG_CONFIG_HOME is not consulted for them. Command roots bind
-	// the same directory for auth.yaml through cliconfig.ProviderFlags.SetEnv.
+	// the same directory for auth.yaml and chatgpt/ through
+	// cliconfig.ProviderFlags.SetEnv.
 	ConfigDir string
 
 	// Soul (issue #14): a user-scoped, agent-READ-ONLY persona fragment
@@ -1373,6 +1379,12 @@ type Config struct {
 	// construction/remint path is exercised fully offline.
 	openAICodexNow       func() time.Time
 	openAICodexTransport http.RoundTripper
+	// chatGPTTransport/chatGPTKeyring/chatGPTNow are composition-only test seams
+	// for the chatgpt TokenSource and request policy (nil = production network,
+	// OS keyring, and clock).
+	chatGPTTransport http.RoundTripper
+	chatGPTKeyring   credentialbackend.Keyring
+	chatGPTNow       func() time.Time
 	// hookRunner is the composition-only test seam for observing the real main
 	// engine lifecycle on a fully built provider path. Production leaves it nil,
 	// which preserves the inert hookexec.New(nil) default.
@@ -1750,9 +1762,12 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 			nativeEndpointCredentialLifecycle = lifecycle
 		}
 	}
-	var discovery *providerDiscovery
+	// reg owns discovery and entry resources (the chatgpt TokenSource). Closing
+	// it here, after svc.Close() in closeAll, releases them only once in-flight
+	// turns have drained.
+	var reg *providerRegistry
 	closeProfiles := sync.OnceFunc(func() {
-		discovery.Close()
+		reg.Close()
 		profileCfg := cfg
 		profileCfg.MCPProfileLifecycle = mcpProfileLifecycle
 		closeMCPProfileLifecycle(ctx, profileCfg)
@@ -2132,7 +2147,8 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 	}
 	cfg = settleOperatorDefaultEffort(resolvedDefaultCfg, cliModelKeys)
 
-	reg, provider, err := buildProvider(ctx, cfg)
+	var provider port.LLMProvider
+	reg, provider, err = buildProvider(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -2145,7 +2161,6 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		return nil, err
 	}
 	cfg.modelProviderRegistry = reg
-	discovery = reg.discovery
 	reg.contextWindows = cfg.contextWindows
 	reg.contextWindowOverride = cfg.ContextWindowOverride
 	// Server-configured deployment-wide default (issue #21): validate
@@ -3918,7 +3933,7 @@ func buildProvider(ctx context.Context, cfg Config) (*providerRegistry, port.LLM
 	if !ok {
 		// Defensive: buildProviderRegistry never returns a non-nil registry with an
 		// empty/absent default (it errors on zero providers), so this is unreachable.
-		reg.discovery.Close()
+		reg.Close()
 		return nil, nil, errNoProvider
 	}
 	return reg, entry.provider, nil

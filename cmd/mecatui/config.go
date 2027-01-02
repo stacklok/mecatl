@@ -907,14 +907,15 @@ func finalizeParsedConfig(fs *flag.FlagSet, cfg *config) error {
 // conventionalAuthFileWarning is deliberately a mecatui policy, not part of the
 // shared credential resolver. Other command mains must not turn an ordinary absent
 // conventional file into a warning, and mecatui must not warn when another usable
-// startup path (mock or ToolHive) exists.
+// startup path (mock, ToolHive, or ChatGPT) exists.
 func conventionalAuthFileWarning(c config, keys cliconfig.ResolvedKeys) string {
 	if !c.mayEmbed() || c.listThemes || c.mock || keys.Any() {
 		return ""
 	}
 	var probe app.Config
 	c.toolhiveLLMFlags.Apply(&probe)
-	if app.ToolhiveAvailable(probe) {
+	c.providerFlags.ApplyResolved(&probe, keys)
+	if app.ToolhiveAvailable(probe) || app.ChatGPTAvailable(probe) {
 		return ""
 	}
 	path, explicit := c.providerFlags.AuthFilePath()
@@ -1080,7 +1081,8 @@ func validateEmbeddedProvider(c config) error {
 	}
 	var probe app.Config
 	c.toolhiveLLMFlags.Apply(&probe)
-	if app.ToolhiveAvailable(probe) {
+	c.providerFlags.ApplyResolved(&probe, c.providerKeys)
+	if app.ToolhiveAvailable(probe) || app.ChatGPTAvailable(probe) {
 		return nil
 	}
 	setup := paths.ProvidersCommand("setup")

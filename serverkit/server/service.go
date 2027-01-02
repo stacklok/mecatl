@@ -5912,7 +5912,7 @@ func (s *Service) providerCarryoverSnapshot(src *session.Session, newProviderID 
 // no adapter type to inspect.
 func usesResponsesReplayIDs(providerID string) bool {
 	switch providerID {
-	case "openai", "openrouter", "openai-codex", "toolhive":
+	case "openai", "openrouter", "openai-codex", "chatgpt", "toolhive":
 		return true
 	default:
 		return false

@@ -576,8 +576,8 @@ func TestOpenAICodexSecretSentinels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRequestPolicy: %v", err)
 	}
-	entry := newOpenAICompatEntry(Config{LLMMaxAttempts: 1}, providerOpenAICodex, "policy-owned", openaicodex.BaseURL,
-		codexPolicyOptions(policy)...)
+	entry := newOpenAICompatEntryWith(Config{LLMMaxAttempts: 1}, providerOpenAICodex, "policy-owned", openaicodex.BaseURL,
+		openAICodexCompatOptions, codexPolicyOptions(policy)...)
 	_, rejectedErr := collectCodexChunks(ctx, t, entry.provider, []session.Message{session.NewUserMessage("reject offline")})
 	if rejectedErr == nil {
 		t.Fatal("offline 401 request returned nil error")

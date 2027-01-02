@@ -1431,12 +1431,19 @@ func statusDisposition(code int) session.RetryDisposition {
 //   - true: HTTP 408, 429, any 5xx; net.Error; bare context.DeadlineExceeded
 //     (a per-attempt timeout); HTTP/2 stream errors (http2.StreamError — a
 //     peer RST_STREAM / INTERNAL_ERROR transport reset).
-//   - false: HTTP 409 (request-conflict ≠ provider-unhealthy), all other 4xx
+//   - false: an explicit permanent disposition (below), HTTP 409
+//     (request-conflict ≠ provider-unhealthy), all other 4xx
 //     (400/401/403/404/...), context.Canceled, unknown errors, nil.
 //
 // It mirrors DefaultClassifier's errors.As chain but writes its own status
 // switch inline (rather than reusing retryableStatus) so the 409 divergence is
 // explicit and self-documenting.
+//
+// An explicit session.RetryDispositionPermanent (via port.RetryDispositionError)
+// is breaker-neutral regardless of its HTTP status: a permanent SIWC 429 (plan
+// usage limit) or a context-overflow error carried on 500/503 is a request- or
+// account-scoped verdict, and must not block the next call once the quota
+// resets or the request shrinks.
 func isTransientForBreaker(err error) bool {
 	if err == nil {
 		return false
@@ -1452,6 +1459,13 @@ func isTransientForBreaker(err error) bool {
 	// problem local to one caller's token. Checked BEFORE the transport arms for
 	// the same reason as in DefaultClassifier — *url.Error satisfies net.Error.
 	if errors.Is(err, ErrCredentials) {
+		return false
+	}
+
+	// Explicit permanent disposition; see the doc comment. Checked before the
+	// status arms.
+	var classified port.RetryDispositionError
+	if errors.As(err, &classified) && classified.RetryDisposition() == session.RetryDispositionPermanent {
 		return false
 	}
 

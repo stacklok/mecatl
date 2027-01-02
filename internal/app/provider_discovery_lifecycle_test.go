@@ -122,7 +122,7 @@ func TestProviderModelDiscovery_Scenario1_BootstrapAndNoLister(t *testing.T) {
 		for _, pid := range []string{providerToolhive, providerOpenAICodex} {
 			var calls atomic.Int32
 			var deadline time.Duration
-			d := discoveryFixture(t, map[string]providerEntry{pid: {intentDriven: isToolhiveProvider(pid), lister: discoveryListerFunc(func(ctx context.Context) ([]modelEntry, error) {
+			d := discoveryFixture(t, map[string]providerEntry{pid: {intentDriven: isToolhiveProvider(pid), entitledInventory: pid == providerOpenAICodex, lister: discoveryListerFunc(func(ctx context.Context) ([]modelEntry, error) {
 				calls.Add(1)
 				end, ok := ctx.Deadline()
 				if !ok {
@@ -140,7 +140,7 @@ func TestProviderModelDiscovery_Scenario1_BootstrapAndNoLister(t *testing.T) {
 			d.start(true, 0)
 			want := toolhiveProbeTimeout
 			if pid == providerOpenAICodex {
-				want = openAICodexBootstrapTimeout
+				want = entitledBootstrapTimeout
 			}
 			if calls.Load() != 1 || deadline != want {
 				t.Fatalf("bootstrap calls=%d budget=%v, want one/%v", calls.Load(), deadline, want)
@@ -152,11 +152,11 @@ func TestProviderModelDiscovery_Scenario1_BootstrapAndNoLister(t *testing.T) {
 		}
 		for _, pid := range []string{providerToolhive, providerOpenAICodex} {
 			for _, failure := range []error{nil, errors.New("offline"), discoveryUnauthorized{}} {
-				d := discoveryFixture(t, map[string]providerEntry{pid: {intentDriven: isToolhiveProvider(pid), lister: &fakeLister{err: failure}}})
+				d := discoveryFixture(t, map[string]providerEntry{pid: {intentDriven: isToolhiveProvider(pid), entitledInventory: pid == providerOpenAICodex, lister: &fakeLister{err: failure}}})
 				d.reg.defaultID = pid
 				var err error
 				if pid == providerOpenAICodex {
-					err = bootstrapOpenAICodexDefault(context.Background(), d.reg, Config{})
+					err = bootstrapEntitledDefault(context.Background(), d.reg)
 				} else {
 					err = probeToolhive(d.reg, Config{})
 				}

@@ -2,6 +2,7 @@ package permconfig
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ func TestValidateProviderID(t *testing.T) {
 		{"search namespace independent", "websearch", ""},
 		{"exa namespace independent", "exa", ""},
 		{"brave namespace independent", "brave", ""},
+		{"chatgpt reserved", "chatgpt", "reserved"},
 		{"router namespace reserved", "model-router", "reserved"},
 		{"empty rejected", "", "lowercase letter"},
 	} {
@@ -153,9 +155,26 @@ func TestBuiltinOverrideAllowlist(t *testing.T) {
 			t.Fatalf("%s override rejected: %v", id, err)
 		}
 	}
-	for _, id := range []string{"openai-codex", "toolhive", "toolhive-anthropic"} {
+	for _, id := range []string{"openai-codex", "chatgpt", "toolhive", "toolhive-anthropic"} {
 		if _, err := parseYAML([]byte("provider_overrides:\n  " + id + ":\n    base_url: https://proxy.example")); err == nil {
 			t.Fatalf("%s override accepted", id)
 		}
+	}
+}
+
+func TestCustomProviderChatGPTReserved(t *testing.T) {
+	const def = "providers:\n  %s:\n    base_url: https://gateway.example/v1\n    default_model: m\n    api_flavor: openai-responses\n    auth:\n      method: api_key\n"
+	if _, err := parseYAML([]byte(fmt.Sprintf(def, "gateway"))); err != nil {
+		t.Fatalf("control definition rejected: %v", err)
+	}
+	if _, err := parseYAML([]byte(fmt.Sprintf(def, "chatgpt"))); err == nil || !strings.Contains(err.Error(), `"chatgpt"`) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("providers.chatgpt error = %v, want reserved error naming chatgpt", err)
+	}
+	r, _ := newCapturedResolver(t, "/etc/mecatl/operator.yaml", fmt.Sprintf(def, "chatgpt"), true)
+	if _, _, err := r.OperatorProviders(); err == nil || !strings.Contains(err.Error(), `"chatgpt"`) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("OperatorProviders(chatgpt) error = %v, want reserved error naming chatgpt", err)
+	}
+	if _, err := parseYAML([]byte(fmt.Sprintf(def, "BadSecretID"))); err == nil || strings.Contains(err.Error(), "BadSecretID") {
+		t.Fatalf("invalid provider id error = %v, want generic error not echoing id", err)
 	}
 }

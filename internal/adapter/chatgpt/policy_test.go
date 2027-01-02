@@ -195,8 +195,12 @@ func TestRequestPolicyAllowList(t *testing.T) {
 		},
 	} {
 		base, source := &scriptedBase{}, &stubSource{}
-		if _, err := newPolicy(t, source, base).RoundTrip(build()); err == nil {
+		_, err := newPolicy(t, source, base).RoundTrip(build())
+		if err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+		if name != "canceled" && !errors.Is(err, ErrRefusedRequest) {
+			t.Errorf("%s: err = %v, want ErrRefusedRequest", name, err)
 		}
 		if len(base.reqs) != 0 || source.accesses != 0 {
 			t.Errorf("%s: reached the source or network", name)
@@ -254,7 +258,7 @@ func TestRequestPolicyRefusesRedirects(t *testing.T) {
 	} {
 		base := &scriptedBase{statuses: statuses}
 		resp, err := newPolicy(t, &stubSource{}, base).RoundTrip(newAPIRequest(t, http.MethodGet, "https://api.openai.com/v1/models", ""))
-		if !errors.Is(err, errRedirectRefused) || resp != nil {
+		if !errors.Is(err, ErrRedirectRefused) || resp != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if !base.resps[len(base.resps)-1].closed.Load() || len(base.reqs) != len(statuses) {

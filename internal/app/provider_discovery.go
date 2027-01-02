@@ -185,8 +185,8 @@ func (d *providerDiscovery) begin(pid string, reason discoveryReason) (*discover
 		if isToolhiveProvider(pid) {
 			budget = toolhiveProbeTimeout
 		}
-		if pid == providerOpenAICodex {
-			budget = openAICodexBootstrapTimeout
+		if entry.entitledInventory {
+			budget = entitledBootstrapTimeout
 		}
 	}
 	started := d.now()

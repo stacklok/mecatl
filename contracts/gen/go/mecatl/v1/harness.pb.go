@@ -14744,7 +14744,7 @@ type ModelInfo struct {
 	// effort_levels: the levels the operator's models.effort_levels, the live
 	// listing, or the catalog give, or a provider rule (no effort for an
 	// unconfigured Chat Completions model; low, medium and high for an unknown
-	// model on openai, openai-codex, openrouter and toolhive). False means
+	// model on openai, openai-codex, chatgpt, openrouter and toolhive). False means
 	// unknown: a requested level is sent and the provider may refuse it.
 	EffortLevelsKnown bool `protobuf:"varint,9,opt,name=effort_levels_known,json=effortLevelsKnown,proto3" json:"effort_levels_known,omitempty"`
 	unknownFields     protoimpl.UnknownFields
@@ -14886,8 +14886,8 @@ func (*ListModelsRequest) Descriptor() ([]byte, []int) {
 // EvNoProgress/StopBudget discipline): "ok" | "unreachable" | "unauthorized" | "empty".
 //
 // Rows are scoped to OPERATOR-ACTIONABLE live-inventory providers: currently
-// config-detected intent gateways and the manually configured openai-codex
-// entitlement boundary. A keyed openrouter/anthropic live-listing blip never
+// config-detected intent gateways and the openai-codex and chatgpt
+// entitlement boundaries. A keyed openrouter/anthropic live-listing blip never
 // grows this list. The additive fields carry 0/false for every deployment
 // without a surfaced provider — byte-identical to before this wave.
 type ProviderStatus struct {
@@ -15005,7 +15005,7 @@ type ListModelsResponse struct {
 	// models are the (possibly empty) selectable models, (provider_id, id)-sorted.
 	Models []*ModelInfo `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
 	// provider_status surfaces operator-actionable live-inventory outcomes for
-	// intent-driven gateways and openai-codex, so a client can render a
+	// intent-driven gateways, openai-codex and chatgpt, so a client can render a
 	// provider-specific remediation hint even when it contributes zero models.
 	ProviderStatus []*ProviderStatus `protobuf:"bytes,2,rep,name=provider_status,json=providerStatus,proto3" json:"provider_status,omitempty"`
 	unknownFields  protoimpl.UnknownFields

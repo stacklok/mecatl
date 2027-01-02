@@ -3,6 +3,7 @@ package permconfig
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -888,7 +889,12 @@ func (r *Resolver) captureOperatorParseError(data []byte, err error) {
 		r.operatorHarnessContextErr = errors.New("operator harness_context configuration is invalid")
 	}
 	if (hasTopLevelKey(data, "providers") || hasTopLevelKey(data, "provider_overrides") || hasTopLevelKey(data, "credential_store")) && r.operatorProviderConfigErr == nil {
-		r.operatorProviderConfigErr = errors.New("operator provider configuration is invalid")
+		var reservedErr *reservedProviderIDError
+		if errors.As(err, &reservedErr) {
+			r.operatorProviderConfigErr = fmt.Errorf("operator provider configuration is invalid: %w", reservedErr)
+		} else {
+			r.operatorProviderConfigErr = errors.New("operator provider configuration is invalid")
+		}
 	}
 	if hasTopLevelKey(data, "retention") && r.operatorRetentionErr == nil {
 		r.operatorRetentionErr = err

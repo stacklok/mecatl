@@ -43,7 +43,7 @@ func updateAPIKey(ctx context.Context, env xdgconfig.ResolveEnv, path string, up
 		return CommitNotApplied, errors.New("auth update for provider: invalid provider id")
 	}
 	switch update.Provider {
-	case "mock", "openai-codex", "toolhive":
+	case "mock", "openai-codex", "chatgpt", "toolhive":
 		return CommitNotApplied, fmt.Errorf("auth %s for provider %s: provider does not use API keys", operation, update.Provider)
 	}
 	if update.APIKey != nil && !utf8.ValidString(*update.APIKey) {

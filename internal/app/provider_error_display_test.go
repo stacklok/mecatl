@@ -58,11 +58,11 @@ func TestProviderErrorDisplayHTTPRelay(t *testing.T) {
 				var entry providerEntry
 				switch protocol {
 				case "responses", "responses-envelope", "responses-envelope-transient", "responses-envelope-overflow", "responses-envelope-malformed", "codex":
-					id := providerOpenAI
+					id, opt := providerOpenAI, openAICompatOptions{}
 					if protocol == "codex" {
-						id = providerOpenAICodex
+						id, opt = providerOpenAICodex, openAICodexCompatOptions
 					}
-					entry = newOpenAICompatEntry(cfg, id, "synthetic", upstream.URL)
+					entry = newOpenAICompatEntryWith(cfg, id, "synthetic", upstream.URL, opt)
 				case "chat":
 					entry = newOpenCodeEntry(cfg, providerOpenCode, "synthetic", upstream.URL)
 				case "anthropic":

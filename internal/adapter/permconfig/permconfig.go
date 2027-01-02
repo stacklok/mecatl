@@ -129,6 +129,13 @@ func safePermconfigSchemaError(err error) error {
 			location = schemaErr.location
 		}
 	}
+	var reservedErr *reservedProviderIDError
+	if errors.As(err, &reservedErr) {
+		if location.HasLocation {
+			return fmt.Errorf("invalid permission config schema at %s (line %d): %w", section, location.Line, reservedErr)
+		}
+		return fmt.Errorf("invalid permission config schema at %s: %w", section, reservedErr)
+	}
 	if location.HasLocation {
 		return fmt.Errorf("invalid permission config schema at %s (line %d)", section, location.Line)
 	}

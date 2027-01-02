@@ -23,7 +23,7 @@ const (
 var providerIDPattern = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 var reservedProviderIDs = map[string]struct{}{
-	"anthropic": {}, "mock": {}, "model-router": {}, "openai": {}, "openai-codex": {}, "openrouter": {}, "openrouter-anthropic": {}, "opencode": {}, "toolhive": {}, "toolhive-anthropic": {},
+	"anthropic": {}, "chatgpt": {}, "mock": {}, "model-router": {}, "openai": {}, "openai-codex": {}, "openrouter": {}, "openrouter-anthropic": {}, "opencode": {}, "toolhive": {}, "toolhive-anthropic": {},
 }
 
 var builtinOverrideIDs = map[string]struct{}{
@@ -160,6 +160,18 @@ type ProviderOverride struct {
 	BaseURL string `yaml:"base_url"`
 }
 
+// reservedProviderIDError reports a custom providers: key colliding with a
+// built-in provider id. id is always a static member of reservedProviderIDs,
+// never arbitrary YAML scalar content, so safePermconfigSchemaError and
+// OperatorProviders may surface it without leaking config values.
+type reservedProviderIDError struct {
+	id string
+}
+
+func (e *reservedProviderIDError) Error() string {
+	return fmt.Sprintf("provider id %q is reserved for a built-in provider", e.id)
+}
+
 // UnmarshalYAML decodes the strict provider definitions map.
 func (p *ProviderDefinitions) UnmarshalYAML(node ast.Node) error {
 	mapping, ok := permconfigMapping(node)
@@ -169,8 +181,11 @@ func (p *ProviderDefinitions) UnmarshalYAML(node ast.Node) error {
 	out := make(ProviderDefinitions, len(mapping.Values))
 	for _, entry := range mapping.Values {
 		id, ok := permconfigMappingKey(entry.Key)
-		if !ok || !providerIDPattern.MatchString(id) || isReservedProviderID(id) {
-			return errors.New("providers: invalid or reserved provider id")
+		if !ok || !providerIDPattern.MatchString(id) {
+			return errors.New("providers: invalid provider id")
+		}
+		if isReservedProviderID(id) {
+			return &reservedProviderIDError{id: id}
 		}
 		if _, exists := out[id]; exists {
 			return errors.New("providers: duplicate provider id")

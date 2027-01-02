@@ -2,6 +2,7 @@ package cliconfig
 
 import (
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -58,6 +59,7 @@ type CredentialSource struct {
 	staticEnv     map[string]string
 	cliPath       string
 	path          string
+	chatGPTRoot   string
 	explicit      bool
 	finalized     bool
 	reselected    bool
@@ -94,7 +96,26 @@ func newCredentialSource(flags *ProviderFlags, env xdgconfig.ResolveEnv) *Creden
 	if path == "" {
 		path = authfile.DefaultPath(env)
 	}
-	return &CredentialSource{env: env, staticEnv: values, cliPath: cli, path: path, explicit: cli != ""}
+	return &CredentialSource{env: env, staticEnv: values, cliPath: cli, path: path, explicit: cli != "", chatGPTRoot: DefaultChatGPTRoot(env)}
+}
+
+// DefaultChatGPTRoot returns the conventional Sign in with ChatGPT store root
+// inside xdgconfig.AppConfigDir: <env.ConfigDir>/chatgpt when set, else
+// $XDG_CONFIG_HOME/mecatl/chatgpt (or ~/.config/mecatl/chatgpt). It returns ""
+// when no directory resolves or the result is not an absolute, clean path: a
+// relative ConfigDir, XDG_CONFIG_HOME, or HOME is never made absolute against
+// the working directory, so it cannot redirect ChatGPT credential custody and
+// does not disturb users who never enroll.
+func DefaultChatGPTRoot(env xdgconfig.ResolveEnv) string {
+	dir := xdgconfig.AppConfigDir(env)
+	if dir == "" {
+		return ""
+	}
+	candidate := filepath.Join(dir, "chatgpt")
+	if !filepath.IsAbs(candidate) || filepath.Clean(candidate) != candidate {
+		return ""
+	}
+	return candidate
 }
 
 // AuthFilePath reports the selected path and explicit-source policy, never values.

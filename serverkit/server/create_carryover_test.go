@@ -96,10 +96,59 @@ func persistBlobsSourceCalls(t *testing.T, store *memstore.Store, id session.Ses
 // cross-provider Responses destination synthesizes stable collision-safe IDs;
 // non-Responses destinations retain the ordinary stripped empty-ID form.
 func TestOpenAICodexCarryoverReplayIDs(t *testing.T) {
+	assert := newCarryoverReplayIDAssert(t)
+	t.Run("same Codex provider", func(t *testing.T) {
+		assert(t, "openai-codex", "openai-codex", true, false)
+	})
+	for _, tc := range []struct {
+		name, source, destination string
+	}{
+		{name: "OpenAI Responses", source: "anthropic", destination: "openai"},
+		{name: "OpenRouter Responses", source: "anthropic", destination: "openrouter"},
+		{name: "API OpenAI to Codex", source: "openai", destination: "openai-codex"},
+		{name: "Codex to API OpenAI", source: "openai-codex", destination: "openai"},
+		{name: "ToolHive Responses", source: "anthropic", destination: "toolhive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert(t, tc.source, tc.destination, false, true)
+		})
+	}
+	for _, destination := range []string{"opencode", "anthropic", "mock"} {
+		t.Run("non-Responses "+destination, func(t *testing.T) {
+			assert(t, "openai", destination, false, false)
+		})
+	}
+}
+
+// TestCreateSessionCarryoverChatGPTReplayIDs pins the chatgpt provider on the
+// Responses replay-ID path: same-provider carryover keeps native state, and
+// cross-provider carryover in either direction synthesizes stable IDs.
+func TestCreateSessionCarryoverChatGPTReplayIDs(t *testing.T) {
+	assert := newCarryoverReplayIDAssert(t)
+	t.Run("same chatgpt provider", func(t *testing.T) {
+		assert(t, "chatgpt", "chatgpt", true, false)
+	})
+	for _, tc := range []struct {
+		name, source, destination string
+	}{
+		{name: "Anthropic to ChatGPT", source: "anthropic", destination: "chatgpt"},
+		{name: "API OpenAI to ChatGPT", source: "openai", destination: "chatgpt"},
+		{name: "ChatGPT to API OpenAI", source: "chatgpt", destination: "openai"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert(t, tc.source, tc.destination, false, true)
+		})
+	}
+}
+
+// newCarryoverReplayIDAssert returns a checker that carries a two-call source
+// session on srcProvider over to dstProvider and verifies the replay state.
+func newCarryoverReplayIDAssert(t *testing.T) func(t *testing.T, srcProvider, dstProvider string, sameProvider, synthesize bool) {
+	t.Helper()
 	ctx := context.Background()
 	svc, store := newMCPServiceStore(t, "reply", carryoverFactory("reply", nil))
 
-	assert := func(t *testing.T, srcProvider, dstProvider string, sameProvider, synthesize bool) {
+	return func(t *testing.T, srcProvider, dstProvider string, sameProvider, synthesize bool) {
 		t.Helper()
 		srcID := session.SessionID("src-" + strings.ReplaceAll(srcProvider+"-"+dstProvider, "/", "-"))
 		persistBlobsSourceCalls(t, store, srcID, srcProvider, []session.ToolCall{
@@ -158,28 +207,6 @@ func TestOpenAICodexCarryoverReplayIDs(t *testing.T) {
 		if synthesize && len(seenIDs) != 2 {
 			t.Fatalf("synthetic item id count = %d, want 2", len(seenIDs))
 		}
-	}
-
-	t.Run("same Codex provider", func(t *testing.T) {
-		assert(t, "openai-codex", "openai-codex", true, false)
-	})
-	for _, tc := range []struct {
-		name, source, destination string
-	}{
-		{name: "OpenAI Responses", source: "anthropic", destination: "openai"},
-		{name: "OpenRouter Responses", source: "anthropic", destination: "openrouter"},
-		{name: "API OpenAI to Codex", source: "openai", destination: "openai-codex"},
-		{name: "Codex to API OpenAI", source: "openai-codex", destination: "openai"},
-		{name: "ToolHive Responses", source: "anthropic", destination: "toolhive"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert(t, tc.source, tc.destination, false, true)
-		})
-	}
-	for _, destination := range []string{"opencode", "anthropic", "mock"} {
-		t.Run("non-Responses "+destination, func(t *testing.T) {
-			assert(t, "openai", destination, false, false)
-		})
 	}
 }
 

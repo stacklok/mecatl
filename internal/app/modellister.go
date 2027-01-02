@@ -92,6 +92,30 @@ func (l openAICodexLister) ListModels(ctx context.Context) ([]modelEntry, error)
 	if err != nil {
 		return nil, err
 	}
+	models := make([]entitledModel, 0, len(raw))
+	for _, m := range raw {
+		models = append(models, entitledModel(m))
+	}
+	return entitledModelEntries(models), nil
+}
+
+// entitledModel is the shared shape of an entitlement-listing row; the
+// subscription adapters' Model types convert to it directly.
+type entitledModel struct {
+	ID                   string
+	DisplayName          string
+	ContextLimit         int
+	InputModalities      []string
+	InputModalitiesKnown bool
+	Reasoning            bool
+	ReasoningKnown       bool
+	ReasoningEfforts     []string
+	ToolCall             bool
+}
+
+// entitledModelEntries keeps server membership and order, filling only the
+// metadata the entitlement listing omitted from the embedded openai catalog.
+func entitledModelEntries(raw []entitledModel) []modelEntry {
 	metadata := make(map[string]modelEntry)
 	for _, m := range embeddedModels(providerOpenAI) {
 		metadata[m.ID] = m
@@ -127,7 +151,7 @@ func (l openAICodexLister) ListModels(ctx context.Context) ([]modelEntry, error)
 		}
 		out = append(out, entry)
 	}
-	return out, nil
+	return out
 }
 
 func (l openRouterLister) ListModels(ctx context.Context) ([]modelEntry, error) {
@@ -271,7 +295,7 @@ func embeddedModels(pid string) []modelEntry {
 // This is a metadata namespace, not an inventory/entitlement namespace.
 func metadataCatalogProviderID(pid string) string {
 	switch pid {
-	case providerOpenAICodex:
+	case providerOpenAICodex, providerChatGPT:
 		return providerOpenAI
 	case providerOpenRouterAnthropic:
 		return providerOpenRouter

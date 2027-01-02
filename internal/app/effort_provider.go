@@ -309,7 +309,7 @@ func providerEffortLevels(pid string, entry providerEntry, found bool, own effor
 // reasoning models list up to high, and a gateway can't tell which upstream
 // serves a model. A model on them whose levels nothing knows is sent at most
 // high, so an operator default of max doesn't fail every request.
-var cappedEffortProviders = []string{providerOpenAI, providerOpenAICodex, providerOpenRouter, providerToolhive}
+var cappedEffortProviders = []string{providerOpenAI, providerOpenAICodex, providerChatGPT, providerOpenRouter, providerToolhive}
 
 // appliedEffortFor returns the effort a request for pid's model is sent at when
 // requested is asked for.

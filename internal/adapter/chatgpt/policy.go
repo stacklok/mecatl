@@ -65,13 +65,13 @@ func (p RequestPolicy) HTTPClientWithFinalTransport(decorate func(http.RoundTrip
 // RoundTrip authorizes a clone of req; the caller's request is never mutated.
 func (p RequestPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req == nil {
-		return nil, errRefusedRequest
+		return nil, ErrRefusedRequest
 	}
 	if err := req.Context().Err(); err != nil {
 		return nil, err
 	}
 	if !allowedRequest(req) {
-		return nil, errRefusedRequest
+		return nil, ErrRefusedRequest
 	}
 	token, err := p.source.AccessToken(req.Context())
 	if err != nil {
@@ -94,8 +94,6 @@ func (p RequestPolicy) RoundTrip(req *http.Request) (*http.Response, error) {
 
 var (
 	errInvalidRequestPolicy = errors.New("chatgpt: invalid request policy")
-	errRefusedRequest       = errors.New("chatgpt: refused endpoint override")
-	errRedirectRefused      = errors.New("chatgpt: redirect refused")
 	errEmptyResponse        = errors.New("chatgpt: empty transport response")
 )
 
@@ -138,7 +136,7 @@ func (p RequestPolicy) send(req *http.Request, token string, replay bool) (*http
 		if resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		return nil, errRedirectRefused
+		return nil, ErrRedirectRefused
 	}
 	return resp, nil
 }

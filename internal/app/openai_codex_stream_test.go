@@ -63,11 +63,12 @@ func newCodexFixtureProvider(t *testing.T, transport http.RoundTripper, maxAttem
 	if err != nil {
 		t.Fatalf("NewRequestPolicy: %v", err)
 	}
-	entry := newOpenAICompatEntry(
+	entry := newOpenAICompatEntryWith(
 		Config{LLMMaxAttempts: maxAttempts},
 		providerOpenAICodex,
 		"policy-owned",
 		openaicodex.BaseURL,
+		openAICodexCompatOptions,
 		codexPolicyOptions(policy)...,
 	)
 	return entry.provider

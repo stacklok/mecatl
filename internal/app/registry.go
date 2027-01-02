@@ -47,7 +47,11 @@ const (
 	// It speaks the same Responses protocol as providerOpenAI but is a distinct
 	// billing identity with a fixed, policy-enforced backend endpoint.
 	providerOpenAICodex = "openai-codex"
-	providerOpenRouter  = "openrouter"
+	// providerChatGPT is the Sign in with ChatGPT (SIWC) subscription route. Like
+	// openai-codex it is a distinct billing identity; it speaks Responses to the
+	// fixed api.openai.com endpoint through a policy-owned OAuth bearer.
+	providerChatGPT    = "chatgpt"
+	providerOpenRouter = "openrouter"
 	// providerOpenRouterAnthropic is the native Anthropic Messages surface exposed
 	// by the same OpenRouter credential, the sibling of
 	// providerToolhiveAnthropic. It is deliberately a distinct provider: models
@@ -269,8 +273,26 @@ type providerEntry struct {
 	// (issue #262: the ToolHive LLM gateway) rather than a resolved credential.
 	// It tiers preferredDefaultProvider (below every credential-driven provider)
 	// and drives the client's "org" classification. provider_status is broader:
-	// it also carries manually configured Codex entitlement outcomes.
+	// it also carries entitled-inventory outcomes (see entitledInventory).
 	intentDriven bool
+	// entitledInventory marks a subscription entry whose live listing IS the
+	// account's entitlement boundary (openai-codex, chatgpt). It gates the
+	// synchronous default-model bootstrap and its budget, provider_status
+	// projection, and first-listed default-model healing.
+	entitledInventory bool
+	// excludeFromAutoDefault keeps a registered entry out of automatic default
+	// selection (a signed-out or plan-usage-disabled chatgpt registration).
+	// excludeReason is the actionable error returned when the operator forces it
+	// as the default or when no other default remains.
+	excludeFromAutoDefault bool
+	excludeReason          string
+	// statusHints is this entry's provider_status remediation copy, keyed by
+	// state. nil falls back to statusHintFor's structural cases.
+	statusHints map[string]string
+	// promptCacheBreakpointsDisabled records that the adapter was constructed
+	// without prompt_cache_breakpoint for this endpoint. Set by
+	// newOpenAICompatEntryWith from the same option that drives construction.
+	promptCacheBreakpointsDisabled bool
 	// intentGatewayURL is the UPSTREAM the proxy forwards to, captured for
 	// DIAGNOSTIC DISPLAY ONLY (R5.1/R5.2 — never used to build a request) when
 	// intentDriven came from config-file auto-detection. Empty when
@@ -306,7 +328,11 @@ type providerEntry struct {
 // provider so the Build call site is unchanged); per-session multi-provider
 // routing is S3.
 type providerRegistry struct {
-	entries map[string]providerEntry // keyed by provider id; only AVAILABLE entries
+	// entries is keyed by provider id and holds only AVAILABLE entries. An
+	// enrolled-but-signed-out subscription entry (chatgpt) still counts: it
+	// stays registered, excluded from automatic default selection, so a later
+	// external re-login is served without restarting the process.
+	entries map[string]providerEntry
 	// unavailableNative retains configured endpoint identities that are valid but
 	// not enrolled. They remain status-visible and explicit selection can return
 	// an actionable error without falling back.
@@ -336,6 +362,11 @@ type providerRegistry struct {
 	contextWindowOverride int
 	// discovery is the sole Build-local owner of attempts and observations.
 	discovery *providerDiscovery
+	// closers release entry-owned resources (the chatgpt TokenSource). Close
+	// runs them after discovery has stopped; Build defers that until after the
+	// service has drained in-flight turns.
+	closers   []func()
+	closeOnce sync.Once
 	// defaultModelAutoSelected distinguishes first-listed healing from an
 	// operator pin. All reads and writes use defaultModelMu.
 	defaultModelAutoSelected bool
@@ -345,6 +376,20 @@ type providerRegistry struct {
 	// entriesMu guards reminted provider entries. It is a leaf lock: remint
 	// construction and capability resolution run before acquiring it.
 	entriesMu sync.RWMutex
+}
+
+// Close stops discovery and releases every entry-owned resource. It is
+// nil-safe and idempotent.
+func (r *providerRegistry) Close() {
+	if r == nil {
+		return
+	}
+	r.closeOnce.Do(func() {
+		r.discovery.Close()
+		for _, closer := range r.closers {
+			closer()
+		}
+	})
 }
 
 // Lookup returns the entry for id and whether it exists (and is therefore
@@ -503,6 +548,24 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 	}
 
 	entries := make(map[string]providerEntry)
+	// Entry-owned resources accumulate in closers and transfer to the registry.
+	// Every error return below releases them (and discovery, once it exists).
+	var (
+		closers []func()
+		reg     *providerRegistry
+		ready   bool
+	)
+	defer func() {
+		switch {
+		case ready:
+		case reg != nil:
+			reg.Close()
+		default:
+			for _, closer := range closers {
+				closer()
+			}
+		}
+	}()
 
 	// Resolver closures capture this read view before entries exist. Bind it
 	// to the owner after registration and before any bootstrap request.
@@ -527,6 +590,15 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		return nil, err
 	} else if entry.available {
 		entries[providerOpenAICodex] = entry
+	}
+
+	var chatGPTUnavailableErr error
+	if entry, closer, err := newChatGPTEntry(cfg); err != nil {
+		chatGPTUnavailableErr = err
+		cfg.diag().Log(ctx, port.LevelWarn, "chatgpt provider unavailable; skipping", "provider", providerChatGPT, "err", err)
+	} else if entry.available {
+		closers = append(closers, closer)
+		entries[providerChatGPT] = entry
 	}
 
 	// openrouter: same stateless openai adapter, OpenRouter base URL, keyed by
@@ -628,9 +700,15 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		entries[providerToolhiveAnthropic] = anthropicEntry
 	}
 
+	if cfg.DefaultProvider == providerChatGPT && chatGPTUnavailableErr != nil {
+		return nil, chatGPTUnavailableErr
+	}
 	if len(entries) == 0 {
 		if len(unavailableNative) > 0 {
 			return nil, fmt.Errorf("OIDC provider is not enrolled: run `mecatui providers` to inspect configured providers, then `mecatui providers login PROVIDER`")
+		}
+		if chatGPTUnavailableErr != nil {
+			return nil, chatGPTUnavailableErr
 		}
 		return nil, errNoProvider
 	}
@@ -649,9 +727,9 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 	// heal path (healDefaultModel) shares the same re-mint helper as the two
 	// build-time call sites. It is a REQUESTED level: each request sends it only
 	// when its model accepts it (effortProvider).
-	reg := &providerRegistry{entries: entries, unavailableNative: unavailableNative, meta: meta,
+	reg = &providerRegistry{entries: entries, unavailableNative: unavailableNative, meta: meta,
 		contextWindows: cfg.contextWindows, contextWindowOverride: cfg.ContextWindowOverride,
-		effortLevels: cfg.effortLevels, diag: cfg.diag()}
+		effortLevels: cfg.effortLevels, diag: cfg.diag(), closers: closers}
 	// Bind the prompt-cache projection AFTER entries exist (it looks an entry up)
 	// and over THIS build's cfg, so --no-prompt-cache and the cache dialect
 	// precedence are read once, in one place.
@@ -666,6 +744,9 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 		cfg.diag().Log(context.Background(), port.LevelInfo, line)
 	}
 	reg.defaultID, reg.defaultModel = resolveDefaultModel(cfg, reg)
+	if err := excludedDefaultError(cfg, reg); err != nil {
+		return nil, err
+	}
 	defaultEffort := resolveSessionEffortForAlias(ctx, cfg, "", cfg.defaultAliasEffort)
 	if entry, ok := reg.entries[reg.defaultID]; ok {
 		entry.defaultEffort = defaultEffort
@@ -673,14 +754,8 @@ func buildProviderRegistryContext(ctx context.Context, cfg Config, detect envDet
 	}
 	reg.discovery = newProviderDiscovery(reg, cfg)
 	meta.owner = reg.discovery
-	ready := false
-	defer func() {
-		if !ready {
-			reg.discovery.Close()
-		}
-	}()
 	if !cfg.skipProviderNetworkDiscovery {
-		if err := bootstrapOpenAICodexDefault(ctx, reg, cfg); err != nil {
+		if err := bootstrapEntitledDefault(ctx, reg); err != nil {
 			return nil, err
 		}
 	}
@@ -893,47 +968,81 @@ func newOpenAICodexEntry(cfg Config) (providerEntry, error) {
 	if err != nil {
 		return providerEntry{}, err
 	}
-	entry := newOpenAICompatEntry(
+	entry := newOpenAICompatEntryWith(
 		cfg,
 		providerOpenAICodex,
 		"policy-owned",
 		openaicodex.BaseURL,
-		openai.WithHTTPClient(policy.HTTPClientWithFinalTransport(withCodexSessionCorrelationTransport)),
+		openAICodexCompatOptions,
+		openai.WithHTTPClient(policy.HTTPClientWithFinalTransport(withSessionCorrelationTransport)),
 	)
 	entry.lister = openAICodexLister{inner: openaicodex.NewLister(policy)}
+	entry.entitledInventory = true
+	entry.statusHints = openAICodexStatusHints
 	return entry, nil
 }
 
-const openAICodexBootstrapTimeout = 5 * time.Second
+// openAICodexCompatOptions restores the local policy's bounded auth guidance on
+// every openai-codex mint.
+var openAICodexCompatOptions = openAICompatOptions{
+	remediate: func(llm port.LLMProvider) port.LLMProvider { return codexRemediationProvider{LLMProvider: llm} },
+}
 
-// bootstrapOpenAICodexDefault performs the one synchronous entitlement lookup
-// required when Codex is the resolved default and the operator supplied no model.
-// Explicit models and a different preferred provider bypass it entirely. The
-// selected row is written through the same outcome/meta facts later background
-// refreshes use, before the registry remints the default provider.
-func bootstrapOpenAICodexDefault(parent context.Context, reg *providerRegistry, _ Config) error {
-	if reg == nil || reg.Default() != providerOpenAICodex || reg.ResolvedDefaultModel() != "" {
+// entitledBootstrapTimeout bounds the synchronous entitlement lookup Build
+// performs for an entitled-inventory default.
+const entitledBootstrapTimeout = 5 * time.Second
+
+// bootstrapEntitledDefault performs the one synchronous entitlement lookup
+// required when an entitled-inventory provider is the resolved default and the
+// operator supplied no model. Explicit models and a different preferred provider
+// bypass it entirely. The selected row is written through the same outcome/meta
+// facts later background refreshes use, before the registry remints the default
+// provider.
+func bootstrapEntitledDefault(parent context.Context, reg *providerRegistry) error {
+	if reg == nil || reg.ResolvedDefaultModel() != "" {
 		return nil
 	}
-	entry, ok := reg.Lookup(providerOpenAICodex)
-	if !ok || entry.lister == nil {
-		return errors.New("openai-codex: default model discovery is unavailable")
+	pid := reg.Default()
+	entry, ok := reg.Lookup(pid)
+	if !ok || !entry.entitledInventory {
+		return nil
 	}
-	view, err := reg.discovery.request(parent, providerOpenAICodex, discoveryBootstrap)
+	if entry.lister == nil {
+		return fmt.Errorf("%s: default model discovery is unavailable", pid)
+	}
+	view, err := reg.discovery.request(parent, pid, discoveryBootstrap)
 	if err != nil {
 		return err
 	}
-	state := view.providers[providerOpenAICodex]
+	state := view.providers[pid]
 	switch state.outcome.State {
 	case statusOK:
 		return nil
 	case statusEmpty:
-		return errors.New("openai-codex: account returned no picker-visible models; replace the manual token or choose an explicit model")
+		return fmt.Errorf("%s: account returned no picker-visible models; choose an explicit model (%s)", pid, statusHintFor(entry, statusEmpty))
 	case statusUnauthorized:
-		return errors.New("openai-codex: default model discovery unauthorized")
+		return fmt.Errorf("%s: default model discovery unauthorized (%s)", pid, statusHintFor(entry, statusUnauthorized))
 	default:
-		return errors.New("openai-codex: default model discovery unreachable")
+		return fmt.Errorf("%s: default model discovery unreachable (%s)", pid, statusHintFor(entry, statusUnreachable))
 	}
+}
+
+// excludedDefaultError fails registry construction when the default resolves
+// onto, or only remains because of, an entry excluded from automatic default
+// selection: forced via --default-provider, or the sole registered provider.
+func excludedDefaultError(cfg Config, reg *providerRegistry) error {
+	if entry, ok := reg.entries[cfg.DefaultProvider]; ok && cfg.DefaultProvider != "" && entry.excludeFromAutoDefault {
+		return errors.New(entry.excludeReason)
+	}
+	if reg.defaultID != "" {
+		return nil
+	}
+	for _, id := range reg.Available() {
+		if entry := reg.entries[id]; entry.excludeFromAutoDefault {
+			return errors.New(entry.excludeReason)
+		}
+	}
+	return nil
 }
 
 // providerKey resolves the credential for a provider: an explicit cfg-supplied key
@@ -978,6 +1087,23 @@ func providerResilienceConfig(cfg Config, id string) llmresilience.Config {
 // openrouter passes its downstream-provider WithOpenRouterProviderPreferences + WithOpenRouterMetadata
 // (issue #480).
 func newOpenAICompatEntry(cfg Config, id, key, baseURL string, extra ...openai.Option) providerEntry {
+	return newOpenAICompatEntryWith(cfg, id, key, baseURL, openAICompatOptions{}, extra...)
+}
+
+// openAICompatOptions are construction inputs for newOpenAICompatEntryWith that
+// must apply inside every mint (initial build and each per-session/heal
+// re-mint), so they can never be post-hoc entry fields.
+type openAICompatOptions struct {
+	// remediate wraps the raw adapter before resilience wrapping, so the
+	// retry/breaker classifier sees its rewritten errors.
+	remediate func(port.LLMProvider) port.LLMProvider
+	// disablePromptCacheBreakpoints suppresses prompt_cache_breakpoint for an
+	// endpoint not yet verified to accept it (see promptCacheBreakpointsDisabled).
+	disablePromptCacheBreakpoints bool
+}
+
+// newOpenAICompatEntryWith is newOpenAICompatEntry with construction options.
+func newOpenAICompatEntryWith(cfg Config, id, key, baseURL string, opt openAICompatOptions, extra ...openai.Option) providerEntry {
 	cfg.diag().Log(context.Background(), port.LevelInfo, "LLM provider available", "provider", id, "model", cfg.Model, "base_url", baseURL)
 	// Composition-only test seam (S3 e2e): when a providerConstructor is injected,
 	// it builds the provider (e.g. a distinct mock per id) instead of the real
@@ -985,7 +1111,8 @@ func newOpenAICompatEntry(cfg Config, id, key, baseURL string, extra ...openai.O
 	// ids backed by mocks. Production leaves it nil and uses the openai adapter.
 	if cfg.providerConstructor != nil {
 		return providerEntry{id: id, provider: cfg.providerConstructor(cfg, id, key, baseURL), available: true,
-			baseURL: baseURL, protocol: protocolOpenAIResponses}
+			baseURL: baseURL, protocol: protocolOpenAIResponses,
+			promptCacheBreakpointsDisabled: opt.disablePromptCacheBreakpoints}
 	}
 	// construct mints a resilience-wrapped openai adapter carrying the given
 	// reasoning-effort token and per-session capability intersection
@@ -1024,8 +1151,9 @@ func newOpenAICompatEntry(cfg Config, id, key, baseURL string, extra ...openai.O
 		// Protocol-native breakpoint: armed for EVERY
 		// endpoint, governed only by --no-prompt-cache. Deliberately not tied
 		// to the dialect above — an endpoint the dialect cannot classify is
-		// exactly where an explicit-ask upstream needs the ask.
-		opts = append(opts, openai.WithPromptCacheBreakpoints(!cfg.PromptCacheDisabled))
+		// exactly where an explicit-ask upstream needs the ask. An entry may
+		// opt out for an endpoint not yet verified to accept the field.
+		opts = append(opts, openai.WithPromptCacheBreakpoints(!cfg.PromptCacheDisabled && !opt.disablePromptCacheBreakpoints))
 		// Redirect refusal (applying the gateway entries' existing
 		// decision consistently): the SDK's default client follows up to
 		// 10 redirects and re-sends the body on a 307/308. Go strips
@@ -1041,8 +1169,8 @@ func newOpenAICompatEntry(cfg Config, id, key, baseURL string, extra ...openai.O
 		opts = append(opts, extra...)
 		opts = append(opts, openai.WithMaxRetries(0))
 		var llm port.LLMProvider = openai.New(opts...)
-		if id == providerOpenAICodex {
-			llm = codexRemediationProvider{LLMProvider: llm}
+		if opt.remediate != nil {
+			llm = opt.remediate(llm)
 		}
 		return llmresilience.Wrap(llm, providerResilienceConfig(cfg, id))
 	}
@@ -1064,7 +1192,8 @@ func newOpenAICompatEntry(cfg Config, id, key, baseURL string, extra ...openai.O
 		"breaker_threshold", cfg.LLMBreakerThreshold,
 		"breaker_cooldown", cfg.LLMBreakerCooldown)
 	return providerEntry{id: id, provider: llm, available: true, baseURL: baseURL,
-		remint: construct, protocol: protocolOpenAIResponses}
+		remint: construct, protocol: protocolOpenAIResponses,
+		promptCacheBreakpointsDisabled: opt.disablePromptCacheBreakpoints}
 }
 
 // newOpenCodeEntry constructs a resilience-wrapped OpenCode Go provider entry
@@ -1392,7 +1521,8 @@ func isAnthropicFamilyModel(model string) bool {
 // preferredDefaultProvider picks the default provider id from explicit tiers.
 // OpenAI remains first. The providers that pre-date the manual subscription route
 // retain their former sorted order (anthropic, opencode, openrouter), followed by
-// openai-codex. Any future/hand-built key-driven entry remains above an
+// the subscription tier (openai-codex, then chatgpt unless excluded). Any
+// future/hand-built key-driven entry remains above an
 // intent-driven gateway. Intent-driven providers stay the lowest tier, so a
 // ToolHive-only, zero-API-key operator still gets a usable default.
 func preferredDefaultProvider(reg *providerRegistry) string {
@@ -1404,13 +1534,17 @@ func preferredDefaultProvider(reg *providerRegistry) string {
 			return id
 		}
 	}
-	if entry, ok := reg.Lookup(providerOpenAICodex); ok && !entry.intentDriven {
-		return providerOpenAICodex
+	// Subscription tier. A signed-out or plan-usage-disabled chatgpt entry stays
+	// registered but is never picked automatically.
+	for _, id := range []string{providerOpenAICodex, providerChatGPT} {
+		if entry, ok := reg.Lookup(id); ok && !entry.intentDriven && !entry.excludeFromAutoDefault {
+			return id
+		}
 	}
 	var firstIntentDriven string
 	for _, id := range reg.Available() { // sorted
 		if id == providerOpenAI || id == providerAnthropic || id == providerOpenCode ||
-			id == providerOpenRouter || id == providerOpenAICodex {
+			id == providerOpenRouter || id == providerOpenAICodex || id == providerChatGPT {
 			continue
 		}
 		entry, ok := reg.Lookup(id)
@@ -1928,9 +2062,9 @@ func isToolhiveProvider(pid string) bool {
 }
 
 // openAICodexStatusHints keeps manual-token remediation distinct from the
-// ToolHive gateway. Codex is the only non-intent-driven provider whose live
-// inventory is also the account entitlement boundary, so its listing outcome
-// is operator-actionable and is projected through provider_status.
+// ToolHive gateway. Codex live inventory is also the account entitlement
+// boundary (entitledInventory), so its listing outcome is operator-actionable
+// and is projected through provider_status.
 var openAICodexStatusHints = map[string]string{
 	statusUnreachable:  "check connectivity to chatgpt.com and retry",
 	statusUnauthorized: "replace the manual token in auth.yaml and restart mecatl",
@@ -1953,19 +2087,19 @@ var customProviderStatusHints = map[string]string{
 	statusEmpty:        "this provider's model-listing endpoint returned no models; set an exact models.context_windows override if listing is not expected to work",
 }
 
-// statusHintFor returns provider-specific remediation for ToolHive, Codex, and
-// operator-defined custom providers (entry.defaultModel != "" — see
+// statusHintFor returns provider-specific remediation for ToolHive, entries with
+// their own statusHints (openai-codex, chatgpt), and operator-defined custom
+// providers (entry.defaultModel != "" — see
 // providerEntry.defaultModel). It consumes the whole entry so ToolHive routing
 // mode is structural data, not something callers infer from the resulting
 // prose. Ordinary built-in provider outages (for example OpenRouter) get "".
 // Keep each vendor's copy in its own table so gateway and manual-token
 // remedies cannot cross-contaminate.
 //
-// Case order matters: the ToolHive/Codex identity cases MUST stay ahead of the
+// Case order matters: the ToolHive and statusHints cases MUST stay ahead of the
 // entry.defaultModel != "" case. That is safe today only because no ToolHive
-// or Codex construction path (newToolhiveEntry* / the Codex entry builder)
-// ever sets providerEntry.defaultModel — it is populated solely by
-// newNativeProviderEntry/newCustomProviderEntry. If a future change ever set
+// or subscription construction path ever sets providerEntry.defaultModel — it is
+// populated solely by newNativeProviderEntry/newCustomProviderEntry. If a future change ever set
 // defaultModel on a built-in entry, it would silently fall through to the
 // generic custom-provider hint instead of its vendor-specific one.
 func statusHintFor(entry providerEntry, state string) string {
@@ -1975,8 +2109,8 @@ func statusHintFor(entry providerEntry, state string) string {
 			return toolhiveDirectStatusHints[state]
 		}
 		return toolhiveStatusHints[state]
-	case entry.id == providerOpenAICodex:
-		return openAICodexStatusHints[state]
+	case entry.statusHints != nil:
+		return entry.statusHints[state]
 	case entry.defaultModel != "":
 		return customProviderStatusHints[state]
 	default:
