@@ -613,8 +613,8 @@ func TestRunNilToolExecutorSettlesUnavailableAndContinues(t *testing.T) {
 	if len(results) != 3 {
 		t.Fatalf("turn 2 tool results = %+v", results)
 	}
-	for i, id := range []string{"call-a", "call-b", "call-c"} {
-		if r := results[i]; r.ProviderCallID != id || r.Outcome != modelrequestformat.ToolOutcomeNotInvoked ||
+	for i := range 3 {
+		if r := results[i]; r.Outcome != modelrequestformat.ToolOutcomeNotInvoked ||
 			!strings.Contains(partsText(r.Parts), "Requested tool was unavailable") {
 			t.Fatalf("turn 2 result %d = %+v", i, r)
 		}

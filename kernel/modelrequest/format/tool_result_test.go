@@ -33,8 +33,7 @@ func TestToolResultPartsMustBeNonEmpty(t *testing.T) {
 					t.Fatalf("ToolResult.Validate() = %v, want valid=%v", err, tc.valid)
 				}
 				req := request()
-				req.Conversation = []format.ConversationItem{callResponse("id"), {ToolResult: &result}}
-				result.ProviderCallID = "id"
+				req.Conversation = []format.ConversationItem{callResponse(1), {ToolResult: &result}}
 				if err := req.Validate(); (err == nil) != tc.valid {
 					t.Fatalf("RequestV1.Validate() = %v, want valid=%v", err, tc.valid)
 				}

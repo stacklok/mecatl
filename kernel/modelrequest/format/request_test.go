@@ -18,16 +18,16 @@ func limits() codec.Limits {
 
 func request() format.RequestV1 { return format.RequestV1{APIFlavor: "a", Model: "m"} }
 
-func callResponse(ids ...string) format.ConversationItem {
+func callResponse(n int) format.ConversationItem {
 	a := &format.AssistantMessage{}
-	for _, id := range ids {
-		a.Items = append(a.Items, format.AssistantItem{Call: &format.ToolCall{Name: "tool", ProviderCallID: id, Arguments: []byte{0xff, '{', 'x'}}})
+	for range n {
+		a.Items = append(a.Items, format.AssistantItem{Call: &format.ToolCall{Name: "tool", Arguments: []byte{0xff, '{', 'x'}}})
 	}
 	return format.ConversationItem{Assistant: a}
 }
 
-func result(id string) format.ConversationItem {
-	return format.ConversationItem{ToolResult: &format.ToolResult{ProviderCallID: id, Outcome: format.ToolOutcomeReturnedSuccess, Parts: []sessionformat.ContentPart{{Text: new("out")}}}}
+func result() format.ConversationItem {
+	return format.ConversationItem{ToolResult: &format.ToolResult{Outcome: format.ToolOutcomeReturnedSuccess, Parts: []sessionformat.ContentPart{{Text: new("out")}}}}
 }
 
 func TestRequestCanonical(t *testing.T) {
@@ -79,7 +79,7 @@ func TestRequestNestedEmptyCollections(t *testing.T) {
 	v := request()
 	v.RootInstructions = []format.ContentBlock{{}}
 	v.UserInstructions = []format.ContentBlock{{}}
-	v.Conversation = []format.ConversationItem{{User: &format.UserMessage{}}, {Assistant: &format.AssistantMessage{}}, callResponse("id"), result("id")}
+	v.Conversation = []format.ConversationItem{{User: &format.UserMessage{}}, {Assistant: &format.AssistantMessage{}}, callResponse(1), result()}
 	v.Conversation[2].Assistant.Items[0].Call.Arguments = nil
 	empty := v.Clone()
 	empty.RootInstructions[0].Parts = []sessionformat.ContentPart{}
@@ -101,17 +101,21 @@ func TestRequestNestedEmptyCollections(t *testing.T) {
 	}
 }
 
-func TestRequestProviderIDsAndOpaqueArguments(t *testing.T) {
+func TestRequestPositionalPairingAndOpaqueArguments(t *testing.T) {
 	v := request()
 	v.Conversation = []format.ConversationItem{
-		callResponse("", "same", "", "next"),
-		result(""),
-		result("same"),
-		result(""),
-		result("next"),
-		callResponse("same", ""),
-		result("same"),
-		result(""),
+		callResponse(4),
+		result(),
+		result(),
+		result(),
+		result(),
+		callResponse(2),
+		result(),
+		result(),
+		{User: &format.UserMessage{}},
+		callResponse(0),
+		callResponse(1),
+		result(),
 	}
 	calls := v.Conversation[0].Assistant.Items
 	v.Conversation[0].Assistant.Items = []format.AssistantItem{calls[0], {Output: &format.ContentBlock{}}, calls[1], {Refusal: &format.ContentBlock{}}, calls[2], calls[3]}
@@ -119,13 +123,13 @@ func TestRequestProviderIDsAndOpaqueArguments(t *testing.T) {
 		v.Conversation[1].ToolResult.Outcome = outcome
 		wire, err := codec.Encode(v, limits())
 		if err != nil || v.Validate() != nil {
-			t.Fatalf("valid IDs/outcome: %v", err)
+			t.Fatalf("valid pairing/outcome: %v", err)
 		}
 		decoded, err := codec.Decode[format.RequestV1](wire, limits())
 		if err != nil || !decoded.Equal(v) {
 			t.Fatalf("roundtrip: %v", err)
 		}
-		if got := decoded.Conversation[0].Assistant.Items[0].Call; got.ProviderCallID != "" || got.Name != "tool" || !bytes.Equal(got.Arguments, []byte{0xff, '{', 'x'}) {
+		if got := decoded.Conversation[0].Assistant.Items[0].Call; got.Name != "tool" || !bytes.Equal(got.Arguments, []byte{0xff, '{', 'x'}) {
 			t.Fatal("rewrote opaque call")
 		}
 	}
@@ -143,7 +147,7 @@ func TestRequestMalformed(t *testing.T) {
 			v.Conversation = []format.ConversationItem{{User: &format.UserMessage{}, Assistant: &format.AssistantMessage{}}}
 		},
 		"three messages": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{{User: &format.UserMessage{}, Assistant: &format.AssistantMessage{}, ToolResult: result("a").ToolResult}}
+			v.Conversation = []format.ConversationItem{{User: &format.UserMessage{}, Assistant: &format.AssistantMessage{}, ToolResult: result().ToolResult}}
 		},
 		"empty assistant union": func(v *format.RequestV1) {
 			v.Conversation = []format.ConversationItem{{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{{}}}}}
@@ -151,34 +155,38 @@ func TestRequestMalformed(t *testing.T) {
 		"two assistant branches": func(v *format.RequestV1) {
 			v.Conversation = []format.ConversationItem{{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{{Output: &format.ContentBlock{}, Refusal: &format.ContentBlock{}}}}}}
 		},
-		"invalid UTF-8 call ID": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse(string([]byte{0xff})), result(string([]byte{0xff}))}
+		"invalid UTF-8 call name": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(1), result()}
+			v.Conversation[0].Assistant.Items[0].Call.Name = string([]byte{0xff})
 		},
-		"invalid UTF-8 result ID": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse(""), result(string([]byte{0xff}))}
+		"orphan result":  func(v *format.RequestV1) { v.Conversation = []format.ConversationItem{result()} },
+		"missing result": func(v *format.RequestV1) { v.Conversation = []format.ConversationItem{callResponse(1)} },
+		"too few results": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(3), result(), result()}
 		},
-		"mismatched empty/nonempty result ID": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse(""), result("x")}
+		"too few results before user": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(2), result(), {User: &format.UserMessage{}}}
 		},
-		"mismatched nonempty/empty result ID": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse("x"), result("")}
+		"too few results before assistant": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(2), result(), callResponse(0)}
 		},
-		"duplicate provider ID": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse("x", "x"), result("x"), result("x")}
+		"too many results": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(2), result(), result(), result()}
 		},
-		"orphan result":  func(v *format.RequestV1) { v.Conversation = []format.ConversationItem{result("x")} },
-		"missing result": func(v *format.RequestV1) { v.Conversation = []format.ConversationItem{callResponse("x")} },
+		"result after callless assistant": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(0), result()}
+		},
+		"result after user": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(1), result(), {User: &format.UserMessage{}}, result()}
+		},
 		"interrupted results": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse("x"), {User: &format.UserMessage{}}, result("x")}
+			v.Conversation = []format.ConversationItem{callResponse(1), {User: &format.UserMessage{}}, result()}
 		},
-		"duplicate result": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse("x"), result("x"), result("x")}
-		},
-		"reordered results": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse("x", "y"), result("y"), result("x")}
+		"assistant interrupts results": func(v *format.RequestV1) {
+			v.Conversation = []format.ConversationItem{callResponse(1), callResponse(1), result(), result()}
 		},
 		"unknown outcome": func(v *format.RequestV1) {
-			v.Conversation = []format.ConversationItem{callResponse("x"), result("x")}
+			v.Conversation = []format.ConversationItem{callResponse(1), result()}
 			v.Conversation[1].ToolResult.Outcome = "other"
 		},
 		"duplicate tools": func(v *format.RequestV1) {
@@ -210,7 +218,7 @@ func TestRequestSettingsAndClone(t *testing.T) {
 	v := request()
 	v.Settings = sessionformat.ModelSettings{ReasoningEffort: new(" exact target-native "), MaxOutputTokens: new(int64(9223372036854775807))}
 	v.Tools = []sessionformat.ToolDefinition{{Name: "t", Description: "d", ArgumentSchema: []byte(`{"type":"object"}`)}}
-	v.Conversation = []format.ConversationItem{callResponse("x"), result("x")}
+	v.Conversation = []format.ConversationItem{callResponse(1), result()}
 	clone := v.Clone()
 	wire, err := codec.Encode(v, limits())
 	if err != nil {

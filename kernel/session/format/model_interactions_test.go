@@ -251,20 +251,16 @@ func TestModelInteractionIdentityWireComponents(t *testing.T) {
 	}
 }
 
-func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
+func TestModelResponseRepeatedCallsRoundTrip(t *testing.T) {
+	call := &format.RequestedCall{Name: "tool", Arguments: []byte("{}")}
 	valid := format.ModelResponse{
 		RunID:     1,
 		RequestID: 1,
 		Terminal:  format.ResponseTerminalNormal,
-		Items: []format.ResponseItem{
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "id-a"}},
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "id-b"}},
-		},
+		Items:     []format.ResponseItem{{Call: call}, {Call: call}, {Call: &format.RequestedCall{Name: "other"}}},
 	}
 	if err := valid.Validate(); err != nil {
-		t.Fatalf("valid multiple empty + distinct nonempty: %v", err)
+		t.Fatalf("identical requested calls are distinct occurrences: %v", err)
 	}
 	wire, err := codec.Encode(valid, limits())
 	if err != nil {
@@ -274,42 +270,12 @@ func TestModelResponseProviderCallIDUniqueness(t *testing.T) {
 	if err != nil || !got.Equal(valid) {
 		t.Fatalf("roundtrip valid: %v", err)
 	}
-
-	dup := format.ModelResponse{
-		RunID:     1,
-		RequestID: 1,
-		Terminal:  format.ResponseTerminalNormal,
-		Items: []format.ResponseItem{
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "dup"}},
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: ""}},
-			{Call: &format.RequestedCall{Name: "tool", ProviderCallID: "dup"}},
-		},
-	}
-	if err := dup.Validate(); err == nil {
-		t.Fatal("Validate accepted duplicate nonempty provider call ID")
-	}
-	if wire, err := codec.Encode(dup, limits()); !errors.Is(err, codec.ErrInvalidData) || wire != nil {
-		t.Fatalf("encode duplicate: %v", err)
-	}
-	dupWire := dup.AppendCBOR(nil)
-	if decoded, err := codec.Decode[format.ModelResponse](dupWire, limits()); !errors.Is(err, codec.ErrInvalidData) || !reflect.DeepEqual(decoded, format.ModelResponse{}) {
-		t.Fatalf("decode duplicate: %v", err)
-	}
-	receiver := valid.Clone()
-	before := receiver.Clone()
-	reader, err := codec.NewReader(dupWire, limits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := receiver.ReadCBOR(&reader, 0, math.MaxInt); !errors.Is(err, codec.ErrInvalidData) || !receiver.Equal(before) {
-		t.Fatalf("ReadCBOR duplicate changed receiver: %v", err)
-	}
 }
 
 func ptr[T any](v T) *T { return &v }
 
 func TestRequestedCallNameRequired(t *testing.T) {
-	empty := format.RequestedCall{ProviderCallID: "id", Arguments: []byte("{")}
+	empty := format.RequestedCall{Arguments: []byte("{")}
 	if err := empty.Validate(); err == nil {
 		t.Fatal("Validate accepted empty name")
 	}
@@ -326,7 +292,7 @@ func TestRequestedCallNameRequired(t *testing.T) {
 		{Name: "tool", Arguments: []byte("not JSON \xff")},
 	} {
 		if err := call.Validate(); err != nil {
-			t.Fatalf("empty provider ID or opaque arguments rejected: %v", err)
+			t.Fatalf("empty or opaque arguments rejected: %v", err)
 		}
 	}
 }

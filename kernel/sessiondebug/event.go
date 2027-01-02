@@ -151,9 +151,6 @@ func (r Renderer) modelProgress(m *sessionruntime.ModelProgressEvent) string {
 		d := p.CallDelta
 		w.Write(" call-delta")
 		w.Count("item", d.ItemIndex)
-		if d.ProviderCallID != "" {
-			w.Label("provider-call-id", d.ProviderCallID)
-		}
 		if d.Name != "" {
 			w.Label("name", d.Name)
 		}

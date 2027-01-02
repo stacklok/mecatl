@@ -430,7 +430,7 @@ func TestCompositionPrivateReplayModelToolModel(t *testing.T) {
 					outputText.WriteString(cd.Text)
 				}
 			}
-			if cd := p.CallDelta; cd != nil && cd.ProviderCallID == lookupCallID && cd.ItemIndex == 4 {
+			if cd := p.CallDelta; cd != nil && cd.Name == lookupToolName && cd.ItemIndex == 4 {
 				sawCallID = true
 			}
 			sawUsage = sawUsage || p.UsageSnapshot != nil

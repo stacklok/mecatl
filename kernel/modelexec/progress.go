@@ -65,8 +65,8 @@ func (p Progress) Clone() Progress {
 
 // Summary returns one line of bounded diagnostic text naming p's branch and its
 // metadata only: item/part indices, response content kind, byte counts, quoted
-// provider call ID and tool name (each cut to 64 bytes), a usage report summary
-// (see session.SummarizeUsageReport), or a status's structured fields (phase,
+// tool name (cut to 64 bytes), a usage report summary (see
+// session.SummarizeUsageReport), or a status's structured fields (phase,
 // attempt, max, class, HTTP status, transport kind and next-attempt time). It
 // never includes ContentDelta.Text, RequestedCallDelta.Arguments, or
 // InvocationStatus.Summary (Invoker-supplied display text, so not trusted as
@@ -99,9 +99,6 @@ func (p Progress) Summary() string {
 		d := p.CallDelta
 		w.Write("call-delta")
 		w.Count("item", d.ItemIndex)
-		if d.ProviderCallID != "" {
-			w.Label("provider-call-id", d.ProviderCallID)
-		}
 		if d.Name != "" {
 			w.Label("name", d.Name)
 		}
@@ -165,9 +162,6 @@ type RequestedCallDelta struct {
 	// ItemIndex is a non-negative provisional display coordinate of the call
 	// item. It need not match the committed ModelResponse.Items index.
 	ItemIndex int
-	// ProviderCallID sets or updates the provider's call identifier when
-	// non-empty (valid UTF-8). Empty leaves any earlier value unchanged.
-	ProviderCallID string
 	// Name sets or updates the tool name when non-empty (valid UTF-8). Empty
 	// leaves any earlier value unchanged.
 	Name string
@@ -249,12 +243,12 @@ func validContentDelta(d ContentDelta, limits codec.Limits) bool {
 
 // validCallDelta validates one RequestedCallDelta against per-update bounds.
 func validCallDelta(d RequestedCallDelta, limits codec.Limits) bool {
-	if d.ItemIndex < 0 || len(d.ProviderCallID) > limits.MaxStringBytes || len(d.Name) > limits.MaxStringBytes || len(d.Arguments) > limits.MaxByteStringBytes {
+	if d.ItemIndex < 0 || len(d.Name) > limits.MaxStringBytes || len(d.Arguments) > limits.MaxByteStringBytes {
 		return false
 	}
 	// Overflow-safe aggregate bound: each subtraction stays non-negative.
-	if len(d.ProviderCallID) > limits.MaxBytes || len(d.Name) > limits.MaxBytes-len(d.ProviderCallID) || len(d.Arguments) > limits.MaxBytes-len(d.ProviderCallID)-len(d.Name) {
+	if len(d.Name) > limits.MaxBytes || len(d.Arguments) > limits.MaxBytes-len(d.Name) {
 		return false
 	}
-	return utf8.ValidString(d.ProviderCallID) && utf8.ValidString(d.Name)
+	return utf8.ValidString(d.Name)
 }

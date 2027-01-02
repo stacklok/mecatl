@@ -820,8 +820,8 @@ func TestCommitRetryRunEveryStage(t *testing.T) {
 			}
 			if n == 1 {
 				return modelexec.Outcome{Response: callsResponse(
-					requested("c1", "read1", `{}`),
-					requested("c2", "read2", `{}`),
+					requested("read1", `{}`),
+					requested("read2", `{}`),
 				)}, nil
 			}
 			return modelexec.Outcome{Response: textResponse("done")}, nil
@@ -1384,9 +1384,9 @@ func TestCommitRetryRunCancelDuringBackoff(t *testing.T) {
 				return textOutcome(session.ToolReturnSuccess, "ok"), nil
 			}
 			inv, _ := turns(callsResponse(
-				requested("c1", "read1", `{}`),
-				requested("c2", "read2", `{}`),
-				requested("c3", "write3", `{}`),
+				requested("read1", `{}`),
+				requested("read2", `{}`),
+				requested("write3", `{}`),
 			), textResponse("never"))
 			p := newPrepared(t, inv, func(c *sessionruntime.Config) {
 				c.CommitRetry = policy

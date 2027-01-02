@@ -577,16 +577,16 @@ func TestSubscriptionStatusCoalescingAndCausalOrder(t *testing.T) {
 	t.Run("call delta removes superseded unread status in both orders", func(t *testing.T) {
 		r, sub := ownershipLost(4)
 		run := &Run{rt: r}
-		publish(r, run, call(1, "id1", "read", `{"a":`))
+		publish(r, run, call(1, "read", `{"a":`))
 		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall"))
-		publish(r, run, call(1, "", "", `1}`))
+		publish(r, run, call(1, "", `1}`))
 		got := drain(t, sub)
 		if len(got) != 1 || got[0].CallDelta == nil || string(got[0].CallDelta.Arguments) != `{"a":1}` {
 			t.Fatalf("drained = %+v, want merged CallDelta", got)
 		}
 
 		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingRetry, 1, "retry"))
-		publish(r, run, call(2, "id2", "write", `{}`))
+		publish(r, run, call(2, "write", `{}`))
 		publish(r, run, statusUpdate(modelexec.InvocationStatusWaitingUpstream, 0, "stall2"))
 		got = drain(t, sub)
 		if len(got) != 2 || got[0].CallDelta == nil || got[0].CallDelta.Name != "write" ||

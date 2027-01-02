@@ -5674,15 +5674,11 @@ func (h dtogen) read55(r *dtogenCodec.Reader, d, cap int) (v *RequestedCall, err
 // Helpers 56: RequestedCall.
 func (h dtogen) clone56(v RequestedCall) RequestedCall {
 	out := v
-	out.ProviderCallID = h.clone5(v.ProviderCallID)
 	out.Name = h.clone5(v.Name)
 	out.Arguments = h.clone57(v.Arguments)
 	return out
 }
 func (h dtogen) equal56(v, w RequestedCall) bool {
-	if !h.equal5(v.ProviderCallID, w.ProviderCallID) {
-		return false
-	}
 	if !h.equal5(v.Name, w.Name) {
 		return false
 	}
@@ -5697,7 +5693,7 @@ func (h dtogen) check56(v RequestedCall, b *dtogenCodec.Budget, d, cap int) (err
 			err = dtogenCodec.ErrInvalidData
 		}
 	}()
-	count := 3
+	count := 2
 	if err := b.CheckMap(count, d, cap); err != nil {
 		return err
 	}
@@ -5706,12 +5702,6 @@ func (h dtogen) check56(v RequestedCall, b *dtogenCodec.Budget, d, cap int) (err
 	}
 	if err := h.check57(v.Arguments, b, d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Arguments: %w", err)
-	}
-	if err := b.CheckString("i", d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("ProviderCallID: %w", err)
-	}
-	if err := h.check5(v.ProviderCallID, b, d+1, int(^uint(0)>>1)); err != nil {
-		return dtogenFmt.Errorf("ProviderCallID: %w", err)
 	}
 	if err := b.CheckString("n", d+1, int(^uint(0)>>1)); err != nil {
 		return dtogenFmt.Errorf("Name: %w", err)
@@ -5722,12 +5712,10 @@ func (h dtogen) check56(v RequestedCall, b *dtogenCodec.Budget, d, cap int) (err
 	return nil
 }
 func (h dtogen) append56(out []byte, v RequestedCall) []byte {
-	count := 3
+	count := 2
 	out = dtogenCBOR.AppendMapHeader(out, uint64(count))
 	out = dtogenCBOR.AppendText(out, "a")
 	out = h.append57(out, v.Arguments)
-	out = dtogenCBOR.AppendText(out, "i")
-	out = h.append5(out, v.ProviderCallID)
 	out = dtogenCBOR.AppendText(out, "n")
 	out = h.append5(out, v.Name)
 	return out
@@ -5743,7 +5731,7 @@ func (h dtogen) read56(r *dtogenCodec.Reader, d, cap int) (v RequestedCall, err 
 		return v, err
 	}
 	previous := ""
-	var seen [3]bool
+	var seen [2]bool
 	for i := 0; i < count; i++ {
 		key, err := r.String(d+1, int(^uint(0)>>1))
 		if err != nil {
@@ -5761,14 +5749,8 @@ func (h dtogen) read56(r *dtogenCodec.Reader, d, cap int) (v RequestedCall, err 
 			if err != nil {
 				return v, dtogenFmt.Errorf("Arguments: %w", err)
 			}
-		case "i":
-			seen[1] = true
-			v.ProviderCallID, err = h.read5(r, d+1, int(^uint(0)>>1))
-			if err != nil {
-				return v, dtogenFmt.Errorf("ProviderCallID: %w", err)
-			}
 		case "n":
-			seen[2] = true
+			seen[1] = true
 			v.Name, err = h.read5(r, d+1, int(^uint(0)>>1))
 			if err != nil {
 				return v, dtogenFmt.Errorf("Name: %w", err)
@@ -5781,9 +5763,6 @@ func (h dtogen) read56(r *dtogenCodec.Reader, d, cap int) (v RequestedCall, err 
 		return v, dtogenCodec.ErrInvalidData
 	}
 	if !seen[1] {
-		return v, dtogenCodec.ErrInvalidData
-	}
-	if !seen[2] {
 		return v, dtogenCodec.ErrInvalidData
 	}
 	return v, nil

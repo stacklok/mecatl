@@ -132,7 +132,7 @@ func summaryFixture(t testing.TB) summaryFixtureState {
 			return item
 		}
 		call := func(name string) session.ResponseItem {
-			return session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call-" + name, Name: name, Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}}
+			return session.ResponseItem{Call: &session.RequestedCall{Name: name, Arguments: []byte(`{"x":"` + sentCallArgs + `"}`)}}
 		}
 		mustBatch(t, b.AddModelResponse(second, session.ModelResponse{Terminal: session.ResponseTerminalNormal, ProviderStopReason: new("stop\nreason"),
 			Items: []session.ResponseItem{withPrivate(content(session.ResponseContentReasoning, sentReasoning)), content(session.ResponseContentOutput, sentModelText),

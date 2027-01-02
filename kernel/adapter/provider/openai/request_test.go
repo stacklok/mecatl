@@ -20,6 +20,14 @@ import (
 	"github.com/stacklok/mecatl/kernel/value"
 )
 
+// priorTurn is one committed model response, its tool dispositions (one per
+// requested call, in call order), and optional follow-up user input.
+type priorTurn struct {
+	response session.ModelResponse
+	outcomes []session.ToolDisposition
+	followUp []session.ContentPart
+}
+
 type requestFixtureConfig struct {
 	api              string
 	model            string
@@ -28,9 +36,7 @@ type requestFixtureConfig struct {
 	userInstructions []session.InstructionBlock
 	tools            []session.ToolDefinition
 	userParts        []session.ContentPart
-	priorResponse    *session.ModelResponse
-	priorOutcomes    []session.ToolDisposition
-	followUpUser     []session.ContentPart
+	turns            []priorTurn
 }
 
 func buildTestRequest(t *testing.T, cfg requestFixtureConfig) modelrequest.Request {
@@ -132,129 +138,190 @@ func buildTestRequest(t *testing.T, cfg requestFixtureConfig) modelrequest.Reque
 		t.Fatalf("AddEffectiveInput: %v", err)
 	}
 
-	if cfg.priorResponse == nil {
-		view, err := b.View()
+	// Select every retained item's private envelope so it reaches the request.
+	paramsV1 := modelrequestformat.ParametersV1{}
+	for _, turn := range cfg.turns {
+		for _, item := range turn.response.Items {
+			if item.Private == nil {
+				continue
+			}
+			sel := modelrequestformat.PrivateReplaySelector{
+				SourceRoute:     "test-route",
+				SourceAPIFlavor: api,
+				SourceModel:     model,
+				Adapter:         item.Private.Adapter,
+				Kind:            item.Private.Kind,
+				Version:         item.Private.Version,
+			}
+			if !slices.Contains(paramsV1.PrivateReplay, sel) {
+				paramsV1.PrivateReplay = append(paramsV1.PrivateReplay, sel)
+			}
+		}
+	}
+
+	cur := b
+	for i, turn := range cfg.turns {
+		view, err := cur.View()
 		if err != nil {
-			t.Fatalf("b.View: %v", err)
+			t.Fatalf("turn %d View: %v", i, err)
 		}
-		built, err := modelrequest.Construct(view, modelrequestformat.ParametersV1{}, limits)
+		built, err := modelrequest.Construct(view, paramsV1, limits)
 		if err != nil {
-			t.Fatalf("modelrequest.Construct: %v", err)
+			t.Fatalf("turn %d Construct: %v", i, err)
 		}
-		return built.Request()
-	}
-
-	// Commit turn 1 request, prior response, and tool dispositions, then construct turn 2 request.
-	view, err := b.View()
-	if err != nil {
-		t.Fatalf("b.View: %v", err)
-	}
-	turn1, err := modelrequest.Construct(view, modelrequestformat.ParametersV1{}, limits)
-	if err != nil {
-		t.Fatalf("Construct turn 1: %v", err)
-	}
-	req1ID, err := b.AddModelRequest(run, view, session.ModelRequest{Recipe: turn1.Recipe()})
-	if err != nil {
-		t.Fatalf("AddModelRequest: %v", err)
-	}
-	if _, err := s.SubmitCommit(ctx, b); err != nil {
-		t.Fatalf("SubmitCommit turn 1: %v", err)
-	}
-
-	b2, err := s.BeginCommit()
-	if err != nil {
-		t.Fatalf("BeginCommit response: %v", err)
-	}
-	defer b2.Discard()
-	if err := b2.AddModelResponse(req1ID, *cfg.priorResponse); err != nil {
-		t.Fatalf("AddModelResponse: %v", err)
-	}
-	if _, err := s.SubmitCommit(ctx, b2); err != nil {
-		t.Fatalf("SubmitCommit response: %v", err)
-	}
-
-	snap := s.Snapshot()
-	accepted, ok := snap.RecordAt(snap.RecordCount() - 1).ModelResponse()
-	if !ok {
-		t.Fatal("last record is not ModelResponse")
-	}
-
-	hasInvocations := false
-	for _, disp := range cfg.priorOutcomes {
-		if disp.Returned != nil || disp.Indeterminate != nil {
-			hasInvocations = true
-			break
+		reqID, err := cur.AddModelRequest(run, view, session.ModelRequest{Recipe: built.Recipe()})
+		if err != nil {
+			t.Fatalf("turn %d AddModelRequest: %v", i, err)
 		}
-	}
-	if hasInvocations {
+		if _, err := s.SubmitCommit(ctx, cur); err != nil {
+			t.Fatalf("turn %d SubmitCommit request: %v", i, err)
+		}
+
+		bResp, err := s.BeginCommit()
+		if err != nil {
+			t.Fatalf("turn %d BeginCommit response: %v", i, err)
+		}
+		defer bResp.Discard()
+		if err := bResp.AddModelResponse(reqID, turn.response); err != nil {
+			t.Fatalf("turn %d AddModelResponse: %v", i, err)
+		}
+		if _, err := s.SubmitCommit(ctx, bResp); err != nil {
+			t.Fatalf("turn %d SubmitCommit response: %v", i, err)
+		}
+
+		snap := s.Snapshot()
+		accepted, ok := snap.RecordAt(snap.RecordCount() - 1).ModelResponse()
+		if !ok {
+			t.Fatalf("turn %d: last record is not ModelResponse", i)
+		}
+
 		bInv, err := s.BeginCommit()
 		if err != nil {
-			t.Fatalf("BeginCommit invocations: %v", err)
+			t.Fatalf("turn %d BeginCommit invocations: %v", i, err)
 		}
 		defer bInv.Discard()
-		for i, disp := range cfg.priorOutcomes {
+		invoked := false
+		for j, disp := range turn.outcomes {
 			if disp.Returned != nil || disp.Indeterminate != nil {
-				callID := accepted.CallAt(i).ID()
-				if err := bInv.AddToolInvocation(callID, session.ToolInvocation{Name: accepted.CallAt(i).Name()}); err != nil {
-					t.Fatalf("AddToolInvocation(%d): %v", i, err)
+				invoked = true
+				callID := accepted.CallAt(j).ID()
+				if err := bInv.AddToolInvocation(callID, session.ToolInvocation{Name: accepted.CallAt(j).Name()}); err != nil {
+					t.Fatalf("turn %d AddToolInvocation(%d): %v", i, j, err)
 				}
 			}
 		}
-		if _, err := s.SubmitCommit(ctx, bInv); err != nil {
-			t.Fatalf("SubmitCommit invocations: %v", err)
+		if invoked {
+			if _, err := s.SubmitCommit(ctx, bInv); err != nil {
+				t.Fatalf("turn %d SubmitCommit invocations: %v", i, err)
+			}
+		} else {
+			bInv.Discard() // an open batch blocks the next BeginCommit
 		}
+
+		next, err := s.BeginCommit()
+		if err != nil {
+			t.Fatalf("turn %d BeginCommit dispositions: %v", i, err)
+		}
+		defer next.Discard()
+		for j, disp := range turn.outcomes {
+			if err := next.AddToolDisposition(accepted.CallAt(j).ID(), disp); err != nil {
+				t.Fatalf("turn %d AddToolDisposition(%d): %v", i, j, err)
+			}
+		}
+		if len(turn.followUp) > 0 {
+			if err := next.AddEffectiveInput(run, session.EffectiveInput{Inputs: []session.InputItem{{
+				Inline: &session.AttributedInput{
+					Actor:   "operator",
+					Purpose: session.PromptContext,
+					Parts:   turn.followUp,
+					Source:  session.ContentSource{Description: "follow-up user input"},
+				},
+			}}}); err != nil {
+				t.Fatalf("turn %d AddEffectiveInput follow-up: %v", i, err)
+			}
+		}
+		cur = next
 	}
 
-	b3, err := s.BeginCommit()
+	view, err := cur.View()
 	if err != nil {
-		t.Fatalf("BeginCommit dispositions: %v", err)
+		t.Fatalf("final View: %v", err)
 	}
-	defer b3.Discard()
-	for i, disp := range cfg.priorOutcomes {
-		callID := accepted.CallAt(i).ID()
-		if err := b3.AddToolDisposition(callID, disp); err != nil {
-			t.Fatalf("AddToolDisposition(%d): %v", i, err)
-		}
-	}
-	if len(cfg.followUpUser) > 0 {
-		if err := b3.AddEffectiveInput(run, session.EffectiveInput{Inputs: []session.InputItem{{
-			Inline: &session.AttributedInput{
-				Actor:   "operator",
-				Purpose: session.PromptContext,
-				Parts:   cfg.followUpUser,
-				Source:  session.ContentSource{Description: "follow-up user input"},
-			},
-		}}}); err != nil {
-			t.Fatalf("AddEffectiveInput follow-up: %v", err)
-		}
-	}
-	view3, err := b3.View()
+	built, err := modelrequest.Construct(view, paramsV1, limits)
 	if err != nil {
-		t.Fatalf("b3.View: %v", err)
+		t.Fatalf("final Construct: %v", err)
 	}
-	paramsV1 := modelrequestformat.ParametersV1{}
-	// Select every prior item's private envelope so it reaches the request.
-	for _, item := range cfg.priorResponse.Items {
-		if item.Private == nil {
-			continue
-		}
-		sel := modelrequestformat.PrivateReplaySelector{
-			SourceRoute:     "test-route",
-			SourceAPIFlavor: api,
-			SourceModel:     model,
-			Adapter:         item.Private.Adapter,
-			Kind:            item.Private.Kind,
-			Version:         item.Private.Version,
-		}
-		if !slices.Contains(paramsV1.PrivateReplay, sel) {
-			paramsV1.PrivateReplay = append(paramsV1.PrivateReplay, sel)
-		}
+	return built.Request()
+}
+
+// toolCall is a captured call: a non-empty id rides the function_call envelope
+// as ingress stamps it; an empty id yields a call without Private (the shape of
+// a call captured from another provider).
+func toolCall(id, name, args string) session.ResponseItem {
+	item := session.ResponseItem{Call: &session.RequestedCall{Name: name, Arguments: []byte(args)}}
+	if id != "" {
+		item.Private = functionCallPrivate(id)
 	}
-	built2, err := modelrequest.Construct(view3, paramsV1, limits)
+	return item
+}
+
+func functionCallPrivate(id string) *session.OpaqueProviderData {
+	return &session.OpaqueProviderData{Adapter: Adapter, Kind: PrivateKindFunctionCall, Version: PrivateVersion, Data: []byte(id)}
+}
+
+func toolCallWith(adapter, kind string, version int64, data []byte) session.ResponseItem {
+	return session.ResponseItem{
+		Call:    &session.RequestedCall{Name: "n", Arguments: []byte(`{}`)},
+		Private: &session.OpaqueProviderData{Adapter: adapter, Kind: kind, Version: version, Data: data},
+	}
+}
+
+func normalResponse(items ...session.ResponseItem) session.ModelResponse {
+	return session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: items}
+}
+
+func outputItem(s string) session.ResponseItem {
+	return session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: &s}}}}
+}
+
+func returnedOK(s string) session.ToolDisposition {
+	return session.ToolDisposition{Returned: &session.ToolReturned{
+		Status: session.ToolReturnSuccess,
+		Output: session.ToolOutput{
+			Capture: session.ToolCaptureComplete,
+			Parts:   []session.ToolOutputPart{{Content: &session.ContentPart{Text: &s}}},
+		},
+	}}
+}
+
+// wireCallIDs returns the function_call and function_call_output call_ids of
+// a built request, in input order.
+func wireCallIDs(t *testing.T, req modelrequest.Request) (calls, outputs []string) {
+	t.Helper()
+	params, fail := buildParams(req)
+	if fail != nil {
+		t.Fatalf("buildParams unexpected failure: %+v", fail)
+	}
+	raw, err := json.Marshal(params)
 	if err != nil {
-		t.Fatalf("Construct turn 2: %v", err)
+		t.Fatalf("Marshal: %v", err)
 	}
-	return built2.Request()
+	var body struct {
+		Input []map[string]any `json:"input"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	for _, it := range body.Input {
+		id, _ := it["call_id"].(string)
+		switch it["type"] {
+		case "function_call":
+			calls = append(calls, id)
+		case "function_call_output":
+			outputs = append(outputs, id)
+		}
+	}
+	return calls, outputs
 }
 
 func TestBuildParamsValidFullRequest(t *testing.T) {
@@ -290,25 +357,18 @@ func TestBuildParamsValidFullRequest(t *testing.T) {
 			},
 		},
 		userParts: []session.ContentPart{{Text: new("first prompt")}},
-		priorResponse: &session.ModelResponse{
-			Terminal: session.ResponseTerminalNormal,
-			Items: []session.ResponseItem{
-				{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("checking now")}}}},
-				{Call: &session.RequestedCall{ProviderCallID: "call_1", Name: "lookup_codeword", Arguments: []byte(`{ "topic" : "smoke" }`)}},
-				{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: []session.ContentPart{{Text: new("declined extra")}}}},
-				{Call: &session.RequestedCall{ProviderCallID: "call_2", Name: "ping", Arguments: []byte(`{}`)}},
+		turns: []priorTurn{{
+			response: normalResponse(
+				session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("checking now")}}}},
+				toolCall("call_1", "lookup_codeword", `{ "topic" : "smoke" }`),
+				session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: []session.ContentPart{{Text: new("declined extra")}}}},
+				toolCall("call_2", "ping", `{}`),
+			),
+			outcomes: []session.ToolDisposition{
+				returnedOK("codeword:KRNL-1234"),
+				{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedPolicyRejected}},
 			},
-		},
-		priorOutcomes: []session.ToolDisposition{
-			{Returned: &session.ToolReturned{
-				Status: session.ToolReturnSuccess,
-				Output: session.ToolOutput{
-					Capture: session.ToolCaptureComplete,
-					Parts:   []session.ToolOutputPart{{Content: &session.ContentPart{Text: new("codeword:KRNL-1234")}}},
-				},
-			}},
-			{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedPolicyRejected}},
-		},
+		}},
 	})
 
 	params, fail := buildParams(req)
@@ -553,19 +613,16 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 		},
 	}
 
-	private := &session.OpaqueProviderData{Adapter: "openai-responses", Kind: "item", Version: 1, Data: []byte("opaque")}
+	private := &session.OpaqueProviderData{Adapter: Adapter, Kind: "item", Version: 1, Data: []byte("opaque")}
 	replayed := func(item session.ResponseItem, outcomes ...session.ToolDisposition) func(t *testing.T) modelrequest.Request {
 		return func(t *testing.T) modelrequest.Request {
 			return buildTestRequest(t, requestFixtureConfig{
-				priorResponse: &session.ModelResponse{
-					Terminal: session.ResponseTerminalNormal,
-					Items:    []session.ResponseItem{item},
-				},
-				priorOutcomes: outcomes,
+				turns: []priorTurn{{response: normalResponse(item), outcomes: outcomes}},
 			})
 		}
 	}
 	text := []session.ContentPart{{Text: new("x")}}
+	notInvoked := session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable}}
 
 	cases := []struct {
 		name        string
@@ -585,10 +642,10 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 		{
 			name: "private_on_assistant_call",
 			req: replayed(
-				session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call_p", Name: "tool", Arguments: []byte(`{}`)}, Private: private},
+				session.ResponseItem{Call: &session.RequestedCall{Name: "tool", Arguments: []byte(`{}`)}, Private: private},
 				session.ToolDisposition{NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable}},
 			),
-			explanation: "private replay",
+			explanation: "private data",
 		},
 		{
 			// modelrequest projects reasoning only with matched Private.
@@ -643,15 +700,12 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 			name: "media_in_assistant_output",
 			req: func(t *testing.T) modelrequest.Request {
 				return buildTestRequest(t, requestFixtureConfig{
-					priorResponse: &session.ModelResponse{
-						Terminal: session.ResponseTerminalNormal,
-						Items: []session.ResponseItem{{
-							Content: &session.ResponseContent{
-								Kind:  session.ResponseContentOutput,
-								Parts: []session.ContentPart{inlineImage},
-							},
-						}},
-					},
+					turns: []priorTurn{{response: normalResponse(session.ResponseItem{
+						Content: &session.ResponseContent{
+							Kind:  session.ResponseContentOutput,
+							Parts: []session.ContentPart{inlineImage},
+						},
+					})}},
 				})
 			},
 		},
@@ -659,7 +713,7 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 			name: "media_in_assistant_refusal",
 			req: func(t *testing.T) modelrequest.Request {
 				return buildTestRequest(t, requestFixtureConfig{
-					priorResponse: &session.ModelResponse{
+					turns: []priorTurn{{response: session.ModelResponse{
 						Terminal: session.ResponseTerminalRefusal,
 						Items: []session.ResponseItem{{
 							Content: &session.ResponseContent{
@@ -667,7 +721,7 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 								Parts: []session.ContentPart{inlineImage},
 							},
 						}},
-					},
+					}}},
 				})
 			},
 		},
@@ -675,20 +729,17 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 			name: "media_in_tool_result",
 			req: func(t *testing.T) modelrequest.Request {
 				return buildTestRequest(t, requestFixtureConfig{
-					priorResponse: &session.ModelResponse{
-						Terminal: session.ResponseTerminalNormal,
-						Items: []session.ResponseItem{{
-							Call: &session.RequestedCall{ProviderCallID: "call_img", Name: "screenshot", Arguments: []byte(`{}`)},
-						}},
-					},
-					priorOutcomes: []session.ToolDisposition{{
-						Returned: &session.ToolReturned{
-							Status: session.ToolReturnSuccess,
-							Output: session.ToolOutput{
-								Capture: session.ToolCaptureComplete,
-								Parts:   []session.ToolOutputPart{{Content: &inlineImage}},
+					turns: []priorTurn{{
+						response: normalResponse(toolCall("call_img", "screenshot", `{}`)),
+						outcomes: []session.ToolDisposition{{
+							Returned: &session.ToolReturned{
+								Status: session.ToolReturnSuccess,
+								Output: session.ToolOutput{
+									Capture: session.ToolCaptureComplete,
+									Parts:   []session.ToolOutputPart{{Content: &inlineImage}},
+								},
 							},
-						},
+						}},
 					}},
 				})
 			},
@@ -726,20 +777,39 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 			},
 		},
 		{
-			name: "empty_provider_call_id_on_replay",
-			req: func(t *testing.T) modelrequest.Request {
-				return buildTestRequest(t, requestFixtureConfig{
-					priorResponse: &session.ModelResponse{
-						Terminal: session.ResponseTerminalNormal,
-						Items: []session.ResponseItem{{
-							Call: &session.RequestedCall{ProviderCallID: "", Name: "tool", Arguments: []byte(`{}`)},
-						}},
-					},
-					priorOutcomes: []session.ToolDisposition{{
-						NotInvoked: &session.ToolNotInvoked{Reason: session.ToolNotInvokedUnavailable},
-					}},
-				})
-			},
+			name:        "private_on_call_foreign_adapter",
+			req:         replayed(toolCallWith("anthropic-messages", PrivateKindFunctionCall, PrivateVersion, []byte("call_1")), notInvoked),
+			explanation: "private data",
+		},
+		{
+			name:        "private_on_call_wrong_kind",
+			req:         replayed(toolCallWith(Adapter, "tool_use", PrivateVersion, []byte("call_1")), notInvoked),
+			explanation: "private data",
+		},
+		{
+			name:        "private_on_call_wrong_version",
+			req:         replayed(toolCallWith(Adapter, PrivateKindFunctionCall, PrivateVersion+1, []byte("call_1")), notInvoked),
+			explanation: "private data",
+		},
+		{
+			name:        "call_id_empty",
+			req:         replayed(toolCallWith(Adapter, PrivateKindFunctionCall, PrivateVersion, nil), notInvoked),
+			explanation: "invalid",
+		},
+		{
+			name:        "call_id_invalid_utf8",
+			req:         replayed(toolCallWith(Adapter, PrivateKindFunctionCall, PrivateVersion, []byte{0xff, 0xfe}), notInvoked),
+			explanation: "invalid",
+		},
+		{
+			name:        "function_call_private_on_output",
+			req:         replayed(session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: text}, Private: functionCallPrivate("call_1")}),
+			explanation: "private replay",
+		},
+		{
+			name:        "function_call_private_on_refusal",
+			req:         replayed(session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: text}, Private: functionCallPrivate("call_1")}),
+			explanation: "private replay",
 		},
 	}
 
@@ -752,6 +822,86 @@ func TestBuildParamsLocalRejections(t *testing.T) {
 				t.Errorf("Explanation = %q, want substring %q", *fail.Explanation, tc.explanation)
 			}
 		})
+	}
+}
+
+func TestBuildParamsReplayCallIDs(t *testing.T) {
+	cases := []struct {
+		name  string
+		turns []priorTurn
+		want  []string // function_call ids == function_call_output ids, in order
+	}{
+		{
+			name: "wire_ids_replay_exactly_across_turns",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("call_A", "a", `{}`), toolCall("call_B", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")}},
+				{response: normalResponse(toolCall("call_C", "c", `{}`)), outcomes: []session.ToolDisposition{returnedOK("3")}},
+			},
+			want: []string{"call_A", "call_B", "call_C"},
+		},
+		{
+			// Conversation: user0, assistant1, result2, result3.
+			name: "missing_private_synthesizes_from_logical_index",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("", "a", `{}`), toolCall("", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")}},
+			},
+			want: []string{"call_mctl_1_0", "call_mctl_1_1"},
+		},
+		{
+			// Conversation: user0, assistant1 (text), assistant2 (call), result3.
+			name: "synthesized_index_is_logical_conversation_index",
+			turns: []priorTurn{
+				{response: normalResponse(outputItem("first"))},
+				{response: normalResponse(toolCall("", "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+			},
+			want: []string{"call_mctl_2_0"},
+		},
+		{
+			name: "mixed_wire_and_synthesized_in_one_turn",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("", "a", `{}`), toolCall("call_wire", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")}},
+			},
+			want: []string{"call_mctl_1_0", "call_wire"},
+		},
+		{
+			// Conversation: user0, assistant1 (wire ID == the ID turn two would
+			// synthesize), result2, assistant3 (no Private).
+			name: "synthesized_collision_gets_suffix",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("call_mctl_3_0", "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+				{response: normalResponse(toolCall("", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("2")}},
+			},
+			want: []string{"call_mctl_3_0", "call_mctl_3_0_1"},
+		},
+		{
+			// A reused wire ID would be a duplicate call_id, so the later call is synthesized.
+			name: "cross_turn_wire_reuse_falls_back_to_synthesis",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("call_same", "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+				{response: normalResponse(toolCall("call_same", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("2")}},
+			},
+			want: []string{"call_same", "call_mctl_3_0"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, outputs := wireCallIDs(t, buildTestRequest(t, requestFixtureConfig{turns: tc.turns}))
+			if !slices.Equal(calls, tc.want) || !slices.Equal(outputs, tc.want) {
+				t.Errorf("function_call ids = %v, function_call_output ids = %v; want both %v", calls, outputs, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildParamsDuplicateWireIDInOneTurnFails(t *testing.T) {
+	req := buildTestRequest(t, requestFixtureConfig{turns: []priorTurn{{
+		response: normalResponse(toolCall("call_1", "a", `{}`), toolCall("call_1", "b", `{}`)),
+		outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")},
+	}}})
+	_, fail := buildParams(req)
+	assertLocalFailure(t, fail)
+	if !strings.Contains(*fail.Explanation, "call ID") {
+		t.Errorf("Explanation = %q, want call ID rejection", *fail.Explanation)
 	}
 }
 

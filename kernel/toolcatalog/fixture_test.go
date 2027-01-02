@@ -215,7 +215,7 @@ func (f *gateFixture) respond(t *testing.T, calls ...[2]string) []session.Reques
 	t.Helper()
 	items := make([]session.ResponseItem, len(calls))
 	for i, c := range calls {
-		items[i] = session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call-" + c[0] + "-" + string(rune('a'+i)), Name: c[0], Arguments: []byte(c[1])}}
+		items[i] = session.ResponseItem{Call: &session.RequestedCall{Name: c[0], Arguments: []byte(c[1])}}
 	}
 	resp := &session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: items}
 	inv := modelInvoker(func() (modelexec.Outcome, error) { return modelexec.Outcome{Response: resp}, nil })

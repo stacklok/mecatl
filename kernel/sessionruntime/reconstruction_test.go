@@ -209,7 +209,7 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 			switch n {
 			case 1:
 				emit(modelexec.Progress{ContentDelta: &modelexec.ContentDelta{ItemIndex: 0, PartIndex: 0, Kind: session.ResponseContentOutput, Text: provisionalContentDelta}})
-				emit(modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "call-read-1", Name: "read_file", Arguments: []byte(provisionalCallDelta)}})
+				emit(modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "read_file", Arguments: []byte(provisionalCallDelta)}})
 				emit(modelexec.Progress{UsageSnapshot: usageWithCounters(90, 10)})
 				emit(modelexec.Progress{Status: &modelexec.InvocationStatus{Phase: modelexec.InvocationStatusWaitingUpstream, Summary: provisionalStatusSummary}})
 				close(inv1Entered)
@@ -220,10 +220,10 @@ func TestReconstructCompletedMultiStepHistory(t *testing.T) {
 				}
 				return modelexec.Outcome{
 					Response: callsResponse(
-						requested("call-read-1", "read_file", read1ReqArgs),
-						requested("call-read-2", "read_meta", read2ReqArgs),
-						requested("call-write-3", "write_file", write3ReqArgs),
-						requested("call-deny-4", "forbidden_op", deny4ReqArgs),
+						requested("read_file", read1ReqArgs),
+						requested("read_meta", read2ReqArgs),
+						requested("write_file", write3ReqArgs),
+						requested("forbidden_op", deny4ReqArgs),
 					),
 					Usage: usageWithCounters(100, 40),
 				}, nil
@@ -874,8 +874,8 @@ func TestReconstructIncompletePrefixes(t *testing.T) {
 	t.Run("b_response_with_uninvoked_calls", func(t *testing.T) {
 		prepEntered := make(chan struct{})
 		inv, _ := turns(callsResponse(
-			requested("call-1", "read_a", `{"p":1}`),
-			requested("call-2", "write_b", `{"p":2}`),
+			requested("read_a", `{"p":1}`),
+			requested("write_b", `{"p":2}`),
 		))
 		exec := &toolExec{
 			prepare: func(ctx context.Context, _ toolexec.PrepareInput) (toolexec.Preparation, error) {
@@ -931,9 +931,9 @@ func TestReconstructIncompletePrefixes(t *testing.T) {
 		t.Cleanup(func() { r1Once.Do(func() { close(releaseR1) }) })
 
 		inv, _ := turns(callsResponse(
-			requested("call-r1", "read_slow", `{"id":1}`),
-			requested("call-r2", "read_fast", `{"id":2}`),
-			requested("call-s3", "write_barrier", `{"id":3}`),
+			requested("read_slow", `{"id":1}`),
+			requested("read_fast", `{"id":2}`),
+			requested("write_barrier", `{"id":3}`),
 		))
 		exec := newClassifyingToolExec(func(in toolexec.ClassifyInput) toolexec.Concurrency {
 			if in.Call.Name() == "write_barrier" {

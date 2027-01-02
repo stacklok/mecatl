@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -128,7 +129,25 @@ func compactJSONObject(raw []byte) ([]byte, bool) {
 	return b, true
 }
 
+// validWireCallID reports whether id satisfies Anthropic's tool_use.id
+// constraint (^[a-zA-Z0-9_-]{1,64}$), which replay must honor.
+func validWireCallID(id string) bool {
+	if id == "" || len(id) > maxWireCallIDLen {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // --- File-private helpers ---
+
+// maxWireCallIDLen is Anthropic's documented tool_use.id length limit.
+const maxWireCallIDLen = 64
 
 // resolvedSettings is the validated provider-native form of a binding's controls.
 type resolvedSettings struct {
@@ -336,6 +355,14 @@ func toolInputSchema(raw []byte) (sdk.ToolInputSchemaParam, bool) {
 type messageBuilder struct {
 	out []sdk.MessageParam
 	cur *pendingMessage
+
+	// usedIDs holds every tool_use.id emitted so far in the request: Anthropic
+	// requires ids unique across the whole conversation.
+	usedIDs map[string]struct{}
+	// pendingCallIDs are the ids emitted for the latest assistant message's
+	// calls; tool results pair with them positionally via resultIdx.
+	pendingCallIDs []string
+	resultIdx      int
 }
 
 type pendingMessage struct {
@@ -375,7 +402,9 @@ func (b *messageBuilder) start(assistant bool) *session.InvocationFailure {
 	return nil
 }
 
-func (b *messageBuilder) addEntry(entry modelrequest.ConversationItemView) *session.InvocationFailure {
+// addEntry translates the entry at logical conversation index msgIdx, which
+// (unlike the merged wire index) is stable for deterministic ID synthesis.
+func (b *messageBuilder) addEntry(entry modelrequest.ConversationItemView, msgIdx int) *session.InvocationFailure {
 	if u, ok := entry.User(); ok {
 		if fail := b.start(false); fail != nil {
 			return fail
@@ -393,7 +422,12 @@ func (b *messageBuilder) addEntry(entry modelrequest.ConversationItemView) *sess
 		if fail := b.start(false); fail != nil {
 			return fail
 		}
-		block, fail := buildToolResult(tr)
+		if b.resultIdx >= len(b.pendingCallIDs) {
+			return localFailure("anthropic-messages replayed tool result has no matching tool call")
+		}
+		id := b.pendingCallIDs[b.resultIdx]
+		b.resultIdx++
+		block, fail := buildToolResult(tr, id)
 		if fail != nil {
 			return fail
 		}
@@ -404,7 +438,8 @@ func (b *messageBuilder) addEntry(entry modelrequest.ConversationItemView) *sess
 		if fail := b.start(true); fail != nil {
 			return fail
 		}
-		blocks, fail := buildAssistantBlocks(a)
+		b.pendingCallIDs, b.resultIdx = b.pendingCallIDs[:0], 0
+		blocks, fail := b.buildAssistantBlocks(a, msgIdx)
 		if fail != nil {
 			return fail
 		}
@@ -422,7 +457,7 @@ func buildMessages(req modelrequest.Request) ([]sdk.MessageParam, *session.Invoc
 	}
 	var b messageBuilder
 	for i := range conv.Len() {
-		if fail := b.addEntry(conv.At(i)); fail != nil {
+		if fail := b.addEntry(conv.At(i), i); fail != nil {
 			return nil, fail
 		}
 	}
@@ -432,10 +467,7 @@ func buildMessages(req modelrequest.Request) ([]sdk.MessageParam, *session.Invoc
 	return b.out, nil
 }
 
-func buildToolResult(tr modelrequest.ToolResultView) (sdk.ContentBlockParamUnion, *session.InvocationFailure) {
-	if tr.ProviderCallID() == "" {
-		return sdk.ContentBlockParamUnion{}, localFailure("anthropic-messages replayed tool result missing provider call ID")
-	}
+func buildToolResult(tr modelrequest.ToolResultView, callID string) (sdk.ContentBlockParamUnion, *session.InvocationFailure) {
 	parts := tr.Parts()
 	content := make([]sdk.ToolResultBlockParamContentUnion, 0, parts.Len())
 	for i := range parts.Len() {
@@ -456,16 +488,18 @@ func buildToolResult(tr modelrequest.ToolResultView) (sdk.ContentBlockParamUnion
 	if len(content) == 0 {
 		return sdk.ContentBlockParamUnion{}, localFailure("anthropic-messages replayed tool result has no text output")
 	}
-	block := sdk.ToolResultBlockParam{ToolUseID: tr.ProviderCallID(), Content: content}
+	block := sdk.ToolResultBlockParam{ToolUseID: callID, Content: content}
 	if tr.Outcome() == format.ToolOutcomeReturnedError {
 		block.IsError = sdk.Bool(true)
 	}
 	return sdk.ContentBlockParamUnion{OfToolResult: &block}, nil
 }
 
-func buildAssistantBlocks(a modelrequest.AssistantMessageView) ([]sdk.ContentBlockParamUnion, *session.InvocationFailure) {
+func (b *messageBuilder) buildAssistantBlocks(a modelrequest.AssistantMessageView, msgIdx int) ([]sdk.ContentBlockParamUnion, *session.InvocationFailure) {
 	src := a.Items()
 	out := make([]sdk.ContentBlockParamUnion, 0, src.Len())
+	var turnIDs map[string]struct{}
+	callIdx := 0
 	for i := range src.Len() {
 		item := src.At(i)
 		private, hasPrivate := item.Private()
@@ -478,14 +512,14 @@ func buildAssistantBlocks(a modelrequest.AssistantMessageView) ([]sdk.ContentBlo
 			out = append(out, block)
 			continue
 		}
-		if hasPrivate {
-			return nil, localFailure("anthropic-messages unexpected private replay data")
-		}
 		block, ok := item.Output()
 		if !ok {
 			block, ok = item.Refusal()
 		}
 		if ok {
+			if hasPrivate {
+				return nil, localFailure("anthropic-messages unexpected private replay data")
+			}
 			text, fail := extractTextParts(block.Parts())
 			if fail != nil {
 				return nil, fail
@@ -496,12 +530,24 @@ func buildAssistantBlocks(a modelrequest.AssistantMessageView) ([]sdk.ContentBlo
 			continue
 		}
 		if call, ok := item.Call(); ok {
-			toolUse, fail := buildToolUse(call)
+			if turnIDs == nil {
+				turnIDs = make(map[string]struct{})
+			}
+			id, fail := b.replayCallID(private, hasPrivate, turnIDs, msgIdx, callIdx)
 			if fail != nil {
 				return nil, fail
 			}
+			callIdx++
+			toolUse, fail := buildToolUse(call, id)
+			if fail != nil {
+				return nil, fail
+			}
+			b.pendingCallIDs = append(b.pendingCallIDs, id)
 			out = append(out, toolUse)
 			continue
+		}
+		if hasPrivate {
+			return nil, localFailure("anthropic-messages unexpected private replay data")
 		}
 		return nil, localFailure("anthropic-messages assistant item has no branch")
 	}
@@ -536,24 +582,66 @@ func buildReasoningBlock(reasoning modelrequest.ContentBlockView, private modelr
 	}
 }
 
-// buildToolUse validates arguments as a JSON object but replays them as raw
-// JSON so key order and number precision survive the round trip.
-func buildToolUse(call modelrequest.ToolCallView) (sdk.ContentBlockParamUnion, *session.InvocationFailure) {
-	if call.ProviderCallID() == "" {
-		return sdk.ContentBlockParamUnion{}, localFailure("anthropic-messages replayed tool call missing provider call ID")
+// replayCallID reuses the captured wire ID while unique in the request, else
+// synthesizes toolu_mctl_<msgIdx>_<callIdx> (suffixed on collision). A malformed
+// envelope, or a wire ID repeated within one assistant message, fails closed.
+func (b *messageBuilder) replayCallID(private modelrequest.OpaqueProviderDataView, hasPrivate bool, turnIDs map[string]struct{}, msgIdx, callIdx int) (string, *session.InvocationFailure) {
+	if b.usedIDs == nil {
+		b.usedIDs = make(map[string]struct{})
 	}
+	if hasPrivate {
+		if private.Adapter() != Adapter || private.Kind() != PrivateKindToolUse || private.Version() != PrivateVersion {
+			return "", localFailure("anthropic-messages tool call replay requires matching private data")
+		}
+		wire := string(private.Data().Copy())
+		if !validWireCallID(wire) {
+			return "", localFailure("anthropic-messages tool call private data is invalid")
+		}
+		if _, dup := turnIDs[wire]; dup {
+			return "", localFailure("anthropic-messages tool call private data repeats a call ID")
+		}
+		turnIDs[wire] = struct{}{}
+		if _, used := b.usedIDs[wire]; !used {
+			b.usedIDs[wire] = struct{}{}
+			return wire, nil
+		}
+	}
+	base := "toolu_mctl_" + strconv.Itoa(msgIdx) + "_" + strconv.Itoa(callIdx)
+	id := base
+	for n := 1; ; n++ {
+		if _, used := b.usedIDs[id]; !used {
+			break
+		}
+		id = base + "_" + strconv.Itoa(n)
+	}
+	b.usedIDs[id] = struct{}{}
+	return id, nil
+}
+
+// buildToolUse replays a call under id. Anthropic requires an object input, so
+// valid JSON objects replay as raw compact JSON (key order and number precision
+// preserved) and other non-empty arguments as {"_raw": "<text>"} with invalid
+// UTF-8 repaired.
+func buildToolUse(call modelrequest.ToolCallView, id string) (sdk.ContentBlockParamUnion, *session.InvocationFailure) {
 	if call.Name() == "" {
 		return sdk.ContentBlockParamUnion{}, localFailure("anthropic-messages replayed tool call missing name")
 	}
 	args := json.RawMessage("{}")
 	if call.Arguments().Len() != 0 {
-		compact, ok := compactJSONObject(call.Arguments().Copy())
-		if !ok {
-			return sdk.ContentBlockParamUnion{}, localFailure("anthropic-messages replayed tool call arguments must be a JSON object")
+		raw := call.Arguments().Copy()
+		if compact, ok := compactJSONObject(raw); ok && utf8.Valid(raw) {
+			args = compact
+		} else {
+			wrapped, err := json.Marshal(struct {
+				Raw string `json:"_raw"`
+			}{Raw: strings.ToValidUTF8(string(raw), "\uFFFD")})
+			if err != nil {
+				return sdk.ContentBlockParamUnion{}, localFailure("anthropic-messages replayed tool call arguments cannot be encoded")
+			}
+			args = wrapped
 		}
-		args = compact
 	}
-	return sdk.NewToolUseBlock(call.ProviderCallID(), args, call.Name()), nil
+	return sdk.NewToolUseBlock(id, args, call.Name()), nil
 }
 
 func extractTextParts(parts modelrequest.ContentPartList) (string, *session.InvocationFailure) {

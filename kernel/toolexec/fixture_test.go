@@ -424,10 +424,10 @@ func toolResponse() *session.ModelResponse {
 		Terminal: session.ResponseTerminalNormal,
 		Items: []session.ResponseItem{
 			{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: []session.ContentPart{{Text: new("calling tools")}}}},
-			{Call: &session.RequestedCall{ProviderCallID: "call-a", Name: "read", Arguments: []byte(`{"path":"a"}`)}},
-			{Call: &session.RequestedCall{ProviderCallID: "call-b", Name: "write", Arguments: []byte(`{"path":"b","text":"hi"}`)}},
+			{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{"path":"a"}`)}},
+			{Call: &session.RequestedCall{Name: "write", Arguments: []byte(`{"path":"b","text":"hi"}`)}},
 			{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: []session.ContentPart{{Text: new("thinking")}}}},
-			{Call: &session.RequestedCall{ProviderCallID: "call-c", Name: "list", Arguments: []byte(`{}`)}},
+			{Call: &session.RequestedCall{Name: "list", Arguments: []byte(`{}`)}},
 		},
 	}
 }

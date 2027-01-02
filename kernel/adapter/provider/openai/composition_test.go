@@ -998,9 +998,18 @@ func TestCompositionFailureAndIncompleteOutcomes(t *testing.T) {
 		var committedCalls []string
 		for i := range snap.RecordCount() {
 			if mr, ok := snap.RecordAt(i).ModelResponse(); ok {
-				for j := range mr.CallCount() {
-					call := mr.CallAt(j)
-					committedCalls = append(committedCalls, call.ProviderCallID()+" "+string(call.Arguments().Copy()))
+				items := mr.Items()
+				for j := range items.Len() {
+					item := items.At(j)
+					call, ok := item.Call()
+					if !ok {
+						continue
+					}
+					priv, hasPriv := item.Private()
+					if !hasPriv || priv.Adapter() != Adapter || priv.Kind() != PrivateKindFunctionCall || priv.Version() != PrivateVersion {
+						t.Fatalf("call item Private = %v, want function_call envelope", hasPriv)
+					}
+					committedCalls = append(committedCalls, string(priv.Data().Copy())+" "+string(call.Arguments().Copy()))
 				}
 			}
 		}

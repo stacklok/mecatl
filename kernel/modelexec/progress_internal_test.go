@@ -16,8 +16,8 @@ func TestValidateProgressByteBounds(t *testing.T) {
 	huge := codec.Limits{MaxBytes: 2000, MaxStringBytes: 2000, MaxByteStringBytes: 2000, MaxArrayElements: 4, MaxMapPairs: 4, MaxDepth: 8, MaxNodes: 64, MaxCollectionElements: 16}
 	narrow := wide
 	narrow.MaxBytes = 100
-	call := func(id, name, args int) Progress {
-		return Progress{CallDelta: &RequestedCallDelta{ProviderCallID: strings.Repeat("i", id), Name: strings.Repeat("n", name), Arguments: make([]byte, args)}}
+	call := func(name, args int) Progress {
+		return Progress{CallDelta: &RequestedCallDelta{Name: strings.Repeat("n", name), Arguments: make([]byte, args)}}
 	}
 	text := func(n int) Progress {
 		return Progress{ContentDelta: &ContentDelta{Kind: session.ResponseContentOutput, Text: strings.Repeat("t", n)}}
@@ -31,11 +31,11 @@ func TestValidateProgressByteBounds(t *testing.T) {
 		p      Progress
 		ok     bool
 	}{
-		{"call at aggregate limit", wide, call(100, 100, 100), true},
-		{"call name over aggregate", wide, call(200, 101, 0), false},
-		{"call arguments over aggregate", wide, call(100, 100, 101), false},
-		{"call id over MaxBytes", narrow, call(150, 0, 0), false},
-		{"call id at MaxBytes", narrow, call(100, 0, 0), true},
+		{"call at aggregate limit", wide, call(200, 100), true},
+		{"call name over aggregate", wide, call(200, 101), false},
+		{"call arguments over aggregate", wide, call(101, 200), false},
+		{"call name over MaxBytes", narrow, call(101, 0), false},
+		{"call name at MaxBytes", narrow, call(100, 0), true},
 		{"text at MaxBytes", narrow, text(100), true},
 		{"text over MaxBytes", narrow, text(101), false},
 		{"text over MaxStringBytes", wide, text(201), false},

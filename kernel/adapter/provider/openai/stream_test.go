@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -171,7 +172,7 @@ func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 	}
 
 	// Verify call deltas.
-	if progress[4].CallDelta == nil || progress[4].CallDelta.ItemIndex != 2 || progress[4].CallDelta.ProviderCallID != "call_abc" || progress[4].CallDelta.Name != "lookup_codeword" {
+	if progress[4].CallDelta == nil || progress[4].CallDelta.ItemIndex != 2 || progress[4].CallDelta.Name != "lookup_codeword" {
 		t.Errorf("progress[4] = %+v", progress[4])
 	}
 	if progress[5].CallDelta == nil || string(progress[5].CallDelta.Arguments) != `{"topic":` {
@@ -183,7 +184,7 @@ func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 
 	resp := out.Response
 	for i, item := range resp.Items {
-		if item.Private != nil {
+		if item.Call == nil && item.Private != nil {
 			t.Errorf("Items[%d].Private = %+v, want nil (encrypted_content not captured yet)", i, item.Private)
 		}
 	}
@@ -204,7 +205,8 @@ func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 	}
 	// Item 2: function_call.
 	call := resp.Items[2].Call
-	if call == nil || call.ProviderCallID != "call_abc" || call.Name != "lookup_codeword" || string(call.Arguments) != `{"topic":"kernel-smoke"}` {
+	assertCallPrivate(t, resp.Items[2], "call_abc")
+	if call == nil || call.Name != "lookup_codeword" || string(call.Arguments) != `{"topic":"kernel-smoke"}` {
 		t.Errorf("Items[2] = %+v", resp.Items[2])
 	}
 
@@ -215,6 +217,16 @@ func TestTranslateCompletedReasoningAndCall(t *testing.T) {
 	assertInt64Ptr(t, "Reasoning", out.Usage.Buckets[0].Counters.Reasoning, 12)
 	if out.Usage.Buckets[0].Counters.CacheWrite != nil {
 		t.Errorf("expected nil CacheWrite when absent, got %d", *out.Usage.Buckets[0].Counters.CacheWrite)
+	}
+}
+
+// assertCallPrivate checks that item carries the function_call envelope for
+// wire call_id id and nothing else (no fc_* item ID).
+func assertCallPrivate(t *testing.T, item session.ResponseItem, id string) {
+	t.Helper()
+	want := &session.OpaqueProviderData{Adapter: Adapter, Kind: PrivateKindFunctionCall, Version: PrivateVersion, Data: []byte(id)}
+	if !reflect.DeepEqual(item.Private, want) {
+		t.Errorf("Private = %+v, want %+v", item.Private, want)
 	}
 }
 
@@ -259,9 +271,10 @@ func TestTranslateIncomplete(t *testing.T) {
 		if len(resp.Items) != 2 {
 			t.Fatalf("len(Items) = %d, want 2 (output + completed call; truncated call omitted)", len(resp.Items))
 		}
-		if resp.Items[1].Call == nil || resp.Items[1].Call.ProviderCallID != "call_done" {
+		if resp.Items[1].Call == nil {
 			t.Errorf("Items[1] = %+v, want call_done", resp.Items[1])
 		}
+		assertCallPrivate(t, resp.Items[1], "call_done")
 		if out.Usage == nil {
 			t.Fatal("expected Usage on incomplete response")
 		}

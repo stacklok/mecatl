@@ -108,8 +108,8 @@ func newToolRuntime(t *testing.T, inv modelexec.Invoker, exec toolexec.Executor)
 }
 
 // requested builds one requested call.
-func requested(providerID, name, args string) session.RequestedCall {
-	return session.RequestedCall{ProviderCallID: providerID, Name: name, Arguments: []byte(args)}
+func requested(name, args string) session.RequestedCall {
+	return session.RequestedCall{Name: name, Arguments: []byte(args)}
 }
 
 // callsResponse returns a normal response with leading content and calls.
@@ -126,12 +126,12 @@ func callsResponse(calls ...session.RequestedCall) *session.ModelResponse {
 
 // twoCalls is a response requesting call-1 (read) then call-2 (write).
 func twoCalls() *session.ModelResponse {
-	return callsResponse(requested("call-1", "read", `{"path":"a"}`), requested("call-2", "write", `{"path":"b"}`))
+	return callsResponse(requested("read", `{"path":"a"}`), requested("write", `{"path":"b"}`))
 }
 
 // oneCall is a response requesting call-1 (read).
 func oneCall() *session.ModelResponse {
-	return callsResponse(requested("call-1", "read", `{"path":"a"}`))
+	return callsResponse(requested("read", `{"path":"a"}`))
 }
 
 func textOutput(capture session.ToolCaptureState, text string) session.ToolOutput {
@@ -383,10 +383,10 @@ const (
 	appendCloseout
 )
 
-// cycleExec is the happy-path executor: it rewrites call-read's name and
+// cycleExec is the happy-path executor: it rewrites the read call's name and
 // arguments, retains a scrubbed diagnostic while keeping its raw output
-// private, returns a tool error for call-write, and policy-rejects
-// call-delete before invocation.
+// private, returns a tool error for the write call, and policy-rejects
+// the delete call before invocation.
 type cycleExec struct {
 	toolExec
 	// Driver-only state, read by the test after the run settles.
@@ -398,14 +398,14 @@ type cycleExec struct {
 func newCycleExec() *cycleExec {
 	e := &cycleExec{}
 	e.prepare = func(_ context.Context, in toolexec.PrepareInput) (toolexec.Preparation, error) {
-		switch in.Call.ProviderCallID() {
-		case "call-read":
+		switch in.Call.Name() {
+		case "read":
 			e.requestedArgs = in.Call.Arguments().Copy()
 			return toolexec.Preparation{Invocation: &session.ToolInvocation{
 				Name:      effectiveName,
 				Arguments: value.Map{"path": value.String(effectivePath), "injected": value.Bool(true)},
 			}}, nil
-		case "call-write":
+		case "write":
 			return toolexec.Preparation{Invocation: &session.ToolInvocation{Name: "write", Arguments: value.Map{"path": value.String("b")}}}, nil
 		}
 		return toolexec.Preparation{NotInvoked: &session.ToolDisposition{
@@ -429,8 +429,8 @@ func newCycleExec() *cycleExec {
 
 func TestToolCycleMultiTurnAndColdReplay(t *testing.T) {
 	inv, log := turns(
-		callsResponse(requested("call-read", "read", rawArgs), requested("call-write", "write", `{"path":"b"}`)),
-		callsResponse(requested("call-delete", "delete", `{"path":"b"}`)),
+		callsResponse(requested("read", rawArgs), requested("write", `{"path":"b"}`)),
+		callsResponse(requested("delete", `{"path":"b"}`)),
 		textResponse("all done"),
 	)
 	exec := newCycleExec()
@@ -462,7 +462,7 @@ func TestToolCycleMultiTurnAndColdReplay(t *testing.T) {
 		}
 		v, ok := invocationOf(s, read)
 		if !ok {
-			t.Fatal("no accepted invocation for call-read")
+			t.Fatal("no accepted invocation for the read call")
 		}
 		got := v.MutableClone()
 		got.RunID, got.RequestID, got.CallID = 0, 0, 0
@@ -500,12 +500,12 @@ func TestToolCycleMultiTurnAndColdReplay(t *testing.T) {
 	// Turn 2 receives both results in call order; Turn 3 adds the rejection.
 	r2 := toolResults(reqs[1])
 	if len(r2) != 2 ||
-		r2[0].ProviderCallID != "call-read" || r2[0].Outcome != modelrequestformat.ToolOutcomeReturnedSuccess || partsText(r2[0].Parts) != releasedOutput ||
-		r2[1].ProviderCallID != "call-write" || r2[1].Outcome != modelrequestformat.ToolOutcomeReturnedError || !strings.Contains(partsText(r2[1].Parts), "write failed") {
+		r2[0].Outcome != modelrequestformat.ToolOutcomeReturnedSuccess || partsText(r2[0].Parts) != releasedOutput ||
+		r2[1].Outcome != modelrequestformat.ToolOutcomeReturnedError || !strings.Contains(partsText(r2[1].Parts), "write failed") {
 		t.Fatalf("turn 2 tool results = %+v", r2)
 	}
 	r3 := toolResults(reqs[2])
-	if len(r3) != 3 || r3[2].ProviderCallID != "call-delete" || r3[2].Outcome != modelrequestformat.ToolOutcomeNotInvoked ||
+	if len(r3) != 3 || r3[2].Outcome != modelrequestformat.ToolOutcomeNotInvoked ||
 		!strings.Contains(partsText(r3[2].Parts), "denied by policy") {
 		t.Fatalf("turn 3 tool results = %+v", r3)
 	}
@@ -1133,7 +1133,7 @@ func TestToolCycleMaxTurns(t *testing.T) {
 		mustIdle(t, p.rt)
 	})
 	t.Run("limit reached when the response requests tools", func(t *testing.T) {
-		inv, _ := turns(oneCall(), callsResponse(requested("call-2", "write", `{}`)), textResponse("unused"))
+		inv, _ := turns(oneCall(), callsResponse(requested("write", `{}`)), textResponse("unused"))
 		exec := &toolExec{}
 		p := newToolRuntime(t, inv, exec)
 		in := userRun("hello")
@@ -1179,7 +1179,7 @@ func TestToolCycleRefusedNextTurnRequestClosesRun(t *testing.T) {
 	}{
 		"unmatched private replay data fails construction": {
 			resp: func() *session.ModelResponse {
-				r := callsResponse(requested("call-1", "read", `{}`))
+				r := callsResponse(requested("read", `{}`))
 				r.Items[0].Private = &session.OpaqueProviderData{Adapter: "a", Kind: "k", Version: 1, Data: []byte("opaque")}
 				return r
 			}(),

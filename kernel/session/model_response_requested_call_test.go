@@ -9,14 +9,14 @@ import (
 	"github.com/stacklok/mecatl/kernel/session"
 )
 
-func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
+func TestModelResponseRequestedCallsSubmitLoadAndSettlement(t *testing.T) {
 	h, s, p := newIteratorSession(t)
 	b := beginBatch(t, s)
 	mustBatch(t, b.Create())
 	run := batchRun(t, b)
 	mustBatch(t, b.ReplaceModelBinding(run.SessionID(), session.ModelBinding{Route: "r", APIFlavor: "a", Model: "m"}))
 	submitBatch(t, s, b)
-	providerIDs := []string{" exact provider/尾 \n", "", "", "reused-across-responses"}
+	names := []string{" exact name/尾 \n", "tool", "tool", "other"}
 	reasons := []session.ToolNotInvokedReason{session.ToolNotInvokedUserDenied, session.ToolNotInvokedUnavailable, session.ToolNotInvokedInfrastructureFailed, session.ToolNotInvokedPolicyRejected}
 	var requests []session.ModelRequestID
 	var responses []int
@@ -25,28 +25,21 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 		request := addInteractionRequest(t, s, run, nil, nil)
 		requests = append(requests, request)
 		b = beginBatch(t, s)
-		// Invalid UTF-8 and response-local duplicate nonempty provider IDs are
-		// rejected; empty provider IDs (including multiple in one response),
-		// cross-response reuse, and malformed names/arguments are retained
-		// observations independent of kernel IDs.
-		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "\xff"}}}}); !errors.Is(err, codec.ErrInvalidData) {
-			t.Fatalf("invalid provider ID: %v", err)
+		// Invalid UTF-8 and empty names are rejected; repeated identical calls and
+		// malformed arguments are retained observations, with kernel IDs owning
+		// occurrence identity.
+		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: "\xff"}}}}); !errors.Is(err, codec.ErrInvalidData) {
+			t.Fatalf("invalid call name: %v", err)
 		}
 		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Call: &session.RequestedCall{Name: ""}}}}); !errors.Is(err, codec.ErrInvalidData) {
 			t.Fatalf("empty call name: %v", err)
 		}
-		if err := b.AddModelResponse(request, session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{
-			{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "duplicate"}},
-			{Call: &session.RequestedCall{Name: "tool", ProviderCallID: "duplicate"}},
-		}}); !errors.Is(err, codec.ErrInvalidData) {
-			t.Fatalf("duplicate nonempty provider ID: %v", err)
-		}
 		response := session.ModelResponse{Terminal: session.ResponseTerminalNormal, Items: []session.ResponseItem{{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: richContent()}}}}
-		for _, id := range providerIDs {
-			response.Items = append(response.Items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: "tool", Arguments: []byte{0xff, '{', 0}}})
+		for _, name := range names {
+			response.Items = append(response.Items, session.ResponseItem{Call: &session.RequestedCall{Name: name, Arguments: []byte{0xff, '{', 0}}})
 		}
 		mustBatch(t, b.AddModelResponse(request, response))
-		response.Items[1].Call.ProviderCallID = "changed"
+		response.Items[1].Call.Name = "changed"
 		clear(response.Items[1].Call.Arguments)
 		submitBatch(t, s, b)
 		responses = append(responses, s.Snapshot().RecordCount()-1)
@@ -63,33 +56,33 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 		submitBatch(t, s, b)
 	}
 	if calls[0] == calls[1] || calls[1] == calls[2] || calls[0] == calls[4] {
-		t.Fatal("provider IDs replaced kernel occurrence identities")
+		t.Fatal("call names replaced kernel occurrence identities")
 	}
 	for seam, candidate := range iteratorSessions(t, h, s, p) {
 		t.Run(seam, func(t *testing.T) {
 			snapshot := candidate.Snapshot()
 			for r, position := range responses {
 				response, ok := snapshot.RecordAt(position).ModelResponse()
-				if !ok || response.RequestID() != requests[r] || response.CallCount() != len(providerIDs) {
+				if !ok || response.RequestID() != requests[r] || response.CallCount() != len(names) {
 					t.Fatal("response scope/call count")
 				}
-				for i, id := range providerIDs {
+				for i, name := range names {
 					call := response.CallAt(i)
 					data, ok := response.Items().At(i + 1).Call()
-					if !ok || data.ProviderCallID() != id || call.ProviderCallID() != id || call.ID() != calls[r*4+i] || call.ID().RequestID() != requests[r] || call.Name() != "tool" || !bytes.Equal(call.Arguments().Copy(), []byte{0xff, '{', 0}) {
-						t.Fatal("provider/kernel call identity or opaque payload changed")
+					if !ok || data.Name() != name || call.Name() != name || call.ID() != calls[r*4+i] || call.ID().RequestID() != requests[r] || !bytes.Equal(call.Arguments().Copy(), []byte{0xff, '{', 0}) {
+						t.Fatal("call name, kernel identity or opaque payload changed")
 					}
 					clear(call.Arguments().Copy())
 					if n := testing.AllocsPerRun(100, func() {
-						if call.ProviderCallID() != id || data.ProviderCallID() != id {
-							panic("provider ID")
+						if call.Name() != name || data.Name() != name {
+							panic("call name")
 						}
 					}); n != 0 {
-						t.Fatalf("provider ID getter allocated %g times", n)
+						t.Fatalf("call name getter allocated %g times", n)
 					}
 					joined, ok := snapshot.RunAt(0).ToolCalls().ByID(call.ID())
-					if !ok || joined.RequestedCall().ProviderCallID() != id {
-						t.Fatal("tool join changed original provider ID")
+					if !ok || joined.RequestedCall().Name() != name {
+						t.Fatal("tool join changed original call name")
 					}
 					disposition, ok := joined.Disposition()
 					notInvoked, not := disposition.NotInvoked()
@@ -101,7 +94,7 @@ func TestModelResponseProviderCallIDsSubmitLoadAndSettlement(t *testing.T) {
 			}
 		})
 	}
-	if (session.RequestedCallView{}).ProviderCallID() != "" || (session.RequestedCallDataView{}).ProviderCallID() != "" {
-		t.Fatal("zero provider ID view")
+	if (session.RequestedCallView{}).Name() != "" || (session.RequestedCallDataView{}).Name() != "" {
+		t.Fatal("zero requested call view")
 	}
 }

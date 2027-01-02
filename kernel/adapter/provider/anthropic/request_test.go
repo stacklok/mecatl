@@ -281,8 +281,26 @@ func returnedText(status session.ToolReturnStatus, s string) session.ToolDisposi
 	}}
 }
 
+// toolCall is a captured call: a non-empty id rides the tool_use envelope as
+// ingress stamps it; an empty id yields a call without Private (the shape of
+// a call captured from another provider).
 func toolCall(id, name, args string) session.ResponseItem {
-	return session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: id, Name: name, Arguments: []byte(args)}}
+	item := session.ResponseItem{Call: &session.RequestedCall{Name: name, Arguments: []byte(args)}}
+	if id != "" {
+		item.Private = toolUsePrivate(id)
+	}
+	return item
+}
+
+func toolUsePrivate(id string) *session.OpaqueProviderData {
+	return &session.OpaqueProviderData{Adapter: Adapter, Kind: PrivateKindToolUse, Version: PrivateVersion, Data: []byte(id)}
+}
+
+func toolCallWith(adapter, kind string, version int64, data []byte) session.ResponseItem {
+	return session.ResponseItem{
+		Call:    &session.RequestedCall{Name: "n", Arguments: []byte(`{}`)},
+		Private: &session.OpaqueProviderData{Adapter: adapter, Kind: kind, Version: version, Data: data},
+	}
 }
 
 func output(s string) session.ResponseItem {
@@ -993,14 +1011,17 @@ func TestBuildParamsAssistantRejections(t *testing.T) {
 	}{
 		{"private_on_output", session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: text("x")}, Private: ours}, "private"},
 		{"private_on_refusal", session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentRefusal, Parts: text("x")}, Private: ours}, "private"},
-		{"private_on_call", session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "c", Name: "n", Arguments: []byte(`{}`)}, Private: ours}, "private"},
-		{"empty_call_id", toolCall("", "n", `{}`), "call ID"},
-		{"args_array", toolCall("c", "n", `[]`), "JSON object"},
-		{"args_string", toolCall("c", "n", `"x"`), "JSON object"},
-		{"args_null", toolCall("c", "n", `null`), "JSON object"},
-		{"args_number", toolCall("c", "n", `1`), "JSON object"},
-		{"args_malformed", toolCall("c", "n", `{"a":`), "JSON object"},
-		{"args_trailing", toolCall("c", "n", `{} x`), "JSON object"},
+		{"private_on_call_thinking_kind", toolCallWith(Adapter, PrivateKindThinking, PrivateVersion, []byte("toolu_1")), "private data"},
+		{"private_on_call_foreign_adapter", toolCallWith("openai-responses", PrivateKindToolUse, PrivateVersion, []byte("toolu_1")), "private data"},
+		{"private_on_call_wrong_version", toolCallWith(Adapter, PrivateKindToolUse, PrivateVersion+1, []byte("toolu_1")), "private data"},
+		{"private_on_call_unknown_kind", toolCallWith(Adapter, "other", PrivateVersion, []byte("toolu_1")), "private data"},
+		{"call_id_empty", toolCallWith(Adapter, PrivateKindToolUse, PrivateVersion, nil), "invalid"},
+		{"call_id_invalid_utf8", toolCallWith(Adapter, PrivateKindToolUse, PrivateVersion, []byte{0xff, 0xfe}), "invalid"},
+		{"call_id_bad_charset", toolCallWith(Adapter, PrivateKindToolUse, PrivateVersion, []byte("toolu 1")), "invalid"},
+		{"call_id_non_ascii", toolCallWith(Adapter, PrivateKindToolUse, PrivateVersion, []byte("toolu_é")), "invalid"},
+		{"call_id_too_long", toolCallWith(Adapter, PrivateKindToolUse, PrivateVersion, []byte(strings.Repeat("a", 65))), "invalid"},
+		{"tool_use_private_on_output", session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentOutput, Parts: text("x")}, Private: toolUsePrivate("toolu_1")}, "private"},
+		{"tool_use_private_on_reasoning", session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: text("x")}, Private: toolUsePrivate("toolu_1")}, "private data"},
 		{"reasoning_foreign_adapter", session.ResponseItem{Content: &session.ResponseContent{Kind: session.ResponseContentReasoning, Parts: text("x")}, Private: foreign}, "private data"},
 		{"reasoning_wrong_adapter", reasoningWith("other", PrivateKindThinking, PrivateVersion, []byte("sig")), "private data"},
 		{"reasoning_wrong_version", reasoningWith(Adapter, PrivateKindThinking, 2, []byte("sig")), "private data"},
@@ -1040,6 +1061,147 @@ func TestBuildParamsPrivateReplayWire(t *testing.T) {
 		{"type":"text","text":"answer"},
 		{"type":"tool_use","id":"toolu_1","name":"a","input":{"k":"v"}}
 	]}`)
+}
+
+// callIDs returns the tool_use ids of assistant wire messages and the
+// tool_use_id of every tool_result, each in wire order.
+func callIDs(t *testing.T, body map[string]any) (uses, results []string) {
+	t.Helper()
+	for _, m := range body["messages"].([]any) {
+		for _, c := range m.(map[string]any)["content"].([]any) {
+			blk := c.(map[string]any)
+			switch blk["type"] {
+			case "tool_use":
+				uses = append(uses, blk["id"].(string))
+			case "tool_result":
+				results = append(results, blk["tool_use_id"].(string))
+			}
+		}
+	}
+	return uses, results
+}
+
+func returnedOK(s string) session.ToolDisposition { return returnedText(session.ToolReturnSuccess, s) }
+
+func TestBuildParamsCallIDReplay(t *testing.T) {
+	cases := []struct {
+		name  string
+		turns []priorTurn
+		want  []string // tool_use ids == tool_result ids, in order
+	}{
+		{
+			name: "wire_ids_replay_exactly_across_turns",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("toolu_01A", "a", `{}`), toolCall("toolu_01B", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")}},
+				{response: normalResponse(toolCall("toolu_01C", "c", `{}`)), outcomes: []session.ToolDisposition{returnedOK("3")}},
+			},
+			want: []string{"toolu_01A", "toolu_01B", "toolu_01C"},
+		},
+		{
+			// Conversation: user0, assistant1, result2, result3.
+			name: "missing_private_synthesizes_from_logical_index",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("", "a", `{}`), toolCall("", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")}},
+			},
+			want: []string{"toolu_mctl_1_0", "toolu_mctl_1_1"},
+		},
+		{
+			// Conversation: user0, assistant1 (text), assistant2 (call), result3.
+			// The wire merges assistant1+2 into message 1, so the index in the ID
+			// must be the logical 2.
+			name: "synthesized_index_ignores_wire_merge",
+			turns: []priorTurn{
+				{response: normalResponse(output("first"))},
+				{response: normalResponse(toolCall("", "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+			},
+			want: []string{"toolu_mctl_2_0"},
+		},
+		{
+			name: "mixed_wire_and_synthesized_in_one_turn",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("", "a", `{}`), toolCall("toolu_wire", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1"), returnedOK("2")}},
+			},
+			want: []string{"toolu_mctl_1_0", "toolu_wire"},
+		},
+		{
+			// Conversation: user0, assistant1 (wire ID == the ID turn two would
+			// synthesize), result2, assistant3 (no Private).
+			name: "synthesized_collision_gets_suffix",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("toolu_mctl_3_0", "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+				{response: normalResponse(toolCall("", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("2")}},
+			},
+			want: []string{"toolu_mctl_3_0", "toolu_mctl_3_0_1"},
+		},
+		{
+			// Conversation: user0, assistant1, result2, assistant3. The reused wire
+			// ID would be a duplicate tool_use.id, so the later call is synthesized.
+			name: "cross_turn_wire_reuse_falls_back_to_synthesis",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall("toolu_same", "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+				{response: normalResponse(toolCall("toolu_same", "b", `{}`)), outcomes: []session.ToolDisposition{returnedOK("2")}},
+			},
+			want: []string{"toolu_same", "toolu_mctl_3_0"},
+		},
+		{
+			name: "boundary_length_wire_id_is_kept",
+			turns: []priorTurn{
+				{response: normalResponse(toolCall(strings.Repeat("a", 64), "a", `{}`)), outcomes: []session.ToolDisposition{returnedOK("1")}},
+			},
+			want: []string{strings.Repeat("a", 64)},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, body := mustBuild(t, buildTestRequest(t, requestFixtureConfig{turns: tc.turns}), noCache)
+			uses, results := callIDs(t, body)
+			if !slices.Equal(uses, tc.want) || !slices.Equal(results, tc.want) {
+				t.Errorf("tool_use ids = %v, tool_result ids = %v; want both %v", uses, results, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuildParamsDuplicateWireIDInOneTurnFails(t *testing.T) {
+	req := replayed(t, toolCall("toolu_1", "a", `{}`), toolCall("toolu_1", "b", `{}`))
+	assertRejected(t, req, noCache, "call ID")
+}
+
+func TestBuildParamsToolUseArguments(t *testing.T) {
+	cases := []struct {
+		name, args, wantInput string
+	}{
+		{"empty", ``, `{}`},
+		{"object", `{"a":1}`, `{"a":1}`},
+		{"array", `[1,2]`, `{"_raw":"[1,2]"}`},
+		{"string", `"hi"`, `{"_raw":"\"hi\""}`},
+		{"null", `null`, `{"_raw":"null"}`},
+		{"number", `1`, `{"_raw":"1"}`},
+		{"truncated", `{truncated`, `{"_raw":"{truncated"}`},
+		{"trailing", `{} x`, `{"_raw":"{} x"}`},
+		{"whitespace", ` `, `{"_raw":" "}`},
+		{"invalid_utf8_plain", "ab\xffcd", "{\"_raw\":\"ab\ufffdcd\"}"},
+		{"invalid_utf8_inside_object", "{\"a\":\"\xff\"}", "{\"_raw\":\"{\\\"a\\\":\\\"\ufffd\\\"}\"}"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, body := mustBuild(t, replayed(t, toolCall("toolu_1", "a", tc.args)), noCache)
+			assertJSON(t, body["messages"].([]any)[1], `{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"a","input":`+tc.wantInput+`}]}`)
+		})
+	}
+	t.Run("object_preserves_key_order_and_precision", func(t *testing.T) {
+		built, _ := mustBuild(t, replayed(t, toolCall("toolu_1", "a", `{ "z" : 1, "a" : 9007199254740993, "m" : 1.0e2 }`)), noCache)
+		if raw := mustJSON(t, built.params); !strings.Contains(raw, `"input":{"z":1,"a":9007199254740993,"m":1.0e2}`) {
+			t.Errorf("arguments not preserved: %s", raw)
+		}
+	})
+	t.Run("wrapping_is_deterministic", func(t *testing.T) {
+		a, _ := mustBuild(t, replayed(t, toolCall("toolu_1", "a", `[1, 2]`)), noCache)
+		b, _ := mustBuild(t, replayed(t, toolCall("toolu_1", "a", `[1, 2]`)), noCache)
+		if mustJSON(t, a.params) != mustJSON(t, b.params) {
+			t.Error("wrapped arguments differ between identical builds")
+		}
+	})
 }
 
 func TestNormalizeModelBinding(t *testing.T) {

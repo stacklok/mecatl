@@ -17,11 +17,13 @@
 // ModelOptions. Invoker implements modelexec.ModelPolicy; NormalizeModelBinding
 // applies Invoke's binding checks before commit.
 //
+// Each function_call's wire call_id (see PrivateKindFunctionCall) replays
+// through ResponseItem.Private under Adapter and PrivateVersion.
+//
 // Provisional: isolated kernel-experiment adapter (#2896), not wired into
 // agent.Engine or provider/openai's port.LLMProvider. Revisit during
-// multi-provider integration (#2667): encrypted reasoning replay
-// (ResponseItem.Private), prompt-cache hints, and X-Mecatl-Root-Session-ID
-// (#2671) are omitted; requests containing Media content parts, replayed
-// reasoning items, or private replay data fail closed locally with
-// session.InvocationFailureLocal.
+// multi-provider integration (#2667): encrypted reasoning replay, prompt-cache
+// hints, and X-Mecatl-Root-Session-ID (#2671) are omitted; requests containing
+// Media content parts, replayed reasoning items, or malformed private replay
+// data fail closed locally with session.InvocationFailureLocal.
 package openai

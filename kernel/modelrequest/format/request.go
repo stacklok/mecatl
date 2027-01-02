@@ -36,8 +36,7 @@ type RequestV1 struct {
 	Tools []sessionformat.ToolDefinition `cbor:"t"`
 	// Conversation preserves chronological effective messages. Every call requires
 	// exactly one result, in requested-call order before the next user/assistant
-	// message, paired positionally with matching ProviderCallID (including empty
-	// IDs). Nonempty provider IDs may be reused by different assistant responses.
+	// message; results pair with calls by position alone.
 	Conversation []ConversationItem `cbor:"c"`
 }
 
@@ -83,27 +82,27 @@ func (v RequestV1) validateLocal() error {
 		}
 		seen[t.Name] = struct{}{}
 	}
-	// Retain only the current response's items, without a second call-ID slice.
-	var pending []AssistantItem
+	pending := 0
 	for _, c := range v.Conversation {
 		if c.ToolResult != nil {
-			if len(pending) == 0 || pending[0].Call.ProviderCallID != c.ToolResult.ProviderCallID {
-				return errors.New("orphan, duplicate, or out-of-order tool result")
+			if pending == 0 {
+				return errors.New("orphan or duplicate tool result")
 			}
-			pending = pending[1:]
-		} else {
-			if len(pending) != 0 {
-				return errors.New("missing tool result")
-			}
-			if c.Assistant != nil {
-				pending = c.Assistant.Items
-			}
+			pending--
+			continue
 		}
-		for len(pending) > 0 && pending[0].Call == nil {
-			pending = pending[1:]
+		if pending != 0 {
+			return errors.New("missing tool result")
+		}
+		if c.Assistant != nil {
+			for _, item := range c.Assistant.Items {
+				if item.Call != nil {
+					pending++
+				}
+			}
 		}
 	}
-	if len(pending) != 0 {
+	if pending != 0 {
 		return errors.New("missing tool result")
 	}
 	return nil

@@ -35,9 +35,9 @@ model-response request=run:1:req:2 terminal=normal stop-reason="stop" parts=3 ca
   item[0] reasoning[0]: "REASONING_SENTINEL"
   item[1] output[0]: "MODEL_TEXT_SENTINEL"
   item[2] refusal[0]: "REFUSAL_SENTINEL"
-  item[3] call id="call-1" name="read_file" arguments={"x":"CALL_ARGS_SENTINEL"}
-  item[4] call id="call-2" name="exec" arguments={}
-  item[5] call id="call-3" name="skip" arguments={}
+  item[3] call name="read_file" arguments={"x":"CALL_ARGS_SENTINEL"}
+  item[4] call name="exec" arguments={}
+  item[5] call name="skip" arguments={}
 tool-invocation call=run:1:req:2:call:1 name="read_file"
   arguments: {"k":"TOOL_ARGS_SENTINEL"}
 tool-disposition call=run:1:req:2:call:1 outcome=returned status=success capture=complete parts=6

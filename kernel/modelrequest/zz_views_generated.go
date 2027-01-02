@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: 95d9bf7e777f65842675afd39f399d154fbd6f132396b2d3fcd7b4556a487601.
+// Selected view layouts, source policy and documentation fingerprint: 1626d571bcecf3323d308aad9733ae03508009a4bc25c840b803c5135b41db18.
 // Backing contract for AssistantItemView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -137,8 +137,8 @@ func (v AssistantItemView) Private() (OpaqueProviderDataView, bool) {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // AssistantMessage preserves one response's interleaved items. Zero is valid
-// empty content. Assignment shares storage; Clone detaches it. Nonempty provider
-// call IDs must be unique within this message; multiple empty IDs are allowed.
+// empty content. Assignment shares storage; Clone detaches it. RequestV1 pairs
+// its calls positionally with following results.
 // dtogenViewAssistantMessageView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewAssistantMessageView(value *dtogenType0.AssistantMessage) AssistantMessageView {
 	return AssistantMessageView{value: value}
@@ -165,8 +165,8 @@ func (v AssistantMessageView) MutableClone() dtogenType0.AssistantMessage {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // AssistantMessage preserves one response's interleaved items. Zero is valid
-// empty content. Assignment shares storage; Clone detaches it. Nonempty provider
-// call IDs must be unique within this message; multiple empty IDs are allowed.
+// empty content. Assignment shares storage; Clone detaches it. RequestV1 pairs
+// its calls positionally with following results.
 //
 // Items preserves reasoning/output/refusal/call order. Nil and empty are equivalent.
 func (v AssistantMessageView) Items() AssistantItemList {
@@ -1005,8 +1005,7 @@ func (v Request) Tools() ToolDefinitionList {
 //
 // Conversation preserves chronological effective messages. Every call requires
 // exactly one result, in requested-call order before the next user/assistant
-// message, paired positionally with matching ProviderCallID (including empty
-// IDs). Nonempty provider IDs may be reused by different assistant responses.
+// message; results pair with calls by position alone.
 func (v Request) Conversation() ConversationItemList {
 	if v.value == nil {
 		return ConversationItemList{}
@@ -1026,9 +1025,8 @@ func dtogenViewToolCallView(value *dtogenType0.ToolCall) ToolCallView {
 }
 
 var _ = (*struct {
-	ProviderCallID string "cbor:\"i\""
-	Name           string "cbor:\"n\""
-	Arguments      []byte "cbor:\"a\""
+	Name      string "cbor:\"n\""
+	Arguments []byte "cbor:\"a\""
 })((*dtogenType0.ToolCall)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1039,27 +1037,6 @@ func (v ToolCallView) MutableClone() dtogenType0.ToolCall {
 		return dtogenType0.ToolCall{}
 	}
 	return v.value.Clone()
-}
-
-// ProviderCallID reads ProviderCallID in O(1) without copying sibling payloads.
-// A zero view returns zero.
-// The receiver retains stable backing for its lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// ToolCall retains an original requested call, not its effective invocation.
-// Name must be nonempty, matching the persisted RequestedCall contract. Assignment
-// shares Arguments; Clone detaches them.
-//
-// ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
-// providers without call IDs); nonempty IDs must be unique within their
-// assistant response, not across responses. It is not a kernel occurrence
-// identity.
-func (v ToolCallView) ProviderCallID() string {
-	if v.value == nil {
-		return *new(string)
-	}
-	return v.value.ProviderCallID
 }
 
 // Name reads Name in O(1) without copying sibling payloads.
@@ -1186,16 +1163,16 @@ func (v ToolDefinitionView) ArgumentSchema() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolResult is one logical result in requested-call order. RequestV1 checks
-// response-local positional correlation; assignment shares parts and Clone detaches them.
+// positional correlation with the preceding assistant calls; assignment shares
+// parts and Clone detaches them.
 // dtogenViewToolResultView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewToolResultView(value *dtogenType0.ToolResult) ToolResultView {
 	return ToolResultView{value: value}
 }
 
 var _ = (*struct {
-	ProviderCallID string                    "cbor:\"i\""
-	Outcome        dtogenType0.ToolOutcome   "cbor:\"o\""
-	Parts          []dtogenType1.ContentPart "cbor:\"p\""
+	Outcome dtogenType0.ToolOutcome   "cbor:\"o\""
+	Parts   []dtogenType1.ContentPart "cbor:\"p\""
 })((*dtogenType0.ToolResult)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1208,23 +1185,6 @@ func (v ToolResultView) MutableClone() dtogenType0.ToolResult {
 	return v.value.Clone()
 }
 
-// ProviderCallID reads ProviderCallID in O(1) without copying sibling payloads.
-// A zero view returns zero.
-// The receiver retains stable backing for its lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// ToolResult is one logical result in requested-call order. RequestV1 checks
-// response-local positional correlation; assignment shares parts and Clone detaches them.
-//
-// ProviderCallID is exact UTF-8 from the original call, empty when absent.
-func (v ToolResultView) ProviderCallID() string {
-	if v.value == nil {
-		return *new(string)
-	}
-	return v.value.ProviderCallID
-}
-
 // Outcome reads Outcome in O(1) without copying sibling payloads.
 // A zero view returns zero.
 // The receiver retains stable backing for its lifetime.
@@ -1232,7 +1192,8 @@ func (v ToolResultView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolResult is one logical result in requested-call order. RequestV1 checks
-// response-local positional correlation; assignment shares parts and Clone detaches them.
+// positional correlation with the preceding assistant calls; assignment shares
+// parts and Clone detaches them.
 //
 // Outcome is required and closed; it is independent of rendered notices.
 func (v ToolResultView) Outcome() dtogenType0.ToolOutcome {
@@ -1249,7 +1210,8 @@ func (v ToolResultView) Outcome() dtogenType0.ToolOutcome {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // ToolResult is one logical result in requested-call order. RequestV1 checks
-// response-local positional correlation; assignment shares parts and Clone detaches them.
+// positional correlation with the preceding assistant calls; assignment shares
+// parts and Clone detaches them.
 //
 // Parts preserves prepared notices and retained output order. It must be
 // non-empty and contain at least one media part or non-empty text part, so every

@@ -880,8 +880,8 @@ func TestCommitTimeoutDuringHeldCommitKeepsProposal(t *testing.T) {
 func terminalResponse(terminal session.ResponseTerminalClass, n int) *session.ModelResponse {
 	r := textResponse("terminal")
 	r.Terminal = terminal
-	for i := range n {
-		r.Items = append(r.Items, session.ResponseItem{Call: &session.RequestedCall{ProviderCallID: "call-" + string(rune('a'+i)), Name: "read", Arguments: []byte(`{}`)}})
+	for range n {
+		r.Items = append(r.Items, session.ResponseItem{Call: &session.RequestedCall{Name: "read", Arguments: []byte(`{}`)}})
 	}
 	return r
 }
@@ -1271,7 +1271,7 @@ func TestEmitDropsRetryStatusesAfterSemanticDelta(t *testing.T) {
 		"output delta":          {trigger: []modelexec.Progress{content(session.ResponseContentOutput)}, locked: true},
 		"reasoning delta":       {trigger: []modelexec.Progress{content(session.ResponseContentReasoning)}, locked: true},
 		"refusal delta":         {trigger: []modelexec.Progress{content(session.ResponseContentRefusal)}, locked: true},
-		"call delta":            {trigger: []modelexec.Progress{{CallDelta: &modelexec.RequestedCallDelta{ProviderCallID: "c", Name: "read"}}}, locked: true},
+		"call delta":            {trigger: []modelexec.Progress{{CallDelta: &modelexec.RequestedCallDelta{Name: "read"}}}, locked: true},
 		"usage after output": {
 			trigger: []modelexec.Progress{content(session.ResponseContentOutput), {UsageSnapshot: usageReport()}},
 			locked:  true,

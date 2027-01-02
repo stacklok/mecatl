@@ -140,7 +140,7 @@ func TestProvisionalStatusClearingAndAutoClear(t *testing.T) {
 	if st, _ := subscribe(t, p.rt, sessionruntime.SubscribeOptions{}); st.Provisional == nil || st.Provisional.Status == nil || !st.Provisional.Status.Equal(stall) {
 		t.Fatalf("mid-stream stall not reflected: %+v", st.Provisional)
 	}
-	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, ProviderCallID: "c1", Name: "read", Arguments: []byte(`{}`)}})
+	sc.emit(t, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{ItemIndex: 1, Name: "read", Arguments: []byte(`{}`)}})
 	requireEvents(t, live, progress)
 	if st, _ := subscribe(t, p.rt, sessionruntime.SubscribeOptions{}); st.Provisional == nil || st.Provisional.Status != nil {
 		t.Fatalf("CallDelta did not clear Status: %+v", st.Provisional)

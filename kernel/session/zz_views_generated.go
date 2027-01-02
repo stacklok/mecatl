@@ -9,7 +9,7 @@ import (
 	dtogenViews "github.com/stacklok/mecatl/kernel/views"
 )
 
-// Selected view layouts, source policy and documentation fingerprint: b9c387e9af190d8e1272267bc0148ee8c7ebcbc9454f63c4258dc48c4ece3323.
+// Selected view layouts, source policy and documentation fingerprint: 303f94bf45c0a98524e93c3834d2c943bca87880a44f76fa7f8e9accd5309ba8.
 // Backing contract for AttributedInputView.
 //
 // Source contract (DTO semantics, not a mutable accessor):
@@ -1152,8 +1152,7 @@ func (v ModelResponseView) ProviderStopReason() (string, bool) {
 // requires RunID and RequestID zero. Validate checks persisted IDs.
 //
 // Items preserve complete response order, including content/call interleaving.
-// Nil and empty are equivalent empty responses; codec traversal validates items
-// and rejects duplicate nonempty RequestedCall.ProviderCallIDs within this response.
+// Nil and empty are equivalent empty responses; codec traversal validates items.
 func (v ModelResponseView) Items() ResponseItemList {
 	if v.value == nil {
 		return ResponseItemList{}
@@ -1512,19 +1511,18 @@ func (v OpaqueProviderDataView) Data() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
+// Name and Arguments are exact adapter output. Name must be nonempty; invalid or
+// empty JSON arguments are valid retained observations. Arguments may be nil or
+// empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 // dtogenViewRequestedCallDataView borrows stable backing; it neither freezes nor synchronizes access.
 func dtogenViewRequestedCallDataView(value *dtogenType0.RequestedCall) RequestedCallDataView {
 	return RequestedCallDataView{value: value}
 }
 
 var _ = (*struct {
-	ProviderCallID string "cbor:\"i\""
-	Name           string "cbor:\"n\""
-	Arguments      []byte "cbor:\"a\""
+	Name      string "cbor:\"n\""
+	Arguments []byte "cbor:\"a\""
 })((*dtogenType0.RequestedCall)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1537,29 +1535,6 @@ func (v RequestedCallDataView) MutableClone() dtogenType0.RequestedCall {
 	return v.value.Clone()
 }
 
-// ProviderCallID reads ProviderCallID in O(1) without copying sibling payloads.
-// A zero view returns zero.
-// The receiver retains stable backing for its lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
-//
-// ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
-// providers without call IDs); duplicate nonempty IDs within one ModelResponse
-// are rejected as malformed provider output, while cross-response reuse remains
-// valid. It is independent of the kernel requested-call occurrence identity.
-func (v RequestedCallDataView) ProviderCallID() string {
-	if v.value == nil {
-		return *new(string)
-	}
-	return v.value.ProviderCallID
-}
-
 // Name reads Name in O(1) without copying sibling payloads.
 // A zero view returns zero.
 // The receiver retains stable backing for its lifetime.
@@ -1567,10 +1542,10 @@ func (v RequestedCallDataView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
+// Name and Arguments are exact adapter output. Name must be nonempty; invalid or
+// empty JSON arguments are valid retained observations. Arguments may be nil or
+// empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 // Name is required nonempty UTF-8 adapter output. It may be unknown to the
 // session.
@@ -1588,10 +1563,10 @@ func (v RequestedCallDataView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
+// Name and Arguments are exact adapter output. Name must be nonempty; invalid or
+// empty JSON arguments are valid retained observations. Arguments may be nil or
+// empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 // Arguments are opaque adapter output and are not required to be JSON. Nil and
 // empty are equivalent empty bytes; validation does not interpret them.
@@ -1606,14 +1581,13 @@ func (v RequestedCallDataView) Arguments() dtogenViews.Bytes {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
+// Name and Arguments are exact adapter output. Name must be nonempty; invalid or
+// empty JSON arguments are valid retained observations. Arguments may be nil or
+// empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 var _ = (*struct {
-	ProviderCallID string "cbor:\"i\""
-	Name           string "cbor:\"n\""
-	Arguments      []byte "cbor:\"a\""
+	Name      string "cbor:\"n\""
+	Arguments []byte "cbor:\"a\""
 })((*dtogenType0.RequestedCall)(nil))
 
 // MutableClone returns a deeply detached mutable copy of the backing DTO payload.
@@ -1626,29 +1600,6 @@ func (v RequestedCallView) MutableClone() dtogenType0.RequestedCall {
 	return v.value.Clone()
 }
 
-// ProviderCallID reads ProviderCallID in O(1) without copying sibling payloads.
-// A zero view returns zero.
-// The receiver retains stable backing for its lifetime.
-// Access neither freezes nor synchronizes backing.
-//
-// Source contract (DTO semantics, not a mutable accessor):
-// RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
-//
-// ProviderCallID is exact UTF-8 adapter output. Empty is allowed (for
-// providers without call IDs); duplicate nonempty IDs within one ModelResponse
-// are rejected as malformed provider output, while cross-response reuse remains
-// valid. It is independent of the kernel requested-call occurrence identity.
-func (v RequestedCallView) ProviderCallID() string {
-	if v.value == nil {
-		return *new(string)
-	}
-	return v.value.ProviderCallID
-}
-
 // Name reads Name in O(1) without copying sibling payloads.
 // A zero view returns zero.
 // The receiver retains stable backing for its lifetime.
@@ -1656,10 +1607,10 @@ func (v RequestedCallView) ProviderCallID() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
+// Name and Arguments are exact adapter output. Name must be nonempty; invalid or
+// empty JSON arguments are valid retained observations. Arguments may be nil or
+// empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 // Name is required nonempty UTF-8 adapter output. It may be unknown to the
 // session.
@@ -1677,10 +1628,10 @@ func (v RequestedCallView) Name() string {
 //
 // Source contract (DTO semantics, not a mutable accessor):
 // RequestedCall retains one complete requested-call occurrence in response order.
-// ProviderCallID, Name and Arguments are exact adapter output. Name must be
-// nonempty; empty provider IDs and invalid or empty JSON arguments are valid
-// retained observations. Arguments may be nil or empty, which are equivalent
-// empty bytes. Assignment shares Arguments; Clone detaches them.
+// Name and Arguments are exact adapter output. Name must be nonempty; invalid or
+// empty JSON arguments are valid retained observations. Arguments may be nil or
+// empty, which are equivalent empty bytes. Assignment shares Arguments; Clone
+// detaches them.
 //
 // Arguments are opaque adapter output and are not required to be JSON. Nil and
 // empty are equivalent empty bytes; validation does not interpret them.

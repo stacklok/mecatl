@@ -29,11 +29,11 @@ func requestFixture() format.RequestV1 {
 			{User: &format.UserMessage{Parts: block.Clone().Parts}},
 			{Assistant: &format.AssistantMessage{Items: []format.AssistantItem{
 				{Output: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte{7, 8, 9}}},
-				{Call: &format.ToolCall{Name: "tool", ProviderCallID: "original", Arguments: []byte{0xff, '{'}}},
+				{Call: &format.ToolCall{Name: "tool", Arguments: []byte{0xff, '{'}}},
 				{Refusal: new(block.Clone())},
 				{Reasoning: new(block.Clone()), Private: &sessionformat.OpaqueProviderData{Adapter: "adapter", Kind: "kind", Version: 1, Data: []byte{4, 5}}},
 			}}},
-			{ToolResult: &format.ToolResult{ProviderCallID: "original", Outcome: format.ToolOutcomeIndeterminate, Parts: block.Clone().Parts}},
+			{ToolResult: &format.ToolResult{Outcome: format.ToolOutcomeIndeterminate, Parts: block.Clone().Parts}},
 		},
 	}
 }
@@ -177,7 +177,7 @@ func TestRequestNestedViews(t *testing.T) {
 	}
 	checkParts(refusal.Parts())
 	call, ok := assistant.Items().At(1).Call()
-	if !ok || call.ProviderCallID() != "original" || call.Name() != "tool" {
+	if !ok || call.Name() != "tool" {
 		t.Fatal("call")
 	}
 	args := call.Arguments().Copy()
@@ -210,7 +210,7 @@ func TestRequestNestedViews(t *testing.T) {
 		t.Fatal("output is not reasoning")
 	}
 	result, ok := request.Conversation().At(2).ToolResult()
-	if !ok || result.ProviderCallID() != call.ProviderCallID() || result.Outcome() != format.ToolOutcomeIndeterminate {
+	if !ok || result.Outcome() != format.ToolOutcomeIndeterminate {
 		t.Fatal("result")
 	}
 	checkParts(result.Parts())
@@ -352,7 +352,7 @@ func assertRequestScalarAndLeafCopies(t *testing.T, request Request, assistantIn
 	if allocs := testing.AllocsPerRun(100, func() {
 		a, _ := request.Conversation().At(assistantIndex).Assistant()
 		c, _ := a.Items().At(1).Call()
-		scalarSink = c.ProviderCallID()
+		scalarSink = c.Name()
 		_, _ = request.Settings().MaxOutputTokens()
 	}); allocs != 0 {
 		t.Fatalf("scalar navigation allocates %.0f", allocs)

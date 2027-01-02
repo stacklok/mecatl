@@ -737,6 +737,7 @@ func TestInvokerReplayParameters(t *testing.T) {
 	}
 	thinking := sel(Adapter, route, model, PrivateKindThinking, PrivateVersion)
 	redacted := sel(Adapter, route, model, PrivateKindRedactedThinking, PrivateVersion)
+	toolUse := sel(Adapter, route, model, PrivateKindToolUse, PrivateVersion)
 
 	cases := []struct {
 		name     string
@@ -747,6 +748,13 @@ func TestInvokerReplayParameters(t *testing.T) {
 		{name: "none_observed"},
 		{name: "same_target_kinds", observed: []modelrequestformat.PrivateReplaySelector{thinking, redacted},
 			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{thinking, redacted}}},
+		{name: "tool_use_selected_for_same_target", observed: []modelrequestformat.PrivateReplaySelector{thinking, toolUse},
+			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{thinking, toolUse}}},
+		{name: "tool_use_other_model_omitted", observed: []modelrequestformat.PrivateReplaySelector{toolUse, sel(Adapter, route, "claude-model-b", PrivateKindToolUse, PrivateVersion)},
+			want: modelrequestformat.ParametersV1{PrivateReplay: []modelrequestformat.PrivateReplaySelector{toolUse}, OmitUnmatchedPrivate: true}},
+		{name: "tool_use_other_route_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, "route-b", model, PrivateKindToolUse, PrivateVersion)},
+			want: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}},
+		{name: "tool_use_unsupported_version_same_target_fails", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, model, PrivateKindToolUse, PrivateVersion+1)}, wantErr: true},
 		{name: "other_model_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, route, "claude-model-b", PrivateKindThinking, PrivateVersion)},
 			want: modelrequestformat.ParametersV1{OmitUnmatchedPrivate: true}},
 		{name: "other_route_omitted", observed: []modelrequestformat.PrivateReplaySelector{sel(Adapter, "route-b", model, PrivateKindThinking, PrivateVersion)},

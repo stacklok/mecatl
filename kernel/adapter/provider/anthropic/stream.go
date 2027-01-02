@@ -191,9 +191,8 @@ func (t *streamTranslator) handleBlockStart(ev sdk.MessageStreamEventUnion, emit
 		b.name = strings.Clone(cb.Name)
 		t.callIDs[b.callID] = struct{}{}
 		emitProgress(emit, modelexec.Progress{CallDelta: &modelexec.RequestedCallDelta{
-			ItemIndex:      b.index,
-			ProviderCallID: b.callID,
-			Name:           b.name,
+			ItemIndex: b.index,
+			Name:      b.name,
 		}})
 	default:
 		// Future block types (server tools, results, ...) are ignored, along
