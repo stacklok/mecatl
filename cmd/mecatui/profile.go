@@ -50,6 +50,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/stacklok/mecatl/cmd/mecatui/customization"
 	"github.com/stacklok/mecatl/internal/adapter/authfile"
 	"github.com/stacklok/mecatl/internal/adapter/permconfig"
 	"github.com/stacklok/mecatl/internal/adapter/xdgconfig"
@@ -199,6 +200,20 @@ type profilePaths struct {
 }
 
 func (p profilePaths) isDefault() bool { return p.Mode == profileModeDefault }
+
+func (p profilePaths) customizationProfile() customization.Profile {
+	mode := string(p.Mode)
+	if mode == "" {
+		mode = string(profileModeDefault)
+	}
+	return customization.Profile{
+		Mode:      mode,
+		Name:      p.Name,
+		ConfigDir: p.ConfigDir,
+		StateDir:  p.StateDir,
+		DataDir:   p.DataDir,
+	}
+}
 
 func joinIfSet(base string, elem ...string) string {
 	if base == "" {

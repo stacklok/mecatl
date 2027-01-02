@@ -1472,6 +1472,10 @@ type Config struct {
 	// commitCoauthor is the resolved operator-only standard-prompt setting. Nil
 	// retains prompt.Config's enabled-by-default behavior.
 	commitCoauthor *bool
+	// excludeClaudeUserTier is the single composition-level decision folded from
+	// permconfig's operator-tier import_claude_user_config (false when
+	// harness_context is configured) governing ~/.claude/{skills,agents,rules}.
+	excludeClaudeUserTier bool
 	// childPermResolver is permResolver PINNED to the SERVER workspace root
 	// (issue #32): child/member/branch engines run over forked workspaces, and
 	// project permission rules must resolve from the server root, never from
@@ -1892,6 +1896,7 @@ func Build(ctx context.Context, cfg Config) (*Built, error) {
 		cfg.ProjectInstructionMaxBytes = 65536
 	}
 	cfg = foldOperatorCommitCoauthor(cfg)
+	cfg = foldOperatorImportClaudeUserConfig(cfg)
 	cfg.childPermResolver = buildChildPermResolver(cfg)
 	var executionErr error
 	cfg, executionErr = ConfigureExecution(cfg)
@@ -4979,10 +4984,11 @@ func resolveRulesSeam(ctx context.Context, cfg Config) prompt.RulesSource {
 			"workspace", cfg.Workspace, "dirs", ".mecatl/rules,.claude/rules")
 	}
 	sources := rules.ResolveSources(rules.ResolveOptions{
-		Conventional:       true,
-		Workspace:          cfg.Workspace,
-		IncludeProjectTier: projectIngestionAdmitted(cfg),
-		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
+		Conventional:          true,
+		Workspace:             cfg.Workspace,
+		IncludeProjectTier:    projectIngestionAdmitted(cfg),
+		MecatlUserDir:         configResolveEnv(cfg).ConfigDir,
+		ExcludeClaudeUserTier: cfg.excludeClaudeUserTier,
 	})
 	if len(sources) == 0 {
 		cfg.diag().Log(ctx, port.LevelInfo, "rules DISABLED (no rules dirs configured)")
@@ -6536,8 +6542,9 @@ func skillResolveOptions(cfg Config) skills.ResolveOptions {
 		// Project-tier skills are withheld when the project tier is not admitted:
 		// untrusted, or the ingestion grant withheld
 		// (projectIngestionAdmitted).
-		IncludeProjectTier: projectIngestionAdmitted(cfg),
-		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
+		IncludeProjectTier:    projectIngestionAdmitted(cfg),
+		MecatlUserDir:         configResolveEnv(cfg).ConfigDir,
+		ExcludeClaudeUserTier: cfg.excludeClaudeUserTier,
 	}
 }
 
@@ -9791,6 +9798,15 @@ func foldOperatorCommitCoauthor(cfg Config) Config {
 		return cfg
 	}
 	cfg.commitCoauthor = res.OperatorCommitCoauthor()
+	return cfg
+}
+
+func foldOperatorImportClaudeUserConfig(cfg Config) Config {
+	res, ok := cfg.permResolver.(*permconfig.Resolver)
+	if !ok || res == nil {
+		return cfg
+	}
+	cfg.excludeClaudeUserTier = res.ExcludeClaudeUserTier()
 	return cfg
 }
 

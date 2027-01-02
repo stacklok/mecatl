@@ -161,14 +161,14 @@ func TestDiagnosticsCommandSendsSafeRemoteReport(t *testing.T) {
 	got := frames[0].GetPrompt().GetText()
 	for _, want := range []string{
 		"platform: " + runtime.GOOS + "/" + runtime.GOARCH,
-		"client build: client-v1.2.3", "server mode: remote", "server build: server-v1.2.3", "server implementation: future-server",
+		"client build: client-v1.2.3", "profile: default", "server mode: remote", "server build: server-v1.2.3", "server implementation: future-server",
 		"server lookup: ok", "server endpoint: https://server.example:8443/rpc", "LLM provider endpoint: https://provider.example/v1", "active provider: openrouter", "active model: openai/gpt-5", "active reasoning effort: auto", "permission mode: acceptEdits",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report missing %q:\n%s", want, got)
 		}
 	}
-	const expectedLines = 15
+	const expectedLines = 16
 	if lines := strings.Split(got, "\n"); len(lines) != expectedLines {
 		t.Fatalf("report has %d lines, want the %d-line allowlist: %q", len(lines), expectedLines, got)
 	}
@@ -331,5 +331,114 @@ func TestDiagnosticsEmbeddedSkipsLookup(t *testing.T) {
 	got := send.frames()[0].GetPrompt().GetText()
 	if !strings.Contains(got, "server mode: embedded") || !strings.Contains(got, "server build: embedded-v1") || !strings.Contains(got, "server implementation: mecatui") || !strings.Contains(got, "server endpoint: unavailable") || !strings.Contains(got, "LLM provider endpoint: unavailable") {
 		t.Fatalf("embedded report = %q", got)
+	}
+}
+
+func TestDiagnosticsReportsSafeProfileLabelWithoutPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		profile   customization.Profile
+		wantLine  string
+		forbidSub []string
+	}{
+		{
+			name:      "zero defaults to default without leaking planted paths",
+			profile:   customization.Profile{ConfigDir: "/secret/cfg"},
+			wantLine:  "profile: default",
+			forbidSub: []string{"/secret"},
+		},
+		{
+			name: "default mode omits config path",
+			profile: customization.Profile{
+				Mode:      "default",
+				ConfigDir: "/home/alice/.config/mecatl",
+			},
+			wantLine:  "profile: default",
+			forbidSub: []string{"/home/alice", ".config/mecatl"},
+		},
+		{
+			name: "named mode reports validated name without paths",
+			profile: customization.Profile{
+				Mode:      "named",
+				Name:      "work-1",
+				ConfigDir: "/home/alice/.config/mecatl/profiles/work-1",
+				StateDir:  "/home/alice/.local/state/mecatl/profiles/work-1",
+				DataDir:   "/home/alice/.local/share/mecatl/profiles/work-1",
+			},
+			wantLine:  "profile: work-1",
+			forbidSub: []string{"/home/alice", "profiles/work-1"},
+		},
+		{
+			name: "custom mode reports custom without paths",
+			profile: customization.Profile{
+				Mode:      "custom",
+				ConfigDir: "/srv/private-cfg",
+				StateDir:  "/srv/private-state",
+				DataDir:   "/srv/private-data",
+			},
+			wantLine:  "profile: custom",
+			forbidSub: []string{"/srv/private", "private-cfg", "private-state", "private-data"},
+		},
+		{
+			name: "malformed named value sanitizes to unavailable",
+			profile: customization.Profile{
+				Mode: "named",
+				Name: "bad name\ninjected: secret",
+			},
+			wantLine:  "profile: unavailable",
+			forbidSub: []string{"injected", "secret"},
+		},
+		{
+			name: "path-shaped named value sanitizes to unavailable",
+			profile: customization.Profile{
+				Mode: "named",
+				Name: "/etc/passwd",
+			},
+			wantLine:  "profile: unavailable",
+			forbidSub: []string{"/etc/passwd", "passwd"},
+		},
+		{
+			name: "unknown mode sanitizes to unavailable",
+			profile: customization.Profile{
+				Mode: "bogus\nline",
+			},
+			wantLine:  "profile: unavailable",
+			forbidSub: []string{"bogus"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := builtinDispatchModel(t, client.Capabilities{}, false)
+			m.deps.Embedded = true
+			m.deps.Profile = tc.profile
+			report := m.diagnosticsReport("v1", "mecatui", "", "", "embedded")
+			if !strings.Contains(report, "\n"+tc.wantLine+"\n") {
+				t.Fatalf("report missing %q:\n%s", tc.wantLine, report)
+			}
+			for _, forbid := range tc.forbidSub {
+				if strings.Contains(report, forbid) {
+					t.Fatalf("report leaked %q:\n%s", forbid, report)
+				}
+			}
+		})
+	}
+
+	// Exercise the real /diagnostics slash-command submission path with a named profile.
+	m, send := builtinDispatchModel(t, client.Capabilities{}, false)
+	m.deps.Embedded = true
+	m.deps.ClientBuild = "embedded-v1"
+	m.deps.ServerImpl = "mecatui"
+	m.deps.Profile = customization.Profile{
+		Mode:      "named",
+		Name:      "work",
+		ConfigDir: "/home/alice/.config/mecatl/profiles/work",
+	}
+	_, cmd, handled := m.dispatchBareBuiltin("/diagnostics")
+	if !handled || cmd == nil {
+		t.Fatal("named-profile /diagnostics was not dispatched")
+	}
+	_ = firstBatchLeaf(t, cmd)
+	got := send.frames()[0].GetPrompt().GetText()
+	if !strings.Contains(got, "\nprofile: work\n") || strings.Contains(got, "/home/alice") {
+		t.Fatalf("dispatched /diagnostics report = %q", got)
 	}
 }

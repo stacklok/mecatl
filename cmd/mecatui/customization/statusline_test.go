@@ -16,6 +16,7 @@ func TestStatusCustomization_Scenario1_StatusInputExcludesSensitiveContent(t *te
 	allowed := map[string]struct{}{
 		"Version":    {},
 		"Server":     {},
+		"Profile":    {},
 		"Session":    {},
 		"Model":      {},
 		"Usage":      {},
@@ -63,6 +64,17 @@ func TestStatusCustomization_Scenario1_StatusInputExcludesSensitiveContent(t *te
 	for i := range workspace.NumField() {
 		if name := workspace.Field(i).Name; name == "Launch" || name == "Basename" {
 			t.Fatalf("workspace must not expose %q", name)
+		}
+	}
+
+	profile := reflect.TypeFor[Profile]()
+	if got, want := profile.NumField(), 5; got != want {
+		t.Fatalf("Profile field count = %d, want %d", got, want)
+	}
+	for i := range profile.NumField() {
+		name := strings.ToLower(profile.Field(i).Name)
+		if strings.Contains(name, "auth") || strings.Contains(name, "token") || strings.Contains(name, "credential") || strings.Contains(name, "secret") {
+			t.Fatalf("Profile exposes sensitive data via %q", profile.Field(i).Name)
 		}
 	}
 }

@@ -310,6 +310,9 @@ type Deps struct {
 	// local server identity path for /diagnostics.
 	ClientBuild string
 	Embedded    bool
+	// Profile identifies the local mecatui launch profile for statusline/title
+	// presentation and the safe /diagnostics profile label (never raw paths).
+	Profile customization.Profile
 
 	// Display-only context for the header bar.
 	Server         string

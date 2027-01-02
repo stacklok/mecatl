@@ -37,6 +37,7 @@ func BuildModel(docs Docs) *Model {
 		credentialStoreSubtree(docs),
 		providerOverridesSubtree(docs),
 		harnessContextSubtree(docs),
+		importClaudeUserConfigSubtree(docs),
 		learningSubtree(docs),
 		retentionSubtree(docs),
 		systemPromptSubtree(docs),
@@ -502,6 +503,29 @@ func steerSubtree(docs Docs) *Subtree {
 			Type:         "bool",
 			Default:      "true",
 			Doc:          docFor(docs, "Config.Steer", "enable the mid-run steer inbox (default on)"),
+			ExampleValue: "false",
+		}},
+	}
+}
+
+func importClaudeUserConfigSubtree(docs Docs) *Subtree {
+	return &Subtree{
+		Key:  "import_claude_user_config",
+		Tier: TierOperator,
+		Doc: "Operator-tier knob controlling whether user-tier Claude Code sources " +
+			"(`~/.claude/settings.json`, `~/.claude/skills`, `~/.claude/agents`, and " +
+			"`~/.claude/rules`) are loaded alongside the active profile's config directory. " +
+			"Default `true`. Set `false` to isolate a profile from global `~/.claude/*` " +
+			"user-tier config while keeping workspace-local `.claude/*` governed by workspace " +
+			"trust. Ignored with a warning when `harness_context` is configured or when " +
+			"placed in a project `.mecatl/settings.yaml`.",
+		CommentedOut: true,
+		Scalar:       true,
+		Fields: []*Field{{
+			Key:          "import_claude_user_config",
+			Type:         "bool",
+			Default:      "true",
+			Doc:          docFor(docs, "Config.ImportClaudeUserConfig", "import user-tier ~/.claude/* config sources (default true)"),
 			ExampleValue: "false",
 		}},
 	}

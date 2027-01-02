@@ -234,12 +234,14 @@ reduces an oversized log to its most recent 10 MiB. An unsafe path disables
 logging without changing the existing file.
 
 Use `/diagnostics` to send a concise, sanitized bug-report snapshot through the
-normal prompt path. It includes build identities, available display information
-for the connection target and active provider, a compact capability snapshot
-currently advertised to the client, and whether a Converse stream is currently
-attached. It excludes credentials, TLS and authentication settings, raw errors,
-and other configuration. A `mecatui connect` client does not write an equivalent
-local server log; inspect the remote server's operator logs instead.
+normal prompt path. It includes build identities, the active profile label
+(`default`, profile name, or `custom`, without local filesystem paths),
+available display information for the connection target and active provider, a
+compact capability snapshot currently advertised to the client, and whether a
+Converse stream is currently attached. It excludes credentials, local paths, TLS
+and authentication settings, raw errors, and other configuration. A `mecatui
+connect` client does not write an equivalent local server log; inspect the
+remote server's operator logs instead.
 
 ## Related information
 

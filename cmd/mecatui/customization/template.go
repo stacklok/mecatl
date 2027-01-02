@@ -157,6 +157,7 @@ type templateText string
 type templateInput struct {
 	Version    uint8
 	Server     templateServer
+	Profile    templateProfile
 	Session    templateSession
 	Model      templateModel
 	Usage      templateUsage
@@ -166,6 +167,9 @@ type templateInput struct {
 	MainAgent  templateMainAgent
 	Delegation templateDelegation
 	Clock      templateClock
+}
+type templateProfile struct {
+	Mode, Name, ConfigDir, StateDir, DataDir templateText
 }
 type templateDelegation struct {
 	Subagents, Parallel templateDelegationSummary
@@ -313,6 +317,7 @@ func newTemplateInput(input Input) templateInput {
 	return templateInput{
 		Version:    input.Version,
 		Server:     templateServer{escapeTemplateText(input.Server.DisplayTarget), escapeTemplateText(input.Server.ConnectionMode)},
+		Profile:    templateProfile{escapeTemplateText(input.Profile.Mode), escapeTemplateText(input.Profile.Name), escapeTemplateText(input.Profile.ConfigDir), escapeTemplateText(input.Profile.StateDir), escapeTemplateText(input.Profile.DataDir)},
 		Session:    templateSession{escapeTemplateText(input.Session.Title), escapeTemplateText(input.Session.Handle), escapeTemplateText(input.Session.Mode), escapeTemplateText(input.Session.ReasoningEffort), escapeTemplateText(input.Session.RequestedReasoningEffort)},
 		Model:      templateModel{escapeTemplateText(input.Model.ProviderID), escapeTemplateText(input.Model.ID), escapeTemplateText(input.Model.ProviderLabel), escapeTemplateText(input.Model.FriendlyName), escapeTemplateText(input.Model.Route), templateContextAtom{input.Model.ContextWindow.Raw, escapeTemplateText(input.Model.ContextWindow.Human)}},
 		Usage:      templateUsage{templateUsageAtom{input.Usage.Input.Raw, escapeTemplateText(input.Usage.Input.Human)}, templateUsageAtom{input.Usage.Output.Raw, escapeTemplateText(input.Usage.Output.Human)}, templateUsageAtom{input.Usage.CacheRead.Raw, escapeTemplateText(input.Usage.CacheRead.Human)}, templateUsageAtom{input.Usage.CacheWrite.Raw, escapeTemplateText(input.Usage.CacheWrite.Human)}, input.Usage.CacheReadPercent},

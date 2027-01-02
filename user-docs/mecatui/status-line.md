@@ -16,8 +16,9 @@ embedded and connected sessions. Project files, remote servers, prompts, and
 sessions cannot change it.
 
 With no `status_customization:` entry, `mecatui` uses its shipped templates.
-The header includes the session title, the active `provider/model (effort)`
-tuple, and the connected remote target in its full variant. On narrower
+The header includes a `[<name>]` or `[custom]` badge when a non-default profile
+is active, the session title, the active `provider/model (effort)` tuple, and
+the connected remote target in its full variant. On narrower
 terminals, the shipped header shortens long model IDs (keeping the `(effort)`
 label intact), then drops the permission mode and session title before falling
 back to the minimal header without the model tuple. Customization cannot remove
@@ -137,9 +138,13 @@ refreshes it.
 
 |JSON path|Type|Meaning|
 |-|-|-|
-|`Version`|integer|Status input protocol version (currently `7`).|
+|`Version`|integer|Status input protocol version (currently `8`).|
 |`Server.DisplayTarget`|string|Credential-free target shown by the client.|
 |`Server.ConnectionMode`|string|`embedded`, `connect`, or empty while unknown.|
+|`Profile.Mode`|string|Active local launch profile mode: `default`, `named`, `custom`, or empty when unset.|
+|`Profile.Name`|string|Named profile identifier when `Profile.Mode` is `named`; otherwise empty.|
+|`Profile.ConfigDir`|string|Active `mecatl` config directory for this launch.|
+|`Profile.StateDir`, `Profile.DataDir`|strings|Active state and data directories for `named` and `custom` profiles; empty in `default` mode.|
 |`Session.Title`|string|Optional display title.|
 |`Session.Handle`|string|Short displayed session ID, available to custom status and terminal-title templates. Use `/session` to copy the full ID.|
 |`Session.Mode`|string|Active or pending permission mode used by the shipped header.|
@@ -383,8 +388,10 @@ Set `template` to replace the shipped title template.
 The setting applies to embedded and connected clients. The shipped title is
 state-aware: it prefixes a titled session with a state label and elides the
 title to 40 display columns. Without a title, it shows the state label with
-`mecatui` when a session handle is available, otherwise just `mecatui`. It does
-not include the session handle itself; add `.Session.Handle` when you want one.
+`mecatui` when a session handle is available, otherwise just `mecatui`. When a
+non-default profile is active, it appends `[<name>]` or `[custom]` after
+`mecatui`. It does not include the session handle itself; add `.Session.Handle`
+when you want one.
 Title templates use the shared template input described in
 [Status input reference](#status-input-reference), including `Workspace.Path`,
 and support the common `elide`, `lookup`, and `effortLabel` functions.

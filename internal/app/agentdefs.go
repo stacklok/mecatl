@@ -1726,11 +1726,12 @@ func resolveAgentRegistry(ctx context.Context, cfg Config) *agents.Registry {
 			"workspace", cfg.Workspace, "dirs", ".mecatl/agents,.claude/agents")
 	}
 	sources := agents.ResolveSources(agents.ResolveOptions{
-		Explicit:           cfg.AgentsDirs,
-		Conventional:       cfg.AgentsConventional,
-		Workspace:          cfg.Workspace,
-		IncludeProjectTier: projectIngestionAdmitted(cfg),
-		MecatlUserDir:      configResolveEnv(cfg).ConfigDir,
+		Explicit:              cfg.AgentsDirs,
+		Conventional:          cfg.AgentsConventional,
+		Workspace:             cfg.Workspace,
+		IncludeProjectTier:    projectIngestionAdmitted(cfg),
+		MecatlUserDir:         configResolveEnv(cfg).ConfigDir,
+		ExcludeClaudeUserTier: cfg.excludeClaudeUserTier,
 	})
 	if len(sources) == 0 {
 		cfg.diag().Log(ctx, port.LevelInfo, "agent definitions DISABLED (no agents dirs configured)")

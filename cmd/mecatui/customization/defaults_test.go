@@ -419,3 +419,277 @@ func TestEffortLabelEscapesForgedMarkup(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultStatusHeaderAndTitleProfileBadges(t *testing.T) {
+	base := Input{
+		Session:   Session{Title: "Work item", Handle: "sess-1", Mode: "default", ReasoningEffort: "high"},
+		Model:     Model{ProviderID: "openai", ID: "gpt-5", ProviderLabel: "openai/gpt-5"},
+		MainAgent: MainAgent{State: "thinking"},
+	}
+
+	renderHeader := func(t *testing.T, input Input) string {
+		t.Helper()
+		source := NewDefaultSource(0)
+		t.Cleanup(func() { _ = source.Close(context.Background()) })
+		source.Submit(input)
+		select {
+		case <-source.Changed():
+		case <-time.After(time.Second):
+			t.Fatal("source did not publish")
+		}
+		return statusSurfaceText(source.Latest().Header)
+	}
+
+	// Default mode (both zero and explicit "default") must render byte-identically
+	// across every header variant and terminal title.
+	titleRenderer, err := NewTitleRenderer(DefaultTitleTemplate())
+	if err != nil {
+		t.Fatalf("NewTitleRenderer() error = %v", err)
+	}
+	for _, width := range []int{120, 62, 50, 40, 22} {
+		inZero := base
+		inZero.Terminal.HeaderAvailCols = width
+		inDefault := inZero
+		inDefault.Profile = Profile{Mode: "default", ConfigDir: "/home/u/.config/mecatl"}
+		if gotZero, gotDefault := renderHeader(t, inZero), renderHeader(t, inDefault); gotZero != gotDefault {
+			t.Fatalf("width %d: default profile header %q != zero profile header %q", width, gotDefault, gotZero)
+		} else if strings.Contains(gotDefault, "[") {
+			t.Fatalf("width %d: default profile header unexpectedly has badge: %q", width, gotDefault)
+		}
+	}
+	titleZero, err := titleRenderer.Render(base)
+	if err != nil {
+		t.Fatalf("Render(zero) error = %v", err)
+	}
+	inDefaultTitle := base
+	inDefaultTitle.Profile = Profile{Mode: "default", ConfigDir: "/home/u/.config/mecatl"}
+	titleDefault, err := titleRenderer.Render(inDefaultTitle)
+	if err != nil {
+		t.Fatalf("Render(default) error = %v", err)
+	}
+	if titleZero != titleDefault || titleDefault != "✦ Thinking · Work item · mecatui" {
+		t.Fatalf("default title = %q (zero=%q), want byte-identical default title", titleDefault, titleZero)
+	}
+
+	// Named and custom profiles render compact badges in every header tier and title.
+	for _, tc := range []struct {
+		name    string
+		profile Profile
+		badge   string
+	}{
+		{name: "named", profile: Profile{Mode: "named", Name: "work", ConfigDir: "/cfg/profiles/work"}, badge: "[work]"},
+		{name: "custom", profile: Profile{Mode: "custom", ConfigDir: "/custom/cfg", StateDir: "/custom/state", DataDir: "/custom/data"}, badge: "[custom]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base
+			in.Profile = tc.profile
+			wantPrefix := "mecatui " + tc.badge
+
+			// Full, Compact, Narrow-1 (with title), Narrow-2 (model-only), Minimal.
+			for _, tier := range []struct {
+				label string
+				input Input
+			}{
+				{label: "full", input: func() Input { x := in; x.Terminal.HeaderAvailCols = 120; return x }()},
+				{label: "compact", input: func() Input {
+					x := in
+					x.Session.Title = "Long session title for compact tier"
+					x.Model.ProviderLabel = "openrouter/anthropic/claude-sonnet-4.5-20260101"
+					x.Terminal.HeaderAvailCols = 88
+					return x
+				}()},
+				{label: "narrow-titled", input: func() Input {
+					x := in
+					x.Session.Title = "Long session title here"
+					x.Model.ProviderLabel = "openrouter/anthropic/claude-sonnet-4.5-20260101"
+					x.Terminal.HeaderAvailCols = 66
+					return x
+				}()},
+				{label: "narrow-model", input: func() Input {
+					x := in
+					x.Session.Title = "Auth work"
+					x.Model.ProviderLabel = "openrouter/anthropic/claude-sonnet-4.5-20260101"
+					x.Terminal.HeaderAvailCols = 48
+					return x
+				}()},
+				{label: "minimal", input: func() Input {
+					x := in
+					x.Model = Model{}
+					x.Session.Mode = ""
+					x.Terminal.HeaderAvailCols = 30
+					return x
+				}()},
+			} {
+				got := renderHeader(t, tier.input)
+				if !strings.HasPrefix(got, wantPrefix) {
+					t.Errorf("%s header = %q, want prefix %q", tier.label, got, wantPrefix)
+				}
+			}
+
+			// Title across all three branches (titled, untitled with handle, no session).
+			for _, titleCase := range []struct {
+				label string
+				input Input
+				want  string
+			}{
+				{label: "titled", input: in, want: "✦ Thinking · Work item · mecatui " + tc.badge},
+				{label: "untitled", input: Input{Profile: tc.profile, Session: Session{Handle: "sess-1"}, MainAgent: MainAgent{State: "thinking"}}, want: "✦ Thinking · mecatui " + tc.badge},
+				{label: "empty", input: Input{Profile: tc.profile}, want: "mecatui " + tc.badge},
+			} {
+				got, err := titleRenderer.Render(titleCase.input)
+				if err != nil {
+					t.Fatalf("%s title error = %v", titleCase.label, err)
+				}
+				if got != titleCase.want {
+					t.Errorf("%s title = %q, want %q", titleCase.label, got, titleCase.want)
+				}
+			}
+		})
+	}
+}
+
+func TestDefaultStatusHeaderAndTitleElidesLongProfileName(t *testing.T) {
+	const longName = "very-long-production-profile-name-exceeding-twenty-characters-1"
+	const wantBadge = "[very-long-productio…]"
+
+	profile := Profile{Mode: "named", Name: longName, ConfigDir: "/cfg/profiles/long"}
+	base := Input{
+		Profile:   profile,
+		Session:   Session{Title: "Work item", Handle: "sess-1", Mode: "default", ReasoningEffort: "high"},
+		Model:     Model{ProviderID: "openai", ID: "gpt-5", ProviderLabel: "openai/gpt-5"},
+		MainAgent: MainAgent{State: "thinking"},
+	}
+
+	for _, tc := range []struct {
+		label string
+		input Input
+	}{
+		{
+			label: "standard-80-col-full",
+			input: func() Input { x := base; x.Terminal.HeaderAvailCols = 80; return x }(),
+		},
+		{
+			label: "narrow-minimal",
+			input: func() Input {
+				x := base
+				x.Model = Model{}
+				x.Session.Mode = ""
+				x.Terminal.HeaderAvailCols = 45
+				return x
+			}(),
+		},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			source := NewDefaultSource(0)
+			t.Cleanup(func() { _ = source.Close(context.Background()) })
+			source.Submit(tc.input)
+			waitStatusChange(t, source)
+			got := statusSurfaceText(source.Latest().Header)
+			wantPrefix := "mecatui " + wantBadge
+			if !strings.HasPrefix(got, wantPrefix) {
+				t.Fatalf("header = %q, want prefix %q", got, wantPrefix)
+			}
+			if w := ansi.StringWidth(got); w > tc.input.Terminal.HeaderAvailCols {
+				t.Fatalf("header width = %d, want <= %d: %q", w, tc.input.Terminal.HeaderAvailCols, got)
+			}
+		})
+	}
+
+	titleRenderer, err := NewTitleRenderer(DefaultTitleTemplate())
+	if err != nil {
+		t.Fatalf("NewTitleRenderer() error = %v", err)
+	}
+	gotTitle, err := titleRenderer.Render(base)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if want := "✦ Thinking · Work item · mecatui " + wantBadge; gotTitle != want {
+		t.Fatalf("title = %q, want %q", gotTitle, want)
+	}
+
+	// Verify elide still StatusML-escapes a >20-char profile name containing tags.
+	source := NewDefaultSource(0)
+	t.Cleanup(func() { _ = source.Close(context.Background()) })
+	source.Submit(Input{
+		Profile:  Profile{Mode: "named", Name: "<error>very-long-forged-profile-name</error>"},
+		Terminal: Terminal{HeaderAvailCols: 80},
+	})
+	waitStatusChange(t, source)
+	for _, span := range source.Latest().Header.Spans {
+		if span.Token != TokenPrimary {
+			t.Fatalf("long elided profile name forged non-primary token: %#v", span)
+		}
+	}
+}
+
+func TestCustomTemplateProfileFieldsAreStatusMLEscaped(t *testing.T) {
+	tmpl := parseStatusTemplate(
+		"header",
+		`<header><text>{{.Profile.Mode}}|{{.Profile.Name}}|{{.Profile.ConfigDir}}|{{.Profile.StateDir}}|{{.Profile.DataDir}}</text></header>`,
+		defaultTemplateSet().Header.Full,
+	)
+	doc := tmpl.render(context.Background(), newTemplateInput(Input{
+		Profile: Profile{
+			Mode:      "custom",
+			Name:      "<error>bad</error>",
+			ConfigDir: "/tmp/<warning>cfg</warning>\x1b]8;;x\a",
+			StateDir:  "/tmp/<accent>state</accent>\nnext",
+			DataDir:   "/tmp/a&b",
+		},
+	}))
+	got := statusSurfaceText(doc.Header)
+	if !strings.Contains(got, "<error>bad</error>") || !strings.Contains(got, "<warning>cfg</warning>") || !strings.Contains(got, "/tmp/a&b") || strings.Contains(got, "\x1b") || strings.Contains(got, "\n") {
+		t.Fatalf("escaped profile text = %q", got)
+	}
+	for _, span := range doc.Header.Spans {
+		if span.Token != TokenText {
+			t.Fatalf("profile field forged StatusML token: %#v", span)
+		}
+	}
+
+	// Verify NewTemplateSource with a custom template referencing .Profile.* and
+	// edge cases on the shipped badge (named without Name, unknown Mode, forged
+	// StatusML in Name).
+	customSource := NewTemplateSource(TemplateSet{
+		Header: SurfaceTemplates{Full: `<header><text>{{.Profile.Mode}}:{{.Profile.Name}}:{{.Profile.ConfigDir}}</text></header>`},
+	}, 0)
+	t.Cleanup(func() { _ = customSource.Close(context.Background()) })
+	customSource.Submit(Input{
+		Profile:  Profile{Mode: "named", Name: "work", ConfigDir: "/cfg/<error>work</error>"},
+		Terminal: Terminal{HeaderAvailCols: 80},
+	})
+	waitStatusChange(t, customSource)
+	if got, want := statusSurfaceText(customSource.Latest().Header), "named:work:/cfg/<error>work</error>"; got != want {
+		t.Fatalf("custom template header = %q, want %q", got, want)
+	}
+	for _, span := range customSource.Latest().Header.Spans {
+		if span.Token != TokenText {
+			t.Fatalf("custom template forged token: %#v", span)
+		}
+	}
+
+	for _, bad := range []Profile{
+		{Mode: "named", Name: ""},
+		{Mode: "unknown", Name: "work"},
+	} {
+		defaultSource := NewDefaultSource(0)
+		t.Cleanup(func() { _ = defaultSource.Close(context.Background()) })
+		defaultSource.Submit(Input{Profile: bad, Terminal: Terminal{HeaderAvailCols: 80}})
+		waitStatusChange(t, defaultSource)
+		if got := statusSurfaceText(defaultSource.Latest().Header); got != "mecatui" {
+			t.Fatalf("profile %#v header = %q, want bare mecatui", bad, got)
+		}
+	}
+	forgedSource := NewDefaultSource(0)
+	t.Cleanup(func() { _ = forgedSource.Close(context.Background()) })
+	forgedSource.Submit(Input{
+		Profile:  Profile{Mode: "named", Name: "<error>work</error>"},
+		Terminal: Terminal{HeaderAvailCols: 100},
+	})
+	waitStatusChange(t, forgedSource)
+	for _, span := range forgedSource.Latest().Header.Spans {
+		if span.Token != TokenPrimary {
+			t.Fatalf("default badge forged non-primary token: %#v", span)
+		}
+	}
+}

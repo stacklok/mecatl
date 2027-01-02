@@ -454,6 +454,7 @@ func runWithOptions(argv []string, options runOptions) error {
 		ConnectionMode:      connectionMode,
 		ClientBuild:         buildinfo.BuildID,
 		Embedded:            cfg.transportMode == modeLocal,
+		Profile:             cfg.paths().customizationProfile(),
 		// Model is best-effort display only. For an EXTERNAL --server it reflects
 		// the locally-configured --model flag and may NOT match the server's actual
 		// model (the server owns provider config); for an embedded server it is
@@ -703,7 +704,7 @@ func resolveKeyboardProbe(stdoutIsTTY bool) bool {
 }
 
 func runDisconnectedRecovery(ctx context.Context, argv []string, paths profilePaths, th theme.Theme, themeAutoDetect bool, title *terminalTitleController, options runOptions) error {
-	deps := ui.Deps{Ctx: ctx, Theme: th, ThemeAutoDetect: themeAutoDetect, Connect: savedConnectController{root: paths.ClientAuthDir()}, ConnectOpen: true, ConnectError: options.connectError, ConnectReason: options.connectReason, ConnectTarget: options.connectTarget, ConnectResumeSessionID: options.connectResumeSessionID, ConnectLoginCommand: paths.LoginCommand("")}
+	deps := ui.Deps{Ctx: ctx, Theme: th, ThemeAutoDetect: themeAutoDetect, Profile: paths.customizationProfile(), Connect: savedConnectController{root: paths.ClientAuthDir()}, ConnectOpen: true, ConnectError: options.connectError, ConnectReason: options.connectReason, ConnectTarget: options.connectTarget, ConnectResumeSessionID: options.connectResumeSessionID, ConnectLoginCommand: paths.LoginCommand("")}
 	var finalModel tea.Model
 	var runErr error
 	if options.runProgram != nil {

@@ -284,6 +284,16 @@
 #|     skills: {sources: [local], mode: combine}
 #|     agent_defs: {sources: [local], mode: combine}
 
+#| === import_claude_user_config === (tier: operator)
+#| Operator-tier knob controlling whether user-tier Claude Code sources
+#| (`~/.claude/settings.json`, `~/.claude/skills`, `~/.claude/agents`, and
+#| `~/.claude/rules`) are loaded alongside the active profile's config directory.
+#| Default `true`. Set `false` to isolate a profile from global `~/.claude/*` user-tier
+#| config while keeping workspace-local `.claude/*` governed by workspace trust. Ignored
+#| with a warning when `harness_context` is configured or when placed in a project
+#| `.mecatl/settings.yaml`.
+# import_claude_user_config: false
+
 #| === learning === (tier: operator + project)
 #| Optional completed-trajectory observation policy. Off means no automatic
 #| completed-trajectory reflection or review; project settings may only tighten the

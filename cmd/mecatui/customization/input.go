@@ -18,6 +18,7 @@ import "time"
 type Input struct {
 	Version    uint8
 	Server     ServerTarget
+	Profile    Profile
 	Session    Session
 	Model      Model
 	Usage      Usage
@@ -27,6 +28,20 @@ type Input struct {
 	MainAgent  MainAgent
 	Delegation Delegation
 	Clock      Clock
+}
+
+// Profile identifies the local mecatui launch profile and its active
+// directories. Mode is "default", "named", or "custom" (empty when unset). Name
+// is populated only for "named" profiles. ConfigDir is the active mecatl config
+// directory across all modes; StateDir and DataDir are populated for "named" and
+// "custom" profiles (empty in "default" mode, where legacy state/data paths are
+// split across mecatl and mecatui directories).
+type Profile struct {
+	Mode      string
+	Name      string
+	ConfigDir string
+	StateDir  string
+	DataDir   string
 }
 
 // Clock is the raw source-owned time fact. A submitted value is preserved until

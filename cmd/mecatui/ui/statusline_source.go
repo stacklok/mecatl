@@ -208,6 +208,7 @@ func (m Model) statusLineInput(now time.Time) customization.Input {
 	return customization.Input{
 		Version: customization.ProtocolVersion,
 		Server:  customization.ServerTarget{DisplayTarget: m.deps.Server, ConnectionMode: m.deps.ConnectionMode},
+		Profile: m.deps.Profile,
 		Session: customization.Session{Title: m.sessionTitle, Handle: handle, Mode: mode, ReasoningEffort: m.resolvedSessionModel.ReasoningEffort, RequestedReasoningEffort: m.resolvedSessionModel.RequestedReasoningEffort},
 		Model:   model,
 		Usage:   customization.Usage{Input: usageAtom(m.usage.InputTokens), Output: usageAtom(m.usage.OutputTokens), CacheRead: usageAtom(m.usage.CacheReadTokens), CacheWrite: usageAtom(m.usage.CacheWriteTokens), CacheReadPercent: cachePercent},
