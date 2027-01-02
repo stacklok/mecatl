@@ -95,8 +95,8 @@ type ProviderFlags struct {
 
 // SetEnv binds the user-config resolution environment (for example one whose
 // ConfigDir selects a configuration profile) that Resolve, Apply, AuthFilePath,
-// and NewCredentialSource use to locate auth.yaml. Without it they use
-// xdgconfig.OSEnv.
+// and NewCredentialSource use to locate auth.yaml and the ChatGPT store root.
+// Without it they use xdgconfig.OSEnv.
 func (pf *ProviderFlags) SetEnv(env xdgconfig.ResolveEnv) { pf.env = &env }
 
 func (pf *ProviderFlags) resolveEnv() xdgconfig.ResolveEnv {

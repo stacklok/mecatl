@@ -28,6 +28,11 @@ func chatGPTRootEnv(xdg, home string) xdgconfig.ResolveEnv {
 
 func TestDefaultChatGPTRoot(t *testing.T) {
 	abs := filepath.Join(string(filepath.Separator), "cfg")
+	prof := filepath.Join(string(filepath.Separator), "profile")
+	withConfigDir := func(env xdgconfig.ResolveEnv, dir string) xdgconfig.ResolveEnv {
+		env.ConfigDir = dir
+		return env
+	}
 	cases := []struct {
 		name string
 		env  xdgconfig.ResolveEnv
@@ -43,6 +48,14 @@ func TestDefaultChatGPTRoot(t *testing.T) {
 			Getenv:      func(string) string { return "" },
 			UserHomeDir: func() (string, error) { return abs, errors.New("no home") },
 		}, ""},
+		{"ConfigDir overrides XDG and HOME", withConfigDir(chatGPTRootEnv(abs, abs), prof), filepath.Join(prof, "chatgpt")},
+		{"unclean absolute ConfigDir is cleaned", withConfigDir(chatGPTRootEnv(abs, ""), prof+"/x/../"), filepath.Join(prof, "chatgpt")},
+		{"relative ConfigDir rejected despite absolute XDG", withConfigDir(chatGPTRootEnv(abs, abs), "rel/profile"), ""},
+		{"absolute ConfigDir ignores relative XDG and home error", xdgconfig.ResolveEnv{
+			Getenv:      func(string) string { return "rel" },
+			UserHomeDir: func() (string, error) { return "", errors.New("no home") },
+			ConfigDir:   prof,
+		}, filepath.Join(prof, "chatgpt")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,6 +63,42 @@ func TestDefaultChatGPTRoot(t *testing.T) {
 				t.Fatalf("DefaultChatGPTRoot = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestProviderFlagsSetEnvRoutesChatGPTRootToConfigDir(t *testing.T) {
+	env, profile, poisoned := profileEnv(t, "providers: {}\n", "{}\n")
+	wantProfile := filepath.Join(profile, "chatgpt")
+	wantPoisoned := filepath.Join(poisoned, "chatgpt")
+
+	// Control: without SetEnv, the ambient XDG config directory supplies ChatGPTRoot.
+	if got := (&ProviderFlags{}).Resolve().ChatGPTRoot; got != wantPoisoned {
+		t.Fatalf("unbound Resolve ChatGPTRoot = %q, want %q", got, wantPoisoned)
+	}
+
+	pf := &ProviderFlags{}
+	pf.SetEnv(env)
+	if got := pf.Resolve().ChatGPTRoot; got != wantProfile {
+		t.Errorf("Resolve ChatGPTRoot = %q, want %q", got, wantProfile)
+	}
+	var cfg app.Config
+	pf.Apply(&cfg)
+	if cfg.ChatGPTRoot != wantProfile {
+		t.Errorf("Apply ChatGPTRoot = %q, want %q", cfg.ChatGPTRoot, wantProfile)
+	}
+	providers, err := NewCredentialSource(pf, ResolvedCredentials{}).ResolveProviders(permconfig.ProviderDefinitions{})
+	if err != nil {
+		t.Fatalf("NewCredentialSource.ResolveProviders: %v", err)
+	}
+	if providers.ChatGPTRoot != wantProfile {
+		t.Errorf("NewCredentialSource ChatGPTRoot = %q, want %q", providers.ChatGPTRoot, wantProfile)
+	}
+	fileOnly, err := ResolveProviderCredentials(nil, permconfig.ProviderDefinitions{}, env)
+	if err != nil {
+		t.Fatalf("ResolveProviderCredentials: %v", err)
+	}
+	if fileOnly.ChatGPTRoot != wantProfile {
+		t.Errorf("ResolveProviderCredentials ChatGPTRoot = %q, want %q", fileOnly.ChatGPTRoot, wantProfile)
 	}
 }
 

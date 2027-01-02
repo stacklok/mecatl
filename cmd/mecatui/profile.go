@@ -15,8 +15,8 @@
 //
 // Named and custom profiles share one leaf layout:
 //
-//	ConfigDir  settings.yaml auth.yaml soul.md trust.yaml usermodel/ skills/
-//	           agents/ rules/ agents-memory/ clientauth-*.json
+//	ConfigDir  settings.yaml auth.yaml chatgpt/ soul.md trust.yaml usermodel/
+//	           skills/ agents/ rules/ agents-memory/ clientauth-*.json
 //	StateDir   models.yaml sessions/ provider-oidc/ mecatui.log
 //	DataDir    memory/
 //

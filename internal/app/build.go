@@ -636,7 +636,8 @@ type Config struct {
 	// (conventionally <xdg>/mecatl): settings.yaml, soul.md, trust.yaml,
 	// usermodel/, skills/, agents/, rules/, and agents-memory/ resolve directly
 	// under it and $XDG_CONFIG_HOME is not consulted for them. Command roots bind
-	// the same directory for auth.yaml through cliconfig.ProviderFlags.SetEnv.
+	// the same directory for auth.yaml and chatgpt/ through
+	// cliconfig.ProviderFlags.SetEnv.
 	ConfigDir string
 
 	// Soul (issue #14): a user-scoped, agent-READ-ONLY persona fragment

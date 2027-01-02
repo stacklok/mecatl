@@ -318,8 +318,8 @@ func TestChatGPTBuildClosesTokenSource(t *testing.T) {
 }
 
 // TestBuildIsolatedIgnoresAmbientChatGPTRegistration plants a real registration
-// under the ambient XDG config root: without an explicit ChatGPTRoot, Build
-// never discovers it.
+// under the ambient XDG config root: without an explicit ChatGPTRoot (even when
+// ConfigDir points at the parent directory), Build never discovers it.
 func TestBuildIsolatedIgnoresAmbientChatGPTRegistration(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
@@ -329,22 +329,29 @@ func TestBuildIsolatedIgnoresAmbientChatGPTRegistration(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.root, "registrations.json")); err != nil {
 		t.Fatalf("ambient registration not planted: %v", err)
 	}
-	f.keyring.calls.Store(0)
-	built, err := buildIsolated(t, context.Background(), Config{
-		Workspace: t.TempDir(), NoSoul: true, chatGPTKeyring: f.keyring, chatGPTTransport: f.backend,
-		envDetector:         fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}),
-		liveModelHTTPClient: offlineHTTPClient(),
-	})
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	defer built.Close()
-	for _, m := range built.Service.ListModels(context.Background()) {
-		if m.GetProviderId() == providerChatGPT {
-			t.Fatal("ambient chatgpt registration leaked into an isolated Build")
-		}
-	}
-	if f.keyring.calls.Load() != 0 {
-		t.Fatal("isolated Build reached the keyring")
+	for name, configDir := range map[string]string{
+		"ambient XDG":        "",
+		"explicit ConfigDir": filepath.Join(xdg, "mecatl"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.keyring.calls.Store(0)
+			built, err := buildIsolated(t, context.Background(), Config{
+				Workspace: t.TempDir(), ConfigDir: configDir, NoSoul: true, chatGPTKeyring: f.keyring, chatGPTTransport: f.backend,
+				envDetector:         fakeEnv(map[string]string{"OPENAI_API_KEY": "sk-api"}),
+				liveModelHTTPClient: offlineHTTPClient(),
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			defer built.Close()
+			for _, m := range built.Service.ListModels(context.Background()) {
+				if m.GetProviderId() == providerChatGPT {
+					t.Fatal("ambient chatgpt registration leaked into an isolated Build")
+				}
+			}
+			if f.keyring.calls.Load() != 0 {
+				t.Fatal("isolated Build reached the keyring")
+			}
+		})
 	}
 }
